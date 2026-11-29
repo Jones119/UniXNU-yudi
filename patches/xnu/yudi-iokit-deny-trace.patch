@@ -1,0 +1,72 @@
+--- a/security/mac_iokit.c
++++ b/security/mac_iokit.c
+@@ -55,6 +55,7 @@
+ #include <sys/types.h>
+ #include <sys/vnode.h>
+ #include <sys/vnode_internal.h>
+ #include <sys/queue.h>
++#include <sys/codesign.h>
+ #include <bsd/bsm/audit.h>
+ #include <bsd/security/audit/audit.h>
+@@ -76,8 +77,61 @@
++/*
++ * yudi bring-up diagnostic: log why a MAC policy refused an IOKit user client.
++ * The refusal still stands; this only records the caller's code-signing state
++ * so a missing com.apple.security.iokit-user-client-class entitlement can be
++ * told apart from a failed platform-binary test or an invalid signature.
++ * Remove once the refusal is explained.
++ */
++static int
++yudi_iokit_has_entitlement_key(const void *data, size_t length)
++{
++	const char *key = "com.apple.security.iokit-user-client-class";
++	size_t key_length = strlen(key);
++	size_t index;
++
++	if ((data == NULL) || (length < key_length)) {
++		return 0;
++	}
++	for (index = 0; index + key_length <= length; index++) {
++		if (memcmp((const char *)data + index, key, key_length) == 0) {
++			return 1;
++		}
++	}
++	return 0;
++}
++
++static void
++yudi_iokit_describe(int error)
++{
++	proc_t proc = current_proc();
++	struct cs_blob *blob = NULL;
++	void *entitlements = NULL;
++	size_t length = 0;
++	int entitlement_error = -1;
++	int has_key = 0;
++
++	if (proc == NULL) {
++		return;
++	}
++	blob = csproc_get_blob(proc);
++	if (blob != NULL) {
++		entitlement_error = csblob_get_entitlements(blob, &entitlements, &length);
++		if (entitlement_error == 0) {
++			has_key = yudi_iokit_has_entitlement_key(entitlements, length);
++		}
++	}
++	printf("yudi-iokit: open denied err=%d pid=%d platform=%d ent_ret=%d ent_len=%lu class_key=%d\n",
++	    error, proc_pid(proc), csproc_get_platform_binary(proc), entitlement_error,
++	    (unsigned long)length, has_key);
++}
++
+ int
+ mac_iokit_check_open(kauth_cred_t cred, io_object_t user_client, unsigned int user_client_type)
+ {
+ 	int error;
+ 
+ 	MAC_CHECK(iokit_check_open, cred, user_client, user_client_type);
++	if (error != 0) {
++		yudi_iokit_describe(error);
++	}
+ 	return error;
+ }

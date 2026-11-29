@@ -1,0 +1,27 @@
+--- a/osfmk/kern/lock_rw.c
++++ b/osfmk/kern/lock_rw.c
+@@ -1382,22 +1382,22 @@
+ __attribute__((always_inline))
+ static boolean_t
+ lck_rw_lock_shared_internal_inline(
+ 	lck_rw_t        *lock,
+ 	void            *caller,
+ 	bool            (^lock_pause)(void))
+ {
+-#pragma unused(caller)
+ 
+ 	uint32_t        data, prev;
+ 	thread_t        thread = current_thread();
+ #ifdef DEBUG_RW
+ 	boolean_t       check_canlock = TRUE;
+ #endif
+ 
+ 	if (lock->lck_rw_can_sleep) {
+ 		lck_rw_lock_count_inc(thread, lock);
+ 	} else if (get_preemption_level() == 0) {
+-		panic("Taking non-sleepable RW lock with preemption enabled");
++		panic("Taking non-sleepable RW lock with preemption enabled: lock=0x%lx data=0x%x type=0x%x caller=%p",
++		    (unsigned long)lock, lock->lck_rw_data, lock->lck_rw_type, caller);
+ 	}
+ 
+ 	for (;;) {

@@ -1,78 +1,90 @@
-# UniXNU sheng
+# UniXNU-yudi
 
-Device support for Xiaomi Pad 6S Pro 12.4, codename `sheng`, with Qualcomm
-SM8550. The device profile selects
-[UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common). One
-branch builds every OS profile; `--os 17|26|27` picks the target (the 27
-profile is the one under active maintenance).
+Xiaomi Pad 6 Max 14 (`yudi`, Qualcomm SM8475) device repository for
+[UniXNU](https://unixnu.com/porting/). Schema 2 layout, following the official
+[device repository](https://unixnu.com/porting/device-repository) rules.
 
-## Structure
+## Status: board data traced to the stock package, nothing is built or booted
 
-| Path | Contents |
+`example = false`: the board inputs are filled. The memory node follows a bank
+layout reported by a reference attempt (not reproduced here) and the userdata
+end is derived from the mounted Data filesystem, so it is conservative until the
+bootloader tree is read from our own boot. No build has been run and nothing has
+been tested on hardware.
+
+A reference attempt is kept on the local Gitea (`admin/Unixnu`, branches
+`master` / `kernel` / `yudi`). Its content is not guaranteed correct: it is
+consulted only when a problem blocks work here, and this repository stays
+authoritative.
+
+| Stage | State |
 | --- | --- |
-| `porting.toml` | Subsystem inputs, findings, evidence and completion criteria |
-| `board.toml` | Device configuration and component selection |
-| `feeds.toml` | Pinned SoC source |
-| `configs/sheng_defconfig` | Device kernel settings |
-| `dts/sheng.dts` | Memory, CPU selection, and peripheral configuration |
-| `patches/xnu/series` | Board patches |
-| `proprietary-files.txt` | Firmware input paths |
-| `package/` | Device policy, display, input, and diagnostics |
-| `scripts/` | Device build and inspection tools |
+| Board data | Device tree, splash region, partition table, panel, touch, Wi-Fi, RAM and disk size of the unit |
+| Firmware, payload, DarwinBoot, kernel entry | Next: build the yudi firmware platform from `uefi-liuqin` and boot it with `fastboot boot` |
+| Storage, root, userland | Not started here: ShengUfs targets the SM8550 controller |
+| Display | Not started: the first step is the UEFI GOP framebuffer |
+| Touch, backlight, audio, Wi-Fi, power | Not started |
 
-`Adreno740` and `AdrenoMetal` provide the GPU implementation. Shared GMU,
-command database, and GPU SMMU operations are in the SoC repository's
-`Sm8550Platform` kit. sheng supplies GPU votes, signed ZAP firmware,
-reserved memory, and display integration. GPU initialization uses the
-staged platform build. The hardware DTS contains GPU resources; the ADT
-exports nodes with `unixnu,adt-name`.
+The unit this was measured on: `yudi` / `2307BRPDCC`, Android 15
+(`AQ3A.250226.002`), active slot `_a`, panel 1800x2880 at 360 dpi, 8 GB RAM.
 
-`ShengUfs` includes the device's storage and persistence policy.
-`ShengHidInput` and `ShengNovatekTouch` provide the input integration.
-`QcomGeniSpi` provides the shared SPI controller interface.
-`Ath12kWifi` supplies the Wi-Fi stack through board PCIe, MSI, DMA,
-and network interfaces. The payload volume is 208 MiB. The device selects
-sRGB display properties and a 120 Hz display timing request.
+## What is here and where it comes from
 
-## Development record
+- Stock package: `yudi_images_OS3.0.6.0.VMHCNXM_20260715.0000.00_15.0_cn`
+  (8,189,430,909 B, sha256 `1851365849930cef…`, md5 `5401de251056d7f8…`).
+  The inputs it yields are listed in `proprietary-files.txt` and kept under
+  `.cache/firmware/`, which Git ignores.
+- Board tree: `dtbo.img` holds 44 device trees; entry 34 is yudi — model
+  `Yudi based on Qualcomm Technologies, Inc SM8475`, msm-id `0x213/0x21c/0x212`,
+  board-id `0x10008 0`. Six other Xiaomi SM8475 boards report the same ids, so
+  the model string is what identifies it.
+- Memory map: `uefiplat.cfg`, carved from `uefi.elf` (8050 B, byte-identical to
+  liuqin's), plus the stock GPT for the partition layout.
+- SoC source: [a77710178a/UniXNU-sm8475-common](https://github.com/a77710178a/UniXNU-sm8475-common),
+  a community repository; there is no official SM8475 repository. Its GIC, UFS
+  and SMMU addresses were cross-checked against yudi's own stock trees and agree.
+- Layout and conventions: [UniXNU/UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng)
+  (Pad 6S Pro, SM8550). The untouched sheng tree this repository was cut from
+  stays on branch `main`; its board package is SM8550-specific and none of it
+  is selected here.
+- Same-SoC reference: [hhyygg2009/UniXNU-liuqin](https://github.com/hhyygg2009/UniXNU-liuqin)
+  and [hhyygg2009/uefi-liuqin](https://github.com/hhyygg2009/uefi-liuqin) (Pad 6
+  Pro). liuqin uses the older inline format; read it as evidence, not as a
+  schema 2 input.
 
-Maintain [porting.toml](porting.toml) with every subsystem change. It records
-hardware, configuration, procedures, findings, evidence and completion criteria.
-The [device page](https://unixnu.com/devices/sheng) renders this record.
-Maintainers and agents follow the [same guide](https://unixnu.com/porting/records).
-The required `Porting record` CI check validates structure, component coverage
-and updates to findings or evidence for changed code.
+`porting.toml` records what is verified, what is assumed and what is next for
+each area.
 
-This repository owns the ShengUfs, ShengHidInput, ShengNovatekTouch and
-ShengPreflight submodules. Shared components come from the selected profiles
-and UniXNU catalog. Read the [UFS guide](https://unixnu.com/porting/ufs) before
-changing storage resources or policy.
+## Hardware, as read from the package
 
-## Build
+| Part | Value |
+| --- | --- |
+| Panel | `xiaomi m80 42 02 0a video mode dual dsi dphy panel`, 1440x1800 per DSI (2880x1800), 120 Hz, video mode |
+| Backlight | KTZ8866, I2C 0x11, hwen gpio6, enp gpio66, enn gpio53, panel-id gpio75 |
+| Touch | Novatek `NVT-ts-spi`, SPI chip select 0, irq gpio21, pen support, 60x40 channels |
+| Wi-Fi | QCA6490 (`qcom,cnss-qca6490`) over PCIe and MHI |
+| Audio | Four CS35L43 amplifiers on I2C |
+| Storage | UFS host `0x1d84000`, v4 PHY `0x1d80000`, UFS IOC enabled |
+| Splash | `0xb8000000` + `0x2b00000`, `cont_splash_region` / "Display Reserved" |
+| UEFI | stock FD window `0xA7000000` + `0x400000`, FV region `0xA7AD9000` + `0x400000`, `uefi_a/b` 5 MiB (a reference moved the FD to `0xA5000000` + `0x00A00000`; not adopted) |
+| RAM | 8 GB variant, MemTotal 7,717,964 kB; node declares the 5 GiB run at `0x840000000` (reference bank layout) |
+| Disk | Data 233,271,276 KiB on `sda35`; userdata LBA `3413504`–`61731322` (conservative) |
 
-One command from this repository builds everything: dependencies, preflight,
-patches, kernel, package, firmware, payload, boot image and the manifest.
+## Remaining before stage 1
 
-```sh
-UNIXNU_UNIQUE_CHIP_ID=<8 hex digits> scripts/package.sh --os 27 --uefi ../uefi-sheng
-```
+1. Create the yudi firmware platform from `uefi-liuqin` (`yudiPkg`, FD window
+   above) and build the FD.
+2. Add the payload and boot image steps, then `fastboot boot` it and record
+   whether the UniXNU menu appears.
+3. Read the unit's bootloader device tree on our own boot to confirm the DRAM
+   banks, and the GPT entry to confirm the userdata end.
+4. The download URL of the exact stock package, for `[firmware.image]` (the
+   hashes are already there).
 
-- The firmware inputs come from the official fastboot archive pinned in
-  `board.toml` `[firmware.image]`: the preflight downloads it with concurrent
-  HTTP ranges, keeps only the porting inputs, deletes the archive and
-  generates the `Binaries/sheng` modules the firmware volume builds from.
-  Extracted firmware lives in no repository.
-- `UNIXNU_UNIQUE_CHIP_ID` is the platform seed of the device, 8 hex digits.
-  It is baked into the images and stays out of every repository.
-- The kernelcache, trust caches and OS volumes come from the IPSW the OS
-  profile pins; the generated GPU headers come from the pinned sources the
-  kernel archives fetch.
-- Outputs land under `out/sheng/<profile>/<config>/` of the UniXNU checkout:
-  `boot/boot.img`, `payload/payload.img`, `kernel/kernel.macho` and
-  `package.manifest.json`.
-- `--check` stops after deps, preflight and patches; `--no-deps` skips
-  fetching on a machine whose sources are already pinned.
+Then run the commands in `AGENTS.md`.
 
-See the [packaging script](https://unixnu.com/porting/packaging) page for the
-fixed steps, the board.toml keys and the verification the run performs.
+## Links
 
+- [Port a device](https://unixnu.com/porting/)
+- [Device repository](https://unixnu.com/porting/device-repository)
+- [Records](https://unixnu.com/porting/records)

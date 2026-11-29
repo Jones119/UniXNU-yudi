@@ -1,0 +1,48 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8675,6 +8675,8 @@
+ 	int spawn = (imgp->ip_flags & IMGPF_SPAWN);
+ 	const int vfexec = 0;
+ 	os_reason_t signature_failure_reason = OS_REASON_NULL;
++	int yudi_branch = 0;
++	extern char yudi_mac_deny_log[];
+ 
+ 	/*
+ 	 * Override inherited code signing flags with the
+@@ -8702,6 +8704,7 @@
+ 	 * approve of exec, kill and return immediately.
+ 	 */
+ 	if (imgp->ip_mac_return != 0) {
++		yudi_branch = 1;
+ 		boot_progress_process_stage(proc_getpid(p),p->p_name,"exec MAC policy REFUSED");
+ 		KERNEL_DEBUG_CONSTANT(BSDDBG_CODE(DBG_BSD_PROC, BSD_PROC_EXITREASON_CREATE) | DBG_FUNC_NONE,
+ 		    proc_getpid(p), OS_REASON_EXEC, EXEC_EXIT_REASON_SECURITY_POLICY, 0, 0);
+@@ -8712,6 +8715,7 @@
+ 	}
+ 
+ 	if (imgp->ip_cs_error != OS_REASON_NULL) {
++		yudi_branch = 2;
+ 		signature_failure_reason = imgp->ip_cs_error;
+ 		imgp->ip_cs_error = OS_REASON_NULL;
+ 		error = EACCES;
+@@ -8721,6 +8725,7 @@
+ 	/* call the launch constraints hook */
+ 	os_reason_t launch_constraint_reason;
+ 	if ((error = mac_proc_check_launch_constraints(p, imgp, &launch_constraint_reason)) != 0) {
++		yudi_branch = 3;
+ 		signature_failure_reason = launch_constraint_reason;
+ 		goto done;
+ 	}
+@@ -8899,6 +8904,12 @@
+ 			    "'%s' with cdhash %s\n", p->p_name, cdhash_string);
+ 		}
+ 	} else {
++		panic_plain("yudi-cs: process_signature branch=%d error=%d unexpected=%d macret=%d denylog=%s ns=%u code=0x%llx p=%s",
++		    yudi_branch, error, (int)unexpected_failure, imgp->ip_mac_return,
++		    yudi_mac_deny_log,
++		    signature_failure_reason ? signature_failure_reason->osr_namespace : 0,
++		    signature_failure_reason ? signature_failure_reason->osr_code : 0ULL,
++		    p->p_name);
+ 		if (!unexpected_failure) {
+ 			proc_csflags_set(p, CS_KILLED);
+ 		}

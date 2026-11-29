@@ -1,4 +1,65 @@
-# Board patch paths, one per line in application order.
-zzyd-sheng-audio-addon-mount.patch
-zzye-sheng-cpu-idle.patch
-zzyf-sheng-amp.patch
+# Board patch paths for xnu-10063, one per line in application order.
+platform-sleep-hook.patch
+# b0149: Gunyah traps the EL1 CNTP_CTL_EL0 write from _enable_virtual_timer as
+# UNDEF, so fiq_context_init (arm_init, before machine_startup) hangs. Only the
+# virtual timer may be touched; drop the precautionary physical-timer mask.
+yudi-virtual-timer-only.patch
+yudi-kernel-console.patch
+# Bring-up aid: the 2880x1800 panel at the 8x16 ISO font gives 360x112 cells and
+# the boot log is unreadable. Double the text cell (16x32, each glyph pixel drawn
+# 2x2) and scale the blit/scroll/cursor/clear geometry, so the log is legible.
+# Remove this line to return to the stock font size.
+yudi-console-2x.patch
+# yudi has no serial port, so PE_kputc is the video writer and the panic path's
+# consdebug_putc*() painted every character twice (ppaanniicc). Skip the extra
+# PE_kputc call when it is the same video writer, so panic text renders once.
+yudi-console-no-double-putc.patch
+# S4 root from the userdata image: the Apple boot chain provides no im4m root
+# identity, so FSIOC_KERNEL_ROOTAUTH always fails on this board. With
+# yudi-root-unverified=1 accept a read-only block root; the verified owner path
+# stays the default. Adapted from the yudi reference port (admin/Unixnu
+# 4685bf62); the surrounding owner-checkpoint context is identical here.
+yudi-root-unverified.patch
+
+# Bring-up diag: name the MAC policy that refuses exec (launchd SIGKILL reason 9/0x8).
+yudi-mac-deny-name.patch
+
+# Bring-up diag: log the caller's signing state (platform binary, entitlement blob)
+# when a MAC policy refuses an IOKit user client. The refusal itself is unchanged.
+yudi-iokit-deny-trace.patch
+
+# Bring-up diag: print the return address of whoever SIGKILLs initproc.
+yudi-init-kill-trace.patch
+
+# Bring-up diag: name the branch that fails exec (AMFI signature vs ip_mac_return).
+yudi-exec-fail-trace.patch
+
+# Task 4.2: declare the second CPU cluster (A510 vs A710/X2) so all eight cores are described.
+yudi-smp-clusters.patch
+
+# S4: publish chosen/boot-manifest-hash on the IOKit device tree before launchd;
+# without it launchd's mount phase 1 exits 66 (C54).
+
+yudi-boot-manifest.patch
+
+# S4: the SystemOS window carries the dyld shared cache; compose it over / read-only.
+yudi-systemos-union.patch
+
+# Bring-up: persist the kernel message ring to the ShengUfs log window (the last
+# 32 MiB of userdata, log=1) at pre-init, every five seconds and on panic, so the
+# recovery image's root adbd can read a failed boot instead of a photograph.
+yudi-persistent-log.patch
+
+# Bring-up diag: the panic screen has no backtrace, so name the lock, its data
+# word and the caller when a non-sleepable rw lock is taken at preemption 0.
+yudi-rwlock-panic-trace.patch
+
+# Bring-up: the BCM2837 startup path compiles out the trust-cache
+# initialization, so fill the runtime before machine_lockdown() instead.
+yudi-trust-cache-early-init.patch
+
+# S4: mount the payload Data seed at /private/var before launchd.
+yudi-data-volume.patch
+
+# S4: publish the board AppleKeyStore state service before launchd (aks=1).
+yudi-aks-publish.patch

@@ -1,0 +1,11 @@
+# Copy to local.toml (ignored by Git) to point whole categories at local directories. Each
+# subdirectory is one module. The command line (--local, --local-drivers, ...) takes precedence.
+[local]
+drivers = "~/Code/dev/drivers"
+kits = "~/Code/dev/kits"
+
+# A local SoC checkout (for example a fork of UniXNU-sm8475-common with a yudi change):
+# [[source]]
+# name = "sm8475"
+# kind = "soc"
+# local = "~/Code/dev/UniXNU-sm8475-common"

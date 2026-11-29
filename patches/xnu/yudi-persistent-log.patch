@@ -1,0 +1,106 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index bbb46b4..b7fdfd7 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8349,6 +8349,18 @@ load_init_program(proc_t p)
+ 	boot_progress_stage("temporary watchdog launch policy ready");
+ #endif
+ #endif
++#if defined(__arm64__)
++	{
++		/* Persist the boot log before launchd runs: the window is the last
++		 * 32 MiB of userdata, opened by the ShengUfs driver with log=1. */
++		extern void yudi_log_flush(const char *, const char *, void *, unsigned long) __attribute__((weak_import));
++		if (yudi_log_flush) {
++			yudi_log_flush("pre-init", NULL, NULL, 0);
++		}
++		extern void yudi_log_start(void) __attribute__((weak_import));
++		if (yudi_log_start) yudi_log_start();
++	}
++#endif
+ #if CONFIG_MEMORYSTATUS
+ 	(void) memorystatus_init_at_boot_snapshot();
+ #endif /* CONFIG_MEMORYSTATUS */
+@@ -8848,6 +8860,14 @@ process_signature(proc_t p, struct image_params *imgp)
+ 	if (imgp->ip_mac_return != 0) {
+ 		yudi_branch = 1;
+ 		boot_progress_process_stage(proc_getpid(p),p->p_name,"exec MAC policy REFUSED");
++#if defined(__arm64__)
++		{
++			/* A refused exec is the usual shape of a launchd SIGKILL on
++			 * this board; leave the reason in the persistent log. */
++			extern void yudi_log_flush_wait(const char *) __attribute__((weak_import));
++			if (yudi_log_flush_wait) yudi_log_flush_wait("exec-refused");
++		}
++#endif
+ 		KERNEL_DEBUG_CONSTANT(BSDDBG_CODE(DBG_BSD_PROC, BSD_PROC_EXITREASON_CREATE) | DBG_FUNC_NONE,
+ 		    proc_getpid(p), OS_REASON_EXEC, EXEC_EXIT_REASON_SECURITY_POLICY, 0, 0);
+ 		signature_failure_reason = os_reason_create(OS_REASON_EXEC, EXEC_EXIT_REASON_SECURITY_POLICY);
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+index 760c339..fb87399 100644
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1867,6 +1867,19 @@ proc_handle_critical_exit(proc_t p, int rv)
+ 		prefix_str = prefix_str_buf;
+ 	}
+ 
++#if defined(__arm64__)
++	{
++		/* The persistent log needs the exit reason, not just the corpse. */
++		if (p->p_exit_reason != OS_REASON_NULL) {
++			printf("yudi-exit: %s[%d] ns=%u code=0x%llx flags=0x%llx\n", p->p_name,
++			    proc_getpid(p), p->p_exit_reason->osr_namespace,
++			    p->p_exit_reason->osr_code, p->p_exit_reason->osr_flags);
++		}
++		extern void yudi_log_flush_wait(const char *) __attribute__((weak_import));
++		if (yudi_log_flush_wait) yudi_log_flush_wait("critical-exit");
++	}
++#endif
++
+ 	proc_crash_coredump(p);
+ 
+ 	sync(p, (void *)NULL, (int *)NULL);
+@@ -1902,6 +1915,19 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
+ 	    p->p_exit_reason ? p->p_exit_reason->osr_namespace : 0,
+ 	    p->p_exit_reason ? p->p_exit_reason->osr_code : 0);
+ 
++#if defined(__arm64__)
++	{
++		/* The corpse path needs a live crash reporter, which this board
++		 * does not have yet, so the crash exit leaves its reason here. */
++		if (p->p_exit_reason != OS_REASON_NULL) {
++			printf("yudi-exit: %s[%d] ns=%u code=0x%llx flags=0x%llx sig=%d%s\n",
++			    p->p_name, proc_getpid(p), p->p_exit_reason->osr_namespace,
++			    p->p_exit_reason->osr_code, p->p_exit_reason->osr_flags,
++			    WTERMSIG(rv), (p->p_crash_behavior != 0) ? " critical" : "");
++		}
++	}
++#endif
++
+ 	if (p->p_crash_behavior != 0 || p == initproc) {
+ 		proc_handle_critical_exit(p, rv);
+ 	}
+diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
+index e9daeed..2ca4a89 100644
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -1360,6 +1360,19 @@ debugger_collect_diagnostics(unsigned int exception, unsigned int code, unsigned
+ 	 * TODO: Consider moving to SavePanicInfo as this is part of the panic log.
+ 	 */
+ 	if (debugger_current_op == DBOP_PANIC) {
++#if defined(__arm64__)
++		{
++			/* Copy the panic text and the ring into the persistent log
++			 * before the panic log is written to the panel. */
++			extern void yudi_log_flush(const char *, const char *, void *, unsigned long) __attribute__((weak_import));
++			if (yudi_log_flush) {
++				va_list yudi_panic_args;
++				va_copy(yudi_panic_args, *debugger_panic_args);
++				yudi_log_flush("panic", debugger_panic_str, (void *)&yudi_panic_args, debugger_panic_caller);
++				va_end(yudi_panic_args);
++			}
++		}
++#endif
+ 		paniclog_append_noflush("panic(cpu %u caller 0x%lx): ", (unsigned) cpu_number(), debugger_panic_caller);
+ 		if (debugger_panic_str) {
+ #pragma clang diagnostic push

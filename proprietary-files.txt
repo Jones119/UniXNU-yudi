@@ -1,13 +1,17 @@
-# Firmware paths and SHA-256 digests for scripts/extract-files.py.
-# Files are written under .cache/firmware/.
+# Firmware inputs and SHA-256 digests, extracted from the official fastboot package
+# OS3.0.6.0.VMHCNXM_20260715.0000.00_15.0_cn (8,189,430,909 B, sha256 1851365849930cef...,
+# md5 5401de251056d7f89259987d2eea244a). Files live under .cache/firmware/, which Git ignores.
+#
 # Format: path|sha256. Prefix a path with - for an optional file.
-@fetch https://raw.githubusercontent.com/ianchb/sheng-firmware/2c1e2729a085c7f0470c855d236e49455c4601f0/
+# No @fetch line yet: the package is a local download, not a published mirror.
 
-# Touch
-novatek/novatek_nt36532_n81a_fw_csot.bin|750508bb4d75472d35ce5852ec8470d66afa6bf4a4274c136b3759034260ef59
+# Installer inputs, written to the tablet as they are.
+yudi-stock/images/uefi.elf|a71da63928698ca107e11222fbbe15315346825b1b6f4ee7dfd0035dc2ad658a
+yudi-stock/images/dtbo.img|dbb457b85c7da2031645f0a9fe5f47e07bf338dac55c85fdce3ec948fc428981
+yudi-stock/images/vendor_boot.img|fce671b5d5be78f4fb9b5e40cfddfe9ee0ff8b0e9b22954c08b4899e81a459b3
+yudi-stock/images/boot.img|231ed7e55cf213aa89b2252a07ef264ad1d7d701b06b281f3623526003a0bb21
 
-# Keyboard
-nanosic/MCU_Upgrade.bin|9eb7213603474d926d3af1124d3c14d63cbfc58ea2f7f7d9fedc088093fd63c5
-
-# Video
-qcom/sm8550/sheng/vpu30_4v.mbn|56c41b7b28694d261af67db40fa64a6f7076709171876fcc3abf0ce411506edb
+# Carved from uefi.elf: the 8050-byte raw section the UEFI build reads as its platform config.
+# Its digest equals the uefiplat.cfg of the liuqin package, so both SM8475 tablets share one
+# memory map.
+yudi-stock/images/uefiplat.cfg|5116faca4329b3b9677b22051f2edb079083a6b4180a3688cecbf1af89c323bf

@@ -1,0 +1,18 @@
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -63,6 +63,15 @@
+ #include <pexpert/arm/protos.h>
+ #include <pexpert/device_tree.h>
+ #include <sys/kdebug.h>
+ #include <arm/machine_routines.h>
++
++/*
++ * Platform sleep hook. drivers/ArmCpu declares this weak_import and installs
++ * its handler when PSCI sleep is available; xnu-10063 has no definition of its
++ * own (the xnu-12377 series adds one together with the sleep-path calls). yudi:
++ * definition only for now, so the stock sleep path keeps its behavior; wire the
++ * calls once suspend/resume is exercised.
++ */
++void (*arm64_platform_sleep_hook)(boolean_t boot_cpu) = NULL;
+ 
+ #include <machine/atomic.h>

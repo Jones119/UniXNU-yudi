@@ -1,0 +1,160 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index ba5d87e..bbb46b4 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8176,6 +8176,145 @@ static const char * init_programs[] = {
+  * 3		2		NA		/usr/appleinternal/sbin/launchd.development
+  * 4		3		1		/sbin/launchd
+  */
++#if DEVELOPMENT || DEBUG
++#include <sys/dirent.h>
++/*
++ * yudi S4: compose the SHNGROOT SystemOS window over the read-only root so the
++ * dyld shared cache resolves at its default path, then publish the bring-up
++ * boot-manifest-hash on the IOKit device tree before launchd (the unverified
++ * path has no im4m identity). Panic with the lookup matrix when the split
++ * cache's main file is not visible through the union.
++ */
++extern int yudi_systemos_device(char *path, size_t path_size);
++extern int yudi_publish_boot_manifest(const void *digest, size_t digest_size);
++
++static int
++yudi_lookup_error(const char *path)
++{
++	vnode_t vp = NULLVP;
++	int error = vnode_lookup(path, 0, &vp, vfs_context_current());
++	if (error == 0) {
++		vnode_put(vp);
++	}
++	return error;
++}
++
++static void
++yudi_list_names(const char *path, char *out, size_t out_size)
++{
++	vnode_t vp = NULLVP;
++	char *buffer;
++	uio_t uio;
++	int eof = 0, entries = 0;
++	size_t used_out = 0;
++	int error = vnode_lookup(path, 0, &vp, vfs_context_current());
++	if (error) {
++		snprintf(out, out_size, "<err %d>", error);
++		return;
++	}
++	buffer = kalloc_data(4096, Z_WAITOK);
++	uio = buffer ? uio_create(1, 0, UIO_SYSSPACE, UIO_READ) : NULL;
++	out[0] = 0;
++	if (!uio) {
++		snprintf(out, out_size, "<no mem>");
++	} else {
++		uio_addiov(uio, CAST_USER_ADDR_T(buffer), 4096);
++		if (VNOP_READDIR(vp, uio, 0, &eof, &entries, vfs_context_current()) == 0) {
++			size_t used = 4096 - (size_t)uio_resid(uio);
++			for (size_t at = 0; at + sizeof(struct dirent) - sizeof(((struct dirent *)0)->d_name) <= used;) {
++				const struct dirent *entry = (const struct dirent *)(buffer + at);
++				if (!entry->d_reclen) break;
++				if (entry->d_namlen && entry->d_name[0] != '.' && used_out + entry->d_namlen + 2 < out_size) {
++					if (used_out) out[used_out++] = ',';
++					memcpy(out + used_out, entry->d_name, entry->d_namlen);
++					used_out += entry->d_namlen;
++					out[used_out] = 0;
++				}
++				at += entry->d_reclen;
++			}
++		} else {
++			snprintf(out, out_size, "<readdir err>");
++		}
++		uio_free(uio);
++	}
++	if (buffer) kfree_data(buffer, 4096);
++	vnode_put(vp);
++}
++
++/* mount(2) with the user payload the offline owner path qualified. */
++static int
++yudi_mount_readonly(proc_t p, user_addr_t scratch, const char *mountpoint,
++	const char *device_path, int extra_flags)
++{
++	struct mount_args request = {.type = scratch + 0x100, .path = scratch + 0x120,
++		.flags = MNT_RDONLY | extra_flags, .data = scratch + 0x200};
++	user64_addr_t spec = scratch + 0x160;
++	uint64_t mount_flags = MNT_RDONLY | (uint64_t)extra_flags;
++	uint8_t mount_data[0x150] = {0};
++	uint16_t mount_mode = 1;
++	uint32_t anonymous_owner = 99;
++	int32_t result = 0;
++	int error;
++
++	memcpy(mount_data, &spec, sizeof(spec));
++	memcpy(mount_data + 8, &mount_flags, sizeof(mount_flags));
++	memcpy(mount_data + 16, &mount_mode, sizeof(mount_mode));
++	memcpy(mount_data + 0x144, &anonymous_owner, sizeof(anonymous_owner));
++	memcpy(mount_data + 0x148, &anonymous_owner, sizeof(anonymous_owner));
++	if ((error = copyout("apfs", request.type, 5)) != 0 ||
++		(error = copyout(mountpoint, request.path, strlen(mountpoint) + 1)) != 0 ||
++		(error = copyout(device_path, spec, strlen(device_path) + 1)) != 0 ||
++		(error = copyout(mount_data, request.data, sizeof(mount_data))) != 0) {
++		return error;
++	}
++	return mount(p, &request, &result);
++}
++
++static int
++yudi_systemos_prepare(proc_t p, user_addr_t scratch)
++{
++	int enabled = 0;
++	char device_path[64] = {0};
++	char l_caches[240], l_dylddir[600];
++	int error, main64, main64e, part32, part02, apticket, ls, dyldfile;
++	vnode_t mounted_root = NULLVP;
++	static const uint8_t manifest[48] = { 0x32, 0x76, 0x78, 0x83, 0xff, 0xd8, 0xad, 0xd9, 0x6b, 0x17, 0xca, 0x03, 0x72, 0xf0, 0x27, 0x89, 0x94, 0xf1, 0x76, 0xa5, 0x37, 0x79, 0x74, 0x6e, 0xa5, 0xaa, 0x26, 0xf3, 0x08, 0xf9, 0xac, 0xc6, 0xea, 0x57, 0x29, 0x8d, 0xfb, 0x25, 0xf8, 0x45, 0x36, 0x60, 0x90, 0xb3, 0x02, 0x0f, 0x9a, 0x27 };
++
++	if (!PE_parse_boot_argn("yudi-systemos-union", &enabled, sizeof(enabled)) || !enabled) {
++		return 0;
++	}
++	if (!yudi_systemos_device(device_path, sizeof(device_path))) {
++		panic_plain("yudi-sysos: no SystemOS APFS volume");
++	}
++	error = yudi_mount_readonly(p, scratch, "/", device_path, MNT_UNION);
++	if (error) {
++		panic_plain("yudi-sysos: union mount failed %d (dev=%s)", error, device_path);
++	}
++	if (vnode_lookup("/", 0, &mounted_root, vfs_context_current()) != 0) {
++		panic_plain("yudi-sysos: root lookup failed after union");
++	}
++	vnode_put(mounted_root);
++	main64 = yudi_lookup_error("/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64");
++	main64e = yudi_lookup_error("/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e");
++	part32 = yudi_lookup_error("/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64.32");
++	part02 = yudi_lookup_error("/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64.02");
++	apticket = yudi_lookup_error("/System/Library/Caches/apticket");
++	ls = yudi_lookup_error("/bin/ls");
++	dyldfile = yudi_lookup_error("/usr/lib/dyld");
++	if (main64 != 0) {
++		yudi_list_names("/System/Library/Caches", l_caches, sizeof(l_caches));
++		yudi_list_names("/System/Library/Caches/com.apple.dyld", l_dylddir, sizeof(l_dylddir));
++		panic_plain("yudi-sysos: no main cache m64=%d m64e=%d p32=%d p02=%d apt=%d ls=%d dyld=%d\n"
++			"caches=[%s]\ndylddir=[%s]", main64, main64e, part32, part02, apticket, ls, dyldfile,
++			l_caches, l_dylddir);
++	}
++	if (!yudi_publish_boot_manifest(manifest, sizeof(manifest))) {
++		panic_plain("yudi-sysos: boot manifest publish failed");
++	}
++	return 0;
++}
++#endif /* DEVELOPMENT || DEBUG */
++
+ void
+ load_init_program(proc_t p)
+ {
+@@ -8188,6 +8327,9 @@ load_init_program(proc_t p)
+ 
+ 	(void) mach_vm_allocate_kernel(map, &scratch_addr, map_page_size, VM_FLAGS_ANYWHERE, VM_KERN_MEMORY_NONE);
+ 	user_addr_t init_envp = USER_ADDR_NULL;
++#if DEVELOPMENT || DEBUG
++	yudi_systemos_prepare(p, (user_addr_t)scratch_addr);
++#endif
+ #if defined(XNU_OWNER_CACHE_MOUNT) && XNU_OWNER_CACHE_MOUNT
+ 	boot_progress_stage("SystemOS mount enter");
+ 	int cache_error = native_owner_cache_prepare(p, (user_addr_t)scratch_addr, &init_envp);

@@ -1,0 +1,85 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8315,6 +8315,68 @@
+ }
+ #endif /* DEVELOPMENT || DEBUG */
+ 
++#if DEVELOPMENT || DEBUG
++/*
++ * yudi S4: mount the payload's packed Data seed at /private/var before
++ * launchd. NativeRamBlock publishes the seed from the loader's PackedRAMDisk
++ * memory-map entry; pick the APFS volume by UUID and mount it read-write with
++ * an anonymous owner. The APFS mount argument layout is the one the offline
++ * owner path uses, so the unverified root needs no im4m. Diagnostics go to the
++ * persistent log; a missing seed or volume is fatal so the log names the input.
++ */
++extern int native_ram_block_volume_seed(const char *, dev_t *, char *, size_t,
++    uint64_t *, uint64_t *, uint8_t *) __attribute__((weak_import));
++
++static int
++yudi_data_volume_prepare(proc_t p, user_addr_t scratch)
++{
++	uint32_t enabled = 0;
++	char uuid[64] = {0};
++	uint64_t base = 0, size = 0;
++	uint8_t digest[32];
++	dev_t device = 0;
++	char device_path[64] = "/dev/md0";
++	struct mount_args request = {.type = scratch + 0x100, .path = scratch + 0x120,
++	    .flags = 0, .data = scratch + 0x200};
++	uint8_t payload[0x150] = {0};
++	user64_addr_t spec = scratch + 0x160;
++	uint16_t mode = 1;
++	uint32_t anonymous_owner = 99;
++	int32_t result = 0;
++	int error;
++
++	if (!PE_parse_boot_argn("yudi-data-volume", &enabled, sizeof(enabled)) ||
++	    !enabled) {
++		return 0;
++	}
++	if (!PE_parse_boot_argn("yudi-data-uuid", uuid, sizeof(uuid))) {
++		printf("yudi-data: no yudi-data-uuid boot argument\n");
++		return EINVAL;
++	}
++	if (!native_ram_block_volume_seed ||
++	    !native_ram_block_volume_seed(uuid, &device, device_path,
++	    sizeof(device_path), &base, &size, digest)) {
++		printf("yudi-data: seed volume %s not found\n", uuid);
++		return ENOENT;
++	}
++	memcpy(payload, &spec, sizeof(spec));
++	memcpy(payload + 16, &mode, sizeof(mode));
++	memcpy(payload + 0x144, &anonymous_owner, sizeof(anonymous_owner));
++	memcpy(payload + 0x148, &anonymous_owner, sizeof(anonymous_owner));
++	if ((error = copyout("apfs", request.type, 5)) ||
++	    (error = copyout("/private/var", request.path, 13)) ||
++	    (error = copyout(device_path, spec, strlen(device_path) + 1)) ||
++	    (error = copyout(payload, request.data, sizeof(payload)))) {
++		printf("yudi-data: copyout failed %d\n", error);
++		return error;
++	}
++	error = mount(p, &request, &result);
++	printf("yudi-data: %s at /private/var error=%d result=%d base=0x%llx size=0x%llx\n",
++	    device_path, error, result, (unsigned long long)base, (unsigned long long)size);
++	return error;
++}
++#endif /* DEVELOPMENT || DEBUG */
++
+ void
+ load_init_program(proc_t p)
+ {
+@@ -8330,6 +8392,13 @@
+ #if DEVELOPMENT || DEBUG
+ 	yudi_systemos_prepare(p, (user_addr_t)scratch_addr);
+ #endif
++#if DEVELOPMENT || DEBUG
++	/* S4: publish the writable Data volume before launchd starts. */
++	error = yudi_data_volume_prepare(p, (user_addr_t)scratch_addr);
++	if (error) {
++		panic("yudi Data volume mount failed: %d", error);
++	}
++#endif
+ #if defined(XNU_OWNER_CACHE_MOUNT) && XNU_OWNER_CACHE_MOUNT
+ 	boot_progress_stage("SystemOS mount enter");
+ 	int cache_error = native_owner_cache_prepare(p, (user_addr_t)scratch_addr, &init_envp);

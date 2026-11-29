@@ -1,0 +1,287 @@
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -1293,7 +1293,13 @@
+ static int vc_rendered_char_size = 0;
+ 
+ #define REN_MAX_DEPTH   32
+-static unsigned char vc_rendered_char[ISO_CHAR_HEIGHT * ((REN_MAX_DEPTH / 8) * ISO_CHAR_WIDTH)];
++/* yudi: double the text-console cell so the on-panel boot log is readable on
++ * the 2880x1800 panel. The ISO font bitmap stays 8x16; vc_render_char expands
++ * each pixel to YUDI_VC_SCALE and the cell geometry below scales with it. */
++#define YUDI_VC_SCALE   2
++#define YUDI_CELL_W     (ISO_CHAR_WIDTH * YUDI_VC_SCALE)
++#define YUDI_CELL_H     (ISO_CHAR_HEIGHT * YUDI_VC_SCALE)
++static unsigned char vc_rendered_char[YUDI_CELL_H * ((REN_MAX_DEPTH / 8) * YUDI_CELL_W)];
+ 
+ #if defined(XNU_TARGET_OS_OSX)
+ #define CONFIG_VC_PROGRESS_METER_SUPPORT        1
+@@ -1338,7 +1344,7 @@
+ 		return;
+ 	}
+ 
+-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
++	linelongs = vinfo.v_rowbytes * (YUDI_CELL_H >> 2);
+ 	rowline = vinfo.v_rowscanbytes >> 2;
+ 	rowlongs = vinfo.v_rowbytes >> 2;
+ 
+@@ -1386,29 +1392,35 @@
+ 		uint32_t  *longptr;
+ 	} current;      /* current place in rendered font, multiple types. */
+ 	unsigned char *theChar; /* current char in iso_font */
+-	int line;
++	int line, sy, sx;
+ 
+ 	current.charptr = renderptr;
+ 	theChar = iso_font + (ch * ISO_CHAR_HEIGHT);
+ 
+ 	for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
+-		unsigned char mask = 1;
+-		do {
+-			switch (newdepth) {
+-			case 8:
+-				*current.charptr++ = (*theChar & mask) ? 0xFF : 0;
+-				break;
+-			case 16:
+-				*current.shortptr++ = (*theChar & mask) ? 0xFFFF : 0;
+-				break;
++		for (sy = 0; sy < YUDI_VC_SCALE; sy++) {
++			unsigned char mask = 1;
++			int bit;
++			for (bit = 0; bit < ISO_CHAR_WIDTH; bit++) {
++				int on = (*theChar & mask) ? 1 : 0;
++				for (sx = 0; sx < YUDI_VC_SCALE; sx++) {
++					switch (newdepth) {
++					case 8:
++						*current.charptr++ = on ? 0xFF : 0;
++						break;
++					case 16:
++						*current.shortptr++ = on ? 0xFFFF : 0;
++						break;
+ 
+-			case 30:
+-			case 32:
+-				*current.longptr++ = (*theChar & mask) ? 0xFFFFFFFF : 0;
+-				break;
++					case 30:
++					case 32:
++						*current.longptr++ = on ? 0xFFFFFFFF : 0;
++						break;
++					}
++				}
++				mask <<= 1;
+ 			}
+-			mask <<= 1;
+-		} while (mask); /* while the single bit drops to the right */
++		}
+ 		theChar++;
+ 	}
+ }
+@@ -1428,14 +1440,14 @@
+ 		theChar = (uint32_t*)(vc_rendered_char);
+ 	}
+ 	where = (uint32_t*)(vinfo.v_baseaddr +
+-	    (yy * ISO_CHAR_HEIGHT * vinfo.v_rowbytes) +
+-	    (xx * ISO_CHAR_WIDTH));
++	    (yy * YUDI_CELL_H * vinfo.v_rowbytes) +
++	    (xx * YUDI_CELL_W));
+ 
+ 	if (!attrs) {
+-		for (i = 0; i < ISO_CHAR_HEIGHT; i++) {         /* No attr? FLY !*/
++		for (i = 0; i < YUDI_CELL_H; i++) {         /* No attr? FLY !*/
+ 			uint32_t *store = where;
+ 			int x;
+-			for (x = 0; x < 2; x++) {
++			for (x = 0; x < (YUDI_CELL_W / 4); x++) {
+ 				uint32_t val = *theChar++;
+ 				val = (vc_color_back & ~val) | (vc_color_fore & val);
+ 				*store++ = val;
+@@ -1444,10 +1456,10 @@
+ 			where = (uint32_t*)(((unsigned char*)where) + vinfo.v_rowbytes);
+ 		}
+ 	} else {
+-		for (i = 0; i < ISO_CHAR_HEIGHT; i++) { /* a little slower */
++		for (i = 0; i < YUDI_CELL_H; i++) { /* a little slower */
+ 			uint32_t *store = where, lastpixel = 0;
+ 			int x;
+-			for (x = 0; x < 2; x++) {
++			for (x = 0; x < (YUDI_CELL_W / 4); x++) {
+ 				uint32_t val = *theChar++, save = val;
+ 				if (attrs & ATTR_BOLD) { /* bold support */
+ 					if (lastpixel && !(save & 0xFF000000)) {
+@@ -1466,7 +1478,7 @@
+ 				if (attrs & ATTR_REVERSE) {
+ 					val = ~val;
+ 				}
+-				if (attrs & ATTR_UNDER && i == ISO_CHAR_HEIGHT - 1) {
++				if (attrs & ATTR_UNDER && i == YUDI_CELL_H - 1) {
+ 					val = ~val;
+ 				}
+ 
+@@ -1496,14 +1508,14 @@
+ 		theChar = (uint32_t*)(vc_rendered_char);
+ 	}
+ 	where = (uint32_t*)(vinfo.v_baseaddr +
+-	    (yy * ISO_CHAR_HEIGHT * vinfo.v_rowbytes) +
+-	    (xx * ISO_CHAR_WIDTH * 2));
++	    (yy * YUDI_CELL_H * vinfo.v_rowbytes) +
++	    (xx * YUDI_CELL_W * 2));
+ 
+ 	if (!attrs) {
+-		for (i = 0; i < ISO_CHAR_HEIGHT; i++) {         /* No attrs ? FLY ! */
++		for (i = 0; i < YUDI_CELL_H; i++) {         /* No attrs ? FLY ! */
+ 			uint32_t *store = where;
+ 			int x;
+-			for (x = 0; x < 4; x++) {
++			for (x = 0; x < (YUDI_CELL_W / 2); x++) {
+ 				uint32_t val = *theChar++;
+ 				val = (vc_color_back & ~val) | (vc_color_fore & val);
+ 				*store++ = val;
+@@ -1512,10 +1524,10 @@
+ 			where = (uint32_t*)(((unsigned char*)where) + vinfo.v_rowbytes);
+ 		}
+ 	} else {
+-		for (i = 0; i < ISO_CHAR_HEIGHT; i++) { /* a little bit slower */
++		for (i = 0; i < YUDI_CELL_H; i++) { /* a little bit slower */
+ 			uint32_t *store = where, lastpixel = 0;
+ 			int x;
+-			for (x = 0; x < 4; x++) {
++			for (x = 0; x < (YUDI_CELL_W / 2); x++) {
+ 				uint32_t val = *theChar++, save = val;
+ 				if (attrs & ATTR_BOLD) { /* bold support */
+ 					if (save == 0xFFFF0000) {
+@@ -1527,7 +1539,7 @@
+ 				if (attrs & ATTR_REVERSE) {
+ 					val = ~val;
+ 				}
+-				if (attrs & ATTR_UNDER && i == ISO_CHAR_HEIGHT - 1) {
++				if (attrs & ATTR_UNDER && i == YUDI_CELL_H - 1) {
+ 					val = ~val;
+ 				}
+ 
+@@ -1566,14 +1578,14 @@
+ 		theCharPrevious = NULL;
+ 	}
+ 	where = (uint32_t*)(vinfo.v_baseaddr +
+-	    (yy * ISO_CHAR_HEIGHT * vinfo.v_rowbytes) +
+-	    (xx * ISO_CHAR_WIDTH * 4));
++	    (yy * YUDI_CELL_H * vinfo.v_rowbytes) +
++	    (xx * YUDI_CELL_W * 4));
+ 
+ 	if (!attrs) {
+-		for (i = 0; i < ISO_CHAR_HEIGHT; i++) {         /* No attrs ? FLY ! */
++		for (i = 0; i < YUDI_CELL_H; i++) {         /* No attrs ? FLY ! */
+ 			uint32_t *store = where;
+ 			int x;
+-			for (x = 0; x < 8; x++) {
++			for (x = 0; x < YUDI_CELL_W; x++) {
+ 				uint32_t val = *theChar++;
+ 				if (theCharPrevious == NULL || val != *theCharPrevious++) {
+ 					val = (vc_color_back & ~val) | (vc_color_fore & val);
+@@ -1586,10 +1598,10 @@
+ 			where = (uint32_t *)(((unsigned char*)where) + vinfo.v_rowbytes);
+ 		}
+ 	} else {
+-		for (i = 0; i < ISO_CHAR_HEIGHT; i++) { /* a little slower */
++		for (i = 0; i < YUDI_CELL_H; i++) { /* a little slower */
+ 			uint32_t *store = where, lastpixel = 0;
+ 			int x;
+-			for (x = 0; x < 8; x++) {
++			for (x = 0; x < YUDI_CELL_W; x++) {
+ 				uint32_t val = *theChar++, save = val;
+ 				if (attrs & ATTR_BOLD) { /* bold support */
+ 					if (lastpixel && !save) {
+@@ -1599,7 +1611,7 @@
+ 				if (attrs & ATTR_REVERSE) {
+ 					val = ~val;
+ 				}
+-				if (attrs & ATTR_UNDER && i == ISO_CHAR_HEIGHT - 1) {
++				if (attrs & ATTR_UNDER && i == YUDI_CELL_H - 1) {
+ 					val = ~val;
+ 				}
+ 
+@@ -1669,7 +1681,7 @@
+ 	kfree_data(rendered_font, rendered_font_size);
+ 
+ 	if (newdepth) {
+-		rendered_char_size = ISO_CHAR_HEIGHT * (((newdepth + 7) / 8) * ISO_CHAR_WIDTH);
++		rendered_char_size = YUDI_CELL_H * (((newdepth + 7) / 8) * YUDI_CELL_W);
+ 		rendered_font_size = (ISO_CHAR_MAX - ISO_CHAR_MIN + 1) * rendered_char_size;
+ 		rendered_font = kalloc_data(rendered_font_size, Z_WAITOK);
+ 	}
+@@ -1710,21 +1722,22 @@
+ 	}
+ 
+ 	where = (uint32_t*)(vinfo.v_baseaddr +
+-	    (yy * ISO_CHAR_HEIGHT * vinfo.v_rowbytes) +
+-	    (xx /** ISO_CHAR_WIDTH*/ * vinfo.v_depth));
+-	for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
++	    (yy * YUDI_CELL_H * vinfo.v_rowbytes) +
++	    (xx * YUDI_CELL_W * (vinfo.v_depth >> 3)));
++	for (line = 0; line < YUDI_CELL_H; line++) {
+ 		switch (vinfo.v_depth) {
+ 		case 8:
+-			where[0] = ~where[0];
+-			where[1] = ~where[1];
++			for (col = 0; col < (YUDI_CELL_W / 4); col++) {
++				where[col] = ~where[col];
++			}
+ 			break;
+ 		case 16:
+-			for (col = 0; col < 4; col++) {
++			for (col = 0; col < (YUDI_CELL_W / 2); col++) {
+ 				where[col] = ~where[col];
+ 			}
+ 			break;
+ 		case 32:
+-			for (col = 0; col < 8; col++) {
++			for (col = 0; col < YUDI_CELL_W; col++) {
+ 				where[col] = ~where[col];
+ 			}
+ 			break;
+@@ -1742,7 +1755,7 @@
+ 		return;
+ 	}
+ 
+-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
++	linelongs = vinfo.v_rowbytes * (YUDI_CELL_H >> 2);
+ 	rowline = vinfo.v_rowbytes >> 2;
+ 	rowscanline = vinfo.v_rowscanbytes >> 2;
+ 
+@@ -1753,7 +1766,7 @@
+ 	i = (scrreg_bottom - scrreg_top) - num;
+ 
+ 	while (i-- > 0) {
+-		for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
++		for (line = 0; line < YUDI_CELL_H; line++) {
+ 			/*
+ 			 * Only copy what is displayed
+ 			 */
+@@ -1776,7 +1789,7 @@
+ 		return;
+ 	}
+ 
+-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
++	linelongs = vinfo.v_rowbytes * (YUDI_CELL_H >> 2);
+ 	rowline = vinfo.v_rowbytes >> 2;
+ 	rowscanline = vinfo.v_rowscanbytes >> 2;
+ 
+@@ -1786,7 +1799,7 @@
+ 	i = (scrreg_bottom - scrreg_top) - num;
+ 
+ 	while (i-- > 0) {
+-		for (line = 0; line < ISO_CHAR_HEIGHT; line++) {
++		for (line = 0; line < YUDI_CELL_H; line++) {
+ 			/*
+ 			 * Only copy what is displayed
+ 			 */
+@@ -2784,8 +2797,8 @@
+ static void
+ vc_initialize(__unused struct vc_info * vinfo_p)
+ {
+-	vinfo.v_rows = vinfo.v_height / ISO_CHAR_HEIGHT;
+-	vinfo.v_columns = vinfo.v_width / ISO_CHAR_WIDTH;
++	vinfo.v_rows = vinfo.v_height / YUDI_CELL_H;
++	vinfo.v_columns = vinfo.v_width / YUDI_CELL_W;
+ 	vinfo.v_rowscanbytes = ((vinfo.v_depth + 7) / 8) * vinfo.v_width;
+ 	vc_uiscale = vinfo.v_scale;
+ 	if (vc_uiscale > kMaxProgressData) {

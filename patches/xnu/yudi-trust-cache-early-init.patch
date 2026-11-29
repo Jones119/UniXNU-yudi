@@ -1,0 +1,63 @@
+--- a/osfmk/kern/startup.c
++++ b/osfmk/kern/startup.c
+@@ -758,7 +758,19 @@
+ #if CODE_SIGNING_MONITOR
+ 	kernel_bootstrap_log("provisioning_profile_init");
+ 	csm_initialize_provisioning_profiles();
+ #endif
+ 
++#if defined(BCM2837) && !(defined(XNU_NATIVE_TRUST_CACHE) && XNU_NATIVE_TRUST_CACHE)
++	/*
++	 * yudi: this target builds the BCM2837 configuration and the native
++	 * trust-cache config is off, so the stock block below is compiled out.
++	 * Fill the runtime before machine_lockdown() turns its __DATA,__const
++	 * storage read-only.
++	 */
++	extern void trust_cache_bringup_init(void);
++	kernel_bootstrap_log("trust_cache_init (board bringup)");
++	trust_cache_bringup_init();
++#endif
++
+ #if !defined(BCM2837) || (defined(XNU_NATIVE_TRUST_CACHE) && XNU_NATIVE_TRUST_CACHE)
+ 	kernel_bootstrap_log("trust_cache_init");
+--- a/bsd/kern/kern_trustcache.c
++++ b/bsd/kern/kern_trustcache.c
+@@ -1172,4 +1172,38 @@
+ #endif
+ 
+ 	return KERN_SUCCESS;
+ }
++
++/*
++ * yudi: startup.c gates the stock trust-cache initialization with
++ * "#ifndef BCM2837", and this port builds the BCM2837 configuration. The
++ * runtime storage lives in __DATA,__const, which arm_vm_prot_finalize()
++ * makes read-only inside machine_lockdown(), so it can only be filled before
++ * that point. The AMFI interface is registered later on this port, so the
++ * static cache load (which needs AMFI) stays out for now: AMFI's own query
++ * then runs against an initialized, empty runtime and reports "not found",
++ * which the bring-up boot arguments tolerate.
++ */
++void
++trust_cache_bringup_init(void)
++{
++#if !CONFIG_SPTM && !PMAP_CS_PPL_MONITOR
++	if (amfi != NULL && img4if != NULL && amfi->TrustCache.version >= 2) {
++		trust_cache_runtime_init();
++		load_static_trust_cache();
++		printf("yudi-trustcache: full init (static cache loaded)\n");
++		return;
++	}
++
++	trustCacheInitializeRuntime(
++		trust_cache_rt,
++		trust_cache_mut_rt,
++		false,
++		false,
++		false,
++		IMG4_RUNTIME_DEFAULT);
++	lck_rw_init(&trust_cache_rt_lock, &trust_cache_lck_grp, 0);
++	printf("yudi-trustcache: runtime initialized, static cache skipped (amfi=%p img4if=%p)\n",
++	    (void *)amfi, (void *)img4if);
++#endif /* !CONFIG_SPTM && !PMAP_CS_PPL_MONITOR */
++}

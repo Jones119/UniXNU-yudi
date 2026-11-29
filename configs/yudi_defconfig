@@ -1,0 +1,31 @@
+# Kernel configuration: CONFIG_XNU_<NAME> becomes XNU_<NAME> for the kernel build script.
+# y and n are 1 and 0, a quoted string or a number is passed through, {tree} is the build tree.
+#
+# The device defconfig applies after the config fragments, so the two platform lines below
+# are the last word. configs/sm8475.config of the SoC source names them
+# CONFIG_XNU_NATIVE_ARM_CPU and CONFIG_XNU_NATIVE_ARM_DT_PLATFORM instead, which are not the
+# symbols the arm64 profile uses; check `unixnu status --json` once the build runs.
+CONFIG_XNU_SOURCE_CORECRYPTO14=y
+CONFIG_XNU_SOURCE_PTHREAD=y
+CONFIG_XNU_ARM_DT_PLATFORM=y
+CONFIG_XNU_ARMCPU=y
+CONFIG_XNU_CRYPTO_BOOTSTRAP="prelinked"
+# Bring-up experiment: the early static trust cache load dies before the kernel
+# console, so keep the runtime out of the startup path until that is understood.
+CONFIG_XNU_TRUST_CACHE_RUNTIME=n
+# Read-only UFS bring-up (S4). Verified root needs the 21H461 policy bundle (absent), so the
+# block transport is compiled unverified; scripts/build-yudi-ufs.py builds its archive.
+CONFIG_XNU_NATIVE_UFS=y
+CONFIG_XNU_NATIVE_RAM_BLOCK=y
+CONFIG_XNU_NATIVE_UFS_VERIFIED=n
+# The kernelcache AMFI requires an ApplePMGRNub service; SM8475 has no Apple PMGR device.
+# The board builds the guarded ShengPlatformPower bridge (scripts/build-platform-power.py)
+# and boots with yudi-pmgr=2.
+CONFIG_XNU_SHENG_PMGR=y
+# Persistent boot log (scripts/build-yudi-boot-log.py): the xnu hooks reference
+# yudi_log_flush() weakly, so the archive is force-loaded instead of pulled.
+CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/apple-key-store-state/libAppleKeyStoreState.a -Wl,-force_load,{tree}/build/yudi-boot-log/libYudiBootLog.a -Wl,-force_load,{tree}/build/yudi-keystore/libYudiKeyStore.a"
+# Display (S5): scripts/build-gop-legacy-display.py builds the late archive the
+# prelink links; the xnu hooks call the owned Legacy provider before launchd.
+CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y
+# CONFIG_XNU_NATIVE_ADRENO is not set

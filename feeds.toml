@@ -1,5 +1,23 @@
 [[source]]
+name = "sm8475"
 kind = "soc"
-name = "sm8550"
-git = "https://github.com/UniXNU/UniXNU-sm8550-common.git"
-commit = "2dc650ca76ae38715cd0712e60a44b14fe251745"
+# Community SoC repository: there is no official UniXNU SM8475 repository yet. Its values were
+# taken from a phone's vendor_boot device tree and cross-checked by adb; confirm them against
+# yudi's own vendor_boot before relying on them. Fork it under your own account when SoC-level
+# work starts.
+git = "https://github.com/a77710178a/UniXNU-sm8475-common"
+commit = "cd36e709789940bb10479dd5e1b7420b54687992"
+
+[[source]]
+name = "ShengUfs"
+kind = "driver"
+# SM8475 UFS runtime (controller + PHY power-on + root transport). The official
+# UniXNU/ShengUfs is SM8550-oriented; the liuqin-sm8475-v56 branch carries the
+# SM8475 cold-init sequence used by the working liuqin port (same SoC). Pinned to
+# the commit that branch resolves to today. Only the read-only bring-up path is
+# wired so far (unverified block reads); the authenticated policy bundle needs
+# ipados-17.7.11-21H461 root images this repository does not yet carry.
+git = "https://github.com/Fly116/ShengUfs.git"
+ref = "liuqin-sm8475-v56"
+commit = "26ae865ea31492cb9f156621a04acc2effff1092"
+

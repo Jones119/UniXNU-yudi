@@ -1,0 +1,117 @@
+--- a/security/mac_vfs.c
++++ b/security/mac_vfs.c
+@@ -798,6 +798,42 @@
+ 	return error;
+ }
+ 
++char yudi_mac_deny_log[256];
++
++/*
++ * yudi bring-up: on an unauthenticated root several MAC policies refuse the
++ * credential transition of the init exec, and mac_error_select() keeps the
++ * first error, so one SIGKILL is produced no matter which policy is last.
++ * Log every denial, and let yudi-skip-sandbox select how much to ignore:
++ *   1 = ignore the sandbox policy only
++ *   2 = ignore every exec label-update denial
++ */
++static int yudi_skip_mode (void)
++{
++	extern int PE_parse_boot_argn (const char *arg_string, void *arg_ptr, int max_len);
++	static int cached = -1;
++	if (cached < 0) {
++		unsigned value = 0;
++		cached = (PE_parse_boot_argn("yudi-skip-sandbox", &value, sizeof(value)) && value != 0) ?
++		    (int)value : 0;
++	}
++	return cached;
++}
++
++static void yudi_note_denial (const char *name, int err)
++{
++	size_t used = strlen(yudi_mac_deny_log);
++	if (used + strlen(name) + 16 < sizeof(yudi_mac_deny_log)) {
++		snprintf(yudi_mac_deny_log + used, sizeof(yudi_mac_deny_log) - used, "%s(%d) ", name, err);
++	}
++}
++
++static int yudi_ignore_denial (const char *name)
++{
++	int mode = yudi_skip_mode();
++	return mode >= 2 || (mode == 1 && strcmp(name, "sandbox") == 0);
++}
++
+ void
+ mac_cred_label_update_execve(vfs_context_t ctx, kauth_cred_t new, struct vnode *vp, off_t offset,
+     struct vnode *scriptvp, struct label *scriptvnodelabel, struct label *execl, u_int *csflags,
+@@ -845,9 +881,13 @@
+ 			size_t spawnattrlen = 0;
+ 			void *spawnattr = exec_spawnattr_getmacpolicyinfo(macextensions, mpc->mpc_name, &spawnattrlen);
+ 
+-			error = mac_error_select(hook(cred, new, vfs_context_proc(ctx), vp, offset, scriptvp,
+-			    mac_vnode_label(vp), scriptvnodelabel, execl, csflags, spawnattr, spawnattrlen, disjoint),
+-			    error);
++			int yudi_lu_error = hook(cred, new, vfs_context_proc(ctx), vp, offset, scriptvp,
++			    mac_vnode_label(vp), scriptvnodelabel, execl, csflags, spawnattr, spawnattrlen, disjoint);
++			if (yudi_lu_error != 0) {
++				yudi_note_denial(mpc->mpc_name, yudi_lu_error);
++				if (yudi_ignore_denial(mpc->mpc_name)) yudi_lu_error = 0;
++			}
++			error = mac_error_select(yudi_lu_error, error);
+ 		}
+ 		if (mac_policy_list_conditional_busy() != 0) {
+ 			for (; i <= mac_policy_list.maxindex; i++) {
+@@ -864,9 +904,13 @@
+ 				size_t spawnattrlen = 0;
+ 				void *spawnattr = exec_spawnattr_getmacpolicyinfo(macextensions, mpc->mpc_name, &spawnattrlen);
+ 
+-				error = mac_error_select(hook(cred, new, vfs_context_proc(ctx), vp, offset, scriptvp,
+-				    mac_vnode_label(vp), scriptvnodelabel, execl, csflags, spawnattr, spawnattrlen, disjoint),
+-				    error);
++				int yudi_lu_error = hook(cred, new, vfs_context_proc(ctx), vp, offset, scriptvp,
++				    mac_vnode_label(vp), scriptvnodelabel, execl, csflags, spawnattr, spawnattrlen, disjoint);
++				if (yudi_lu_error != 0) {
++					yudi_note_denial(mpc->mpc_name, yudi_lu_error);
++					if (yudi_ignore_denial(mpc->mpc_name)) yudi_lu_error = 0;
++				}
++				error = mac_error_select(yudi_lu_error, error);
+ 			}
+ 			mac_policy_list_unbusy();
+ 		}
+@@ -1267,11 +1311,15 @@
+ 			size_t spawnattrlen = 0;
+ 			void *spawnattr = exec_spawnattr_getmacpolicyinfo(&imgp->ip_px_smpx, mpc->mpc_name, &spawnattrlen);
+ 
+-			error = mac_error_select(
+-				hook(cred,
++			int yudi_hook_error = hook(cred,
+ 				vp, imgp->ip_scriptvp, mac_vnode_label(vp), imgp->ip_scriptlabelp,
+ 				imgp->ip_execlabelp, &imgp->ip_ndp->ni_cnd, &imgp->ip_csflags,
+-				spawnattr, spawnattrlen), error);
++				spawnattr, spawnattrlen);
++			if (yudi_hook_error != 0) {
++				yudi_note_denial(mpc->mpc_name, yudi_hook_error);
++				printf("yudi-mac: policy %s denied exec err=%d\n", mpc->mpc_name, yudi_hook_error);
++			}
++			error = mac_error_select(yudi_hook_error, error);
+ 		}
+ 		if (mac_policy_list_conditional_busy() != 0) {
+ 			for (; i <= mac_policy_list.maxindex; i++) {
+@@ -1288,11 +1336,15 @@
+ 				size_t spawnattrlen = 0;
+ 				void *spawnattr = exec_spawnattr_getmacpolicyinfo(&imgp->ip_px_smpx, mpc->mpc_name, &spawnattrlen);
+ 
+-				error = mac_error_select(
+-					hook(cred,
++				int yudi_hook_error = hook(cred,
+ 					vp, imgp->ip_scriptvp, mac_vnode_label(vp), imgp->ip_scriptlabelp,
+ 					imgp->ip_execlabelp, &imgp->ip_ndp->ni_cnd, &imgp->ip_csflags,
+-					spawnattr, spawnattrlen), error);
++					spawnattr, spawnattrlen);
++				if (yudi_hook_error != 0) {
++					yudi_note_denial(mpc->mpc_name, yudi_hook_error);
++					printf("yudi-mac: policy %s denied exec err=%d\n", mpc->mpc_name, yudi_hook_error);
++				}
++				error = mac_error_select(yudi_hook_error, error);
+ 			}
+ 			mac_policy_list_unbusy();
+ 		}

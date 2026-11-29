@@ -1,0 +1,348 @@
+diff -ruN a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -88,6 +88,9 @@
+ #include <sys/kauth.h>
+ #include <sys/systm.h>
+ #include <sys/vnode_internal.h>
++#include <sys/stat.h>
++#include <sys/xattr.h>
++#include <sys/uio_internal.h>
+ #include <sys/conf.h>
+ #include <sys/buf_internal.h>
+ #include <sys/user.h>
+@@ -1096,6 +1099,319 @@
+ 				native_owner_root_checkpoint(autherr, owner, device);
+ 			}
+ #endif
++#if DEVELOPMENT || DEBUG
++			/*
++			 * yudi: the Apple boot chain does not provide the im4m root
++			 * identity, so FSIOC_KERNEL_ROOTAUTH always fails on this board.
++			 * Accept a read-only block root only when the board asks for it
++			 * with yudi-root-unverified=1; the verified owner path stays the
++			 * default.
++			 */
++			uint32_t root_unverified = 0;
++			extern boolean_t IOServiceWaitForMatchingResource(const char *property, uint64_t timeout);
++			extern boolean_t IOCatalogueMatchingDriversPresent(const char *property);
++			extern void *memcpy(void *, const void *, size_t);
++			extern uint64_t yudi_ufs_dbg_window_abs, yudi_ufs_dbg_window_bytes;
++			extern uint64_t yudi_ufs_dbg_block, yudi_ufs_dbg_count;
++			extern uint64_t yudi_ufs_dbg_lba, yudi_ufs_dbg_blocks;
++			extern volatile uint32_t yudi_ufs_dbg_arm;
++			if (autherr && (vfs_flags(vnode_mount(rootvnode)) & MNT_RDONLY) &&
++			    PE_parse_boot_argn("yudi-root-unverified", &root_unverified,
++			        sizeof(root_unverified)) && root_unverified != 0) {
++				bsd_init_kprintf("yudi-root: unverified read-only root accepted autherr=%d\n", autherr);
++				owner_authorized = 1;
++			}
++			{
++				mount_t yudi_root_mount = vnode_mount(rootvnode);
++				vnode_t yudi_probe_vp = NULLVP;
++				int yudi_probe_err;
++
++				printf("yudi-root: mount=%s from=%s type=%s flags=0x%x\n",
++				    yudi_root_mount->mnt_vfsstat.f_mntonname,
++				    yudi_root_mount->mnt_vfsstat.f_mntfromname,
++				    yudi_root_mount->mnt_vfsstat.f_fstypename,
++				    vfs_flags(yudi_root_mount));
++				yudi_probe_err = vnode_lookup("/sbin", 0, &yudi_probe_vp, vfs_context_kernel());
++				printf("yudi-root: /sbin lookup=%d type=%d\n", yudi_probe_err,
++				    yudi_probe_vp ? (int)vnode_vtype(yudi_probe_vp) : -1);
++				if (!yudi_probe_err) vnode_put(yudi_probe_vp);
++				yudi_probe_vp = NULLVP;
++				yudi_probe_err = vnode_lookup("/sbin/launchd", 0, &yudi_probe_vp, vfs_context_kernel());
++				printf("yudi-root: /sbin/launchd lookup=%d type=%d\n", yudi_probe_err,
++				    yudi_probe_vp ? (int)vnode_vtype(yudi_probe_vp) : -1);
++				if (!yudi_probe_err) {
++					struct vnode_attr va;
++					char magic[8] = { 0 };
++					int rd = -1;
++
++					VATTR_INIT(&va);
++					VATTR_WANTED(&va, va_data_size);
++					VATTR_WANTED(&va, va_mode);
++					VATTR_WANTED(&va, va_flags);
++					if (vnode_getattr(yudi_probe_vp, &va, vfs_context_kernel()) == 0) {
++						rd = vn_rdwr(UIO_READ, yudi_probe_vp, magic, sizeof(magic), 0,
++						    UIO_SYSSPACE, 0, kauth_cred_get(), NULL, NULL);
++						printf("yudi-root: launchd size=%llu mode=0x%x flags=0x%x read=%d magic=%02x%02x%02x%02x\n",
++						    (unsigned long long)va.va_data_size, (unsigned)va.va_mode,
++						    (unsigned)va.va_flags, rd,
++						    (unsigned char)magic[0], (unsigned char)magic[1],
++						    (unsigned char)magic[2], (unsigned char)magic[3]);
++					} else {
++						printf("yudi-root: launchd getattr failed\n");
++					}
++					{
++						const char *decmpfs_name = "com.apple.decmpfs";
++						const char *rsrc_name = "com.apple.ResourceFork";
++						size_t xsize = 0;
++						size_t rsize = 0;
++						int xe = vn_getxattr(yudi_probe_vp, decmpfs_name, NULL, &xsize,
++						    XATTR_NOSECURITY, vfs_context_kernel());
++						int re = vn_getxattr(yudi_probe_vp, rsrc_name, NULL, &rsize,
++						    XATTR_NOSECURITY, vfs_context_kernel());
++
++						printf("yudi-root: launchd decmpfs-xattr=%d size=%llu rsrc=%d rsize=%llu\n",
++						    xe, (unsigned long long)xsize, re, (unsigned long long)rsize);
++					}
++					{
++						const char *decmpfs_name = "com.apple.decmpfs";
++						const char *rsrc_name = "com.apple.ResourceFork";
++						mount_t yudi_mp = vnode_mount(yudi_probe_vp);
++						char b1[32] = { 0 };
++						char b2[32] = { 0 };
++						size_t n1 = sizeof(b1);
++						size_t n2 = sizeof(b2);
++						int ge = -1;
++						int re2 = -1;
++
++						{
++							UIO_STACKBUF(yudi_gbuf, 1);
++							uio_t yudi_gu = uio_createwithbuffer(1, 0, UIO_SYSSPACE, UIO_READ,
++							    &yudi_gbuf[0], sizeof(yudi_gbuf));
++
++							if (yudi_gu != NULL) {
++								uio_addiov(yudi_gu, CAST_USER_ADDR_T(b1), n1);
++								ge = vn_getxattr(yudi_probe_vp, decmpfs_name, yudi_gu, &n1,
++								    XATTR_NOSECURITY, vfs_context_kernel());
++								uio_free(yudi_gu);
++							}
++						}
++						{
++							UIO_STACKBUF(yudi_rbuf, 1);
++							uio_t yudi_ru = uio_createwithbuffer(1, 0, UIO_SYSSPACE, UIO_READ,
++							    &yudi_rbuf[0], sizeof(yudi_rbuf));
++
++							if (yudi_ru != NULL) {
++								uio_addiov(yudi_ru, CAST_USER_ADDR_T(b2), n2);
++								re2 = vn_getxattr(yudi_probe_vp, rsrc_name, yudi_ru, &n2,
++								    XATTR_NOSECURITY, vfs_context_kernel());
++								uio_free(yudi_ru);
++							}
++						}
++						printf("yudi-root: launchd vflag=0x%x mntk=0x%x\n",
++						    (unsigned)yudi_probe_vp->v_flag,
++						    (unsigned)(yudi_mp ? yudi_mp->mnt_kern_flag : 0));
++						printf("yudi-root: launchd decmpfs-get=%d n=%llu b=%02x%02x%02x%02x\n",
++						    ge, (unsigned long long)n1,
++						    (unsigned char)b1[0], (unsigned char)b1[1],
++						    (unsigned char)b1[2], (unsigned char)b1[3]);
++						printf("yudi-root: launchd rsrc-get=%d n=%llu b=%02x%02x%02x%02x\n",
++						    re2, (unsigned long long)n2,
++						    (unsigned char)b2[0], (unsigned char)b2[1],
++						    (unsigned char)b2[2], (unsigned char)b2[3]);
++						{
++							vnode_t yudi_svp = NULLVP;
++							errno_t nse = vnode_getnamedstream(yudi_probe_vp, &yudi_svp,
++							    rsrc_name, NS_OPEN, 0, vfs_context_kernel());
++							uint64_t ssz = 0;
++
++							if (nse == 0 && yudi_svp != NULLVP) {
++								struct vnode_attr sva;
++								char sbuf[16] = { 0 };
++								int srd = -1;
++
++								VATTR_INIT(&sva);
++								VATTR_WANTED(&sva, va_data_size);
++								if (vnode_getattr(yudi_svp, &sva, vfs_context_kernel()) == 0) {
++									ssz = sva.va_data_size;
++								}
++								yudi_ufs_dbg_arm = 1;
++								yudi_ufs_dbg_block = 0x5a5a5a5a5a5a5a5aULL;
++								yudi_ufs_dbg_count = 0x5a5a5a5a5a5a5a5aULL;
++								yudi_ufs_dbg_lba = 0x5a5a5a5a5a5a5a5aULL;
++								srd = vn_rdwr(UIO_READ, yudi_svp, sbuf, sizeof(sbuf), 0,
++								    UIO_SYSSPACE, 0, kauth_cred_get(), NULL, NULL);
++								printf("yudi-root: rsrc-p0 rd=%d b=%02x%02x%02x%02x blk=%llu cnt=%llu lba=%llu\n",
++								    srd, (unsigned char)sbuf[0], (unsigned char)sbuf[1],
++								    (unsigned char)sbuf[2], (unsigned char)sbuf[3],
++								    (unsigned long long)yudi_ufs_dbg_block,
++								    (unsigned long long)yudi_ufs_dbg_count,
++								    (unsigned long long)yudi_ufs_dbg_lba);
++								{
++									char sb2[8] = { 0 };
++									char sb3[8] = { 0 };
++									int srd2 = vn_rdwr(UIO_READ, yudi_svp, sb2, 4, 0x100,
++									    UIO_SYSSPACE, 0, kauth_cred_get(), NULL, NULL);
++									int srd3 = vn_rdwr(UIO_READ, yudi_svp, sb3, 4, 0x1000,
++									    UIO_SYSSPACE, 0, kauth_cred_get(), NULL, NULL);
++
++									printf("yudi-root: rsrc-100=%d b=%02x%02x%02x%02x rsrc-1000=%d b=%02x%02x%02x%02x\n",
++									    srd2, (unsigned char)sb2[0], (unsigned char)sb2[1],
++									    (unsigned char)sb2[2], (unsigned char)sb2[3],
++									    srd3, (unsigned char)sb3[0], (unsigned char)sb3[1],
++									    (unsigned char)sb3[2], (unsigned char)sb3[3]);
++								}
++								{
++									/* page 32 was never touched by decmpfs: this must reach the device */
++									char sb4[8] = { 0 };
++									int srd4;
++									
++									yudi_ufs_dbg_block = 0x5a5a5a5a5a5a5a5aULL;
++									yudi_ufs_dbg_count = 0x5a5a5a5a5a5a5a5aULL;
++									yudi_ufs_dbg_lba = 0x5a5a5a5a5a5a5a5aULL;
++									srd4 = vn_rdwr(UIO_READ, yudi_svp, sb4, 4, 0x20000,
++									    UIO_SYSSPACE, 0, kauth_cred_get(), NULL, NULL);
++									printf("yudi-root: rsrc-p20000=%d b=%02x%02x%02x%02x blk=%llu cnt=%llu lba=%llu\n",
++									    srd4, (unsigned char)sb4[0], (unsigned char)sb4[1],
++									    (unsigned char)sb4[2], (unsigned char)sb4[3],
++									    (unsigned long long)yudi_ufs_dbg_block,
++									    (unsigned long long)yudi_ufs_dbg_count,
++									    (unsigned long long)yudi_ufs_dbg_lba);
++								}
++								vnode_put(yudi_svp);
++								printf("yudi-root: launchd rsrc-stream=%d size=%llu rd=%d b=%02x%02x%02x%02x\n",
++								    (int)nse, (unsigned long long)ssz, srd,
++								    (unsigned char)sbuf[0], (unsigned char)sbuf[1],
++								    (unsigned char)sbuf[2], (unsigned char)sbuf[3]);
++								printf("yudi-root: ufs-dbg abs=%llu/%llu blk=%llu/%llu lba=%llu/%llu exp=%llu\n",
++								    (unsigned long long)yudi_ufs_dbg_window_abs,
++								    (unsigned long long)yudi_ufs_dbg_window_bytes,
++								    (unsigned long long)yudi_ufs_dbg_block,
++								    (unsigned long long)yudi_ufs_dbg_count,
++								    (unsigned long long)yudi_ufs_dbg_lba,
++								    (unsigned long long)yudi_ufs_dbg_blocks,
++								    (unsigned long long)((yudi_ufs_dbg_window_abs + yudi_ufs_dbg_block * 512ULL) / 4096ULL));
++							} else {
++								printf("yudi-root: launchd rsrc-stream=%d size=0\n", (int)nse);
++							}
++						}
++						{
++							char ln[512] = { 0 };
++							size_t nl = sizeof(ln);
++							UIO_STACKBUF(yudi_lbuf, 1);
++							uio_t yudi_lu = uio_createwithbuffer(1, 0, UIO_SYSSPACE, UIO_READ,
++							    &yudi_lbuf[0], sizeof(yudi_lbuf));
++							int le = -1;
++
++							if (yudi_lu != NULL) {
++								uio_addiov(yudi_lu, CAST_USER_ADDR_T(ln), nl);
++								le = vn_listxattr(yudi_probe_vp, yudi_lu, &nl, 0,
++								    vfs_context_kernel());
++								uio_free(yudi_lu);
++							}
++							printf("yudi-root: launchd list=%d n=%llu\n",
++							    le, (unsigned long long)nl);
++							if (le == 0 && nl > 0 && ln[0] != 0) {
++								char fb[64] = { 0 };
++								size_t fn = sizeof(fb);
++								UIO_STACKBUF(yudi_fbuf, 1);
++								uio_t yudi_fu = uio_createwithbuffer(1, 0, UIO_SYSSPACE, UIO_READ,
++								    &yudi_fbuf[0], sizeof(yudi_fbuf));
++								int fe = -1;
++
++								if (yudi_fu != NULL) {
++									uio_addiov(yudi_fu, CAST_USER_ADDR_T(fb), fn);
++									fe = vn_getxattr(yudi_probe_vp, ln, yudi_fu, &fn,
++									    XATTR_NOSECURITY, vfs_context_kernel());
++									uio_free(yudi_fu);
++								}
++								printf("yudi-root: launchd first-get=%d n=%llu b=%02x%02x%02x%02x\n",
++								    fe, (unsigned long long)fn,
++								    (unsigned char)fb[0], (unsigned char)fb[1],
++								    (unsigned char)fb[2], (unsigned char)fb[3]);
++							}
++						}
++					}
++				}
++				printf("yudi-root: type4 catalogue=%d resource=%d\n",
++				    (int)IOCatalogueMatchingDriversPresent("com.apple.AppleFSCompression.providesType4"),
++				    (int)IOServiceWaitForMatchingResource("com.apple.AppleFSCompression.Type4", 10000000ULL));
++				if (!yudi_probe_err) vnode_put(yudi_probe_vp);
++				yudi_probe_vp = NULLVP;
++				yudi_probe_err = vnode_lookup("/System", 0, &yudi_probe_vp, vfs_context_kernel());
++				printf("yudi-root: /System lookup=%d type=%d\n", yudi_probe_err,
++				    yudi_probe_vp ? (int)vnode_vtype(yudi_probe_vp) : -1);
++				if (!yudi_probe_err) {
++					char sn[512] = { 0 };
++					size_t snl = sizeof(sn);
++					UIO_STACKBUF(yudi_slbuf, 1);
++					uio_t yudi_slu = uio_createwithbuffer(1, 0, UIO_SYSSPACE, UIO_READ,
++					    &yudi_slbuf[0], sizeof(yudi_slbuf));
++					int sle = -1;
++
++					if (yudi_slu != NULL) {
++						uio_addiov(yudi_slu, CAST_USER_ADDR_T(sn), snl);
++						sle = vn_listxattr(yudi_probe_vp, yudi_slu, &snl, 0, vfs_context_kernel());
++						uio_free(yudi_slu);
++					}
++					printf("yudi-root: /System list=%d n=%llu\n", sle, (unsigned long long)snl);
++					if (sle == 0 && snl > 0 && sn[0] != 0) {
++						char sb[64] = { 0 };
++						size_t sbn = sizeof(sb);
++						UIO_STACKBUF(yudi_sfbuf, 1);
++						uio_t yudi_sfu = uio_createwithbuffer(1, 0, UIO_SYSSPACE, UIO_READ,
++						    &yudi_sfbuf[0], sizeof(yudi_sfbuf));
++						int sfe = -1;
++
++						if (yudi_sfu != NULL) {
++							uio_addiov(yudi_sfu, CAST_USER_ADDR_T(sb), sbn);
++							sfe = vn_getxattr(yudi_probe_vp, sn, yudi_sfu, &sbn,
++							    XATTR_NOSECURITY, vfs_context_kernel());
++							uio_free(yudi_sfu);
++						}
++						printf("yudi-root: /System first-get=%d n=%llu\n", sfe, (unsigned long long)sbn);
++					}
++					vnode_put(yudi_probe_vp);
++				}
++				yudi_probe_vp = NULLVP;
++				yudi_probe_err = vnode_lookup("/usr/lib/dyld", 0, &yudi_probe_vp, vfs_context_kernel());
++				printf("yudi-root: /usr/lib/dyld lookup=%d type=%d\n", yudi_probe_err,
++				    yudi_probe_vp ? (int)vnode_vtype(yudi_probe_vp) : -1);
++				if (!yudi_probe_err) vnode_put(yudi_probe_vp);
++				yudi_probe_vp = NULLVP;
++				yudi_probe_err = vnode_lookup("/System/Library/CoreServices/SystemVersion.plist", 0,
++				    &yudi_probe_vp, vfs_context_kernel());
++				if (!yudi_probe_err) {
++					char cbuf[16] = { 0 };
++					int crd;
++					
++					yudi_ufs_dbg_block = 0x5a5a5a5a5a5a5a5aULL;
++					yudi_ufs_dbg_count = 0x5a5a5a5a5a5a5a5aULL;
++					yudi_ufs_dbg_lba = 0x5a5a5a5a5a5a5a5aULL;
++					crd = vn_rdwr(UIO_READ, yudi_probe_vp, cbuf, sizeof(cbuf), 0,
++					    UIO_SYSSPACE, 0, kauth_cred_get(), NULL, NULL);
++					
++					printf("yudi-root: sysver rd=%d b=%02x%02x%02x%02x blk=%llu cnt=%llu lba=%llu\n", crd,
++					    (unsigned char)cbuf[0], (unsigned char)cbuf[1],
++					    (unsigned char)cbuf[2], (unsigned char)cbuf[3],
++					    (unsigned long long)yudi_ufs_dbg_block,
++					    (unsigned long long)yudi_ufs_dbg_count,
++					    (unsigned long long)yudi_ufs_dbg_lba);
++					{
++						extern int native_ufs_part_read (uint32_t lun, uint64_t lba, uint32_t blocks, void *dst);
++						static uint8_t yudi_far1[4096], yudi_far2[4096];
++						int f1 = native_ufs_part_read (0, 5904604ULL, 1, yudi_far1);
++						int f2 = native_ufs_part_read (0, 6165864ULL, 1, yudi_far2);
++					
++						printf("yudi-root: far1=%d b=%02x%02x%02x%02x far2=%d b=%02x%02x%02x%02x\n",
++						    f1, yudi_far1[0], yudi_far1[1], yudi_far1[2], yudi_far1[3],
++						    f2, yudi_far2[0], yudi_far2[1], yudi_far2[2], yudi_far2[3]);
++					}
++					vnode_put(yudi_probe_vp);
++				} else {
++					printf("yudi-root: sysver lookup=%d\n", yudi_probe_err);
++				}
++			}
++#endif
+ 			if (autherr && !owner_authorized) {
+ 				panic("rootvp not authenticated after mounting");
+ 			}
+diff -ruN a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c	2026-11-28 13:11:50.653921799 +0800
++++ b/bsd/kern/kern_exec.c	2026-11-28 13:11:50.654252117 +0800
+@@ -8131,7 +8131,10 @@
+ 	 */
+ 	set_security_token(p, proc_ucred_unsafe(p));
+ 
+-	return execve(p, &init_exec_args, retval);
++	error = execve(p, &init_exec_args, retval);
++	printf("yudi-init: execve %s error=%d (0x%x) retval=%d,%d\n",
++	    path, error, error, retval[0], retval[1]);
++	return error;
+ }
+ 
+ static const char * init_programs[] = {

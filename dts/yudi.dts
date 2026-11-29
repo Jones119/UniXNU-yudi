@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Xiaomi Pad 6 Max 14 (yudi) on Qualcomm SM8475.
+//
+// sm8475.dtsi comes from the SoC source pinned in feeds.toml and carries the CPU topology
+// (4x A510, 3x A710, 1x X2), PSCI and the GIC, with the UFS and GPU nodes disabled.
+// Its addresses were cross-checked against yudi's own stock device trees: UFS host
+// 0x1d84000 +0x3000, UFS PHY 0x1d80000 +0x2000, GIC 0x17100000 with redistributor stride
+// 0x40000, apps SMMU 0x15000000 -- all agree with the Cape SoC tree of this tablet's package.
+
+/dts-v1/;
+/include/ "sm8475.dtsi"
+
+/ {
+    model = "Xiaomi Pad 6 Max 14";
+    compatible = "xiaomi,yudi", "qcom,sm8475";
+
+    // Bank layout reported by a reference bring-up (dtmem read of the bootloader device tree,
+    // labelled 2026-11-10). It is a reference, not a measurement of this repository's build:
+    //   [0] 0x80000000-0xea000000   [1] 0xf1400000-0x100000000
+    //   [2] 0x800000000-0x839700000 [3] 0x840000000-0x980000000
+    //   [4] 0x839d00000-0x83bb00000
+    // The low 4 GiB is fragmented and largely reserved, so the ADT handoff arena is the high run
+    // below. The ADT tool reads memory[0], so this node must stay first and board.toml
+    // dram_size must equal it.
+    memory@840000000 {
+        device_type = "memory";
+        reg = <0x8 0x40000000 0x1 0x40000000>;
+    };
+
+    // The ABL records the ramdisk it loaded in /chosen (linux,initrd-start/end), and
+    // UniXNURamDiskDxe looks only there. Without a /chosen node the bootloader has nowhere to
+    // write the range, the payload volume is never published and the menu reports "no boot entry
+    // found" (spec.md correction C17). The stock Cape tree carries the same node.
+    chosen {
+    };
+
+    // The bootloader draws the boot logo into this buffer and UEFI hands its GOP on. Both the
+    // stock base device tree (dtbo entry 34) and uefiplat.cfg ("Display Reserved") reserve it.
+    reserved-memory {
+        #address-cells = <2>;
+        #size-cells = <2>;
+        ranges;
+
+        splash_region: framebuffer@b8000000 {
+            label = "cont_splash_region";
+            reg = <0 0xb8000000 0 0x2b00000>;
+            no-map;
+        };
+    };
+};
+
+// The generic 4K board config this kernel is built with (ARM64_BOARD_CONFIG_BCM2837) sets
+// MAX_CPU_CLUSTERS 1, so MAX_CPU_CLUSTER_PHY_ID is 0. With HAS_CLUSTER off, XNU derives the
+// physical cluster from this property, and a "P" CPU makes it 1: ml_parse_cpu_topology()
+// trips assert(phys_cluster_id <= MAX_CPU_CLUSTER_PHY_ID) at cpu4 and panics silently (C24).
+// All CPUs therefore stay CLUSTER_TYPE_SMP for the S3 bring-up; E/P comes back once the
+// cluster count is raised and verified. Qualcomm numbers its cores in MPIDR Aff1, which XNU
+// only uses as a physical id for PSCI, so nothing else needs the E/P split yet.
+// &cpu0..&cpu7 keep the sm8475.dtsi topology (4x A510, 3x A710, 1x X2).
+
+// Storage, step 3: read-only UFS bring-up. The SM8475 PHY/power sequence comes from the
+// liuqin-sm8475-v56 ShengUfs branch (same SoC), wired through scripts/build-yudi-ufs.py; the
+// authenticated root path still needs the 21H461 root images/policies, so only reads are enabled.
+&ufs { status = "okay"; };
+&ufsphy { status = "okay"; };
+
+// GPU: Adreno 730 has no UniXNU provider, so gpu, gmu and gpu_smmu stay disabled in sm8475.dtsi.
+
+// Board hardware read from the stock trees (dtbo entry 34 and vendor_boot), for the later stages:
+//   panel      "xiaomi m80 42 02 0a video mode dual dsi dphy panel", 1440x1800 per DSI
+//              (dual DSI, so 2880x1800), 120 Hz, video mode, DSC not used on this panel node
+//   backlight  KTZ8866 at I2C address 0x11 (hwen gpio6, enp gpio66, enn gpio53, panel-id gpio75)
+//   touch      Novatek NVT-ts-spi on SPI, irq gpio21, pen support, 60x40 sensing channels
+//   wi-fi      QCA6490 (qcom,cnss-qca6490), PCIe + MHI, not the WCN7850 of sheng

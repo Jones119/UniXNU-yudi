@@ -1,0 +1,42 @@
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -74,6 +74,7 @@
+  */
+ 
+ #include <machine/reg.h>
++#include <mach/arm/thread_status.h>
+ #include <machine/psl.h>
+ #include <stdatomic.h>
+ 
+@@ -1925,6 +1926,30 @@
+ 			    p->p_exit_reason->osr_code, p->p_exit_reason->osr_flags,
+ 			    WTERMSIG(rv), (p->p_crash_behavior != 0) ? " critical" : "");
+ 		}
++		{
++			/* Bring-up: dump every thread's saved exception state for the
++			 * exiting process, so a user BRK/data-abort can be symbolized. */
++			thread_t th;
++			if (task) {
++				queue_iterate(&task->threads, th, thread_t, task_threads) {
++					arm_exception_state64_t es;
++					mach_msg_type_number_t escount = ARM_EXCEPTION_STATE64_COUNT;
++					if (thread_getstatus_to_user(th, ARM_EXCEPTION_STATE64,
++					    (thread_state_t)&es, &escount, TSSF_FLAGS_NONE) == KERN_SUCCESS && es.esr) {
++						arm_thread_state64_t ts;
++						mach_msg_type_number_t tscount = ARM_THREAD_STATE64_COUNT;
++						uint64_t pc = 0, lr = 0;
++						if (thread_getstatus_to_user(th, ARM_THREAD_STATE64,
++						    (thread_state_t)&ts, &tscount, TSSF_FLAGS_NONE) == KERN_SUCCESS) {
++							pc = ts.pc; lr = ts.lr;
++						}
++						printf("yudi-exc: %s[%d] esr=0x%x far=0x%llx pc=0x%llx lr=0x%llx\n",
++						    p->p_name, proc_getpid(p), es.esr, (unsigned long long)es.far,
++						    (unsigned long long)pc, (unsigned long long)lr);
++					}
++				}
++			}
++		}
+ 	}
+ #endif
+ 

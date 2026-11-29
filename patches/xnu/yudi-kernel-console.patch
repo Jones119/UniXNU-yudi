@@ -1,0 +1,31 @@
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -591,7 +591,10 @@
+ 	PE_create_console();
+ 
+ 	/* setup console output */
+-	PE_init_printf(FALSE);
++	/* yudi: TRUE runs vcattach, which marks vm_initialized so the video
++	 * console can allocate its buffers later; output starts after the text
++	 * mode switch in kernel_bootstrap. */
++	PE_init_printf(TRUE);
+ 
+ #if __arm64__
+ #if DEBUG
+--- a/osfmk/kern/startup.c
++++ b/osfmk/kern/startup.c
+@@ -715,9 +715,14 @@
+ 	(void) spllo();         /* Allow interruptions */
+ 
+ 	/*
+ 	 * This will start displaying progress to the user, start as early as possible
+ 	 */
+ 	initialize_screen(NULL, kPEAcquireScreen);
++
++	/* yudi: the acquire above disables text output in graphics mode and there
++	 * is no display driver to ask for text later, so switch back to the text
++	 * console here; kprintf output then reaches the panel. */
++	initialize_screen(NULL, kPETextScreen);
+ 
+ 	/*
+ 	 *	Initialize the shared region module.

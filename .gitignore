@@ -10,6 +10,7 @@
 
 # Local development files
 *.log
+/logs/
 *.terminal
 *.swp
 *.swo

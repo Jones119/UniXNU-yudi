@@ -1,0 +1,46 @@
+diff --git a/iokit/bsddev/IOKitBSDInit.cpp b/iokit/bsddev/IOKitBSDInit.cpp
+index 67ea6a8..7182733 100644
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -629,6 +629,41 @@ native_owner_publish_boot_manifest(dev_t rootDevice, const char *rootUUID,
+ }
+ #endif
+ 
++#if DEVELOPMENT || DEBUG
++/*
++ * yudi S4 bring-up: launchd's mount phase 1 reads chosen/boot-manifest-hash and
++ * exits 66 when the property is absent (UniXNU check-mount-phase-checkpoints.py
++ * records that genuine exit). The unverified path has no im4m from the boot
++ * chain, so the kernel caller supplies a fixed SHA-384 bring-up identity and it
++ * is published on the IOKit device tree, the same property the owner path
++ * publishes. An identity that is already present is never replaced.
++ */
++extern "C" int
++yudi_publish_boot_manifest(const void *digest, size_t digest_size)
++{
++	IORegistryEntry *chosen;
++	OSData *value;
++	bool published;
++
++	if (!digest || digest_size != 48) {
++		return 0;
++	}
++	chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
++	if (!chosen) {
++		return 0;
++	}
++	if (chosen->getProperty("boot-manifest-hash")) {
++		chosen->release();
++		return 1;
++	}
++	value = OSData::withBytes(digest, (unsigned int)digest_size);
++	published = value && chosen->setProperty("boot-manifest-hash", value);
++	OSSafeReleaseNULL(value);
++	chosen->release();
++	return published ? 1 : 0;
++}
++#endif
++
+ /*
+  * Set NVRAM to boot into the right flavor of Recovery,
+  * optionally passing a UUID of a volume that failed to boot.

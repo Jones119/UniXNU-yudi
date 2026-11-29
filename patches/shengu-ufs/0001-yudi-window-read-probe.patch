@@ -1,0 +1,127 @@
+diff --git a/NativeUfs.cpp b/NativeUfs.cpp
+index 613289a..53dc01c 100644
+--- a/NativeUfs.cpp
++++ b/NativeUfs.cpp
+@@ -2378,6 +2378,11 @@ static void rootDiagnosticFailure (const char *reason)
+   lqPanic ("%s", gRootDiagnosticText);
+ }
+ 
++// yudi diag: parameters of the last root-window read, printed by the bsd_init probe.
++extern "C" uint64_t yudi_ufs_dbg_window_abs = 0, yudi_ufs_dbg_window_bytes = 0;
++extern "C" uint64_t yudi_ufs_dbg_block = 0, yudi_ufs_dbg_count = 0;
++extern "C" uint64_t yudi_ufs_dbg_lba = 0, yudi_ufs_dbg_blocks = 0;
++extern "C" volatile uint32_t yudi_ufs_dbg_arm = 0;
+ bool NativeUfsBlock::configure (const char *name, uint64_t absoluteOffset, uint64_t size)
+ {
+   if (!name || !ufsWindowGeometry (absoluteOffset, size)) {
+@@ -2386,6 +2391,7 @@ bool NativeUfsBlock::configure (const char *name, uint64_t absoluteOffset, uint6
+   strlcpy (label, name, sizeof (label));
+   absolute = absoluteOffset;
+   bytes = size;
++  kprintf ("UFSV %s abs=%llu bytes=%llu\n", name, (unsigned long long) absoluteOffset, (unsigned long long) size);
+   windowLock = IOLockAlloc ();
+   if (!windowLock) return false;
+   for (unsigned k = 0; k < kBounces; ++k) {
+@@ -2879,6 +2885,10 @@ IOReturn NativeUfsBlock::doAsyncReadWrite (IOMemoryDescriptor *buffer, UInt64 bl
+ #endif
+   };
+   const uint64_t entered = mach_absolute_time ();
++  yudi_ufs_dbg_window_abs = absolute;
++  yudi_ufs_dbg_window_bytes = bytes;
++  yudi_ufs_dbg_block = block;
++  yudi_ufs_dbg_count = count;
+   uint8_t *bounce = takeBounce ();
+   UfsWindowResult outcome = ufsReadWindow (operations, absolute, bytes, block, count, bounce);
+   giveBounce (bounce);
+@@ -3876,6 +3886,29 @@ bool NativeUfs::startRoot (IOService *provider)
+     return false;
+   }
+   liuqin_milestone ("U", "root-layout-ok");
++
++  {
++    uint32_t lbaProbe = 0;
++    if (PE_parse_boot_argn ("yudi-lba-hash", &lbaProbe, sizeof (lbaProbe)) && lbaProbe) {
++      static const uint64_t rels[] = { 0, 1, 256, 65536, 524288, 1048575, 1048576, 1048577,
++                                       1572864, 2000000, 2290687 };
++      for (unsigned i = 0; i < sizeof (rels) / sizeof (rels[0]); ++i) {
++        const uint64_t lba = layout->userdataFirst + rels[i];
++        if (hostRead4k (0, lba, 1, gScratch) != kIOReturnSuccess) {
++          kprintf ("LBAH rel=%llu lba=%llu read=fail\n",
++                   (unsigned long long) rels[i], (unsigned long long) lba);
++          continue;
++        }
++        uint64_t hash = 1469598103934665603ULL;
++        for (unsigned b = 0; b < 4096; ++b) { hash ^= gScratch[b]; hash *= 1099511628211ULL; }
++        kprintf ("LBAH rel=%llu lba=%llu b=%02x%02x%02x%02x%02x%02x%02x%02x h=%016llx\n",
++                 (unsigned long long) rels[i], (unsigned long long) lba,
++                 gScratch[0], gScratch[1], gScratch[2], gScratch[3],
++                 gScratch[4], gScratch[5], gScratch[6], gScratch[7],
++                 (unsigned long long) hash);
++      }
++    }
++  }
+   gJournalLba = layout->userdataFirst + 2400000ULL;   // 9.16 GiB into the target partition
+   // Fail closed: journal may only occupy validated unused space in unixnu.
+   const uint64_t journalRelative = gJournalLba - layout->rootBaseLba;
+diff --git a/RootCommands.h b/RootCommands.h
+index 7b211e0..d9d6a38 100644
+--- a/RootCommands.h
++++ b/RootCommands.h
+@@ -84,7 +84,7 @@ static uint32_t loadBe32 (const uint8_t *at)
+ struct UfsPrd { uint64_t addr; uint32_t bytes; };
+ static constexpr unsigned kMaxPrds = (kUcdStride - kPrdtOffset) / 16;
+ static constexpr uint32_t kXferMax = 1U << 20, kPrdMax = 256U << 10;
+-static bool gZeroCopy = true;
++static bool gZeroCopy = false;   // yudi diag: force the staged path (DMA destination experiment)
+ // Data commands by path, for the log: straight to or from the caller's pages, or through the slot's data area with a copy.
+ static volatile uint64_t gDirectCommands = 0, gStagedCommands = 0;
+ // Commands in flight, for the log: when each slot's doorbell rang (0 while the slot has no command out) and the command's opcode (the
+@@ -483,8 +483,14 @@ static unsigned hostBuildPrds (const void *buffer, uint64_t bytes, UfsPrd *prd)
+ 
+ // Read `blocks` 4096-byte blocks of LUN `lun` starting at `lba` into dst: one command of up to kXferMax straight into dst when it
+ // qualifies for zero copy, else commands of up to kDataMax through the slot's data area.
++extern "C" uint64_t yudi_ufs_dbg_lba, yudi_ufs_dbg_blocks;
++extern "C" volatile uint32_t yudi_ufs_dbg_arm;
++extern "C" uint64_t yudi_ufs_dbg_window_abs, yudi_ufs_dbg_window_bytes;
++extern "C" uint64_t yudi_ufs_dbg_block, yudi_ufs_dbg_count;
+ static IOReturn hostRead4k (uint8_t lun, uint64_t lba, uint32_t blocks, void *dst)
+ {
++  yudi_ufs_dbg_lba = lba;
++  yudi_ufs_dbg_blocks = blocks;
+   if (!gHost.ready || !dst || !blocks || lba > 0xffffffffULL - (blocks - 1)) {
+     return kIOReturnBadArgument;
+   }
+@@ -515,6 +521,33 @@ static IOReturn hostRead4k (uint8_t lun, uint64_t lba, uint32_t blocks, void *ds
+   if (status == kIOReturnSuccess && !prds) {
+     memcpy (dst, slot.data, blocks * 4096U);
+   }
++  // yudi diag: one shot on the launchd resource-fork page-32 read (window block 10,708,370).
++  // No second read here: hostRead4k must not re-enter while this slot is still out.
++  if (lba == 4752306ULL && blocks == 2) {
++    static bool yudiOnce = false;
++    if (!yudiOnce) {
++      yudiOnce = true;
++      const uint8_t *p = static_cast<const uint8_t *> (dst);
++      uint64_t hash = 1469598103934665603ULL;
++      for (uint32_t b = 0; b < blocks * 4096U; ++b) { hash ^= p[b]; hash *= 1099511628211ULL; }
++      volatile uint32_t *utrd = reinterpret_cast<volatile uint32_t *> (slot.utrd);
++      kprintf ("UFSD cdb=%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x z=%u p=%02x%02x%02x%02x k=%02x%02x%02x%02x h=%016llx\n",
++               cdb[0], cdb[1], cdb[2], cdb[3], cdb[4], cdb[5], cdb[6], cdb[7], cdb[8], cdb[9],
++               prds ? 1U : 0U, p[0], p[1], p[2], p[3], p[1024], p[1025], p[1026], p[1027],
++               (unsigned long long) hash);
++      kprintf ("UFSD1 idx=%u entry=%u ucdp=%llx datap=%llx ctl=%08x/%08x w4=%08x w5=%08x w7=%08x\n",
++               (unsigned) slot.index, (unsigned) slot.entry,
++               (unsigned long long) slot.ucdPhys, (unsigned long long) slot.dataPhys,
++               read32 (gHost.hc, 0x50), read32 (gHost.hc, 0x54), utrd[4], utrd[5], utrd[7]);
++      kprintf ("UFSD3 abs=%llu bytes=%llu blk=%llu cnt=%llu lba=%llu blocks=%llu\n",
++               (unsigned long long) yudi_ufs_dbg_window_abs,
++               (unsigned long long) yudi_ufs_dbg_window_bytes,
++               (unsigned long long) yudi_ufs_dbg_block,
++               (unsigned long long) yudi_ufs_dbg_count,
++               (unsigned long long) yudi_ufs_dbg_lba,
++               (unsigned long long) yudi_ufs_dbg_blocks);
++    }
++  }
+   hostSlotGive (slot, pooled);
+   return status;
+ }

@@ -1,304 +1,244 @@
-"schema_version" = 2
-
-["board"]
-"name" = "sheng"
-"soc" = "SM8550"
-"description" = "Xiaomi Pad 6S Pro"
-"kit" = "sheng"
-"soc_source" = "sm8550"
-"os_profile" = "ipados-27.0.1-24A446"
-
-
-["userdata"]
-"first_lba" = 3094592
-"last_lba" = 64007162
-"lba_bytes" = 4096
-
-
-["kernel"]
-"defconfig" = "sheng_ipados27_defconfig"
-"archives" = ["build-corecrypto-14.py", "build-corecrypto-14.py --namespace", "component:ArmDTPlatform", "component:ArmCpu", "build-libpthread-kernel.py", "component:ShengUfs", "build-sheng-source-storage.py --policy-dir scripts/policies/ipados-27.0.1-24A446", "component:RamBlock", "component:Adreno740", "fetch-sheng-dts.py", "fetch-adreno-inputs.py", "prepare-sheng-gmu.py", "prepare-sheng-gpu-smmu.py", "prepare-sheng-gmu-votes.py", "build-adreno740-kits.py", "build-adreno740-accelerator.py", "component:AppleKeyStoreState", "build-gop-legacy-display-27.py", "build-fileset-release-reference.py --tree . --lto"]
-"config_fragments" = ["arch:configs/common.config", "os:configs/ipados.config"]
-"patch_series" = ["arch:patches/xnu/series", "soc:patches/xnu-12377/series", "os:patches/xnu/series", "device:patches/xnu-12377/series"]
-
-
-["firmware"]
-"config" = "sheng"
-"dsc" = "Platforms/Xiaomi/shengPkg/sheng.dsc"
-"fd" = "Build/shengPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
-"preflight" = ["scripts/fetch-sheng-dts.py", "scripts/download-sheng-firmware.py", "scripts/extract-sheng-firmware.py --delete-archive", "scripts/import-sheng-uefi.py", "scripts/check-sheng.py"]
-"submodules" = ["Common/Mu", "Common/Mu_OEM_Sample", "Silicium-ACPI", "Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl"]
-"patches" = ["Resources/MuPatches/Gic-Spurious.patch"]
-"packages" = ["{uefi}", "{uefi}/Platforms/Xiaomi", "{tree}/package", "{tree}/drivers/DarwinBoot", "{edk2}", "{uefi}/Common/Mu", "{uefi}/Common/Mu_OEM_Sample", "{uefi}/Silicon/Qualcomm", "{uefi}/Silicon/Silicium", "{uefi}/Silicium-ACPI", "{uefi}/Silicium-ACPI/Platforms/Xiaomi", "{uefi}/Silicium-ACPI/Silicon/Qualcomm"]
-
-["firmware"."image"]
-# The official fastboot archive the firmware inputs are extracted from (download-sheng-firmware.py,
-# extract-sheng-firmware.py); the archive itself is deleted after the extraction.
-"url" = "https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS3.0.305.0.WNXMIXM/sheng_global_images_OS3.0.305.0.WNXMIXM_20260914.0000.00_16.0_global_31450b6677.tgz"
-"sha256" = "c6259e1c8dd89b5b16d086cbdda5d21083c2ca445dd4cde4c8917139f490c7ed"
-"md5" = "31450b6677d9e46edc4937c3f797c51d"
-"bytes" = 7609308281
-
-["firmware"."defines"]
-"ENABLE_SECUREBOOT" = "1"
-"DEVICE_MODEL" = "sheng"
-"MEMORY_PROTECTION" = "TRUE"
-"SHIP_MODE" = "FALSE"
-"BUILDID_STRING" = "sheng-research"
-"SHENG_BOOT_GUARD" = "1"
-
-
-
-["payload"]
-"volume" = "SHENGESP"
-"size_mib" = 176
-"root_policies" = "{tree}/build/sheng-source-storage/root-policies.bin"
-"loader" = "firmware"
-"title" = "Boot"
-"dram_size" = "0x80000000"
-"skip_setup_tool" = "scripts/seed-data-skip-setup.py"
-"panic_screen" = true
-"kernel_args" = ["-v", "serial=3", "debug=0x14e", "kt_fixed_zones=120", "-no_slto_panic", "use_contiguous_hint=0", "native-source-storage=1", "native-ufs-root=1", "offline-mobile-graphics-load=1", "offline-mobile-graphics-client=1", "offline-legacy-register=1", "offline-legacy-gop=1", "offline-legacy-unit-scale=2", "offline-legacy-pm=1", "offline-legacy-validate=1", "offline-legacy-transfer=1", "offline-legacy-cpu-present=1", "offline-legacy-phase=4", "offline-key-events=1", "aks=1", "aks-sls=3", "offline-hid-input=1", "offline-hid-home=1", "touch=4", "touch-hid=1", "buttons=1", "keyboard=1", "log=1", "smp=1", "armcpu-spi-ipi=1", "armcpu-self-ipi=1", "data-persist=2", "adsp=2", "audio=12", "wifi=5", "bluetooth=1", "backlight=1", "cpufreq=4", "gpu-power=9", "gpu-metal=1", "fb-gpu=1", "fb-bgra=1", "dpu-scanout=2", "no-lc=1", "vsync=120", "vsync-fixed=1", "gpu-dcvs=1", "disable-watchdogd=1", "lite=1", "gpu-addon=1", "usb=1", "appsync=1"]
-
-[payload.runtime]
-tool = "scripts/build-boot-runtime.py"
-target = "ios27"
-build = "24A446"
-data_gib = 215
-skip_setup = true
-trust_components = ["StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"]
-wallpapers = ["ipados27", "ipados27-floating"]
-audio_tool = "scripts/build-sheng-audio-hal.py"
-audio_target = "arm64e-apple-ios27.0"
-audio_system_plugins = ["BTAudioHALPlugin.driver"]
-wifi_tool = "scripts/build-wifi-userspace.py"
-wifi_target = "ios27"
-wifi_launchd_cache = true
-# Device firmware the board extracted (proprietary-files.txt), staged as data under the addon's firmware/ prefix.
-firmware_tools = ["scripts/stage-video-firmware.py"]
-wifi_bin_prefix = "wifi-bin"
-bluetooth_tool = "scripts/build-bluetooth-userspace.py"
-bluetooth_target = "ios27"
-appsync = true
-
-[payload.runtime.launchd_job_environment."com.apple.iconservices.iconservicesagent"]
-FORCE_SOFTWARE_RENDERER = "0"
-CI_ENABLE_METAL_GPU = "0"
-
-["payload"."install"]
-"title" = "Install and boot"
-"confirm" = "ERASE all iPadOS user data and install again?"
-"confirm_titles" = ["Erase Data, skip Hello, boot", "Erase Data, show Hello, boot"]
-"confirm_args" = ["data-reset=1", "data-reset=2"]
-
-["payload"."adt"]
-"chip_id" = "8142"
-"owned_memory_size" = "0x130000000"
-"packed_data_ramdisk" = true
-"persistent_data" = true
-"unique_chip_id" = "required"
-
-
-
-["bootimg"]
-"dtb" = "build/sheng/sheng.dtb"
-"dtb_node" = [{ "path" = "/reserved-memory/splash_region", "props" = [{ "name" = "label", "type" = "s", "value" = "cont_splash_region" }, { "name" = "reg", "type" = "x", "value" = ["0x0", "0xb8000000", "0x0", "0x2b00000"] }] }]
-
-["bootimg"."image"]
-ramdisk_compression = "uefi-chunks"
-ramdisk_max_bytes = 199229440
-
-
-["device_tree"]
-"source" = "device:dts/sheng.dts"
-"include_dirs" = ["soc:dts"]
-
-
-["components"]
-"include" = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot", "ShengPreflight", "ShengUfs", "RamBlock", "GopFramebuffer", "AppleKeyStoreState", "Adreno740", "AdrenoMetal"]
-
-
-["adt"]
-
-["adt"."product"]
-
-["adt"."product"."string"]
-"model" = "J120AP"
-"artwork-display-gamut" = "sRGB"
-
-
-["adt"."product"."u32"]
-"thin-bezel" = 1
-
-
-
-["adt"."defaults"]
-
-["adt"."defaults"."u32"]
-"sleep-disabled" = 1
-# No Apple PMGR or SEP: report a virtual platform, so AMFI does not wait for an ApplePMGRNub.
-"vmm-present" = 1
-# The kernel is built with CONFIG_VNODES=1024 (xsmall), so desiredvnodes clips to 1024; the desktop keeps about 1950 vnodes live and
-# vnode jetsam then kills daemons several times a second. XNU reads this value before it clips: memory/64K + 1024 for the owned 4864 MiB.
-"kern.maxvnodes" = 78848
-
-
-
-["adt"."chosen"."u32"]
-# This SoC has no CTRR: kernel text stays writable by hardware, which XNU must be told (iBoot writes this on Apple SoCs).
-"kernel-ctrr-to-be-enabled" = 0
-
-["adt"."buttons"]
-
-["adt"."buttons"."string"]
-"compatible" = "buttons"
-"device_type" = "buttons"
-
-
-["adt"."buttons"."strings"]
-"button-names" = ["hold", "voldown", "volup"]
-
-
-["adt"."buttons"."u32"]
-"home-button-type" = 2
-
-
-["package"]
-"unixnu" = "../UniXNU"
-
-["package"."defconfig"]
-"macos-27.3-26C5035r" = "sheng_macos_defconfig"
-"ipados-27.0.1-24A446" = "sheng_ipados27_defconfig"
-"ipados-26.5.2-23F84" = "sheng_ipados26_defconfig"
-"ipados-17.7.11-21H461" = "sheng_defconfig"
-
-["os_overrides"."ipados-17.7.11-21H461"."components"]
-"include" = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "ShengUfs", "VirtioMmioBlock", "RamBlock", "Adreno740", "AdrenoMetal", "GopFramebuffer", "ShengHidInput", "ShengNovatekTouch", "QcomGeniSpi", "AppleKeyStoreState", "XnuPrelink", "DarwinBoot", "VerifiedRoot", "ShengPreflight", "AirNir", "Ath12kWifi"]
-
-["os_overrides"."ipados-17.7.11-21H461"."kernel"]
-"archives" = ["build-corecrypto-14.py", "build-corecrypto-14.py --namespace", "component:ArmDTPlatform", "component:ArmCpu", "component:SoftwareAES", "build-software-aes-bindings.py", "component:ShengUfs", "component:VirtioMmioBlock", "component:RamBlock", "build-virtio-mmio-bindings.py --component RamBlock --directory build/ram-block", "build-virtio-mmio-bindings.py --component VirtioMmioBlock", "build-mockfs-fixture.py", "build-sheng-platform-power.py", "build-boot-progress.py", "build-libpthread-kernel.py", "component:Adreno740", "build-adreno740-kits.py", "build-adreno740-accelerator.py", "component:ShengHidInput", "component:AppleKeyStoreState", "build-gop-legacy-display.py"]
-"config_fragments" = ["arch:configs/common.config", "soc:configs/sm8550.config", "os:configs/ipados.config"]
-"defconfig" = "sheng_defconfig"
-"patch_series" = ["arch:patches/xnu/series", "soc:patches/xnu/series", "os:patches/xnu/series", "device:patches/xnu/series"]
-
-["os_overrides"."ipados-17.7.11-21H461"."payload"]
-"kernel_args" = ["-v", "serial=3", "debug=0x14e", "kt_fixed_zones=120", "offline-legacy-register=1", "offline-legacy-gop=1", "offline-legacy-unit-scale=2", "offline-legacy-pm=1", "offline-legacy-validate=1", "offline-legacy-transfer=1", "offline-legacy-cpu-present=1", "offline-hid-home=1", "offline-hid-input=1", "offline-legacy-phase=4", "offline-mobile-graphics-client=1", "offline-mobile-graphics-load=1", "offline-apfs-load=1", "boot-progress=2", "-apfs_shared_datavolume", "offline-key-events=1", "native-ufs-root=1", "pmgr=2", "disable-watchdogd=1", "lite=1", "boot-ui-focus4=SpringBoard", "smp=1", "cpufreq=4", "touch=4", "aks=1", "gpu-power=9", "gpu-metal=1", "fb-gpu=1", "banner=0", "gpu-dcvs=1", "gpu-addon=1", "armcpu-spi-ipi=1", "-no_slto_panic", "ml-timeout-lock-panic-scale=40", "touch-hid=1", "data-persist=2", "staged-apps=1", "buttons=1", "backlight=1", "wifi=5", "vsync=120"]
-"size_mib" = 208
-
-["os_overrides"."ipados-17.7.11-21H461"."payload"."adt"]
-"root_match_volume_uuid" = "04769D26-2CA0-4825-B443-E2E5F88300F2"
-
-
-["os_overrides"."ipados-17.7.11-21H461"]
-"remove" = ["payload.root_policies", "payload.runtime", "kernel.prelink.roots"]
-
-["os_overrides"."ipados-26.5.2-23F84"."components"]
-"include" = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "ShengUfs", "VirtioMmioBlock", "RamBlock", "Adreno740", "AdrenoMetal", "GopFramebuffer", "ShengHidInput", "ShengNovatekTouch", "QcomGeniSpi", "AppleKeyStoreState", "XnuPrelink", "DarwinBoot", "VerifiedRoot", "ShengPreflight", "AirNir", "Ath12kWifi"]
-
-["os_overrides"."ipados-26.5.2-23F84"."kernel"]
-"archives" = ["build-corecrypto-14.py", "build-corecrypto-14.py --namespace", "component:ArmDTPlatform", "component:ArmCpu", "component:SoftwareAES", "build-software-aes-bindings.py", "component:ShengUfs", "build-sheng-source-storage.py --policy-dir scripts/policies/ipados-26.5.2-23F84", "component:VirtioMmioBlock", "component:RamBlock", "build-virtio-mmio-bindings.py --component RamBlock --directory build/ram-block", "build-virtio-mmio-bindings.py --component VirtioMmioBlock", "build-mockfs-fixture.py", "build-sheng-platform-power.py", "build-boot-progress.py", "build-libpthread-kernel.py", "component:Adreno740", "build-adreno740-kits.py", "build-adreno740-accelerator.py", "component:ShengHidInput", "component:AppleKeyStoreState", "build-gop-legacy-display.py"]
-"config_fragments" = ["arch:configs/common.config", "soc:configs/sm8550.config", "os:configs/ipados.config"]
-"defconfig" = "sheng_ipados26_defconfig"
-
-["os_overrides"."ipados-26.5.2-23F84"."payload"]
-"kernel_args" = ["-v", "serial=3", "debug=0x14e", "kt_fixed_zones=120", "-no_slto_panic"]
-"size_mib" = 208
-
-["os_overrides"."ipados-26.5.2-23F84"."payload"."adt"]
-"root_match_volume_uuid" = "04769D26-2CA0-4825-B443-E2E5F88300F2"
-
-["os_overrides"."ipados-26.5.2-23F84"]
-"remove" = ["payload.install", "payload.root_policies", "payload.runtime", "kernel.prelink.roots"]
-
-["os_overrides"."ipados-27.0.1-24A446"."kernel"."prelink"]
-# The iPadOS 27 profile's roots plus the USB device and host stacks. Host mode reaches AppleOnboardSerial and AppleSMC only through a metaclass in an
-# OSDynamicCast, and they bring Skywalk, RTBuddy and more: left out, that cast finds nothing.
-"roots" = ["com.apple.AppleFSCompression.AppleFSCompressionTypeZlib", "com.apple.driver.AppleARMPlatform", "com.apple.driver.AppleARMWatchdogTimer", "com.apple.driver.AppleAudioClockLibs", "com.apple.driver.AppleEffaceableStorage", "com.apple.driver.AppleIISController", "com.apple.driver.AppleM2ScalerCSCDriver", "com.apple.driver.AppleMobileFileIntegrity", "com.apple.driver.ApplePMGR", "com.apple.driver.IODARTFamily", "com.apple.filesystems.apfs", "com.apple.iokit.CoreAnalyticsFamily", "com.apple.iokit.IOAVFamily", "com.apple.iokit.IOAudio2Family", "com.apple.iokit.IOCECFamily", "com.apple.iokit.IOCryptoAcceleratorFamily", "com.apple.iokit.IOGPUFamily", "com.apple.iokit.IOHDCPFamily", "com.apple.iokit.IOMobileGraphicsFamily", "com.apple.iokit.IOReportFamily", "com.apple.iokit.IOSlowAdaptiveClockingFamily", "com.apple.iokit.IOStorageFamily", "com.apple.iokit.IOSurface", "com.apple.kec.Libm", "com.apple.kec.corecrypto", "com.apple.kext.AppleMatch", "com.apple.kext.CoreTrust", "com.apple.security.AppleImage4", "com.apple.security.sandbox", "com.apple.iokit.IOHIDFamily", "com.apple.iokit.IOHIDEventDriver", "com.apple.iokit.IOUSBDeviceFamily", "com.apple.driver.AppleUSBXDCI", "com.apple.driver.AppleUSBDeviceMux", "com.apple.iokit.IOUSBHostFamily", "com.apple.driver.usb.AppleUSBXHCI", "com.apple.driver.usb.AppleUSBHub", "com.apple.driver.usb.AppleUSBHostCompositeDevice", "com.apple.driver.usb.IOUSBHostHIDDevice", "com.apple.iokit.IOUSBMassStorageDriver", "com.apple.iokit.IOSCSIArchitectureModelFamily", "com.apple.iokit.IOSCSIBlockCommandsDevice", "!com.apple.driver.AppleOnboardSerial", "!com.apple.driver.AppleSMC"]
-
-["os_overrides"."macos-27.3-26C5035r"."kernel"]
-"config_fragments" = ["arch:configs/common.config", "os:configs/macos.config"]
-"archives" = ["build-corecrypto-14.py", "build-corecrypto-14.py --namespace", "component:ArmDTPlatform", "component:ArmCpu", "build-libpthread-kernel.py", "component:ShengUfs", "component:RamBlock", "component:Adreno740", "fetch-sheng-dts.py", "fetch-adreno-inputs.py", "prepare-sheng-gmu.py", "prepare-sheng-gpu-smmu.py", "prepare-sheng-gmu-votes.py", "build-adreno740-kits.py", "build-adreno740-accelerator.py", "component:SoftwareAES", "component:AppleKeyStoreState", "build-gop-legacy-display-27.py"]
-
-["os_overrides"."macos-27.3-26C5035r"."payload"]
-"timeout" = 1
-# The macOS kernel collection (137 MiB), the Data seed (20 MiB) and the GPU addon (the Metal plugin and Turnip, zlib-compressed).
-# iPadOS 17 and 26 images boot on this device with 208 MiB.
-"size_mib" = 256
-# GPU as on iPadOS 27: fb-bgra=1 renders in system memory with transient attachments in GMEM (Turnip patches), fb-gpu=1 hands the
-# compositor's frames to the render server's GPU copy when the display cannot scan them out directly (dpu-scanout=2).
-# macOS runtime: storage, display, HID, USB, CPU, GPU, audio, Wi-Fi and Bluetooth. AppSync
-# and the launchd watchdog policy (lite) are iPadOS only.
-# The macOS-only switches the kernel reads (timebase-user, cs-lazy, keyboard-lone, armcpu-edge, boot-payload-release, thermal,
-# thermal-level, board-clock) are built-in arguments of the package (BootWatchdogPolicy.c), so that this line stays under the
-# 1000-byte limit with the run arguments; name=0 here turns one off. No -v and no serial=3 here: this kernel has no reader of -v (the boot text is vc-text=1) and no serial device, and serial=3 only
-# starts a thread that polls every 16 ms. armcpu-edge=1 builds the scheduler's two-cluster matrix, so an idle P
-# core takes waiting E work. boot-payload-release=1 returns the GPU addon blob and the packed seed to the VM once they are
-# installed. timebase-user=1 lets userspace read the scaled timebase itself instead of trapping for every read.
-# cs-lazy=1 authenticates a 16 KiB signed block when one of its pages is first used instead of reading every image whole when
-# its signature is added (about 30 s of every boot for the dyld shared cache).
-# keyboard-lone=1 takes a single touchpad contact as the finger although the controller gives it no confidence (it does
-# so for the first seconds of use on macOS). thermal=1 logs the SoC temperatures beside the firmware's frequency limit, and thermal-level=1 gives
-# macOS its thermal pressure level from them (the service thermalmonitord reads). board-clock=7 runs the calendar from the
-# PMIC counter plus the offset stored in the PMIC, and stores it when the system sets the time.
-"kernel_args" = ["debug=0x14e", "kt_fixed_zones=120", "-no_slto_panic", "use_contiguous_hint=0", "native-source-storage=1", "native-ufs-root=1", "offline-mobile-graphics-load=1", "offline-mobile-graphics-client=1", "offline-legacy-register=1", "offline-legacy-gop=1", "offline-legacy-unit-scale=2", "offline-legacy-pm=1", "offline-legacy-validate=1", "offline-legacy-transfer=1", "offline-legacy-cpu-present=1", "offline-legacy-phase=4", "offline-key-events=1", "aks=1", "aks-sls=3", "offline-hid-input=1", "offline-hid-home=1", "touch=4", "touch-hid=1", "buttons=1", "keyboard=1", "log=1", "smp=1", "armcpu-spi-ipi=1", "armcpu-self-ipi=1", "data-persist=2", "backlight=1", "cpufreq=4", "dpu-scanout=2", "no-lc=1", "vsync=120", "vsync-fixed=1", "disable-watchdogd=1", "usb=1", "adsp=2", "audio=12", "wifi=5", "apfs-boot-shim=1", "ethernet=1", "bluetooth=1", "fb-half=2", "gpu-power=9", "gpu-metal=1", "fb-gpu=1", "fb-bgra=1", "gpu-dcvs=1", "gpu-addon=1", "timebase-hz=24000000", "ca-triple-buffer=1", "ca-free-wakeup=1", "autoreset=7200", "uefi-watchdog=1", "diag=1", "diag-export=7140", "gpu-trace=1", "log-gpu=1", "log-video=1", "log-bluetooth=3", "build-tag=s00000", "ci-mps=0"]
-
-# WindowServer presents 8-bit BGRA, which the display pipes scan out directly, instead of half float converted by the GPU each frame:
-# QuartzCore's IOMFBDisplay::framebuffer_pixel_format (26C5035r, dyld_shared_cache_arm64e.03 file offset 0x5de1134) keeps 'RGhA' on
-# `tbnz w8, #0` while CADeviceIsVirtualized is set (vmm-present). The branch becomes a NOP as a fixup of signed text, applied when
-# the page passes code signing validation; a write into the mapped page (the plugin's former ca-fb-8bit) made the page invalid and
-# code signing killed WindowServer.
-"text_fixups" = ["dyld_shared_cache_arm64e.03,5de1134,08060037,1f2003d5"]
-
-["os_overrides"."macos-27.3-26C5035r"."payload"."install"]
-"title" = "Initialize macOS Data and boot"
-"confirm" = "Erase macOS Data and initialize it from this installation seed?"
-"confirm_titles" = ["Initialize Data and boot"]
-"confirm_args" = ["data-reset=1"]
-
-["os_overrides"."macos-27.3-26C5035r"."payload"."adt"]
-# T6050, the chip of Mac17,11.
-"chip_id" = "6050"
-# The 6 GiB bootstrap window spans the high bank. DarwinBoot lists the holes
-# and firmware reservations so XNU skips them when creating VM pages.
-"owned_memory_size" = "0x180000000"
-"owned_memory_excluded_ranges" = 64
-# DarwinBoot records where the payload RAM disk and the entry's initrd buffer lie in the firmware's memory map
-# (sysctl kern.boot_payload_memory).
-"loader_inputs" = true
-# XNU adopts the low bank through DarwinBoot's free-range table. Keep the
-# fixed ADSP buffer outside the VM allocator.
-"owned_memory_outside_ranges" = 64
-"owned_memory_outside_reserved" = ["0xd0000000:0x10000"]
-
-["os_overrides"."macos-27.3-26C5035r"."payload"."runtime"]
-"target" = "macos27"
-"build" = "26C5035r"
-# The Adreno Metal plugin (macos27 build) in the payload's addon, with the boot shim: the kernel writes it to /Library/GPUBundles.
-"gpu_addon" = true
-# The macOS seed keeps the Data template's owners, so it is made as root (runtime.py prints the command).
-"data_seed_tool" = "scripts/make-macos-data-seed.py"
-"skip_setup" = false
-# The persistent Data store sits below the 1 GiB log reserve at the end of userdata and must clear the root image
-# (16.4 GiB with OS, SystemOS, App and their .vroot tables). 215 GiB overlapped it by 36 MiB; 210 GiB leaves 5 GiB.
-"data_gib" = 210
-# The owner apfs_boot_util for the read-only root container (launchd mount-phase-1/2), with apfs-boot-shim=1.
-"boot_shims" = true
-# The audio server plug-in as a macOS driver bundle in /Library/Audio/Plug-Ins/HAL (Library/ files of the addon).
-"audio_target" = "arm64e-apple-macos27.0"
-# The WiFi supplicant runs from /private/var/ngpu/bin; its job is a plist of /Library/LaunchDaemons (no launchd cache merge).
-"wifi_target" = "macos27"
-# Bluetooth: the patched daemon and BlueTool in the addon's sbin (shown over /usr/sbin), the capability library in its lib.
-"bluetooth_target" = "macos27"
-"wifi_bin_prefix" = "bin"
-
-["os_overrides"."macos-27.3-26C5035r"]
-"remove" = ["payload.skip_setup_tool", "payload.runtime.wallpapers", "payload.runtime.audio_system_plugins", "payload.runtime.wifi_launchd_cache", "payload.runtime.appsync", "payload.runtime.launchd_job_environment"]
-
-["os_overrides"."macos-27.3-26C5035r"."components"]
-# SoftwareAES: NativeAES.cpp is compiled against the 26C5035r IOAESAccelerator fixture (build-gop-legacy-display-27.py), not with
-# its component build; AppleImage4 waits for an IOAESAccelerator service.
-"include" = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot", "ShengPreflight", "ShengUfs", "QcomGeniSpi", "QcaBluetooth", "RamBlock", "GopFramebuffer", "AppleKeyStoreState", "Adreno740", "AdrenoMetal", "SoftwareAES"]
-
-["os_overrides"."macos-27.3-26C5035r"."bootimg"]
-"template" = false
-"max_image_bytes" = 202375168
+schema_version = 2
+
+[board]
+# The build and boot image steps refuse the repository while this is true. The board inputs are
+# complete, so it is false; the first build still needs the uefi-yudi firmware checkout.
+example = false
+name = "yudi"
+soc = "SM8475"
+soc_source = "sm8475"
+os_profile = "ipados-17.7.11-21H461"
+description = "Xiaomi Pad 6 Max 14"
+kit = "yudi"
+
+[components]
+# Stage 1-5 set: UEFI, UniXNU menu, payload, DarwinBoot, kernel entry. No storage, GPU,
+# input or network component is selected yet; add each one with its own porting record entry.
+include = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "RamBlock", "XnuPrelink", "DarwinBoot", "AppleKeyStoreState",
+           # S5: the Legacy display provider. The firmware GOP framebuffer is the
+           # only scanout source; the display is published over it before launchd.
+           "GopFramebuffer"]
+
+[kernel]
+defconfig = "yudi_defconfig"
+
+# The packaging script selects the defconfig of each OS profile from [package.defconfig].
+config_fragments = ["arch:configs/common.config", "soc:configs/sm8475.config", "os:configs/ipados.config"]
+patch_series = ["arch:patches/xnu/series", "soc:patches/xnu/series", "os:patches/xnu/series", "device:patches/xnu/series"]
+# Archive order copied from the arm64 profile defaults (arrays replace inherited arrays) with the
+# board UFS archive inserted after the AES bindings. build-yudi-ufs.py compiles the unverified
+# ShengUfs runtime because the official ShengUfs component always requires the authenticated
+# 21H461 policy bundle, which this repository cannot produce yet (no root images).
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "component:ArmDTPlatform",
+  "component:ArmCpu",
+  "component:SoftwareAES",
+  "build-software-aes-bindings.py",
+  # S4: the RAM block driver publishes the payload's packed Data seed so the
+  # kernel can mount a writable /private/var (yudi-data-volume.patch).
+  "component:RamBlock",
+  "build-yudi-ufs.py",
+  # S4: AMFI waits for an ApplePMGRNub that ApplePMGR never publishes on SM8475
+  # and panics ("AMFI: No PMGR?"). build-platform-power.py compiles the guarded
+  # bridge that publishes the original nub class; yudi-pmgr=2 selects it.
+  "build-platform-power.py",
+  # Bring-up diagnostics: scripts/YudiBootLog.cpp copies the kernel message ring
+  # into the ShengUfs log window (the last 32 MiB of userdata, log=1). The
+  # archive is force-loaded through CONFIG_XNU_EXTRA_LD_ARCHIVES because the xnu
+  # hooks reference yudi_log_flush() weakly.
+  "build-yudi-boot-log.py",
+  "build-mockfs-fixture.py",
+  "build-libpthread-kernel.py",
+  # S4: the AppleKeyStore stand-in answers libaks/MKBEventsRegister for this
+  # board (no keybag, no passcode); scripts/YudiKeyStore.cpp supplies its
+  # platform hooks and publishes the service before launchd (aks=1).
+  "component:AppleKeyStoreState",
+  "build-yudi-keystore.py",
+  # S5: GopFramebuffer owns the display ABI (OwnedLegacyDisplay).
+  "build-gop-legacy-display.py",
+]
+
+[device_tree]
+source = "device:dts/yudi.dts"
+include_dirs = ["soc:dts"]
+
+[userdata]
+# From the stock GPT entry 34 ("userdata"): first LBA 3413504, open-ended (last_lba < first_lba),
+# so Android grows it to the end of the disk. Both bounds are now read from the unit itself:
+# the NativeUfs probe (native-ufs-probe=11) reported userdata first=0x341600 last=0x3adf3fa in
+# 4096-byte sectors, so the earlier conservative 61731322 is replaced (spec.md correction C36).
+first_lba = 3413504
+last_lba = 61731834
+lba_bytes = 4096
+
+[firmware]
+# Scripts that run before the firmware build, with UNIXNU_UEFI (the firmware checkout) and
+# UNIXNU_DEVICE (this repository) in the environment: extract the yudi firmware archive,
+# build the firmware device tree, check the memory map. Add them with the uefi-yudi repository.
+# preflight = ["scripts/check-yudi.py"]
+
+# The official fastboot archive of yudi the firmware inputs come from. The hashes below are the
+# package this repository was built from (OS3.0.6.0.VMHCNXM, 20260715); the download URL of that
+# exact build still has to be recorded before a preflight script can fetch it.
+# ["firmware"."image"]
+# "url" = "REQUIRED_FIRMWARE_URL"
+# "sha256" = "1851365849930cef57b6948414d8853a322285b4ba0c01544c6c53773c4712ea"
+# "md5" = "5401de251056d7f89259987d2eea244a"
+# "bytes" = 8189430909
+
+# uefi-yudi, derived from hhyygg2009/uefi-liuqin (Mu-Silicium, WaipioPkg base).
+# FD window: the stock uefiplat.cfg reserves 0xA7000000 +0x400000 for "UEFI FD" and
+# 0xA7400000 +0x200000 for "UEFI FD Reserved". The first MiB of that window must stay
+# untouched: PlatformPei's GetXblHobAddresses scans it for the XBL HOB builder and the vendor
+# drivers fail without it. The image therefore uses 0xA7100000 +0x300000, which fits the rest of
+# the stock window exactly (see spec.md correction C6).
+config = "yudi"
+dsc = "Platforms/Xiaomi/yudiPkg/yudi.dsc"
+fd = "Build/yudiPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
+packages = ["{uefi}", "{uefi}/Platforms/Xiaomi", "{uefi}/Silicon/Qualcomm", "{uefi}/Silicon/Silicium", "{uefi}/Common/Mu", "{uefi}/Common/Mu_OEM_Sample", "{tree}/package", "{tree}/drivers/DarwinBoot", "{edk2}"]
+
+[bootimg]
+# The device tree of the boot image, relative to the build tree; a firmware preflight
+# script builds it.
+# dtb = "build/yudi/yudi.dtb"
+
+# The stock ABL blanks the panel when the boot device tree has no splash region (seen on
+# liuqin, same bootloader family). Both the yudi base device tree (dtbo entry 34) and its
+# uefiplat.cfg reserve 0xb8000000 + 0x2b00000 as "cont_splash_region" / "Display Reserved".
+[[bootimg.dtb_node]]
+path = "/reserved-memory/splash_region"
+props = [
+  { name = "label", type = "s", value = "cont_splash_region" },
+  { name = "reg", type = "x", value = ["0x0", "0xb8000000", "0x0", "0x2b00000"] },
+]
+
+[bootimg.image]
+# Stock boot.img is header v4 and the firmware boots with v4. A v0 image (the reference's
+# legacy layout) did not jump: the device stayed in fastboot. The ABL of this Android 15 device
+# stages the vendor_boot vendor_ramdisk as initrd and ignores boot.img's ramdisk, so the payload
+# has to arrive through vendor_boot (spec.md correction C20).
+header_version = 4
+pagesize = 4096
+
+[firmware.defines]
+DEVICE_MODEL = "yudi"
+# uefi-yudi's own build_uefi.py passes this; without it the DSC compiles
+# "-D ENABLE_SECUREBOOT=" (empty) and SecureBootHandler.c fails.
+ENABLE_SECUREBOOT = "0"
+
+[payload]
+volume = "YUDIESP"
+# boot_a is 192 MiB, so the image fits either way. The size is 64 MiB because the
+# bootloader's ramdisk staging did not deliver a 160 MiB volume: initrd-start held a stale
+# LZ4 Android ramdisk and the staging range is not fully readable (spec.md correction C19).
+# 64 MiB holds the 51 MB kernel with room for the ADT and the configuration.
+size_mib = 64
+loader = "firmware"
+title = "UniXNU"
+# Must equal the size of the first memory node in dts/yudi.dts (devicetree.py rejects a
+# mismatch). The node uses the high run 0x840000000 +0x140000000 reported by a reference
+# bring-up (dtmem read of the bootloader tree); the low 4 GiB is fragmented and mostly
+# reserved, so a low window would leave XNU almost nothing. Verify against our own boot before
+# relying on it.
+dram_size = "0x140000000"
+# The entry probe is off for this step: with _arm_vm_init returning, the kernel is past the
+# bootstrap page tables, so the next question is answered by its own video console. No probe
+# keys means no patch and no forced reset; the screen keeps the loader diagnostics until XNU
+# draws its log (C24).
+# A DEVELOPMENT kernel keeps kprintf off unless both flags below are set: DB_KPRT (0x8) clears
+# disable_serial_output and -enable_kprintf_spam clears disable_kprintf_output. patch_low_glo()
+# only sets lowGlo.lgStext, so debug=0x8 is safe here (C26 follow-up).
+kernel_args = ["-v", "serial=3", "debug=0x8", "-enable_kprintf_spam",
+  # S4: the SHNGROOT image built from the 21H461 OS/SystemOS disk images is flashed to
+  # userdata (the official install target); the driver publishes its windows as block devices.
+  # The unverified transport needs native-ufs-unauth-root, and bsd_init accepts the read-only
+  # block root with yudi-root-unverified (patches/xnu/yudi-root-unverified.patch) because this
+  # board's boot chain has no im4m identity. wait=0 pauses with IODelay instead of spinning.
+  "native-ufs-root=1", "native-ufs-root-partition=userdata", "native-ufs-unauth-root=1",
+  "native-ufs-wait=0", "native-ufs-diagnostics=0", "yudi-root-unverified=1",
+  # Persistent log: ShengUfs opens the last 32 MiB of userdata with log=1 and
+  # keeps it clear of the flashed root image; scripts/YudiBootLog.cpp copies the
+  # kernel message ring there so recovery adbd can read it (no photograph).
+  # Do not add msgbuf=<n>: oslog_init_msgbuf runs at STARTUP_RANK_SECOND and
+  # log_setsize's 1 MiB Z_WAITOK allocation hangs the boot before the console.
+  # The DEVELOPMENT default ring (CONFIG_MSG_BSIZE 128 KiB) is what is mirrored.
+  "log=1",
+  # Bring-up only: the sealed-root trust cache is absent, so AMFI refuses PID 1.
+  "amfi_get_out_of_my_way=1",
+  # Bring-up: the sandbox policy refuses PID 1’s credential transition on an
+  # unauthenticated root; the kernel ignores only that denial for pid 1 (C48).
+  "yudi-skip-sandbox=2",
+  # Bring-up: launchd spawns its early boot tasks with panic-on-exit; the first
+  # one that fails without a writable Data volume (tzinit, exit 30) panicked the
+  # kernel and hid the rest of the boot. Keep launchd itself fatal, but let the
+  # other critical jobs exit so the log shows every missing piece.
+  "panic_on_crash_disabled=1",
+  # S4: mount the payload Data seed (yudi-data-volume.patch) at /private/var.
+  # The UUID is the APFS volume inside the packed seed, read back with
+  # fsapfsinfo from the reference-pack layout (same installation as the
+  # 32 MiB dense seed). reference, unverified.
+  "yudi-data-volume=1",
+  "yudi-data-uuid=76BACD4A-80F1-48F0-B5B6-5A3DE1F123A5",
+  # S4: publish the AppleKeyStore stand-in before launchd
+  # (patches/xnu/yudi-aks-publish.patch + scripts/YudiKeyStore.cpp) so libaks
+  # and MKBEventsRegister find a state service. aks-sls=3 reports "no passcode":
+  # this board has no keybag, and the service protects nothing.
+  "aks=1", "aks-sls=3",
+  # S4: compose the SHNGROOT SystemOS window (the "SystemCryptex" APFS volume, which
+  # carries the dyld shared cache) over the read-only root as a union before launchd.
+  # If the composition does not expose the cache, the same volume is mounted at
+  # /private/preboot and dyld is given DYLD_SHARED_CACHE_DIR through the init
+  # environment. The kernel reports what it saw with yudi-sysos lines (C52).
+  "yudi-systemos-union=1",
+  # mode 2: both AMFI and sandbox refuse the init exec label update on an
+  # unauthenticated root; ignore every exec label-update denial (C49).
+  # Temporary: raw-LBA FNV-1a dump of the flashed userdata image (scripts patched UFS driver).
+  "yudi-lba-hash=1",
+  # AMFI waits for an ApplePMGRNub service before the calendar is initialized. Mode 2
+  # publishes the original nub over the guarded ShengPlatformPower provider
+  # (scripts/build-platform-power.py); no power operation is implemented. The kernel step
+  # refuses a native-UFS root boot without exactly one pmgr=2 (payload.py check_native_root).
+  "pmgr=2",
+  # Display (S5): load the prelinked IOMobileGraphicsFamily, then register the
+  # owned Legacy provider over the firmware framebuffer (phase 1: allocate, init,
+  # then attach and start once IOSurface is published).
+  "offline-mobile-graphics-load=1", "offline-legacy-register=1", "offline-legacy-phase=2",
+  # startHardware() refuses without this: it maps the provider memory and checks
+  # it against PE_current_console (base, extent, dimensions).
+  "offline-legacy-gop=1"]
+# No entry probe: b0149 fixes the fiq_context_init hang that stopped the kernel right after
+# _PE_init_printf (yudi-virtual-timer-only.patch). The kernel is expected to reach the text
+# console on its own, so a probe would only spin at initialize_screen and hide the log.
+# No entry probe for this step: with the framebuffer marked physical the kernel should own its
+# video console, and the probe's band painter reads Video[0] (now odd) and would fault (C25).
+# The screen keeps the loader diagnostics until XNU draws its log.
+
+[package]
+# The UniXNU checkout, relative to this repository: scripts/package.sh reads it.
+unixnu = "../UniXNU"
+
+[package.defconfig]
+"ipados-17.7.11-21H461" = "yudi_defconfig"
+
+[payload.adt]
+# Identity seed values carried over from the SM8475 liuqin port; not yet confirmed on yudi.
+# Supply the board's identity seed through --unique-chip-id.
+chip_id = "207"
+unique_chip_id = "required"
+# The DarwinBoot window: XNU's physical memory is boot_args.memSize, i.e. exactly this
+# size, for the whole life of iPadOS (kernel, kexts and every process share it). Without
+# the property the loader uses its WINDOW_SIZE default of 256 MiB, and iOS userland
+# exhausts it two minutes after launch (memorystatus: 6501 available pages). The window
+# has to fit one conventional-memory run in the firmware's EFI map; uefi-yudi's
+# MemoryMapLib publishes the first 4 GiB of the measured 5 GiB high run as "DRAM High"
+# plus 2 MiB of alignment slack (minimum 256 MiB, maximum 8 GiB, 2 MiB steps).
+owned_memory_size = "0x100000000"
+# The APFS root volume of the OS disk image in the flashed userdata image (OS profile
+# [root] os_volume_uuid). IOFindBSDRoot matches this IOMedia by UUID through
+# /chosen/root-matching instead of a RAM root (docs/zh/guide/userdata.md).
+root_match_volume_uuid = "04769D26-2CA0-4825-B443-E2E5F88300F2"
+# S4: the payload carries a packed (DBRDISK1) Data seed, so DarwinBoot fills
+# the PackedRAMDisk memory-map placeholder and NativeRamBlock publishes it.
+packed_data_ramdisk = true
