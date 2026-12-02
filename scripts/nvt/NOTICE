@@ -1,0 +1,12 @@
+ShengNovatekTouch
+Copyright the UniXNU/ShengNovatekTouch contributors
+Licensed under the Apache License, Version 2.0 (scripts/nvt/LICENSE)
+
+Vendored from https://github.com/UniXNU/ShengNovatekTouch at commit
+4d6133c374c4980a1fa82879ad25b5ef2ae47896 (NvtProtocol.c, NvtProtocol.h), so the
+bootloader sequence the yudi SPI probe runs is pinned without a network checkout:
+
+  NvtProtocol.c  6c641cce6e6edd320042a7c29fc44722e596e9c212d278ae3f02afed1faa66ba
+  NvtProtocol.h  c64465269b7a2ebf97b3c426505db91d77170e88a7cc8281e3916b166a0c9ed5
+
+The files are unmodified; build-yudi-spi.py refuses a copy whose hash differs.

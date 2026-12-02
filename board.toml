@@ -56,9 +56,37 @@ archives = [
   # platform hooks and publishes the service before launchd (aks=1).
   "component:AppleKeyStoreState",
   "build-yudi-keystore.py",
-  # S5: GopFramebuffer owns the display ABI (OwnedLegacyDisplay).
+  # S5 (plan B): GopFramebuffer's Legacy provider (NativeLegacyDisplay) publishes
+  # IOMobileFramebuffer over the firmware GOP framebuffer; the probe attaches its
+  # display-subsystem node under /arm-io so userland discovery can enumerate it.
   "build-gop-legacy-display.py",
+  # 6.13.6: kernel-side export of the Data volume's SpringBoard*.ips crash
+  # report (scripts/YudiCrashLog.cpp). YudiDisplayProbe.o references
+  # yudi_crash_log_scan(), so this archive must come after the display one.
+  "build-yudi-crash-log.py",
+  # 6.14: the synthetic digitizer (scripts/YudiTouch.cpp, spec 6.14). It binds
+  # the original IOHIDDevice constructor/vtable from the prelink candidate and
+  # publishes a digitizer + Consumer Home before the Novatek controller exists.
+  # YudiDisplayProbe.o references yudi_touch_probe().
+  "build-yudi-touch.py",
+  # 7.3.5 (Phase 2): the real touch bus. scripts/YudiSpi.cpp votes the SE13 clocks,
+  # muxes gpio48-51 to qup13 and drives UniXNU's GENI SPI library over the Novatek
+  # controller; build-yudi-spi.py compiles it with the pinned bootloader protocol.
+  "build-yudi-spi.py",
 ]
+
+# The ADT generator rebuilds /chosen and /product from this table; nodes of those
+# names in the hardware DTS are replaced, so display properties go here (C104).
+# libMobileGestalt copies the display keys from IODeviceTree:/product and its
+# MainScreenScale answer stays 0 without them; FrontBoardServices' display-mode
+# initializer then traps (preferredScale/scaleOverride both 0).
+[adt.chosen.u32]
+display-scale = 2
+main-screen-scale = 2
+
+[adt.product.u32]
+display-scale = 2
+main-screen-scale = 2
 
 [device_tree]
 source = "device:dts/yudi.dts"
@@ -127,6 +155,14 @@ DEVICE_MODEL = "yudi"
 # uefi-yudi's own build_uefi.py passes this; without it the DSC compiles
 # "-D ENABLE_SECUREBOOT=" (empty) and SecureBootHandler.c fails.
 ENABLE_SECUREBOOT = "0"
+# C72: Include/DXE.inc and APRIORI.inc guard UniXNURamDiskDxe and
+# YudiPayloadDiagDxe with "!if $(YUDI_INITRD_DISK_ENABLED) == 1". Only the
+# -D list above reaches the EDK II build, so without this row the firmware is
+# built without either driver: no BlockIo/FAT for the payload, and UniXNU
+# falls back to its built-in configuration with the red "not found" error.
+# uefi-yudi/scripts/build-yudi.sh has always passed it explicitly; this makes
+# the unixnu path equivalent.
+YUDI_INITRD_DISK_ENABLED = "1"
 
 [payload]
 volume = "YUDIESP"
@@ -201,13 +237,48 @@ kernel_args = ["-v", "serial=3", "debug=0x8", "-enable_kprintf_spam",
   # (scripts/build-platform-power.py); no power operation is implemented. The kernel step
   # refuses a native-UFS root boot without exactly one pmgr=2 (payload.py check_native_root).
   "pmgr=2",
-  # Display (S5): load the prelinked IOMobileGraphicsFamily, then register the
-  # owned Legacy provider over the firmware framebuffer (phase 1: allocate, init,
-  # then attach and start once IOSurface is published).
-  "offline-mobile-graphics-load=1", "offline-legacy-register=1", "offline-legacy-phase=2",
-  # startHardware() refuses without this: it maps the provider memory and checks
-  # it against PE_current_console (base, extent, dimensions).
-  "offline-legacy-gop=1"]
+  # Display (S5, plan B): GopFramebuffer's Legacy provider. offline-mobile-graphics-load
+  # runs the prelinked family, offline-legacy-register builds the owned subclass, and
+  # phase 4 publishes the display-subsystem nub under /arm-io with the firmware GOP
+  # framebuffer as its memory. Validate/transfer/cpu-present enable the one-frame CPU
+  # copy path; no GPU provider is selected, so every swap takes it.
+  "offline-mobile-graphics-load=1", "offline-legacy-register=1", "offline-legacy-phase=4",
+  "offline-legacy-pm=1", "offline-legacy-validate=1", "offline-legacy-transfer=1",
+  "offline-legacy-cpu-present=1", "offline-legacy-gop=1",
+  # Userland focus and display-mode parity with sheng's iPadOS 17 set. vsync=120 is
+  # consumed by NativeLegacyDisplay (refresh tick/properties); offline-mobile-graphics-client
+  # runs the family's client probe. boot-progress/boot-ui-focus4/disable-watchdogd/
+  # offline-legacy-unit-scale are sheng-specific args and are inert here (the unit scale
+  # comes from /chosen/display-scale in the device tree).
+  "offline-mobile-graphics-client=1", "offline-legacy-unit-scale=2",
+  "vsync=120", "boot-progress=2", "boot-ui-focus4=SpringBoard", "disable-watchdogd=1",
+  # Discovery diagnostics: report the published service's registry identity and keep
+  # the open-attempt trace, so "not enumerated" and "open denied" stay distinguishable.
+  "yudi-ioservice=1", "yudi-iokit-open=1", "yudi-dyld-probe=1",
+  # 6.13.6: copy the newest SpringBoard*.ips key windows from the Data volume
+  # into the message ring (200 s + 3 rounds x 30 s).
+  "yudi-crash-log=1",
+  # 6.14: publish the synthetic digitizer 20 s after the first userland IOMFB
+  # client, swipe up once and send a Consumer Home report (lock screen).
+  "yudi-touch=1", "yudi-touch-delay=20", "yudi-touch-home=1",
+  # 7.3.5: the GENI SPI SE4 pad-level probe (scripts/YudiSpi.cpp), 25 s after the display
+  # starts. Stages 1-3 read the clock/GENI state and the SE4 identity; 4-8 drive the pads
+  # by hand, identify the controller and sweep its bootloader registers. Stage 9 writes the
+  # vendor ILM/DLM image (compiled in by build-yudi-spi.py) through the pads and checks the
+  # bootloader CRC; stage 10 reads the THP frames once the firmware reports reset state
+  # 0xa0-0xaf. The pin mux stays behind yudi-spi-mux=1 because the TLMM access resets the
+  # machine (C117).
+  "yudi-spi=10", "yudi-spi-delay=25", "yudi-spi-mux=1", "yudi-nvt-probe=1",
+  # 6.13.6.1: .ips reports are not written inside the boot window, so dump the
+  # SIGTRAP thread's integer registers for SpringBoard (validator x24-x28).
+  "yudi-sig-regs=1",
+  # Retention for boot diagnosis: raise XNU's message ring from the 128 KiB
+  # CONFIG_MSG_BSIZE default to 1 MiB (subr_log.c parses this and calls
+  # log_setsize). The persistent window mirrors whatever the ring holds, and
+  # its pre-init snapshot sits at block 4096 (16 MiB in), so 256 data blocks
+  # stay well inside the window. Needed because SpringBoard/watchdogd trap late
+  # in boot and 128 KiB wrapped away their context.
+  "msgbuf=0x100000"]
 # No entry probe: b0149 fixes the fiq_context_init hang that stopped the kernel right after
 # _PE_init_printf (yudi-virtual-timer-only.patch). The kernel is expected to reach the text
 # console on its own, so a probe would only spin at initialize_screen and hide the log.
@@ -232,9 +303,17 @@ unique_chip_id = "required"
 # the property the loader uses its WINDOW_SIZE default of 256 MiB, and iOS userland
 # exhausts it two minutes after launch (memorystatus: 6501 available pages). The window
 # has to fit one conventional-memory run in the firmware's EFI map; uefi-yudi's
-# MemoryMapLib publishes the first 4 GiB of the measured 5 GiB high run as "DRAM High"
-# plus 2 MiB of alignment slack (minimum 256 MiB, maximum 8 GiB, 2 MiB steps).
-owned_memory_size = "0x100000000"
+# MemoryMapLib publishes the first 4 GiB of the measured 5 GiB high run as "DRAM High".
+#
+# C71: the window starts at run + 0x7C0000, not run + 0x4000 as that row's comment
+# assumed (the offset is the kernel base's position inside its 2 MiB block). A 4 GiB
+# window therefore ended 5.75 MiB past the published run, and XNU's early page steals
+# from the top of the window, so they landed in DRAM the firmware never published:
+# 5/5 boots at 4088 MiB and at 256 MiB, but hangs at 4 GiB. 0xFF800000 is the largest
+# 2 MiB-aligned window that still ends inside the published row (in-bounds maximum
+# 0xFF840000). Only 8 MiB less than 4 GiB; raise this only together with the published
+# row (publish more of the measured run after verifying the tail).
+owned_memory_size = "0xFF800000"
 # The APFS root volume of the OS disk image in the flashed userdata image (OS profile
 # [root] os_volume_uuid). IOFindBSDRoot matches this IOMedia by UUID through
 # /chosen/root-matching instead of a RAM root (docs/zh/guide/userdata.md).
