@@ -1,0 +1,35 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -200,6 +200,7 @@
+ #endif /* SKYWALK */
+ 
+ #include <pexpert/pexpert.h>
++#include <pexpert/device_tree.h>
+ #include <machine/pal_routines.h>
+ #include <console/video_console.h>
+ 
+@@ -597,6 +598,24 @@
+ 
+ 	printf(copyright);
+ 
++	/* E1: the loader's Stage 4 record and the command line it handed over. The record is the
++	 * /chosen/yudi-darwinboot string DarwinBoot fills before ExitBootServices; printing it here
++	 * puts base/entry/framebuffer/EL and the page-table registers into the persistent log. */
++	printf("boot-args: %s\n", PE_boot_args());
++	{
++		DTEntry chosen = NULL;
++		void const *record = NULL;
++		unsigned int recordSize = 0;
++
++		if (SecureDTLookupEntry(NULL, "/chosen", &chosen) == kSuccess &&
++		    SecureDTGetProperty(chosen, "yudi-darwinboot", &record, &recordSize) == kSuccess &&
++		    record != NULL && recordSize != 0) {
++			printf("DARWINBOOT: %.*s\n", (int)recordSize, (const char *)record);
++		} else {
++			printf("DARWINBOOT: no handoff record in /chosen\n");
++		}
++	}
++
+ #if CONFIG_DEV_KMEM
+ 	bsd_init_kprintf("calling dev_kmem_init\n");
+ 	dev_kmem_init();

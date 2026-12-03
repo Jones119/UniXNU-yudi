@@ -1,0 +1,126 @@
+--- a/osfmk/kern/task.c
++++ b/osfmk/kern/task.c
+@@ -10285,3 +10285,123 @@
+ 	char *name = proc_best_name(task_get_proc_raw(task));
+ 	strlcpy(buf, name, size);
+ }
++
++#if defined(__arm64__) && defined(MACH_BSD)
++#include <arm/thread.h>
++#include <mach/arm/thread_status.h>
++#include <string.h>
++
++extern void yudi_bb_sample(void);
++
++/*
++ * 6.13.5: backboardd never opens the display provider, so sample its user
++ * threads to see where it actually is. The board probe calls this once a
++ * second across 100-240 s and only prints when the sampled pc set changes;
++ * no boot-arg is parsed here. printf() lines are mirrored by the persistent
++ * log, so a hang after the sample still leaves a record.
++ */
++void
++yudi_bb_sample(void)
++{
++	static uint64_t last_tid[32];
++	static uint64_t last_pc[32];
++	static uint64_t last_lr[32];
++	static unsigned last_count;
++	static boolean_t last_valid;
++	task_t task;
++	task_t target = TASK_NULL;
++	thread_t th;
++	uint64_t tids[32];
++	uint64_t pcs[32];
++	uint64_t lrs[32];
++	unsigned count = 0;
++	unsigned shown = 0;
++	boolean_t changed = FALSE;
++
++	lck_mtx_lock(&tasks_threads_lock);
++	queue_iterate(&tasks, task, task_t, tasks) {
++		char name[64];
++
++		if (task == kernel_task || task->map == VM_MAP_NULL) {
++			continue;
++		}
++		name[0] = '\0';
++		task_best_name(task, name, sizeof(name));
++		if (strncmp(name, "backboardd", sizeof("backboardd") - 1) != 0) {
++			continue;
++		}
++		task_reference(task);
++		target = task;
++		break;
++	}
++	lck_mtx_unlock(&tasks_threads_lock);
++
++	if (target == TASK_NULL) {
++		printf("yudi-bb: no backboardd task\n");
++		return;
++	}
++
++	task_lock(target);
++	queue_iterate(&target->threads, th, thread_t, task_threads) {
++		struct arm_saved_state *ss = get_user_regs(th);
++
++		if (ss == NULL) {
++			continue;
++		}
++		if (count < 32) {
++			tids[count] = (uint64_t)thread_tid(th);
++			pcs[count] = (uint64_t)get_saved_state_pc(ss);
++			lrs[count] = (uint64_t)get_saved_state_lr(ss);
++		}
++		++count;
++	}
++	task_unlock(target);
++
++	shown = count < 32 ? count : 32;
++	if (!last_valid || shown != last_count ||
++	    memcmp(tids, last_tid, shown * sizeof(tids[0])) != 0 ||
++	    memcmp(pcs, last_pc, shown * sizeof(pcs[0])) != 0 ||
++	    memcmp(lrs, last_lr, shown * sizeof(lrs[0])) != 0) {
++		changed = TRUE;
++	}
++	if (!changed) {
++		task_deallocate(target);
++		return;
++	}
++	memcpy(last_tid, tids, shown * sizeof(tids[0]));
++	memcpy(last_pc, pcs, shown * sizeof(pcs[0]));
++	memcpy(last_lr, lrs, shown * sizeof(lrs[0]));
++	last_count = shown;
++	last_valid = TRUE;
++
++	{
++		mach_vm_address_t ai = task_get_all_image_info_addr(target);
++
++		if (ai != 0) {
++			struct user64_dyld_all_image_infos infos = {};
++			kern_return_t kr;
++
++			kr = vm_map_read_user(target->map, (vm_map_offset_t)ai,
++			    &infos, sizeof(infos));
++			if (kr == KERN_SUCCESS) {
++				printf("yudi-bb: task pid=%d addr=0x%llx ver=%u slide=0x%llx base=0x%llx t=%u\n",
++				    task_pid(target), (unsigned long long)ai, infos.version,
++				    (unsigned long long)infos.sharedCacheSlide,
++				    (unsigned long long)infos.sharedCacheBaseAddress, count);
++			} else {
++				printf("yudi-bb: task pid=%d addr=0x%llx read=%d slide=? t=%u\n",
++				    task_pid(target), (unsigned long long)ai, (int)kr, count);
++			}
++		} else {
++			printf("yudi-bb: task pid=%d addr=0 slide=? t=%u\n", task_pid(target), count);
++		}
++	}
++
++	for (unsigned index = 0; index < shown; ++index) {
++		printf("yudi-bb: t=%llx pc=0x%llx lr=0x%llx\n",
++		    (unsigned long long)tids[index], (unsigned long long)pcs[index],
++		    (unsigned long long)lrs[index]);
++	}
++	task_deallocate(target);
++}
++#endif /* __arm64__ && MACH_BSD */

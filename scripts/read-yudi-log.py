@@ -37,6 +37,10 @@ EXTENSION_AT = 292
 MAGIC = b'YUDILOG1'
 FLAG_DATA_COMPLETE = 1
 FLAG_PANIC = 2
+# The one-shot pre-init record lives at this fixed block of the window; the
+# periodic mirror only uses blocks 0..33.
+FLAG_SNAPSHOT = 4
+SNAPSHOT_BLOCK = 4096
 BOARD = Path(__file__).resolve().parent.parent / 'board.toml'
 RECOVERY_REPORT = Path(__file__).resolve().parent.parent / 'build/recovery/build-report.json'
 # The recovery adbd runs as root and native Linux reaches /dev/bus/usb through
@@ -141,6 +145,67 @@ def pull_region(serial, skip_blocks, blocks, destination):
     return command
 
 
+def read_snapshot(serial, skip_blocks, window_blocks, output, session):
+    """The pre-init record the kernel keeps above the periodic mirror.
+
+    scripts/YudiBootLog.cpp writes the ring once from load_init_program(), at a
+    fixed block the periodic checkpoints never touch, so the display and
+    IOSurface start-up lines survive the 128 KiB ring wrapping. A record from an
+    earlier boot keeps that boot's session UUID and is ignored.
+    """
+    if window_blocks <= SNAPSHOT_BLOCK + 1:
+        return None
+    scratch = output / '.yudi-log-snapshot-header.bin'
+    pull_region(serial, skip_blocks + SNAPSHOT_BLOCK, 1, scratch)
+    head = scratch.read_bytes()[:HEADER.size]
+    scratch.unlink()
+    if len(head) < HEADER.size:
+        return None
+    (magic, version, _, data_bytes, bufx, bufr, msg_size, sequence,
+     crc32, _, _, _, _, _, reason, _, _) = HEADER.unpack(head)
+    flags = 0
+    snapshot_session = b''
+    snapshot_boot_seconds = 0
+    if version >= 2:
+        flags, _, snapshot_boot_seconds, snapshot_session = EXTENSION.unpack(
+            head[EXTENSION_AT:EXTENSION_AT + EXTENSION.size])
+    if magic != MAGIC or not flags & FLAG_SNAPSHOT:
+        return None
+    if session and snapshot_session and snapshot_session != session:
+        return None
+    blocks = 1 + (data_bytes + BLOCK_BYTES - 1) // BLOCK_BYTES
+    raw_path = output / 'snapshot.bin'
+    command = pull_region(serial, skip_blocks + SNAPSHOT_BLOCK, blocks, raw_path)
+    data = raw_path.read_bytes()[HEADER.size:HEADER.size + data_bytes]
+    computed = zlib.crc32(data) & 0xffffffff
+    # Same ordering as the live ring: oldest at bufx once it has wrapped.
+    if msg_size and msg_size <= len(data) and bufx < msg_size:
+        ordered = data[bufx:] + data[:bufx]
+    else:
+        ordered = data
+    text = ordered.replace(b'\0', b'').decode('utf-8', 'replace')
+    text_path = output / 'kmsg-early.txt'
+    text_path.write_text(text, encoding='utf-8')
+    keys = ('yudi-display:', 'IOSurface', 'yudi-log:', 'NativeUfs', 'UFS[', 'AMFI')
+    matches = [line for line in text.splitlines() if any(key in line for key in keys)]
+    return {
+        'sequence': sequence,
+        'reason': reason.split(b'\0')[0].decode('utf-8', 'replace'),
+        'data_bytes': data_bytes, 'msg_size': msg_size, 'bufx': bufx, 'bufr': bufr,
+        'flags': flags,
+        'boot_seconds': snapshot_boot_seconds,
+        'session': snapshot_session.split(b'\0')[0].decode('utf-8', 'replace'),
+        'crc': {'header': crc32, 'computed': computed,
+                'status': 'ok' if not crc32 or crc32 == computed else 'mismatch'},
+        'blocks': blocks,
+        'command': command,
+        'record': str(raw_path),
+        'text': str(text_path),
+        'display_lines': [line for line in matches if 'yudi-display:' in line],
+        'matches': matches,
+    }
+
+
 def recovery_image_record():
     if not RECOVERY_REPORT.is_file():
         return None
@@ -233,10 +298,17 @@ def main():
     text_path = output / 'kmsg.txt'
     text_path.write_text(text, encoding='utf-8')
 
+    snapshot = read_snapshot(serial, skip_blocks, window_blocks or LOG_BYTES // BLOCK_BYTES,
+                             output, session)
+    if snapshot:
+        print('snapshot %u bytes at block %u, %u yudi-display lines, %s' %
+              (snapshot['data_bytes'], SNAPSHOT_BLOCK, len(snapshot['display_lines']),
+               snapshot['text']))
+
     keys = ('yudi-log:', 'yudi-exit:', 'yudi-volume', 'yudi-systemos', 'yudi-sysos',
             'yudi-root', 'load_init_program', 'launchd', 'watchdog', 'panic',
             'AMFI', 'trustcache', 'apfs_vfsop_mountroot', 'Root Volume',
-            'exited', 'UFS', 'NativeUfs', 'DriverKit')
+            'exited', 'UFS', 'NativeUfs', 'DriverKit', 'yudi-display:', 'IOSurface')
     milestones = [line for line in text.splitlines() if any(key in line for key in keys)]
     report_path = output / 'report.md'
     report = [
@@ -266,10 +338,32 @@ def main():
         '',
     ]
     report += ['- `%s`' % line for line in milestones] if milestones else ['- (无匹配行)']
+    report += ['', '## 早期启动快照（pre-init，launchd 之前）', '']
+    if snapshot:
+        report += [
+            '- 记录：reason %s，data %u bytes（msgbuf %u，bufx %u，bufr %u），sequence %u' %
+            (snapshot['reason'], snapshot['data_bytes'], snapshot['msg_size'],
+             snapshot['bufx'], snapshot['bufr'], snapshot['sequence']),
+            '- CRC：header 0x%08x / computed 0x%08x（%s）' %
+            (snapshot['crc']['header'], snapshot['crc']['computed'],
+             'OK' if snapshot['crc']['status'] == 'ok' else 'MISMATCH'),
+            '- yudi-display 行：%u 条；全文 %s' %
+            (len(snapshot['display_lines']), snapshot['text']),
+        ]
+        if snapshot['display_lines']:
+            report += ['  - `%s`' % line for line in snapshot['display_lines']]
+        else:
+            report += ['  - (快照存在但没有 `yudi-display:` 行：钩子未执行或家族未加载)']
+    else:
+        report += ['- (窗口内没有本 boot 的 pre-init 快照：内核早于这次改动，或首刷写盘失败)']
     report += ['', '## 完整 kmsg', '', '````text', text.rstrip('\n'), '````', '']
     report_path.write_text('\n'.join(report), encoding='utf-8')
 
     cycle_path = output / 'cycle.json'
+    outputs = {'region': str(raw_path), 'text': str(text_path), 'report': str(report_path)}
+    if snapshot:
+        outputs['snapshot'] = snapshot['record']
+        outputs['text_early'] = snapshot['text']
     cycle_path.write_text(json.dumps({
         'collected': datetime.datetime.now().isoformat(timespec='seconds'),
         'serial': serial,
@@ -290,11 +384,14 @@ def main():
         },
         'crc': {'header': crc32, 'computed': computed, 'status': 'ok' if crc_ok else 'mismatch'},
         'write_status': 'complete' if flags & FLAG_DATA_COMPLETE else 'incomplete',
-        'outputs': {'region': str(raw_path), 'text': str(text_path), 'report': str(report_path)},
+        'snapshot': snapshot,
+        'outputs': outputs,
     }, indent=2) + '\n')
 
     print('raw     %s' % raw_path)
     print('decoded %s' % text_path)
+    if snapshot:
+        print('early   %s' % snapshot['text'])
     print('report  %s' % report_path)
     print('cycle   %s' % cycle_path)
     print('--- tail ---')

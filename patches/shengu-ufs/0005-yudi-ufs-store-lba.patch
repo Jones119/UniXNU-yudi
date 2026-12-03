@@ -1,0 +1,13 @@
+diff --git a/NativeUfs.cpp b/NativeUfs.cpp
+--- a/NativeUfs.cpp
++++ b/NativeUfs.cpp
+@@ -1754,6 +1754,9 @@
+ }
+ 
+ extern "C" unsigned native_ufs_store_mode (void) { return storeMode (); }
++// E6: absolute first LBA of the open store window, so a host-side Linux read can
++// address the same blocks the in-kernel benchmark reads.
++extern "C" uint64_t native_ufs_store_lba (void) { return gStoreRegionBlocks ? gStoreRegionFirst : 0; }
+ 
+ // Returns 1 and the first absolute 4096-byte LBA of the window, 0 on refusal (reason in *why, may be null).
+ extern "C" int native_ufs_store_open (uint64_t blocks, uint64_t *firstLba, const char **why)

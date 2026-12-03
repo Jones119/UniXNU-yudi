@@ -1,0 +1,48 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8381,6 +8381,7 @@
+ load_init_program(proc_t p)
+ {
+ 	boot_progress_stage("load_init_program enter");
++	printf("boot-progress: load_init_program enter\n");
+ 	uint32_t i;
+ 	int error;
+ 	vm_map_t map = current_map();
+@@ -8395,6 +8396,7 @@
+ #if DEVELOPMENT || DEBUG
+ 	/* S4: publish the writable Data volume before launchd starts. */
+ 	error = yudi_data_volume_prepare(p, (user_addr_t)scratch_addr);
++	printf("boot-progress: Data mount returned error=%d\n", error);
+ 	if (error) {
+ 		panic("yudi Data volume mount failed: %d", error);
+ 	}
+@@ -8454,9 +8456,11 @@
+ 		    (strcmp(launchd_suffix, "release") == 0));
+ 
+ 		if (is_release_suffix) {
++			printf("boot-progress: launchd exec\n");
+ 			printf("load_init_program: attempting to load /sbin/launchd\n");
+ 			error = load_init_program_at_path(p, (user_addr_t)scratch_addr, "/sbin/launchd", init_envp);
+ 			if (!error) {
++				printf("boot-progress: launchd started\n");
+ 				return;
+ 			}
+ 
+@@ -8481,6 +8485,7 @@
+ 		printf("load_init_program: attempting to load %s\n", init_programs[i]);
+ 		error = load_init_program_at_path(p, (user_addr_t)scratch_addr, init_programs[i], init_envp);
+ 		if (!error) {
++			printf("boot-progress: launchd started\n");
+ 			return;
+ 		} else if (error != ENOENT) {
+ 			printf("load_init_program: failed loading %s: errno %d\n", init_programs[i], error);
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -598,6 +598,7 @@
+ 
+ 	printf(copyright);
+ 
++	printf("boot-progress: bsd_init enter\n");
+ 	/* E1: the loader's Stage 4 record and the command line it handed over. The record is the
+ 	 * /chosen/yudi-darwinboot string DarwinBoot fills before ExitBootServices; printing it here
+ 	 * puts base/entry/framebuffer/EL and the page-table registers into the persistent log. */

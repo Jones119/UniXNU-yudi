@@ -64,6 +64,12 @@ archives = [
   # report (scripts/YudiCrashLog.cpp). YudiDisplayProbe.o references
   # yudi_crash_log_scan(), so this archive must come after the display one.
   "build-yudi-crash-log.py",
+  # E4: the two KTZ8866 backlight controllers (scripts/YudiBacklight.cpp); the display
+  # probe references yudi_backlight_start().
+  "build-yudi-backlight.py",
+  # Stage 6 task 5.5: the Data persistence marker (scripts/YudiPersist.cpp) writes
+  # /private/var/mobile/yudi-persist.txt and reads the marker an earlier boot wrote.
+  "build-yudi-persist.py",
   # 6.14: the synthetic digitizer (scripts/YudiTouch.cpp, spec 6.14). It binds
   # the original IOHIDDevice constructor/vtable from the prelink candidate and
   # publishes a digitizer + Consumer Home before the Novatek controller exists.
@@ -87,6 +93,13 @@ main-screen-scale = 2
 [adt.product.u32]
 display-scale = 2
 main-screen-scale = 2
+
+# E1: DarwinBoot overwrites this fixed-size string with its Stage 4 hand-off record
+# (va/pa/args/entry/window/video/EL/sctlr/tcr/mmfr0/pfr0/entry words). The kernel prints
+# it as a DARWINBOOT line into the persistent log (patches/xnu/yudi-boot-args-print.patch),
+# so the loader hand-off is archived without a photograph. The length is the record slot.
+[adt.chosen.string]
+yudi-darwinboot = "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
 
 [device_tree]
 source = "device:dts/yudi.dts"
@@ -166,6 +179,9 @@ YUDI_INITRD_DISK_ENABLED = "1"
 
 [payload]
 volume = "YUDIESP"
+# A3: add the Tools menu so Tools -> Advanced Logger is reachable in the
+# firmware menu; the exporter is built into the FD (AdvancedLogDxe).
+tools = true
 # boot_a is 192 MiB, so the image fits either way. The size is 64 MiB because the
 # bootloader's ramdisk staging did not deliver a 160 MiB volume: initrd-start held a stale
 # LZ4 Android ramdisk and the staging range is not fully readable (spec.md correction C19).
@@ -187,6 +203,9 @@ dram_size = "0x140000000"
 # disable_serial_output and -enable_kprintf_spam clears disable_kprintf_output. patch_low_glo()
 # only sets lowGlo.lgStext, so debug=0x8 is safe here (C26 follow-up).
 kernel_args = ["-v", "serial=3", "debug=0x8", "-enable_kprintf_spam",
+  # S3: ArmCpu.cpp probe() returns nullptr for non-boot CPUs while smp=0.
+  # cpus=8 is explicit so the eight /cpus ADT nodes are all started.
+  "smp=1", "cpus=8",
   # S4: the SHNGROOT image built from the 21H461 OS/SystemOS disk images is flashed to
   # userdata (the official install target); the driver publishes its windows as block devices.
   # The unverified transport needs native-ufs-unauth-root, and bsd_init accepts the read-only
@@ -201,6 +220,10 @@ kernel_args = ["-v", "serial=3", "debug=0x8", "-enable_kprintf_spam",
   # log_setsize's 1 MiB Z_WAITOK allocation hangs the boot before the console.
   # The DEVELOPMENT default ring (CONFIG_MSG_BSIZE 128 KiB) is what is mirrored.
   "log=1",
+  # E3: open the persistent Data store in userdata (ShengUfs data-persist=2 + RamBlock
+  # overlay). Data starts from the packed seed, writes the changed pages through, and the
+  # next boot applies them; data-persist=1 only reads the window.
+  "data-persist=2",
   # Bring-up only: the sealed-root trust cache is absent, so AMFI refuses PID 1.
   "amfi_get_out_of_my_way=1",
   # Bring-up: the sandbox policy refuses PID 1’s credential transition on an
@@ -230,8 +253,6 @@ kernel_args = ["-v", "serial=3", "debug=0x8", "-enable_kprintf_spam",
   "yudi-systemos-union=1",
   # mode 2: both AMFI and sandbox refuse the init exec label update on an
   # unauthenticated root; ignore every exec label-update denial (C49).
-  # Temporary: raw-LBA FNV-1a dump of the flashed userdata image (scripts patched UFS driver).
-  "yudi-lba-hash=1",
   # AMFI waits for an ApplePMGRNub service before the calendar is initialized. Mode 2
   # publishes the original nub over the guarded ShengPlatformPower provider
   # (scripts/build-platform-power.py); no power operation is implemented. The kernel step
@@ -251,16 +272,16 @@ kernel_args = ["-v", "serial=3", "debug=0x8", "-enable_kprintf_spam",
   # offline-legacy-unit-scale are sheng-specific args and are inert here (the unit scale
   # comes from /chosen/display-scale in the device tree).
   "offline-mobile-graphics-client=1", "offline-legacy-unit-scale=2",
-  "vsync=120", "boot-progress=2", "boot-ui-focus4=SpringBoard", "disable-watchdogd=1",
+  "vsync=120", "boot-progress=2", "disable-watchdogd=1",
   # Discovery diagnostics: report the published service's registry identity and keep
   # the open-attempt trace, so "not enumerated" and "open denied" stay distinguishable.
   "yudi-ioservice=1", "yudi-iokit-open=1", "yudi-dyld-probe=1",
   # 6.13.6: copy the newest SpringBoard*.ips key windows from the Data volume
-  # into the message ring (200 s + 3 rounds x 30 s).
+  # into the message ring (200 s + 5 rounds x 30 s). yudi-crash-prefix selects
+  # another process instead (the E4 backboardd run used it; C145/C148).
   "yudi-crash-log=1",
   # 6.14: publish the synthetic digitizer 20 s after the first userland IOMFB
   # client, swipe up once and send a Consumer Home report (lock screen).
-  "yudi-touch=1", "yudi-touch-delay=20", "yudi-touch-home=1",
   # 7.3.5: the GENI SPI SE4 pad-level probe (scripts/YudiSpi.cpp), 25 s after the display
   # starts. Stages 1-3 read the clock/GENI state and the SE4 identity; 4-8 drive the pads
   # by hand, identify the controller and sweep its bootloader registers. Stage 9 writes the
@@ -269,9 +290,22 @@ kernel_args = ["-v", "serial=3", "debug=0x8", "-enable_kprintf_spam",
   # 0xa0-0xaf. The pin mux stays behind yudi-spi-mux=1 because the TLMM access resets the
   # machine (C117).
   "yudi-spi=10", "yudi-spi-delay=25", "yudi-spi-mux=1", "yudi-nvt-probe=1",
+  "yudi-touch=1", "yudi-touch-delay=20", "yudi-touch-home=1",
   # 6.13.6.1: .ips reports are not written inside the boot window, so dump the
   # SIGTRAP thread's integer registers for SpringBoard (validator x24-x28).
   "yudi-sig-regs=1",
+  # E4: start the KTZ8866 backlight service once the display provider is up, before
+  # backboardd initializes CoreBrightness. backlight-control=0 would leave out the
+  # AppleARMBacklight answer; the service is published with it (control defaults 1).
+  # Diagnostic run: backlight=1 reproduces the backboardd SIGSEGV while the crash
+  # exporter above picks its report; the baseline keeps the service off (C145).
+  "backlight=1",
+  # E3: run the Data marker check 60 s after the display provider starts (Data is
+  # mounted by launchd around 163 s); yudi-persist-delay overrides the wait.
+  "yudi-persist=1",
+  # E6: after the marker check, run 512 4 KiB random reads at queue depths 1/8/32
+  # through the ShengUfs store window and print iops/MB/s (C144 slot expansion).
+  "yudi-ufs-bench=1",
   # Retention for boot diagnosis: raise XNU's message ring from the 128 KiB
   # CONFIG_MSG_BSIZE default to 1 MiB (subr_log.c parses this and calls
   # log_setsize). The persistent window mirrors whatever the ring holds, and
@@ -292,6 +326,14 @@ unixnu = "../UniXNU"
 
 [package.defconfig]
 "ipados-17.7.11-21H461" = "yudi_defconfig"
+
+# E3: the boot menu's Install and boot entry starts the persistent Data store over
+# (data-reset=1) once; later boots use the normal entry and resume the store.
+[payload.install]
+title = "Install and boot"
+confirm = "Start the persistent Data store over?"
+confirm_titles = ["Install and boot", "Boot without reset"]
+confirm_args = ["data-reset=1", ""]
 
 [payload.adt]
 # Identity seed values carried over from the SM8475 liuqin port; not yet confirmed on yudi.

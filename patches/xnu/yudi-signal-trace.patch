@@ -1,0 +1,147 @@
+--- a/bsd/kern/kern_sig.c
++++ b/bsd/kern/kern_sig.c
+@@ -120,6 +120,14 @@
+ #include <sys/random.h>
+ #include <libkern/section_keywords.h>
+ 
++#if defined(__arm64__)
++#include <mach/arm/thread_status.h>
++#include <arm/thread.h>
++#include <kdp/kdp_dyld.h>
++#include <pexpert/pexpert.h>
++extern struct arm_saved_state *get_user_regs(thread_t);
++#endif
++
+ #if CONFIG_MACF
+ #include <security/mac_framework.h>
+ #endif
+@@ -1791,6 +1799,108 @@
+ 	sig_task = get_threadtask(sig_actthread);
+ 	p = (proc_t)(get_bsdtask_info(sig_task));
+ 
++#if defined(__arm64__)
++	if (signum == SIGTRAP && p != (proc_t)0) {
++		arm_saved_state_t *yudi_ss = get_user_regs(sig_actthread);
++
++		printf("yudi-sig2: %s[%d] code=%d pc=0x%llx lr=0x%llx sp=0x%llx\n",
++		    p->p_comm, p->p_pid, (int)code,
++		    (unsigned long long)(yudi_ss ? get_saved_state_pc(yudi_ss) : 0),
++		    (unsigned long long)(yudi_ss ? get_saved_state_lr(yudi_ss) : 0),
++		    (unsigned long long)(yudi_ss ? get_saved_state_sp(yudi_ss) : 0));
++		/* 6.13.6.1: the FBS display validator (unslid 0x19f3d0500, trap at
++		 * +0x244) decides on registers: x28 is the level, x24/x25/x26 are
++		 * bounds, x27 is the expected object. Dump SpringBoard's integer
++		 * state so the failing argument is readable without a crash report
++		 * (yudi-sig-regs=1). */
++		static int yudi_sig_regs = -1;
++		if (yudi_sig_regs < 0) {
++			int yudi_regs_arg = 0;
++			yudi_sig_regs = (PE_parse_boot_argn("yudi-sig-regs", &yudi_regs_arg,
++			    sizeof(yudi_regs_arg)) && yudi_regs_arg) ? 1 : 0;
++		}
++		if (yudi_sig_regs && yudi_ss && !is_saved_state32(yudi_ss) &&
++		    strncmp(p->p_comm, "SpringBoard", 11) == 0) {
++			uint64_t v[29] = {};
++
++			for (unsigned r = 0; r < 29; ++r) {
++				v[r] = get_saved_state_reg(yudi_ss, r);
++			}
++			printf("yudi-regs: x00-07 %016llx %016llx %016llx %016llx %016llx %016llx %016llx %016llx\n",
++			    (unsigned long long)v[0], (unsigned long long)v[1],
++			    (unsigned long long)v[2], (unsigned long long)v[3],
++			    (unsigned long long)v[4], (unsigned long long)v[5],
++			    (unsigned long long)v[6], (unsigned long long)v[7]);
++			printf("yudi-regs: x08-15 %016llx %016llx %016llx %016llx %016llx %016llx %016llx %016llx\n",
++			    (unsigned long long)v[8], (unsigned long long)v[9],
++			    (unsigned long long)v[10], (unsigned long long)v[11],
++			    (unsigned long long)v[12], (unsigned long long)v[13],
++			    (unsigned long long)v[14], (unsigned long long)v[15]);
++			printf("yudi-regs: x16-23 %016llx %016llx %016llx %016llx %016llx %016llx %016llx %016llx\n",
++			    (unsigned long long)v[16], (unsigned long long)v[17],
++			    (unsigned long long)v[18], (unsigned long long)v[19],
++			    (unsigned long long)v[20], (unsigned long long)v[21],
++			    (unsigned long long)v[22], (unsigned long long)v[23]);
++			printf("yudi-regs: x24-28 %016llx %016llx %016llx %016llx %016llx fp=%016llx lr=%016llx sp=%016llx pc=%016llx cpsr=%08x\n",
++			    (unsigned long long)v[24], (unsigned long long)v[25],
++			    (unsigned long long)v[26], (unsigned long long)v[27],
++			    (unsigned long long)v[28],
++			    (unsigned long long)get_saved_state_fp(yudi_ss),
++			    (unsigned long long)get_saved_state_lr(yudi_ss),
++			    (unsigned long long)get_saved_state_sp(yudi_ss),
++			    (unsigned long long)get_saved_state_pc(yudi_ss),
++			    (unsigned)get_saved_state_cpsr(yudi_ss));
++			/* d8/d9 are the two float arguments the validator bounds-checks
++			 * (d8 > 0, d9 >= 0); the integer saved state does not carry them. */
++			arm_neon_saved_state_t *yudi_ns = get_user_neon_regs(sig_actthread);
++
++			if (yudi_ns) {
++				const arm_neon_saved_state64_t *yudi_fp = &yudi_ns->ns_64;
++
++				printf("yudi-fp: d0-d7 %016llx %016llx %016llx %016llx %016llx %016llx %016llx %016llx\n",
++				    (unsigned long long)yudi_fp->v.d[0][0],
++				    (unsigned long long)yudi_fp->v.d[1][0],
++				    (unsigned long long)yudi_fp->v.d[2][0],
++				    (unsigned long long)yudi_fp->v.d[3][0],
++				    (unsigned long long)yudi_fp->v.d[4][0],
++				    (unsigned long long)yudi_fp->v.d[5][0],
++				    (unsigned long long)yudi_fp->v.d[6][0],
++				    (unsigned long long)yudi_fp->v.d[7][0]);
++				printf("yudi-fp: d8-d15 %016llx %016llx %016llx %016llx %016llx %016llx %016llx %016llx fpsr=%08x fpcr=%08x\n",
++				    (unsigned long long)yudi_fp->v.d[8][0],
++				    (unsigned long long)yudi_fp->v.d[9][0],
++				    (unsigned long long)yudi_fp->v.d[10][0],
++				    (unsigned long long)yudi_fp->v.d[11][0],
++				    (unsigned long long)yudi_fp->v.d[12][0],
++				    (unsigned long long)yudi_fp->v.d[13][0],
++				    (unsigned long long)yudi_fp->v.d[14][0],
++				    (unsigned long long)yudi_fp->v.d[15][0],
++				    yudi_fp->fpsr, yudi_fp->fpcr);
++			}
++		}
++		/* C86/6.13: the trap pc is slid by the dyld shared cache slide. This
++		 * process posts the trap to itself, so the current map is the target
++		 * map and copyin of its dyld_all_image_infos is safe. */
++		static int yudi_dyld_probe = -1;
++		if (yudi_dyld_probe < 0) {
++			int yudi_probe_arg = 0;
++			yudi_dyld_probe = (PE_parse_boot_argn("yudi-dyld-probe", &yudi_probe_arg,
++			    sizeof(yudi_probe_arg)) && yudi_probe_arg) ? 1 : 0;
++		}
++		if (yudi_dyld_probe && current_task() == sig_task && task_get_all_image_info_addr(sig_task) != 0) {
++			struct user64_dyld_all_image_infos yudi_infos = {};
++			mach_vm_address_t yudi_ai = task_get_all_image_info_addr(sig_task);
++
++			if (copyin((user_addr_t)yudi_ai, &yudi_infos, sizeof(yudi_infos)) == 0) {
++				printf("yudi-sig3: %s[%d] ver=%u slide=0x%llx base=0x%llx\n",
++				    p->p_comm, p->p_pid, yudi_infos.version,
++				    (unsigned long long)yudi_infos.sharedCacheSlide,
++				    (unsigned long long)yudi_infos.sharedCacheBaseAddress);
++			}
++		}
++	}
++#endif
++
+ 	uth = get_bsdthread_info(sig_actthread);
+ 
+ 	proc_lock(p);
+@@ -1979,6 +2019,20 @@
+ 		return signal_reason;
+ 	}
+ 
++#if defined(__arm64__)
++	if (signum == SIGTRAP) {
++		/* Bring-up: the trap-signal path (ux_exception -> threadsignal)
++		 * never reaches bsd_exception, so name who asked for the signal
++		 * and from where in the kernel (C68/C74). */
++		proc_t yudi_sender = current_proc();
++		printf("yudi-sig: signum=%d label=%s sender=%s[%d] ra=0x%lx\n",
++		    signum, procname ? procname : "-",
++		    yudi_sender ? yudi_sender->p_name : "kernel",
++		    yudi_sender ? proc_getpid(yudi_sender) : 0,
++		    (unsigned long)__builtin_return_address(0));
++	}
++#endif
++
+ 	reason_buffer_size_estimate = kcdata_estimate_required_buffer_size(2, sizeof(sender_proc->p_name) +
+ 	    sizeof(pid_t));
+ 

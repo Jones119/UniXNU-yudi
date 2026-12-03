@@ -28,6 +28,8 @@
 #   ADB, FASTBOOT    command names/paths (default: adb, fastboot)
 #   WAIT             seconds to wait for adb (default 180)
 #   RETURN_WAIT      seconds to wait for fastboot (default 60)
+#   FASTBOOT_TIMEOUT seconds before a fastboot command is killed (default 120)
+#   FASTBOOT_RETRIES attempts for a timed-out fastboot command (default 3)
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 IMAGE=$ROOT/build/recovery/recovery-boot.img
@@ -35,6 +37,8 @@ ADB=${ADB:-adb}
 FASTBOOT=${FASTBOOT:-fastboot}
 WAIT=${WAIT:-180}
 RETURN_WAIT=${RETURN_WAIT:-60}
+FASTBOOT_TIMEOUT=${FASTBOOT_TIMEOUT:-120}
+FASTBOOT_RETRIES=${FASTBOOT_RETRIES:-3}
 
 build=1
 keep=0
@@ -68,6 +72,30 @@ adb_serial() {
 
 fastboot_serial() {
 	$FASTBOOT devices 2>/dev/null | awk 'NF { print $1; exit }'
+}
+
+# The first fastboot command after the tablet (re)enumerates can sit on
+# "< waiting for any device >" and never return, although `fastboot devices`
+# lists it and a second process works. Kill it after FASTBOOT_TIMEOUT and
+# retry; a command that fails before the timeout is reported as is.
+fb() {
+	local attempt rc
+	for ((attempt = 1; attempt <= FASTBOOT_RETRIES; attempt++)); do
+		timeout "$FASTBOOT_TIMEOUT" "$FASTBOOT" "$@" && return 0
+		rc=$?
+		if [ "$rc" -ne 124 ]; then
+			echo "read-log: fastboot $1 failed (rc=$rc)" >&2
+			return "$rc"
+		fi
+		echo "read-log: fastboot $1 timed out after ${FASTBOOT_TIMEOUT}s (attempt $attempt/$FASTBOOT_RETRIES)" >&2
+		if [ -z "$(fastboot_serial)" ]; then
+			echo "read-log: no fastboot device after the timeout" >&2
+			return 124
+		fi
+		sleep 2
+	done
+	echo "read-log: fastboot $1 still timing out after ${FASTBOOT_RETRIES} attempts" >&2
+	return 124
 }
 
 wait_for() {
@@ -104,8 +132,8 @@ if [ -z "$serial" ]; then
 	fi
 	if [ -n "$stock_vb" ]; then
 		echo "read-log: flashing stock vendor_boot $stock_vb"
-		$FASTBOOT flash vendor_boot "$stock_vb" || exit 1
-		$FASTBOOT reboot-bootloader || exit 1
+		fb flash vendor_boot "$stock_vb" || exit 1
+		fb reboot-bootloader || exit 1
 		sleep 10
 		if ! wait_for "$RETURN_WAIT" fastboot_serial >/dev/null; then
 			echo "read-log: fastboot did not return after the vendor_boot flash" >&2
@@ -113,7 +141,7 @@ if [ -z "$serial" ]; then
 		fi
 	fi
 	echo "read-log: booting $IMAGE"
-	$FASTBOOT boot "$IMAGE"
+	fb boot "$IMAGE"
 	serial=$(wait_for "$WAIT" adb_serial) || {
 		echo "read-log: adb did not appear within ${WAIT}s; check the recovery UI and USB" >&2
 		exit 1
@@ -146,7 +174,7 @@ if [ "$keep" = 0 ]; then
 		echo "read-log: back in fastboot ($returned)"
 		if [ -n "$restore_vb" ]; then
 			echo "read-log: restoring payload vendor_boot $restore_vb"
-			$FASTBOOT flash vendor_boot "$restore_vb" || true
+			fb flash vendor_boot "$restore_vb" || true
 		fi
 	else
 		echo "read-log: fastboot did not reappear within ${RETURN_WAIT}s; the device may need a manual fastboot entry" >&2

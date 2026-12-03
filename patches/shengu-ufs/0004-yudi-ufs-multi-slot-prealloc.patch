@@ -1,0 +1,35 @@
+diff --git a/NativeUfs.cpp b/NativeUfs.cpp
+--- a/NativeUfs.cpp
++++ b/NativeUfs.cpp
+@@ -1368,6 +1368,31 @@
+   unsigned slots = (entries + 1) / 2 < kRegionSlots ? (entries + 1) / 2 : kRegionSlots;
+   liuqin_milestone ("U", "h:lock");
+   gHost.lock = IOLockAlloc ();
++  // E6: try the widest command-queue region first. This runs at the driver start,
++  // where kprintf already reaches the console, so a contiguous allocation that
++  // walks the VM page queues shows as the last h:grow line instead of a silent
++  // hang; the one-slot region reserved at STARTUP stays the fallback (C151).
++  if (gHost.virt == NULL) {
++    const uint32_t growBytes[2] = { uint32_t (kDmaBytes), uint32_t (kDmaBytesEightSlots) };
++    const char *growTags[2] = { "h:grow16", "h:grow8" };
++    for (unsigned grow = 0; grow < 2 && gHost.virt == NULL; ++grow) {
++      liuqin_milestone ("U", growTags[grow]);
++      vm_offset_t growVirt = 0;
++      if (kmem_alloc_contig (kernel_map, &growVirt, growBytes[grow], 4095, 0, 0,
++                             KMA_ZERO, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS || growVirt == 0) {
++        continue;
++      }
++      const vm_offset_t growPhys = ml_vtophys (growVirt);
++      if (growPhys == 0) {
++        continue;
++      }
++      gHost.dma      = NULL;
++      gHost.virt     = reinterpret_cast<uint8_t *> (growVirt);
++      gHost.phys     = growPhys;
++      gHost.dmaBytes = growBytes[grow];
++      liuqin_milestone ("U", "h:grow-ok");
++    }
++  }
+   if ((gDmaPreallocVirt != NULL) && (gDmaPreallocPhys != 0) && (gHost.virt == NULL)) {
+     gHost.dma      = NULL;
+     gHost.virt     = reinterpret_cast<uint8_t *> (gDmaPreallocVirt);

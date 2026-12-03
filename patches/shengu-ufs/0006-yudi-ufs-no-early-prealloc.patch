@@ -1,0 +1,17 @@
+diff --git a/NativeUfs.cpp b/NativeUfs.cpp
+--- a/NativeUfs.cpp
++++ b/NativeUfs.cpp
+@@ -1324,7 +1324,12 @@
+   }
+ }
+ }
+-STARTUP (EARLY_BOOT, STARTUP_RANK_FIRST, lqDmaPrealloc);
++// E6/C152 experiment: the early contiguous reservation runs with preemption off and
++// only 136 KiB usually succeeds; a handoff hang with the trampoline green bar means
++// the kernel died before the console, and this allocation is the only early-boot
++// consumer of kmem_alloc_contig. Keep the function but do not register it, so the
++// DMA region comes from hostBringUp() (console already up) instead.
++// STARTUP (EARLY_BOOT, STARTUP_RANK_FIRST, lqDmaPrealloc);
+ 
+ static bool hostBringUp (const char **why)
+ {

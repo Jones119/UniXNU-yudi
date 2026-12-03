@@ -1,0 +1,43 @@
+diff --git a/osfmk/kern/exception.c b/osfmk/kern/exception.c
+index 5c88e69..6502c6e 100644
+--- a/osfmk/kern/exception.c
++++ b/osfmk/kern/exception.c
+@@ -64,6 +64,10 @@
+ #include <mach/mig_errors.h>
+ #include <mach/task.h>
+ #include <mach/thread_status.h>
++#if defined(__arm64__)
++#include <mach/arm/thread_status.h>
++#include <arm/thread.h>
++#endif
+ #include <mach/exception_types.h>
+ #include <mach/exc.h>
+ #include <mach/mach_exc.h>
+@@ -838,6 +842,27 @@ bsd_exception(
+ 	thread_t                self = current_thread();
+ 	kern_return_t           kr;
+ 
++#if defined(__arm64__)
++	{
++		/* Bring-up: a user trap that ends the process leaves no corpse on
++		 * this board, so record the trapping thread's user state here, on
++		 * the path that turns it into a signal (C65 moved this out of
++		 * kern_exit.c, where task/thread are opaque and the state is the
++		 * exiting thread's, not the faulting one). */
++		arm_saved_state_t *ss = get_user_regs(self);
++		void *yudi_proc = get_bsdtask_info(current_task());
++		printf("yudi-exc: %s[%d] type=%u code=0x%llx sub=0x%llx pc=0x%llx lr=0x%llx sp=0x%llx\n",
++		    yudi_proc ? proc_name_address(yudi_proc) : "?",
++		    yudi_proc ? proc_pid(yudi_proc) : 0,
++		    (unsigned)exception,
++		    (unsigned long long)(codeCnt > 0 ? code[0] : 0),
++		    (unsigned long long)(codeCnt > 1 ? code[1] : 0),
++		    (unsigned long long)(ss ? get_saved_state_pc(ss) : 0),
++		    (unsigned long long)(ss ? get_saved_state_lr(ss) : 0),
++		    (unsigned long long)(ss ? get_saved_state_sp(ss) : 0));
++	}
++#endif
++
+ 	/*
+ 	 * Maybe the task level will handle it.
+ 	 */

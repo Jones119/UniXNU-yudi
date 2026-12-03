@@ -1,0 +1,37 @@
+--- a/NativeUfs.cpp
++++ b/NativeUfs.cpp
+@@ -127,6 +127,10 @@
+ extern "C" unsigned liuqin_iokit_job_counts (unsigned *outstanding, unsigned *configThreads,
+     unsigned *waitingThreads, unsigned *maxConfigThreads);
+ 
++// E2: the UniPro link attributes (DME_GET) through the driver's own UIC path, for the
++// Stage 6 storage record: link speed/gear and the command queue depth.
++extern "C" int native_ufs_dme_get (uint32_t attribute, uint32_t selector, uint32_t *value);
++
+ // liuqin v51: armed by the ufshc nub match in probe(), read by the root publisher, which waits for
+ // it before publishing block devices (matching is only usable after that match). The storage has
+ // to live above probe(), so it is defined here instead of next to the publisher.
+@@ -3875,6 +3879,23 @@
+     return false;
+   }
+   liuqin_milestone ("U", "root-bringup-ok");
++  // E2: the storage stage asks for the link speed and the command queue. Read the UniPro
++  // attributes with DME_GET here, after host bring-up set gHost.ready, and print the queue
++  // depth the request list ended up with. 0xffffffff means the read was refused or timed out.
++  {
++    uint32_t txGear = 0xffffffffU, rxGear = 0xffffffffU, hsSeries = 0xffffffffU, pwrMode = 0xffffffffU;
++    uint32_t txLanes = 0xffffffffU, rxLanes = 0xffffffffU;
++    const int txOk = native_ufs_dme_get (0x1568, 0, &txGear);    // PA_TxGear
++    const int rxOk = native_ufs_dme_get (0x1583, 0, &rxGear);    // PA_RxGear
++    const int hsOk = native_ufs_dme_get (0x156a, 0, &hsSeries);  // PA_HSSeries
++    const int pwOk = native_ufs_dme_get (0x1571, 0, &pwrMode);   // PA_PWRMode
++    const int tlOk = native_ufs_dme_get (0x1560, 0, &txLanes);   // PA_ActiveTxDataLanes
++    const int rlOk = native_ufs_dme_get (0x1580, 0, &rxLanes);   // PA_ActiveRxDataLanes
++    kprintf ("ufs-link: txGear=%u/%d rxGear=%u/%d hs=%u/%d pwr=0x%08x/%d\n",
++             txGear, txOk, rxGear, rxOk, hsSeries, hsOk, pwrMode, pwOk);
++    kprintf ("ufs-link: txLanes=%u/%d rxLanes=%u/%d queue=%u\n",
++             txLanes, tlOk, rxLanes, rlOk, gSlotCount);
++  }
+   lqJournal (1);
+   native_ufs_root_step = 2;
+   RootLayout *layout = static_cast<RootLayout *> (IOMalloc (sizeof (RootLayout)));

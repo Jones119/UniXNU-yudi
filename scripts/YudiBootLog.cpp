@@ -81,7 +81,15 @@ static_assert(sizeof(YudiLogHeader) == 4096, "one log header block");
 enum {
 	kYudiLogDataComplete = 1,   // crc32 covers the whole ring
 	kYudiLogPanicRecord = 2,    // written from the panic path
+	kYudiLogSnapshotRecord = 4, // the one-shot pre-init snapshot, not the mirror
 };
+
+// The pre-init flush (load_init_program, before launchd) is the only record of
+// the IOKit start-up lines: the display provider, IOSurface and UFS all log
+// before it, and the 128 KiB ring wraps them out within minutes. The periodic
+// mirror only uses blocks 0..33 of the 32 MiB window, so a fixed offset far
+// above it keeps that record for the whole boot.
+static constexpr uint32_t kYudiLogSnapshotBlock = 4096;
 
 static bool gYudiLogOpen;
 static bool gYudiLogTried;
@@ -90,6 +98,7 @@ static uint32_t gYudiLogBlocks;
 static uint32_t gYudiLogSequence;
 static uint32_t gYudiLogMirrorPos;
 static bool gYudiLogMirrorValid;
+static bool gYudiLogSnapshotWritten;
 static char gYudiLogPanic[192];
 static unsigned gYudiLogPanicLength;
 static bool gYudiLogThreadStarted;
@@ -231,6 +240,41 @@ extern "C" void yudi_log_flush(const char *reason, const char *panicFormat,
 		// The panic text is the only record of the last gate: land it first, then
 		// copy the ring and finalize the header.
 		(void) native_ufs_log_write(0, 1, &header);
+	}
+
+	// One-shot pre-init snapshot: the same ring at an offset the periodic mirror
+	// never writes. The data lands before the header, and the header keeps this
+	// boot's session, so a half-written snapshot from another boot is rejected.
+	if (!gYudiLogSnapshotWritten && message && writable && reason &&
+	    strcmp(reason, "pre-init") == 0 &&
+	    gYudiLogBlocks > kYudiLogSnapshotBlock + 1 + writable / 4096u) {
+		YudiLogHeader snapshot = header;
+		snapshot.sequence = 0;
+		snapshot.logLba = gYudiLogFirst + kYudiLogSnapshotBlock;
+		snapshot.dataLba = snapshot.logLba + 1;
+		snapshot.flags = kYudiLogSnapshotRecord | kYudiLogDataComplete;
+		snapshot.crc32 = yudi_log_crc32(message, writable);
+		bool ok = true;
+		for (uint32_t done = 0; ok && done < writable; ) {
+			uint32_t take = writable - done;
+			if (take > 8192u) {
+				take = 8192u;
+			}
+			const uint32_t blocks = (take + 4095u) / 4096u;
+			ok = native_ufs_log_write(kYudiLogSnapshotBlock + 1 + done / 4096u, blocks,
+			    message + done) != 0;
+			done += blocks * 4096u;
+		}
+		if (ok) {
+			ok = native_ufs_log_write(kYudiLogSnapshotBlock, 1, &snapshot) != 0;
+		}
+		if (ok) {
+			gYudiLogSnapshotWritten = true;
+		}
+		if (native_ufs_log_sync) {
+			(void) native_ufs_log_sync();
+		}
+		IOLog("yudi-log: pre-init snapshot %s bytes=%u\n", ok ? "written" : "failed", writable);
 	}
 
 	if (count && message) {

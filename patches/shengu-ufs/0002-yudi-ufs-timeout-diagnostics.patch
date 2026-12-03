@@ -1,0 +1,42 @@
+--- a/RootCommands.h
++++ b/RootCommands.h
+@@ -180,6 +180,21 @@
+   gRootDiagnostic.isSeen = state.interruptSeen;
+   *ocs = state.ocs;
+   if (end != UfsTransferEnd::Completed) {
++    // yudi: say why the command ended before the poison hides it. db=1 means
++    // the doorbell was seen set (the device never cleared it); is= is the OR of
++    // every interrupt status read; ocs=15 with db=0 would be a lost completion.
++    {
++      const uint64_t issued = __atomic_load_n (&gSlotIssuedAt[slot.index], __ATOMIC_RELAXED);
++      uint64_t ageUs = 0;
++      if (issued) {
++        uint64_t ageNs = 0;
++        absolutetime_to_nanoseconds (mach_absolute_time () - issued, &ageNs);
++        ageUs = ageNs / 1000;
++      }
++      kprintf ("ufs-wait-fail: slot=%u entry=%u end=%u polls=%u db=%u is=%08x ocs=%02x age=%lluus\n",
++               slot.index, slot.entry, static_cast<unsigned> (end), state.polls, state.doorbellSeen,
++               state.interruptSeen, state.ocs, static_cast<unsigned long long> (ageUs));
++    }
+     // No cancel/reset/retry: the controller may still own the buffer, even
+     // with DB=0. Keep it allocated and prohibit all subsequent CPU writes.
+     gHost.poisoned = true;
+@@ -515,7 +530,7 @@
+   uint32_t scsi = 0;
+   IOReturn status;
+   for (unsigned attempt = 0;; ++attempt) {
+-    status = hostScsiDir (slot, lun, cdb, 10, 2, blocks * 4096U, 1000000, &scsi, prds ? prd : nullptr, prds, prds ? dst : nullptr);
++    status = hostScsiDir (slot, lun, cdb, 10, 2, blocks * 4096U, 10000000, &scsi, prds ? prd : nullptr, prds, prds ? dst : nullptr);
+     if (!hostRetryable (status, scsi, attempt)) break;
+   }
+   if (status == kIOReturnSuccess && !prds) {
+@@ -611,7 +626,7 @@
+   uint32_t scsi = 0;
+   IOReturn status;
+   for (unsigned attempt = 0;; ++attempt) {
+-    status = hostScsiDir (slot, 0, cdb, 10, 1, blocks * 4096U, 2000000, &scsi, prds ? prd : nullptr, prds, prds ? src : nullptr);
++    status = hostScsiDir (slot, 0, cdb, 10, 1, blocks * 4096U, 10000000, &scsi, prds ? prd : nullptr, prds, prds ? src : nullptr);
+     if (!hostRetryable (status, scsi, attempt)) break;
+   }
+   hostSlotGive (slot, pooled);

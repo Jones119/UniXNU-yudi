@@ -1,0 +1,43 @@
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -53,6 +53,9 @@
+ #include <mach/sdt.h>
+ #include <os/hash.h>
+ 
++// 6.13.5: boot-arg gated IOKit open tracing (yudi-open-trace.patch).
++#include <pexpert/pexpert.h>
++
+ #include <libkern/amfi/amfi.h>
+ 
+ #if CONFIG_MACF
+@@ -4386,6 +4389,30 @@
+ 		return kIOReturnBadArgument;
+ 	}
+ 
++	/* 6.13.5: backboardd imports IOMobileFramebufferOpen, but the display
++	 * provider's newUserClient never ran. Log every user-client open attempt
++	 * (caller + service class) before the MACF check, so "never attempted"
++	 * and "denied/failed" are distinguishable. Boot-arg yudi-iokit-open=1;
++	 * temporary bring-up diagnostic. */
++	{
++		static int yudi_open_trace = -1;
++
++		if (yudi_open_trace < 0) {
++			int yudi_open_arg = 0;
++
++			yudi_open_trace = (PE_parse_boot_argn("yudi-iokit-open",
++			    &yudi_open_arg, sizeof(yudi_open_arg)) && yudi_open_arg) ? 1 : 0;
++		}
++		if (yudi_open_trace) {
++			char yudi_name[32] = {};
++
++			proc_selfname(yudi_name, sizeof(yudi_name));
++			printf("yudi-open: %s[%d] type=%u class=%s\n",
++			    yudi_name, proc_selfpid(), connect_type,
++			    service->getMetaClass()->getClassName());
++		}
++	}
++
+ #if CONFIG_MACF
+ 	if (!native_sandbox_grant(service) && mac_iokit_check_open_service(kauth_cred_get(), service, connect_type) != 0) {
+ 		return kIOReturnNotPermitted;

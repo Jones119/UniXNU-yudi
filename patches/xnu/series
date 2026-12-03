@@ -63,3 +63,36 @@ yudi-data-volume.patch
 
 # S4: publish the board AppleKeyStore state service before launchd (aks=1).
 yudi-aks-publish.patch
+
+# S5 diag: a user trap leaves no corpse, so record the trapping thread's user
+# state (exception type/codes plus pc/lr/sp) on the bsd_exception path (C65).
+yudi-exception-trace.patch
+
+# S5 diag (C68): bsd_exception never ran (no yudi-exc: line in session 36B8DB0B)
+# yet SpringBoard and watchdogd exit with OS_REASON_SIGNAL code 5, so the signal
+# was raised, not converted from a machine exception. build_signal_reason() then
+# prints the sender (current process) and its kernel return address, which names
+# the psignal() site. Remove once the sender is identified.
+yudi-signal-trace.patch
+
+# 6.13.5: backboardd never reaches IOMobileFramebufferOpen, so sample its user
+# threads (pc/lr/sp/fp) and its dyld shared-cache slide from a kernel thread the
+# board probe starts after backboardd is up. Temporary bring-up diagnostic.
+yudi-bb-sample.patch
+
+# 6.13.5.5: log every user-client open attempt on a framebuffer service
+# (caller pid/name + service class) before the MACF check, so "never attempted"
+# can be told apart from "denied/failed in the framework". Boot-arg gated.
+yudi-open-trace.patch
+
+# E1 (Stage 4/5): print the loader's command line and its hand-off record from
+# /chosen/yudi-darwinboot at bsd_init. DarwinBoot fills that fixed-size ADT string with
+# va/pa/args/entry/video/EL/page-table values before ExitBootServices, so the persistent
+# log carries the loader's Stage 4 evidence without a photograph.
+yudi-boot-args-print.patch
+
+# Stage 7 checkpoint record: bsd_init / load_init_program / Data mount / launchd as
+# boot-progress lines. The profile's zzz-boot-progress.patch stays disabled because its
+# core build guard requires the sheng owner-root path; this board prints the same stages
+# directly.
+yudi-boot-progress-print.patch
