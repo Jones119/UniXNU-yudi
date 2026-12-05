@@ -69,6 +69,10 @@ extern "C" void yudi_backlight_start(void);
 extern "C" void yudi_persist_check(void);
 // 7.3.5: the Novatek controller's GENI SPI bus (scripts/YudiSpi.cpp, C113).
 extern "C" void yudi_spi_probe(void);
+// Start periodic persistence before the SPI/crash threads and before
+// load_init_program, so a stall in Data volume preparation cannot leave the
+// previous boot's log header as the only record.
+extern "C" void yudi_log_start(void);
 // osfmk/console/serial_general.c: returns the previous console index; yudi has
 // no serial port, so serial_console_enabled stays false and the call is a no-op.
 extern "C" int switch_to_serial_console(void);
@@ -1076,6 +1080,9 @@ extern "C" void native_legacy_display_late_probe(void)
 			IOLog("yudi-display: nub did not start (attach=%u)\n", nubAttached);
 		}
 		if (started) {
+			// Persist from the display timeline even if load_init_program or
+			// Data volume preparation never reaches its first checkpoint.
+			yudi_log_start();
 			startedDisplay = (uintptr_t)display;
 			yudiReportRegistry(display);
 			unsigned pattern = 0;
@@ -1123,6 +1130,9 @@ extern "C" void native_legacy_display_late_probe(void)
 					thread_deallocate(thread);
 				}
 			}
+			// The periodic writer retries UFS open after late root-layout
+			// readiness and checkpoints immediately, not after the first 5 s.
+			yudi_log_start();
 			unsigned spi = 0;
 			if (bootArgUnsigned("yudi-spi", &spi) && spi) {
 				thread_t thread = THREAD_NULL;

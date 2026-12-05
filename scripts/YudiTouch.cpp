@@ -33,43 +33,34 @@ extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *);
 extern "C" void yudi_touch_static_init(void) __asm__("__GLOBAL__sub_I_YudiTouch.cpp");
 extern "C" IOService *yudi_touch_allocate(void);
+extern "C" void yudi_touch_probe(void);
+extern "C" bool yudi_touch_snapshot(uint32_t *seq, unsigned *count, int *xs, int *ys, int *ids,
+                                    unsigned capacity);
 
 namespace {
 
-// Report ID 1: Digitizer / Touch Screen, one contact.
-// Report ID 2: Consumer Control, Home (AC Home).
+// Report ID 1: ten-finger Touch Screen collection. Each finger carries Tip Switch, Touch
+// Valid, Contact Identifier, X/Y; Contact Count closes the collection. This is the same
+// layout as pipa's verified point-report HID path, with yudi's 28800x18000 firmware units
+// normalised to 0..32767 before transmission. Report ID 2 remains Consumer Home.
+#define YUDI_FINGER_DESC \
+	0x09, 0x22, 0xa1, 0x02, \
+	0x09, 0x42, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02, \
+	0x09, 0x47, 0x81, 0x02, \
+	0x75, 0x06, 0x95, 0x01, 0x81, 0x03, \
+	0x09, 0x51, 0x75, 0x08, 0x95, 0x01, 0x15, 0x00, 0x26, 0xff, 0x00, 0x81, 0x02, \
+	0x05, 0x01, 0x09, 0x30, 0x15, 0x00, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x01, 0x81, 0x02, \
+	0x09, 0x31, 0x81, 0x02, \
+	0x05, 0x0d, 0xc0
 const uint8_t yudiReportDescriptor[] = {
 	0x05, 0x0d,       // Usage Page (Digitizer)
 	0x09, 0x04,       // Usage (Touch Screen)
 	0xa1, 0x01,       // Collection (Application)
 	0x85, 0x01,       //   Report ID (1)
-	0x09, 0x22,       //   Usage (Finger)
-	0xa1, 0x02,       //   Collection (Logical)
-	0x09, 0x51,       //     Usage (Contact Identifier)
-	0x15, 0x00,       //     Logical Minimum (0)
-	0x25, 0x01,       //     Logical Maximum (1)
-	0x75, 0x08,       //     Report Size (8)
-	0x95, 0x01,       //     Report Count (1)
-	0x81, 0x02,       //     Input (Data,Var,Abs)
-	0x09, 0x42,       //     Usage (Tip Switch)
-	0x25, 0x01,       //     Logical Maximum (1)
-	0x75, 0x01,       //     Report Size (1)
-	0x95, 0x01,       //     Report Count (1)
-	0x81, 0x02,       //     Input (Data,Var,Abs)
-	0x95, 0x07,       //     Report Count (7)
-	0x81, 0x03,       //     Input (Const,Var,Abs)
-	0x05, 0x01,       //     Usage Page (Generic Desktop)
-	0x09, 0x30,       //     Usage (X)
-	0x15, 0x00,       //     Logical Minimum (0)
-	0x26, 0x40, 0x0b, //     Logical Maximum (2880)
-	0x75, 0x10,       //     Report Size (16)
-	0x95, 0x01,       //     Report Count (1)
-	0x81, 0x02,       //     Input (Data,Var,Abs)
-	0x09, 0x31,       //     Usage (Y)
-	0x26, 0x08, 0x07, //     Logical Maximum (1800)
-	0x95, 0x01,       //     Report Count (1)
-	0x81, 0x02,       //     Input (Data,Var,Abs)
-	0xc0,             //   End Collection
+	YUDI_FINGER_DESC, YUDI_FINGER_DESC, YUDI_FINGER_DESC, YUDI_FINGER_DESC, YUDI_FINGER_DESC,
+	YUDI_FINGER_DESC, YUDI_FINGER_DESC, YUDI_FINGER_DESC, YUDI_FINGER_DESC, YUDI_FINGER_DESC,
+	0x09, 0x54,       //   Usage (Contact Count)
+	0x75, 0x08, 0x95, 0x01, 0x15, 0x00, 0x26, 0xff, 0x00, 0x81, 0x02,
 	0xc0,             // End Collection
 	0x05, 0x0c,       // Usage Page (Consumer)
 	0x09, 0x01,       // Usage (Consumer Control)
@@ -85,6 +76,9 @@ const uint8_t yudiReportDescriptor[] = {
 	0x81, 0x03,       //   Input (Const,Var,Abs)
 	0xc0,             // End Collection
 };
+
+constexpr unsigned kTouchFingers = 10;
+constexpr unsigned kTouchReportLen = 1 + kTouchFingers * 6 + 1;
 
 const uint32_t kReportTypeInput = 0;
 volatile uint32_t touchStage;
@@ -206,19 +200,151 @@ void publishDigitizer(IORegistryEntry *driver)
 void yudiTouchGuard(void *, wait_result_t)
 {
 	IOService *device = reinterpret_cast<IOService *>(static_cast<uintptr_t>(touchDevice));
-	unsigned stopAt = 180000;
 	volatile bool published = false;
-	for (unsigned ms = 0; ms < stopAt; ms += 2) {
+	unsigned nextStatusMs = 0;
+	for (unsigned ms = 0; ms < 180000; ms += 2) {
 		IORegistryEntry *driver = device ? findEventDriver(device, 4) : nullptr;
 		if (driver && (!published || !hasDigitizerPair(driver))) {
 			publishDigitizer(driver);
 			published = true;
 			IOLog("yudi-touch: pair at +%u ms (0x0d/4)\n", ms);
 		}
-		if (driver && stopAt == 180000 && ms + 10000 < stopAt) {
-			stopAt = ms + 10000;
+		if (driver && ms >= nextStatusMs) {
+			IOService *service = OSDynamicCast(IOService, driver);
+			OSObject *hidSupport = driver->copyProperty("HIDServiceSupport");
+			IORegistryEntry *parent = driver->getParentEntry(gIOServicePlane);
+			IOLog("yudi-touch: status +%u ms state=%08x registered=%u pair=%u "
+			      "hid-support=%u class=%s parent=%s\n", ms,
+			      service ? service->getState() : 0,
+			      service && (service->getState() & kIOServiceRegisteredState) ? 1u : 0u,
+			      hasDigitizerPair(driver) ? 1u : 0u, hidSupport ? 1u : 0u,
+			      driver->getMetaClass()->getClassName(),
+			      parent ? parent->getMetaClass()->getClassName() : "-");
+			OSSafeReleaseNULL(hidSupport);
+			nextStatusMs = ms + 5000;
 		}
 		IOSleep(2);
+	}
+}
+
+// C174: real point-report path. Poll the seqlocked snapshot at ~100 Hz, send one HID report
+// per new frame, and emit explicit tip-up entries for identifiers that disappeared. A frame
+// is either published whole or not at all; coordinates/ids/count all come from one snapshot.
+volatile uint32_t realTouchSeqSeen = 0;
+uint32_t realTouchFrames = 0, realTouchDropped = 0, realTouchUps = 0;
+
+unsigned hidAxis(int value, int maximum)
+{
+	if (value < 0) {
+		value = 0;
+	}
+	if (value >= maximum) {
+		value = maximum - 1;
+	}
+	return static_cast<unsigned>(static_cast<long long>(value) * 32767 / (maximum - 1));
+}
+
+void yudiRealTouchDriver(void *, wait_result_t)
+{
+	unsigned homeTest = 0;
+	bool homeSent = false;
+	unsigned startedMs = 0;
+	bootArg("yudi-home-test", &homeTest);
+	int previousIds[kTouchFingers] = {};
+	int previousX[kTouchFingers] = {}, previousY[kTouchFingers] = {};
+	for (unsigned i = 0; i < kTouchFingers; ++i) {
+		previousIds[i] = -1;
+	}
+	uint32_t lastSeq = 0;
+	for (;;) {
+		IOSleep(10);
+		if (!touchStarted) {
+			continue;
+		}
+		startedMs += 10;
+		if (homeTest && !homeSent && startedMs >= 20000) {
+			homeSent = true;
+			yudiHome();
+			IOLog("yudi-touch: one-shot consumer home sent status=%08x pairs=%u\n",
+			      touchStatus, touchPairs);
+		}
+		uint32_t seq = 0;
+		unsigned count = 0;
+		int xs[kTouchFingers], ys[kTouchFingers], ids[kTouchFingers];
+		if (!yudi_touch_snapshot(&seq, &count, xs, ys, ids, kTouchFingers)) {
+			++realTouchDropped;
+			continue;
+		}
+		if (seq == lastSeq || (seq & 1u)) {
+			continue;
+		}
+		lastSeq = seq;
+		if (!touchPairs) {
+			continue;
+		}
+		uint8_t report[kTouchReportLen] = {1};
+		unsigned slot = 0;
+		int nextIds[kTouchFingers], nextX[kTouchFingers], nextY[kTouchFingers];
+		for (unsigned i = 0; i < count && slot < kTouchFingers; ++i) {
+			const unsigned x = hidAxis(xs[i], 28800);
+			const unsigned y = hidAxis(ys[i], 18000);
+			uint8_t *finger = report + 1 + slot * 6;
+			finger[0] = 3;  // tip switch + touch valid
+			finger[1] = static_cast<uint8_t>(ids[i]);
+			finger[2] = static_cast<uint8_t>(x);
+			finger[3] = static_cast<uint8_t>(x >> 8);
+			finger[4] = static_cast<uint8_t>(y);
+			finger[5] = static_cast<uint8_t>(y >> 8);
+			nextIds[slot] = ids[i];
+			nextX[slot] = static_cast<int>(x);
+			nextY[slot] = static_cast<int>(y);
+			++slot;
+		}
+		const unsigned downCount = slot;
+		// Release by identifier, not by slot: a packed producer shifts slots when one finger
+		// lifts, and a slot-based release would lift a finger that is still down.
+		for (unsigned j = 0; j < kTouchFingers && slot < kTouchFingers; ++j) {
+			const int id = previousIds[j];
+			if (id < 0) {
+				continue;
+			}
+			bool kept = false;
+			for (unsigned i = 0; i < downCount && !kept; ++i) {
+				kept = ids[i] == id;
+			}
+			if (kept) {
+				continue;
+			}
+			uint8_t *finger = report + 1 + slot * 6;
+			finger[0] = 2;  // tip up + touch valid
+			finger[1] = static_cast<uint8_t>(id);
+			finger[2] = static_cast<uint8_t>(previousX[j]);
+			finger[3] = static_cast<uint8_t>(previousX[j] >> 8);
+			finger[4] = static_cast<uint8_t>(previousY[j]);
+			finger[5] = static_cast<uint8_t>(previousY[j] >> 8);
+			++slot;
+			++realTouchUps;
+		}
+		for (unsigned j = 0; j < kTouchFingers; ++j) {
+			previousIds[j] = j < downCount ? nextIds[j] : -1;
+			if (j < downCount) {
+				previousX[j] = nextX[j];
+				previousY[j] = nextY[j];
+			}
+		}
+		if (!slot) {
+			continue;
+		}
+		report[1 + kTouchFingers * 6] = static_cast<uint8_t>(slot);
+		if (yudiSendReport(report, sizeof report) == kIOReturnSuccess) {
+			++realTouchFrames;
+			realTouchSeqSeen = seq;
+		}
+		if ((realTouchFrames % 50) == 1) {
+			IOLog("yudi-touch: real frame=%u seq=%u n=%u reports=%u fails=%u ups=%u dropped=%u\n",
+			      realTouchFrames, seq, slot, touchReports, touchFails, realTouchUps,
+			      realTouchDropped);
+		}
 	}
 }
 
@@ -324,6 +450,13 @@ IOReturn YudiTouch::newReportDescriptor(IOMemoryDescriptor **descriptor) const
 
 bool YudiTouch::start(IOService *provider)
 {
+	unsigned realHid = 0;
+	bootArg("yudi-touch-hid", &realHid);
+	if (realHid) {
+		// Must be visible before IOHIDDevice::start: the event driver reads the collection
+		// property while matching, not after the service has started.
+		setProperty("DigitizerCollectionDispatch", true);
+	}
 	if (!IOHIDDevice::start(provider)) {
 		return false;
 	}
@@ -332,10 +465,14 @@ bool YudiTouch::start(IOService *provider)
 	if (kernel_thread_start(yudiTouchGuard, nullptr, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
 	}
-	if (kernel_thread_start(yudiTouchDriver, nullptr, &thread) == KERN_SUCCESS) {
+	if (realHid) {
+		if (kernel_thread_start(yudiRealTouchDriver, nullptr, &thread) == KERN_SUCCESS) {
+			thread_deallocate(thread);
+		}
+	} else if (kernel_thread_start(yudiTouchDriver, nullptr, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
 	}
-	IOLog("yudi-touch: started reports=%u\n", touchReports);
+	IOLog("yudi-touch: started reports=%u real-hid=%u\n", touchReports, realHid);
 	return true;
 }
 

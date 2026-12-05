@@ -1,0 +1,26 @@
+diff --git a/NativeUfs.cpp b/NativeUfs.cpp
+--- a/NativeUfs.cpp
++++ b/NativeUfs.cpp
+@@ -3963,16 +3963,12 @@
+       }
+     }
+   }
+-  gJournalLba = layout->userdataFirst + 2400000ULL;   // 9.16 GiB into the target partition
+-  // Fail closed: journal may only occupy validated unused space in unixnu.
+-  const uint64_t journalRelative = gJournalLba - layout->rootBaseLba;
+-  if (strcmp (gRootPartition, "unixnu") || layout->manifestStatus != 0 ||
+-      gJournalLba > layout->userdataLast || layout->userdataLast - gJournalLba < 2 ||
+-      journalRelative < (layout->imageBytes + 4095ULL) / 4096ULL ||
+-      !hostLogOpen (gJournalLba, 3)) {
+-    // The log export integration already owns the single log window: journal off.
+-    gJournalLba = 0;
+-  }
++  // yudi dual-system: the fixed relative block 2,400,000 journal belonged to the
++  // old large unixnu layout. On the 122.47 GiB partition it can overlap the
++  // 100 GiB Data store, and opening it consumes the only diagnostic log window
++  // before native_ufs_log_open(). Keep the milestone call as a no-op and leave
++  // all writable windows to the Data store and the reserved boot-log region.
++  gJournalLba = 0;
+   lqJournal (2);
+   native_ufs_root_step = 3;
+   if (layout->manifestStatus != 0) {

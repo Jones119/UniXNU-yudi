@@ -67,7 +67,7 @@ if [ "$step" = all ] || [ "$step" = kernel ]; then
 fi
 if [ "$step" = all ] || [ "$step" = payload ]; then
 	python3 "$UNIXNU" build payload -D . --os 17 --uefi ../uefi-yudi --out "$OUT" --trust-cache "$TRUST" \
-		--data-ramdisk "$DEV/.cache/seed/owner-data-8g.dbr" 2>&1 | tail -n 6
+		--data-ramdisk "$DEV/.cache/seed/owner-data-100g.dbr" 2>&1 | tail -n 6
 	python3 "$UNIXNU" bootimg -D . --os 17 --uefi ../uefi-yudi --out "$OUT" --dtb ../uefi-yudi/Resources/DTBs/yudi.dtb 2>&1 | tail -n 4
 fi
 if [ "$step" = all ] || [ "$step" = vb ]; then

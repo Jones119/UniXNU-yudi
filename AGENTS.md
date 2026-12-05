@@ -67,6 +67,24 @@ completion levels for both maintainer and agent work.
 
 ## Local builds and boot diagnosis
 
+The interactive debug loop is `scripts/dev/yudi-debug.sh` (run it outside the
+tool sandbox; device nodes are otherwise refused):
+
+```sh
+scripts/dev/yudi-debug.sh check                 # device mode, stale processes, image hashes
+scripts/dev/yudi-debug.sh flash-vb [image]      # default: out/.../vendor_boot/vendor_boot.img
+scripts/dev/yudi-debug.sh boot [image]          # default: out/.../boot/boot.img
+scripts/dev/yudi-debug.sh read-log              # stock vb -> reader -> log -> restore our vb
+scripts/dev/yudi-debug.sh restore-vb
+```
+
+It exists because `scripts/dev/read-log.sh` is the unattended variant: a timed-out
+fastboot command is retried three times with a 120 s timeout, which turns one
+re-enumeration into minutes of apparent hang. Known traps: an interrupted command
+can leave orphan `fastboot`/`adb` processes; `adb ... no permissions` is usually a
+stale adb server (`adb kill-server && adb start-server`), not a udev or image
+problem. Record the START time of every flash and ask the user before flashing.
+
 Copy `unixnu.example.toml` to `unixnu.local.toml` in the main checkout and fill
 in device inputs using the [configuration reference](https://unixnu.com/reference/configuration#local-build-inputs).
 Read [boot arguments](https://unixnu.com/xnu/boot-arguments#apply-arguments)

@@ -7,20 +7,22 @@ the adb identity and the block device, copy the reserved region, decode it on
 the host and keep one evidence directory per boot.
 
 The kernel writes one 4 KiB header (YUDILOG1) followed by XNU's kernel message
-ring into the ShengUfs log window: the last 32 MiB of the userdata partition
-(boot argument log=1, scripts/YudiBootLog.cpp). The window starts at
+ring into the ShengUfs log window: the last 32 MiB of the selected root
+partition (boot argument log=1, scripts/YudiBootLog.cpp). The window starts at
 partition_bytes - 32 MiB, so the reader asks the device for the partition size
-and falls back to board.toml's [userdata] geometry. The header records the
+and falls back to board.toml's [<partition>] geometry. The header records the
 window LBA and length, so a geometry mismatch is reported instead of decoding
-the wrong blocks.
+the wrong blocks. The dual-system board defaults to unixnu; pass
+--partition userdata for the pre-split layout.
 
 Usage:
-  python3 scripts/read-yudi-log.py [--serial SERIAL] [--output DIR]
+  python3 scripts/read-yudi-log.py [--serial SERIAL] [--partition NAME] [--output DIR]
 """
 import argparse
 import datetime
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -69,7 +71,7 @@ def resolve_serial(explicit):
     sys.exit('several adb devices; pass --serial: ' + ', '.join(serials))
 
 
-def reader_environment(serial):
+def reader_environment(serial, partition):
     """The identity and block-device checks the log-capture procedure lists."""
     result = adb(serial, 'shell', 'id', capture=True, check=False)
     identity = result.stdout.strip()
@@ -77,14 +79,14 @@ def reader_environment(serial):
         sys.exit('recovery adbd is not a root shell (%s %s); boot build/recovery/recovery-boot.img'
                  % (identity or '(no output)', result.stderr.strip()))
     listing = adb(serial, 'shell', 'ls', '-l', '/dev/block/by-name', capture=True, check=False)
-    if listing.returncode or 'userdata' not in listing.stdout:
-        sys.exit('/dev/block/by-name/userdata is missing in the reader:\n' +
-                 (listing.stdout + listing.stderr).strip())
+    if listing.returncode or partition not in listing.stdout.split():
+        sys.exit('/dev/block/by-name/%s is missing in the reader:\n%s%s' %
+                 (partition, listing.stdout, listing.stderr))
     return identity
 
 
-def board_userdata_geometry():
-    """(first_lba, last_lba, lba_bytes) from the board's own GPT entry."""
+def board_partition_geometry(partition):
+    """(first_lba, last_lba, lba_bytes) from the named board GPT section."""
     first = last = lba = None
     section = ''
     for line in BOARD.read_text(encoding='utf-8').splitlines():
@@ -92,7 +94,7 @@ def board_userdata_geometry():
         if line.startswith('['):
             section = line.strip('[]').strip()
             continue
-        if section != 'userdata' or '=' not in line:
+        if section != partition or '=' not in line:
             continue
         key, value = (part.strip() for part in line.split('=', 1))
         if key == 'first_lba':
@@ -106,35 +108,35 @@ def board_userdata_geometry():
     return first, last, lba
 
 
-def board_userdata_bytes():
-    geometry = board_userdata_geometry()
+def board_partition_bytes(partition):
+    geometry = board_partition_geometry(partition)
     if not geometry:
         return None
     first, last, lba = geometry
     return (last - first + 1) * lba
 
 
-def userdata_bytes(serial, override):
+def partition_bytes(serial, partition, override):
     if override:
         return override
     result = adb(serial, 'shell',
-                 'blockdev --getsize64 /dev/block/by-name/userdata', capture=True, check=False)
+                 'blockdev --getsize64 /dev/block/by-name/' + partition, capture=True, check=False)
     try:
         value = int(result.stdout.strip())
         if value > 0:
             return value
     except ValueError:
         pass
-    value = board_userdata_bytes()
+    value = board_partition_bytes(partition)
     if value:
         return value
-    sys.exit('cannot determine the userdata partition size; pass --userdata-bytes')
+    sys.exit('cannot determine the %s partition size; pass --userdata-bytes' % partition)
 
 
-def pull_region(serial, skip_blocks, blocks, destination):
+def pull_region(serial, partition, skip_blocks, blocks, destination):
     remote = '/tmp/yudi-log.bin'
-    command = ('dd if=/dev/block/by-name/userdata of=%s bs=%d skip=%d count=%d' %
-               (remote, BLOCK_BYTES, skip_blocks, blocks))
+    command = ('dd if=/dev/block/by-name/%s of=%s bs=%d skip=%d count=%d' %
+               (partition, remote, BLOCK_BYTES, skip_blocks, blocks))
     result = adb(serial, 'shell', *command.split(), capture=True, check=False)
     if result.returncode:
         sys.exit('dd failed (%s):\n%s' % (command, (result.stdout + result.stderr).strip()))
@@ -145,7 +147,7 @@ def pull_region(serial, skip_blocks, blocks, destination):
     return command
 
 
-def read_snapshot(serial, skip_blocks, window_blocks, output, session):
+def read_snapshot(serial, partition, skip_blocks, window_blocks, output, session):
     """The pre-init record the kernel keeps above the periodic mirror.
 
     scripts/YudiBootLog.cpp writes the ring once from load_init_program(), at a
@@ -156,7 +158,7 @@ def read_snapshot(serial, skip_blocks, window_blocks, output, session):
     if window_blocks <= SNAPSHOT_BLOCK + 1:
         return None
     scratch = output / '.yudi-log-snapshot-header.bin'
-    pull_region(serial, skip_blocks + SNAPSHOT_BLOCK, 1, scratch)
+    pull_region(serial, partition, skip_blocks + SNAPSHOT_BLOCK, 1, scratch)
     head = scratch.read_bytes()[:HEADER.size]
     scratch.unlink()
     if len(head) < HEADER.size:
@@ -175,7 +177,7 @@ def read_snapshot(serial, skip_blocks, window_blocks, output, session):
         return None
     blocks = 1 + (data_bytes + BLOCK_BYTES - 1) // BLOCK_BYTES
     raw_path = output / 'snapshot.bin'
-    command = pull_region(serial, skip_blocks + SNAPSHOT_BLOCK, blocks, raw_path)
+    command = pull_region(serial, partition, skip_blocks + SNAPSHOT_BLOCK, blocks, raw_path)
     data = raw_path.read_bytes()[HEADER.size:HEADER.size + data_bytes]
     computed = zlib.crc32(data) & 0xffffffff
     # Same ordering as the live ring: oldest at bufx once it has wrapped.
@@ -217,23 +219,28 @@ def recovery_image_record():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', help='adb serial (default: the only device)')
+    parser.add_argument('--partition', default='unixnu',
+                        help='GPT partition carrying the log (default: unixnu; also: userdata)')
     parser.add_argument('--userdata-bytes', type=int,
-                        help='userdata partition size (default: query the device, then board.toml)')
+                        help='partition size override (default: query the device, then board.toml)')
     parser.add_argument('--output', type=Path, default=Path('logs'),
                         help='directory for the evidence directories (default: logs)')
     args = parser.parse_args()
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,36}', args.partition):
+        sys.exit('invalid partition name')
 
     serial = resolve_serial(args.serial)
-    identity = reader_environment(serial)
-    partition = userdata_bytes(serial, args.userdata_bytes)
-    start = partition - LOG_BYTES
+    identity = reader_environment(serial, args.partition)
+    partition_bytes_value = partition_bytes(serial, args.partition, args.userdata_bytes)
+    start = partition_bytes_value - LOG_BYTES
     if start <= 0 or start % BLOCK_BYTES:
-        sys.exit('userdata partition too small for the 32 MiB log window: %d bytes' % partition)
+        sys.exit('%s partition too small for the 32 MiB log window: %d bytes' %
+                 (args.partition, partition_bytes_value))
     skip_blocks = start // BLOCK_BYTES
 
     args.output.mkdir(parents=True, exist_ok=True)
     scratch = args.output / '.yudi-log-header.bin'
-    command = pull_region(serial, skip_blocks, 1, scratch)
+    command = pull_region(serial, args.partition, skip_blocks, 1, scratch)
     head = scratch.read_bytes()[:HEADER.size]
     if len(head) < HEADER.size:
         sys.exit('short log header: %d bytes' % len(head))
@@ -241,11 +248,11 @@ def main():
      crc32, block_size, log_lba, data_lba, userdata_first, caller, reason,
      panic, _) = HEADER.unpack(head)
     if magic != MAGIC:
-        sys.exit('no yudi kernel log in the last 32 MiB of userdata (magic %r); '
-                 'boot a kernel with log=1 first' % magic)
+        sys.exit('no yudi kernel log in the last 32 MiB of %s (magic %r); '
+                 'boot a kernel with log=1 first' % (args.partition, magic))
     # The kernel records an absolute device LBA; the reader's skip is relative
-    # to the partition, so subtract the board's userdata first LBA.
-    geometry = board_userdata_geometry()
+    # to the selected partition, so subtract that board geometry's first LBA.
+    geometry = board_partition_geometry(args.partition)
     first_lba = geometry[0] if geometry else None
     relative_lba = log_lba - first_lba if first_lba is not None else log_lba
     if relative_lba != skip_blocks:
@@ -264,8 +271,9 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     scratch.replace(output / 'header.bin')
     print('recovery id %s, boot %s' % (identity, session_text or boot_seconds or 'unknown'))
-    print('partition %u bytes, log window +%#x (%u blocks of %u)' %
-          (partition, start, window_blocks or LOG_BYTES // BLOCK_BYTES, block_size))
+    print('partition %s, %u bytes, log window +%#x (%u blocks of %u)' %
+          (args.partition, partition_bytes_value, start,
+           window_blocks or LOG_BYTES // BLOCK_BYTES, block_size))
     print('magic %s version %u sequence %u reason %s' %
           (magic.decode('ascii'), version, sequence,
            reason.split(b'\0')[0].decode('utf-8', 'replace')))
@@ -279,7 +287,7 @@ def main():
 
     blocks = 1 + (data_bytes + BLOCK_BYTES - 1) // BLOCK_BYTES
     raw_path = output / 'region.bin'
-    data_command = pull_region(serial, skip_blocks, blocks, raw_path)
+    data_command = pull_region(serial, args.partition, skip_blocks, blocks, raw_path)
     raw = raw_path.read_bytes()
     data = raw[HEADER.size:HEADER.size + data_bytes]
     computed = zlib.crc32(data) & 0xffffffff
@@ -298,8 +306,8 @@ def main():
     text_path = output / 'kmsg.txt'
     text_path.write_text(text, encoding='utf-8')
 
-    snapshot = read_snapshot(serial, skip_blocks, window_blocks or LOG_BYTES // BLOCK_BYTES,
-                             output, session)
+    snapshot = read_snapshot(serial, args.partition, skip_blocks,
+                             window_blocks or LOG_BYTES // BLOCK_BYTES, output, session)
     if snapshot:
         print('snapshot %u bytes at block %u, %u yudi-display lines, %s' %
               (snapshot['data_bytes'], SNAPSHOT_BLOCK, len(snapshot['display_lines']),
@@ -308,7 +316,8 @@ def main():
     keys = ('yudi-log:', 'yudi-exit:', 'yudi-volume', 'yudi-systemos', 'yudi-sysos',
             'yudi-root', 'load_init_program', 'launchd', 'watchdog', 'panic',
             'AMFI', 'trustcache', 'apfs_vfsop_mountroot', 'Root Volume',
-            'exited', 'UFS', 'NativeUfs', 'DriverKit', 'yudi-display:', 'IOSurface')
+            'exited', 'UFS', 'NativeUfs', 'DriverKit', 'yudi-display:', 'IOSurface',
+            'yudi-spi:', 'yudi-smmu:')
     milestones = [line for line in text.splitlines() if any(key in line for key in keys)]
     report_path = output / 'report.md'
     report = [
@@ -317,8 +326,9 @@ def main():
         '- 采集时间：%s' % datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
         '- adb：%s（%s）' % (serial, identity),
         '- boot session：%s，boot seconds：%u' % (session_text or '(none)', boot_seconds),
-        '- userdata：%u bytes，日志窗口偏移 +%#x（%u 块）' %
-        (partition, start, window_blocks or LOG_BYTES // BLOCK_BYTES),
+        '- %s：%u bytes，日志窗口偏移 +%#x（%u 块）' %
+        (args.partition, partition_bytes_value, start,
+         window_blocks or LOG_BYTES // BLOCK_BYTES),
         '- 记录：magic %s，version %u，sequence %u，reason %s' %
         (magic.decode('ascii'), version, sequence,
          reason.split(b'\0')[0].decode('utf-8', 'replace')),
@@ -369,7 +379,8 @@ def main():
         'serial': serial,
         'adb_identity': identity,
         'recovery_image': recovery_image_record(),
-        'partition_bytes': partition,
+        'partition': args.partition,
+        'partition_bytes': partition_bytes_value,
         'window_offset': start,
         'window_blocks': window_blocks or LOG_BYTES // BLOCK_BYTES,
         'commands': {'header': command, 'data': data_command},

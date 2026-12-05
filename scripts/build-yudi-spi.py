@@ -32,8 +32,8 @@ OUT = ROOT / 'build/yudi-spi'
 CPP_RECORD = 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json'
 C_RECORD = 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/osfmk/DEVELOPMENT/startup.o.json'
 NVT_DIR = 'scripts/nvt'
-NVT_SOURCES = {'NvtProtocol.c': '6c641cce6e6edd320042a7c29fc44722e596e9c212d278ae3f02afed1faa66ba',
-               'NvtProtocol.h': 'c64465269b7a2ebf97b3c426505db91d77170e88a7cc8281e3916b166a0c9ed5'}
+NVT_SOURCES = {'NvtProtocol.c': '6977754228df878ef6c708111495f808c7cc25607dd82ac9023e231a37434191',  # C167/C169/C177 yudi point slots
+               'NvtProtocol.h': '4d6f44f47dbafaf69f464b855296af2516738a6a6db8eb041f34d1f54451dcca'}
 FW_NAME = 'novatek_nt36532_m80_fw_csot.bin'
 FW_SHA256 = '3a1e294219570984698211b9c0d3e7cda736848ff2aef5d8d4d5d9619381634d'
 FW_CANDIDATES = ('build/fw', str(Path.home() / 'yudi-rom/fw'))

@@ -120,6 +120,13 @@ def apply_driver_patches(tree, source):
         if subprocess.run(['git', '-C', str(where), 'apply', '--reverse', '--check', str(patch)],
                           capture_output=True, text=True).returncode == 0:
             continue
+        # Later patches can change lines adjacent to an earlier hunk. A zero-context
+        # reverse check still requires every hunk's exact added/removed lines to be
+        # present, so it recognizes an applied patch without weakening a partial apply.
+        if subprocess.run(['git', '-C', str(where), 'apply', '--reverse', '--check',
+                            '-C0', str(patch)], capture_output=True, text=True).returncode == 0:
+            print(f'NativeUfs: {patch.name} already applied (context drifted)')
+            continue
         result = subprocess.run(['git', '-C', str(where), 'apply', str(patch)],
                                 capture_output=True, text=True)
         if result.returncode:

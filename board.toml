@@ -106,12 +106,20 @@ source = "device:dts/yudi.dts"
 include_dirs = ["soc:dts"]
 
 [userdata]
-# From the stock GPT entry 34 ("userdata"): first LBA 3413504, open-ended (last_lba < first_lba),
-# so Android grows it to the end of the disk. Both bounds are now read from the unit itself:
-# the NativeUfs probe (native-ufs-probe=11) reported userdata first=0x341600 last=0x3adf3fa in
-# 4096-byte sectors, so the earlier conservative 61731322 is replaced (spec.md correction C36).
+# Android /data in the dual-system layout written on 2026-12-05. It starts at the
+# stock LBA and ends at the 100 GiB boundary; unixnu follows immediately after.
+# Keep this section as the Android geometry: userdata image building and other
+# Android-side consumers must not silently switch to the UniXNU partition.
 first_lba = 3413504
-last_lba = 61731834
+last_lba = 29627903
+lba_bytes = 4096
+
+[unixnu]
+# GPT entry 36, created from the live primary GPT with all other entries preserved.
+# SHNGROOT starts at block 0; the 100 GiB Data store and 1 GiB log reserve are at
+# the end. See out/partition/dual-100g/plan.json and the matching GPT readback.
+first_lba = 29627904
+last_lba = 61731583
 lba_bytes = 4096
 
 [firmware]
@@ -207,11 +215,11 @@ kernel_args = ["-v", "serial=3", "debug=0x8", "-enable_kprintf_spam",
   # cpus=8 is explicit so the eight /cpus ADT nodes are all started.
   "smp=1", "cpus=8",
   # S4: the SHNGROOT image built from the 21H461 OS/SystemOS disk images is flashed to
-  # userdata (the official install target); the driver publishes its windows as block devices.
+  # the independent unixnu GPT partition; Android keeps its own 100 GiB userdata.
   # The unverified transport needs native-ufs-unauth-root, and bsd_init accepts the read-only
   # block root with yudi-root-unverified (patches/xnu/yudi-root-unverified.patch) because this
   # board's boot chain has no im4m identity. wait=0 pauses with IODelay instead of spinning.
-  "native-ufs-root=1", "native-ufs-root-partition=userdata", "native-ufs-unauth-root=1",
+  "native-ufs-root=1", "native-ufs-root-partition=unixnu", "native-ufs-unauth-root=1",
   "native-ufs-wait=0", "native-ufs-diagnostics=0", "yudi-root-unverified=1",
   # Persistent log: ShengUfs opens the last 32 MiB of userdata with log=1 and
   # keeps it clear of the flashed root image; scripts/YudiBootLog.cpp copies the
@@ -287,19 +295,28 @@ kernel_args = ["-v", "serial=3", "debug=0x8", "-enable_kprintf_spam",
   # by hand, identify the controller and sweep its bootloader registers. Stage 9 writes the
   # vendor ILM/DLM image (compiled in by build-yudi-spi.py) through the pads and checks the
   # bootloader CRC; stage 10 reads the THP frames once the firmware reports reset state
-  # 0xa0-0xaf. The pin mux stays behind yudi-spi-mux=1 because the TLMM access resets the
-  # machine (C117).
-  "yudi-spi=10", "yudi-spi-delay=25", "yudi-spi-mux=1", "yudi-nvt-probe=1",
-  "yudi-touch=1", "yudi-touch-delay=20", "yudi-touch-home=1",
+  # 0xa0-0xaf. C182 uses the GENI SE DMA path proven by C180/C181 for the full
+  # firmware download and report observer. QUP SID 0x5a3 routes to the existing
+  # UFS bypass bank74; bit-banged pin sweeps are skipped while use_dma=1.
+  "yudi-spi=10", "yudi-spi-delay=25", "yudi-spi-mux=1", "yudi-nvt-lib=1",
+  "yudi-spi-dma=1", "yudi-touch=1", "yudi-touch-hid=1", "yudi-home-test=1",
+  # Input bring-up: without an input driver the system sees no activity and enters
+  # idle sleep ~3.7 min after boot, which currently reboots the machine (C6B0092D:
+  # PMRD ON_STATE->SLEEP_STATE then MACH Reboot). noidle keeps the idle timer off so
+  # the frame observer's window stays alive; revisit once touch/buttons drive HID.
+  "noidle=1",
   # 6.13.6.1: .ips reports are not written inside the boot window, so dump the
   # SIGTRAP thread's integer registers for SpringBoard (validator x24-x28).
   "yudi-sig-regs=1",
   # E4: start the KTZ8866 backlight service once the display provider is up, before
   # backboardd initializes CoreBrightness. backlight-control=0 would leave out the
   # AppleARMBacklight answer; the service is published with it (control defaults 1).
-  # Diagnostic run: backlight=1 reproduces the backboardd SIGSEGV while the crash
-  # exporter above picks its report; the baseline keeps the service off (C145).
-  "backlight=1",
+  # C155: backlight=1 is the E4 diagnostic leftover that blanked the lock screen:
+  # backboardd requests level=1024 and then level=0 at t~216 s, next to a denied
+  # set of NativeLegacyDisplay:IOMFBBrightnessLevel, so the panel goes dark. Keep
+  # the service off (bootloader brightness stays) until the brightness property
+  # chain is implemented; service-level evidence stays in the E4 logs.
+  "backlight=0",
   # E3: run the Data marker check 60 s after the display provider starts (Data is
   # mounted by launchd around 163 s); yudi-persist-delay overrides the wait.
   "yudi-persist=1",

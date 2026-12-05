@@ -62,6 +62,11 @@ struct nvt_chip {
     int32_t sram_first_bad[2];        // full read-back of ILM/DLM: first differing byte offset (-1 none)
     uint32_t sram_bad[2], sram_crc[2];// differing byte count and the CRC of the read-back words (same algorithm as the image CRC)
     unsigned reset_retries;           // reset-state polls before giving up (0 = the vendor's 10); one poll every 10 ms
+    // C169: the CRC-reboot latch and the firmware-status handshake (liuqin/m81 hardware evidence).
+    uint8_t crc_flag_before, crc_flag_after, crc_in_loop;
+    unsigned crc_clear_tries;
+    uint8_t fw_status;                // last value read back from event_buf+0x51
+    unsigned fw_status_tries;
 };
 
 struct nvt_fw_partition {
@@ -102,7 +107,9 @@ unsigned nvt_frame_counter(const uint8_t *frame);
 
 // After the download (mirrors the Linux boot flow): firmware info, idle-baseline update, doze delay, doze mode.
 #define NVT_EVENT_HOST_CMD 0x50
+#define NVT_EVENT_FW_STATUS 0x51
 #define NVT_EVENT_FWINFO 0x78
+#define NVT_RESET_STATE_REK 0xa1
 #define NVT_DOZE_DELAY_ADDR 0x113718
 struct nvt_fw_info {
     uint8_t fw_ver, fw_type;
@@ -111,6 +118,14 @@ struct nvt_fw_info {
     int defaulted;                    // info block was inconsistent after retries
 };
 int nvt_get_fw_info(struct nvt_chip *c, struct nvt_fw_info *info);
+// C169: a latched CRC error keeps the boot loader in a reboot loop (trim id 0xfc, event buffer 0xfd);
+// clear it with 0xaa/0xaa/0xa5 before every download attempt (vendor nvt_stop_crc_reboot).
+int nvt_stop_crc_reboot(struct nvt_chip *c);
+// C169: wait for reset state >= 0xa1 (REK), not just >= 0xa0 (INIT).
+int nvt_wait_running(struct nvt_chip *c);
+// C169: write 0 to event_buf+0x51 until it reads back 0 (vendor nvt_clear_fw_status). Without this the
+// part falls into its recovery loop ~18 s after boot on m81-class firmware.
+int nvt_clear_fw_status(struct nvt_chip *c);
 // Host command {0xbf, cmd, 0, lo, hi} at the event buffer; the firmware clears the first byte when it has taken it.
 int nvt_set_custom_cmd(struct nvt_chip *c, uint8_t cmd, uint16_t value);
 int nvt_set_doze_delay(struct nvt_chip *c, uint16_t value);
@@ -124,4 +139,25 @@ int nvt_peek_frame_header(struct nvt_chip *c, uint8_t *hdr);   // hdr: NVT_THP_P
 int nvt_peek_valid(const uint8_t *hdr);
 unsigned nvt_peek_counter(const uint8_t *hdr);
 unsigned nvt_peek_type(const uint8_t *hdr);
+
+// Yudi m80 legacy point report, as opposed to THP matrix frames. data[0] corresponds
+// to stock buf[1]: ten 6-byte slots occupy data[0..59], data[60..63] are trailing
+// payload bytes, and the checksum is data[0x40] (stock buf[0x41]). Pressure is the
+// sixth byte of each slot, not a separate pipa pressure array at offset 98.
+#define NVT_POINT_DATA_LEN 108
+#define NVT_POINT_CHECKSUM_LEN 65
+#define NVT_POINT_SLOTS 10
+#define NVT_POINT_SLOT_BYTES 6
+#define NVT_POINT_PRESSURE_OFFSET 5
+struct nvt_point {
+    uint8_t id;                       // 0..9 ((wire byte >> 3) - 1)
+    uint8_t state;                    // 1 = down, 2 = move
+    uint16_t x, y;                    // 0.1 panel pixel, big-endian on the wire
+    uint16_t pressure;
+};
+int nvt_read_points(struct nvt_chip *c, uint8_t *data);        // NVT_POINT_DATA_LEN bytes
+int nvt_points_checksum_ok(const uint8_t *data);
+int nvt_points_recovery(const uint8_t *data);                 // 1 = 0x77 ESD, 2 = 0xFD/0xFE watchdog
+unsigned nvt_parse_points(const uint8_t *data, const struct nvt_fw_info *info,
+                          struct nvt_point *out, unsigned max);
 #endif

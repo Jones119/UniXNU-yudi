@@ -4,10 +4,15 @@
 #include <string.h>
 
 #define EVENT_HOST_CMD 0x50
+#define EVENT_FW_STATUS 0x51
 #define EVENT_RESET_COMPLETE 0x60
 #define RESET_STATE_INIT 0xa0
+#define RESET_STATE_REK 0xa1
 #define RESET_STATE_MAX 0xaf
 #define HOST_CMD_ENABLE_FW_CRC 0xae
+#define SWRST_SIF_ADDR 0x1FB43E
+#define CRC_ERR_FLAG_ADDR 0x1FB535
+#define CHIP_TRIM_ID 0x1FB104
 
 static const struct nvt_map map_single = {
     .name="NT36532", .event_buf=0x125800, .boot_rdy=0x1FB50D, .tx_auto_copy_en=0x1FC925, .spi_dma_tx_info=0x1FC914,
@@ -158,9 +163,59 @@ static int wait_auto_copy(struct nvt_chip *c) {
     return NVT_ERR_TIMEOUT;
 }
 static int fw_crc_enable(struct nvt_chip *c) {
-    uint8_t clear[7]={0};int r;
+    // C167: stock nvt_fw_crc_enable clears 6 bytes at event_buf+0x60, then writes {0xAE,0x00} to event_buf+0x50/0x51.
+    uint8_t clear[6]={0};int r;
     if ((r=nvt_write(c,c->map->event_buf+EVENT_RESET_COMPLETE,clear,sizeof(clear)))) return r;
-    return nvt_write_byte(c,c->map->event_buf+EVENT_HOST_CMD,HOST_CMD_ENABLE_FW_CRC);
+    const uint8_t cmd[2]={HOST_CMD_ENABLE_FW_CRC,0x00};
+    return nvt_write(c,c->map->event_buf+EVENT_HOST_CMD,cmd,sizeof(cmd));
+}
+// C169: liuqin (m81, the same NT36532 on the same SE4) found that a latched CRC error sends the
+// part into a reboot loop: the trim address answers 0xfc and the event buffer fills with 0xfd.
+// Idle the MCU (0xaa twice to the reset register) and write 0xa5 to the flag until it reads back.
+int nvt_stop_crc_reboot(struct nvt_chip *c) {
+    uint8_t flag=0,after=0,id[4]={0};
+    int r=nvt_read(c,CRC_ERR_FLAG_ADDR,&flag,1);if (r) return r;
+    r=nvt_read(c,CHIP_TRIM_ID,id,sizeof id);if (r) return r;
+    c->crc_flag_before=flag;
+    c->crc_in_loop=(id[0]==0xfc||(id[0]==0xff&&id[1]==0xff&&id[2]==0xff))?1:0;
+    if (flag==0xa5 && !c->crc_in_loop) return 0;
+    for (unsigned i=0;i<5;++i) {
+        c->crc_clear_tries=i+1;
+        (void)nvt_write_byte(c,SWRST_SIF_ADDR,0xaa);
+        (void)nvt_write_byte(c,SWRST_SIF_ADDR,0xaa);
+        delay(c,1);
+        (void)nvt_write_byte(c,CRC_ERR_FLAG_ADDR,0xa5);
+        if ((r=nvt_read(c,CRC_ERR_FLAG_ADDR,&after,1))) return r;
+        if (after==0xa5) break;
+    }
+    c->crc_flag_after=after;
+    return 0;
+}
+// C169: the vendor's nvt_check_fw_reset_state(RESET_STATE_REK) waits 50 polls of 10 ms; 0xa0 is
+// only INIT. Pipa and liuqin both gate the report loop on >= 0xa1.
+int nvt_wait_running(struct nvt_chip *c) {
+    for (unsigned i=0;i<=50;++i) {
+        uint8_t b[5]={0};
+        if (nvt_read(c,c->map->event_buf+EVENT_RESET_COMPLETE,b,5)) return NVT_ERR_BUS;
+        memcpy(c->dl_reset_state,b,5);c->dl_polls=i+1;
+        if (b[0]>=RESET_STATE_REK && b[0]<=RESET_STATE_MAX) return 0;
+        delay(c,10);
+    }
+    return NVT_ERR_TIMEOUT;
+}
+// C169: without this the part falls into its recovery loop ~18 s after boot (liuqin/m81 evidence,
+// which matches this board's 0xfd fill); repeat it periodically from the report loop.
+int nvt_clear_fw_status(struct nvt_chip *c) {
+    const uint8_t zero=0;
+    uint8_t status=0xff;
+    for (unsigned i=0;i<20;++i) {
+        c->fw_status_tries=i+1;
+        if (!nvt_write(c,c->map->event_buf+EVENT_FW_STATUS,&zero,1) &&
+            !nvt_read(c,c->map->event_buf+EVENT_FW_STATUS,&status,1) && status==0) break;
+        delay(c,10);
+    }
+    c->fw_status=status;
+    return status==0?0:NVT_ERR_TIMEOUT;
 }
 static int check_reset_state(struct nvt_chip *c) {
     unsigned max=c->reset_retries?c->reset_retries:10;
@@ -273,6 +328,7 @@ int nvt_download_firmware(struct nvt_chip *c, const struct nvt_fw *fw) {
     for (unsigned attempt=0;attempt<3;++attempt) {
         c->dl_attempt=attempt+1;
 #define NVT_STAGE(n,expr) do {c->dl_stage=(n);if ((ret=(expr))) {c->dl_rc=ret;goto next;}} while (0)
+        (void)nvt_stop_crc_reboot(c);
         NVT_STAGE(1,bootloader_reset(c));
         NVT_STAGE(2,set_bld_crc(c,fw));
         if (fw->cascade_2nd_header) {
@@ -363,4 +419,43 @@ unsigned nvt_peek_type(const uint8_t *h) {return h[24];}
 int nvt_peek_frame_header(struct nvt_chip *c, uint8_t *hdr) {
     // frame[i] = chip byte i-1 (see nvt_read_frame), so frame[NVT_THP_HEADER_LEN] is chip byte NVT_THP_HEADER_LEN-1.
     return nvt_read(c,c->map->event_buf+NVT_THP_HEADER_LEN-1,hdr,NVT_THP_PEEK_LEN);
+}
+
+// Yudi m80 legacy point report: protocol data[0] is stock buf[1]. Each of the ten
+// slots is {id/event, x_hi, x_lo, y_hi, y_lo, pressure}; the checksum follows at 0x40.
+int nvt_read_points(struct nvt_chip *c, uint8_t *data) {
+    return nvt_read(c,c->map->event_buf,data,NVT_POINT_DATA_LEN);
+}
+int nvt_points_checksum_ok(const uint8_t *data) {
+    uint8_t sum=0;
+    for (unsigned i=0;i<NVT_POINT_CHECKSUM_LEN-1;++i) sum=(uint8_t)(sum+data[i]);
+    return (uint8_t)(~sum+1)==data[NVT_POINT_CHECKSUM_LEN-1];
+}
+int nvt_points_recovery(const uint8_t *data) {
+    unsigned handshake=1,wdt=1;
+    for (unsigned i=0;i<6;++i) {
+        if (data[i]!=0x77) handshake=0;
+        if (data[i]!=0xfd && data[i]!=0xfe) wdt=0;
+    }
+    return handshake?1:wdt?2:0;
+}
+unsigned nvt_parse_points(const uint8_t *data, const struct nvt_fw_info *info,
+                          struct nvt_point *out, unsigned max) {
+    unsigned n=0;
+    for (unsigned i=0;i<NVT_POINT_SLOTS && n<max;++i) {
+        const uint8_t *s=data+NVT_POINT_SLOT_BYTES*i;
+        const unsigned wire_id=s[0]>>3,state=s[0]&7;
+        // Stock accepts raw IDs 1..10 and subtracts one before Linux input_mt.
+        if (!wire_id || wire_id>NVT_POINT_SLOTS || (state!=1 && state!=2)) continue;
+        const unsigned id=wire_id-1;
+        const unsigned x=((unsigned)s[1]<<8)|s[2],y=((unsigned)s[3]<<8)|s[4];
+        if ((info->abs_x_max && x>=info->abs_x_max) ||
+            (info->abs_y_max && y>=info->abs_y_max)) continue;
+        const unsigned p=s[NVT_POINT_PRESSURE_OFFSET];
+        out[n].id=(uint8_t)id;out[n].state=(uint8_t)state;
+        out[n].x=(uint16_t)x;out[n].y=(uint16_t)y;
+        out[n].pressure=(uint16_t)(p?p:1);
+        ++n;
+    }
+    return n;
 }

@@ -15,3 +15,10 @@ yudi-stock/images/boot.img|231ed7e55cf213aa89b2252a07ef264ad1d7d701b06b281f36235
 # Its digest equals the uefiplat.cfg of the liuqin package, so both SM8475 tablets share one
 # memory map.
 yudi-stock/images/uefiplat.cfg|5116faca4329b3b9677b22051f2edb079083a6b4180a3688cecbf1af89c323bf
+
+# Novatek NT36532 touch firmware, extracted from the stock super/vendor image (C127).
+# The touch controller is flashless, so the driver must download one of these images.
+# Paths are relative to .cache/firmware; the SHA-256 values were re-checked on 2026-12-03.
+yudi-stock/firmware/novatek/novatek_nt36532_m80_fw_csot.bin|3a1e294219570984698211b9c0d3e7cda736848ff2aef5d8d4d5d9619381634d
+yudi-stock/firmware/novatek/novatek_nt36532_m80_mp_csot.bin|84058de8f61b824e91ad2fc93915eab6b8f828221b8eae9e13d350203e8a3038
+yudi-stock/firmware/novatek/novatek_spi_fw.bin|b32283d2427451f6e1dbe73eb450793e03e2644995c88fa0023ce20f77b68c05

@@ -66,6 +66,18 @@
 
 // GPU: Adreno 730 has no UniXNU provider, so gpu, gmu and gpu_smmu stay disabled in sm8475.dtsi.
 
+// Display (S5, plan B): the Legacy provider's late probe attaches its own
+// display-subsystem node ("gop-display") under /arm-io at runtime, so the device
+// tree must not declare a second one: userland discovery counts those children
+// and waits for one IOMobileFramebuffer per node. The display scale userland
+// reads is not set here: the ADT generator rebuilds /chosen and /product from
+// the profile's [adt] table (board.toml), so a node here would be discarded.
+/ {
+    chosen {
+        display-rotation = <0>;
+    };
+};
+
 // Board hardware read from the stock trees (dtbo entry 34 and vendor_boot), for the later stages:
 //   panel      "xiaomi m80 42 02 0a video mode dual dsi dphy panel", 1440x1800 per DSI
 //              (dual DSI, so 2880x1800), 120 Hz, video mode, DSC not used on this panel node

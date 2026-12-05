@@ -92,7 +92,7 @@ enum {
 static constexpr uint32_t kYudiLogSnapshotBlock = 4096;
 
 static bool gYudiLogOpen;
-static bool gYudiLogTried;
+static unsigned gYudiLogOpenFailures;
 static uint64_t gYudiLogFirst;
 static uint32_t gYudiLogBlocks;
 static uint32_t gYudiLogSequence;
@@ -130,21 +130,26 @@ static bool yudi_log_open(void)
 	if (gYudiLogOpen) {
 		return true;
 	}
-	if (gYudiLogTried) {
-		return false;
-	}
-	gYudiLogTried = true;
 	if (!native_ufs_log_open) {
-		IOLog("yudi-log: driver has no log window\n");
+		if (gYudiLogOpenFailures++ == 0) {
+			IOLog("yudi-log: driver has no log window\n");
+		}
 		return false;
 	}
 	uint64_t first = 0;
 	uint64_t blocks = 0;
 	const char *why = "";
 	if (!native_ufs_log_open(&first, &blocks, &why) || !blocks) {
-		IOLog("yudi-log: window refused (%s)\n", why ? why : "?");
+		// UFS root layout and the host can become ready after the first pre-init
+		// attempt. Retry from the periodic/SPI checkpoints instead of latching a
+		// temporary "no root layout" failure for the rest of this boot.
+		if (gYudiLogOpenFailures++ < 3) {
+			IOLog("yudi-log: window not ready (%s), retry=%u\n",
+			    why ? why : "?", gYudiLogOpenFailures);
+		}
 		return false;
 	}
+	gYudiLogOpenFailures = 0;
 	gYudiLogFirst = first;
 	gYudiLogBlocks = static_cast<uint32_t>(blocks);
 	gYudiLogOpen = true;
@@ -324,8 +329,10 @@ extern "C" void yudi_log_flush_wait(const char *reason)
 static void yudi_log_thread(void *, wait_result_t)
 {
 	for (;;) {
+		// The display probe can start this before load_init_program. Take the
+		// first checkpoint immediately so an early stall leaves a fresh record.
+		yudi_log_flush("early", nullptr, nullptr, 0);
 		IOSleep(5000);
-		yudi_log_flush("periodic", nullptr, nullptr, 0);
 	}
 }
 
@@ -333,9 +340,12 @@ static void yudi_log_thread(void *, wait_result_t)
 // then the periodic thread keeps the window current while userland lives.
 extern "C" void yudi_log_start(void)
 {
-	if (gYudiLogThreadStarted || !yudi_log_open()) {
+	if (gYudiLogThreadStarted) {
 		return;
 	}
+	// Start the periodic loop even if UFS is not ready yet: every flush retries
+	// open, so a late root-layout/host probe no longer disables logging for good.
+	yudi_log_open();
 	thread_t thread = THREAD_NULL;
 	const kern_return_t result = kernel_thread_start(yudi_log_thread, nullptr, &thread);
 	IOLog("yudi-log: periodic thread start=0x%x\n", result);
