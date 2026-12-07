@@ -1,0 +1,13 @@
+# Optional yudi diagnostic patches removed from the default series on 2026-12-07.
+# Apply at the indicated position while reproducing the original investigation.
+# The corresponding boot arguments are documented in board.toml.
+
+# After yudi-exception-trace.patch, before yudi-bb-sample.patch:
+yudi-signal-trace.patch
+
+# yudi-bb-sample.patch is NOT optional in the current source: YudiDisplayProbe
+# references yudi_bb_sample(). Keep it in the default series until that call is
+# stubbed under an explicit build-time option.
+
+# After yudi-bb-sample.patch (or yudi-signal-trace.patch), before yudi-boot-args-print.patch:
+yudi-open-trace.patch

@@ -1376,6 +1376,92 @@ struct NvtReportSample {
 	bool crcOk;
 };
 
+// C188: a later stall must be recoverable, but a failed download must not cause a tight
+// download loop. Initial state is armed; after recovery only real points or three changing
+// scan windows prove that the firmware is alive again.
+struct NvtRecoveryState {
+	unsigned stuckRun;
+	unsigned esdRun;
+	unsigned recoveries;
+	unsigned flatRun;
+	unsigned liveRun;
+	bool armed;
+};
+
+extern "C" void nvtRecoveryInit(NvtRecoveryState &state)
+{
+	memset(&state, 0, sizeof state);
+	state.armed = true;
+}
+
+extern "C" bool nvtRecoveryObserve(NvtRecoveryState &state, const uint8_t *report, unsigned points)
+{
+	bool esd = true, stuck = true;
+	for (unsigned k = 0; k < 6; ++k) {
+		esd = esd && report[k] == 0x77;
+		stuck = stuck && (report[k] == 0xfd || report[k] == 0xfe);
+	}
+	state.stuckRun = stuck ? state.stuckRun + 1 : 0;
+	state.esdRun = esd ? state.esdRun + 1 : 0;
+	if (points) {
+		state.armed = true;
+		state.liveRun = 3;
+		state.flatRun = 0;
+	}
+	if (state.armed && (state.stuckRun >= 10 || state.esdRun >= 10)) {
+		++state.recoveries;
+		state.armed = false;
+		state.liveRun = 0;
+		state.flatRun = 0;
+		return true;
+	}
+	return false;
+}
+
+extern "C" bool nvtRecoveryScan(NvtRecoveryState &state, unsigned worstDelta)
+{
+	if (worstDelta) {
+		state.flatRun = 0;
+		if (!state.armed && ++state.liveRun >= 3) {
+			state.armed = true;
+		}
+		return false;
+	}
+	++state.flatRun;
+	if (state.armed && state.flatRun >= 6) {
+		++state.recoveries;
+		state.armed = false;
+		state.liveRun = 0;
+		state.flatRun = 0;
+		return true;
+	}
+	return false;
+}
+
+extern "C" void nvtRecoveryResetRuns(NvtRecoveryState &state)
+{
+	state.stuckRun = 0;
+	state.esdRun = 0;
+	state.flatRun = 0;
+	state.liveRun = 0;
+}
+
+void nvtRecoverFirmware(NvtIo &io, NvtRecoveryState &state, const char *reason, unsigned poll)
+{
+	nvt_chip &chip = io.chip;
+	IOLog("yudi-spi: recovery reason=%s poll=%u attempt=%u\n", reason, poll,
+	      state.recoveries);
+	yudi_log_flush_wait("spi");
+	const int recoveryRc = nvt_download_firmware(&chip, &io.fw);
+	const int runningRc = recoveryRc == 0 ? nvt_wait_running(&chip) : -1;
+	const int statusRc = runningRc == 0 ? nvt_clear_fw_status(&chip) : -1;
+	IOLog("yudi-spi: recovery download rc=%d running=%d state=%02x status=%d fw=%02x tries=%u\n",
+	      recoveryRc, runningRc, chip.dl_reset_state[0], statusRc,
+	      chip.fw_status, chip.fw_status_tries);
+	yudi_log_flush_wait("spi");
+	nvtRecoveryResetRuns(state);
+}
+
 NvtReportSample nvtParseReport(const uint8_t *data)
 {
 	NvtReportSample sample = {0, 0, 0, 0, 0, false};
@@ -1502,8 +1588,9 @@ void nvtFrameWatch(void *param, wait_result_t)
 	unsigned wideSamples = 0, wideSpikeLogs = 0;
 	unsigned mcapSamples = 0, mcapPeak = 0;
 	unsigned changes = 0, irqLow = 0, bursts = 0;
-	unsigned stuckRun = 0, esdRun = 0, recoveries = 0;
-	bool recoveryTried = false;
+	unsigned crcFailLogs = 0;
+	NvtRecoveryState recovery;
+	nvtRecoveryInit(recovery);
 	// C160: the yudi DT puts the interrupt on tlmm 21 (novatek,irq-gpio = <&tlmm 21 0x2001>)
 	// but the bootloader leaves that pad on function 3, so the IO register does not carry
 	// the line. Select function 0 and keep the pull/drive fields it already has; the level
@@ -1593,37 +1680,14 @@ void nvtFrameWatch(void *param, wait_result_t)
 			(void)nvt_write_byte(&chip, chip.map->event_buf + NVT_EVENT_FW_STATUS, 0x00);
 		}
 		if (rc == 0) {
-			bool esd = true, stuck = true;
-			for (unsigned k = 0; k < 6; ++k) {
-				esd = esd && report[k] == 0x77;
-				stuck = stuck && report[k] == 0xfd;
-			}
-			stuckRun = stuck ? stuckRun + 1 : 0;
-			esdRun = esd ? esdRun + 1 : 0;
-			if (stuck && stuckRun == 1) {
+			if (recovery.stuckRun == 0 && report[0] == 0xfd) {
 				IOLog("yudi-spi: report stuck fd at poll=%u\n", i);
 				yudi_log_flush_wait("spi");
 			}
-			if (esd && esdRun == 1) {
+			if (recovery.esdRun == 0 && report[0] == 0x77) {
 				IOLog("yudi-spi: report esd 77 at poll=%u\n", i);
 				yudi_log_flush_wait("spi");
 			}
-			if ((stuckRun == 10 || esdRun == 10) && !recoveryTried) {
-				// C171 caveat: "0xfd = stuck" is liuqin/pipa's rule, not proven on this m80
-				// firmware. The one-shot retry is kept as a fallback and logged as such.
-				recoveryTried = true;
-				++recoveries;
-				IOLog("yudi-spi: report recovery stuck=%u esd=%u, downloading again\n", stuckRun,
-				      esdRun);
-				yudi_log_flush_wait("spi");
-				if (nvt_download_firmware(&chip, &io.fw) == 0) {
-					(void)nvt_wait_running(&chip);
-					(void)nvt_clear_fw_status(&chip);
-				}
-				stuckRun = esdRun = 0;
-			}
-			verdict.frameRecovery = recoveries;
-			verdict.frameFwStatus = chip.fw_status;
 		}
 		unsigned points = 0;
 		if (rc == 0) {
@@ -1631,27 +1695,33 @@ void nvtFrameWatch(void *param, wait_result_t)
 			// frame is dropped whole (never partially published); an empty valid frame is a
 			// lift-all and is published as count=0 so HID can release previous contact IDs.
 			const bool crcOk = nvt_points_checksum_ok(report) != 0;
-			const int recovery = nvt_points_recovery(report);
+			const int recoveryKind = nvt_points_recovery(report);
 			struct nvt_point parsed[NVT_POINT_SLOTS];
 			if (memcmp(report, previous, sizeof report) != 0) {
 				memcpy(previous, report, sizeof report);
 				++changes;
-				if (crcOk && recovery == 0) {
+				if (crcOk && recoveryKind == 0) {
 					points = nvt_parse_points(report, &touchFwInfo, parsed, NVT_POINT_SLOTS);
 					nativeTouchPublish(parsed, points);
 				}
 				const unsigned firstX = points ? parsed[0].x : 0;
 				const unsigned firstY = points ? parsed[0].y : 0;
 				const unsigned firstId = points ? parsed[0].id : 0;
-				if (points || burstAt != ~0u || changes <= 8) {
+				if (points || burstAt != ~0u || changes <= 8 || (changes % 256) == 0) {
 					IOLog("yudi-spi: report %u n=%u crc=%u rec=%d b0=%02x b1=%02x id=%u x=%u y=%u p=%u burst=%d low=%u/%u seq=%u\n",
-					      changes, points, crcOk ? 1 : 0, recovery, report[0], report[1],
+					      changes, points, crcOk ? 1 : 0, recoveryKind, report[0], report[1],
 					      firstId, firstX, firstY, points ? parsed[0].pressure : 0,
 					      burstAt == ~0u ? -1 : static_cast<int>(burstAt), low, lowAfter,
 					      native_touch_seq);
 					yudi_log_flush_wait("spi");
 					if (points || burstAt != ~0u || changes <= 3) {
 						nvtHexLog("report", report, sizeof report);
+						yudi_log_flush_wait("spi");
+					} else if (!crcOk && crcFailLogs < 8) {
+						// Later bad frames are otherwise invisible; keep bounded evidence
+						// for static empty buffers versus misaligned/point payloads.
+						++crcFailLogs;
+						nvtHexLog("crc-fail", report, sizeof report);
 						yudi_log_flush_wait("spi");
 					}
 				}
@@ -1662,14 +1732,24 @@ void nvtFrameWatch(void *param, wait_result_t)
 			verdict.framePeak = points ? parsed[0].x : 0;
 			verdict.frameIrqHigh = irqLow;
 			verdict.framePolls = i + 1;
+			if (nvtRecoveryObserve(recovery, report, points)) {
+				nvtRecoverFirmware(io, recovery,
+				                    recovery.stuckRun >= 10 ? "watchdog" : "esd", i);
+				mcapHave = false;
+				verdict.frameRecovery = recovery.recoveries;
+				verdict.frameFwStatus = chip.fw_status;
+			}
 		}
 		// C164: byte deltas over the four windows. Endianness is irrelevant: the same
 		// permutation applies to both samples, and a touch moves either byte of a node.
 		if (diagEnabled && mcapEnabled && i % mcapEveryPolls == mcapEveryPolls - 1) {
 			unsigned worst = 0, worstWin = 0, sum[mcapWindowCount] = {0};
+			const bool hadMcap = mcapHave;
+			bool mcapReadOk = true;
 			for (unsigned w = 0; w < mcapWindowCount; ++w) {
 				if (nvt_read(&chip, mcapWindow[w], mcap[w], mcapWindowBytes) != 0) {
 					sum[w] = 0xffffffffu;
+					mcapReadOk = false;
 					continue;
 				}
 				for (unsigned k = 0; k < mcapWindowBytes; ++k) {
@@ -1691,8 +1771,10 @@ void nvtFrameWatch(void *param, wait_result_t)
 				mcapPeak = worst;
 			}
 			verdict.frameMcap = mcapPeak;
-			IOLog("yudi-spi: mcap s=%u d=%u win=%u sum=%u,%u,%u,%u peak=%u\n", mcapSamples,
-			      worst, worstWin, sum[0], sum[1], sum[2], sum[3], mcapPeak);
+			if (mcapSamples <= 8 || (mcapSamples % 60) == 0) {
+				IOLog("yudi-spi: mcap s=%u d=%u win=%u sum=%u,%u,%u,%u peak=%u\n", mcapSamples,
+				      worst, worstWin, sum[0], sum[1], sum[2], sum[3], mcapPeak);
+			}
 			// One transition into a large delta is worth the raw bytes; staying there would
 			// add two hex lines per half second to an already busy ring.
 			const bool spike = worst > 12;
@@ -1700,7 +1782,17 @@ void nvtFrameWatch(void *param, wait_result_t)
 				nvtHexLog("mcap", mcap[worstWin], mcapWindowBytes);
 			}
 			mcapSpike = spike;
-			yudi_log_flush_wait("spi");
+			if (hadMcap && mcapReadOk && nvtRecoveryScan(recovery, worst)) {
+				nvtRecoverFirmware(io, recovery, "scan-flat", i);
+				mcapHave = false;
+				verdict.frameRecovery = recovery.recoveries;
+				verdict.frameFwStatus = chip.fw_status;
+			} else {
+				verdict.frameRecovery = recovery.recoveries;
+			}
+			if (mcapSamples <= 8 || (mcapSamples % 60) == 0) {
+				yudi_log_flush_wait("spi");
+			}
 		}
 		if (diagEnabled && i % mcapEveryPolls == mcapEveryPolls - 1) {
 			// C165: 4-byte time series per candidate; log only the first three changes of each.
@@ -1720,7 +1812,7 @@ void nvtFrameWatch(void *param, wait_result_t)
 				liveValid[a] = true;
 			}
 			++liveSamples;
-			if (liveSamples % 20 == 0) {
+			if (liveSamples % 120 == 0) {
 				IOLog("yudi-spi: live s=%u changes=%u,%u,%u,%u,%u,%u,%u\n", liveSamples,
 				      liveChanges[0], liveChanges[1], liveChanges[2], liveChanges[3],
 				      liveChanges[4], liveChanges[5], liveChanges[6]);
@@ -1743,7 +1835,7 @@ void nvtFrameWatch(void *param, wait_result_t)
 				evtHave = true;
 				++evtSamples;
 				verdict.frameEvt = evtChanges;
-				if (evtSamples % 20 == 0) {
+				if (evtSamples % 120 == 0) {
 					IOLog("yudi-spi: evt s=%u changes=%u\n", evtSamples, evtChanges);
 					yudi_log_flush_wait("spi");
 				}

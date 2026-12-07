@@ -1,0 +1,19 @@
+--- a/bsd/sys/vnode_internal.h
++++ b/bsd/sys/vnode_internal.h
+@@ -224,6 +224,16 @@
+ #if CONFIG_IOCOUNT_TRACE
+ 	vnode_iocount_trace_t v_iocount_trace;
+ #endif /* CONFIG_IOCOUNT_TRACE */
++#if DEVELOPMENT || DEBUG
++#define YUDI_IOCOUNT_HISTORY 64
++struct yudi_iocount_record;
++struct yudi_iocount_history {
++	uint32_t next;
++	uint32_t dumped;
++	struct yudi_iocount_record *records;
++};
++struct yudi_iocount_history *v_iocount_history;
++#endif
+ 
+ #if CONFIG_FILE_LEASES
+ 	LIST_HEAD(fl_head, file_lease) v_leases; /* list of leases in place */

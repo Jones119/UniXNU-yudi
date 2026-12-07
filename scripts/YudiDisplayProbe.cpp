@@ -69,6 +69,7 @@ extern "C" void yudi_backlight_start(void);
 extern "C" void yudi_persist_check(void);
 // 7.3.5: the Novatek controller's GENI SPI bus (scripts/YudiSpi.cpp, C113).
 extern "C" void yudi_spi_probe(void);
+extern "C" kern_return_t yudi_keyboard_probe(void);
 // Start periodic persistence before the SPI/crash threads and before
 // load_init_program, so a stall in Data volume preparation cannot leave the
 // previous boot's log header as the only record.
@@ -795,11 +796,13 @@ extern "C" void native_legacy_surface_rejected(uint64_t width, uint64_t height, 
 	}
 }
 
-extern "C" void native_legacy_pm_observed(unsigned stage, IOReturn status, unsigned long)
+extern "C" void native_legacy_pm_observed(unsigned stage, IOReturn status, unsigned long ordinal)
 {
 	++pmCalls;
 	pmStage = stage;
 	pmStatus = status;
+	IOLog("yudi-display: pm call=%u stage=%u status=%08x ordinal=%lu\n",
+	      pmCalls, stage, static_cast<unsigned>(status), ordinal);
 }
 
 extern "C" bool native_legacy_gpu_offer(void *, IOMemoryDescriptor *, uint64_t, uint32_t, uint32_t, uint32_t)
@@ -1141,6 +1144,12 @@ extern "C" void native_legacy_display_late_probe(void)
 				if (result == KERN_SUCCESS) {
 					thread_deallocate(thread);
 				}
+			}
+			unsigned keyboard = 0;
+			if (bootArgUnsigned("yudi-kb", &keyboard) && keyboard) {
+				const kern_return_t kbStatus = yudi_keyboard_probe();
+				IOLog("yudi-display: keyboard thread rc=0x%x stage=%u\n",
+				      kbStatus, keyboard);
 			}
 			unsigned persist = 0;
 			if (bootArgUnsigned("yudi-persist", &persist) && persist) {

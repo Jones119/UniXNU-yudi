@@ -36,6 +36,11 @@ int native_ufs_log_sync(void) __attribute__((weak_import));
 int native_ufs_log_panic(void) __attribute__((weak_import));
 // Declared here as well: <sys/msgbuf.h> only exposes it under XNU_KERNEL_PRIVATE.
 extern struct msgbuf *msgbufp;
+// Continuous, non-wrapping kernel stream maintained by log_putc_locked().
+// Provided by yudi-log-byte-count.patch. It preserves early bytes even before
+// the UFS log window is ready and is independent of the 1 MiB console ring.
+extern uint64_t yudi_log_produced_bytes;
+extern uint8_t yudi_log_stream_buffer[32 * 1024 * 1024];
 // The per-boot identity IOPMrootDomain publishes (kern.bootsessionuuid).
 extern char bootsessionuuid_string[37];
 // NativeRamBlock weak-imports the kernel helper that releases loader pages
@@ -91,6 +96,37 @@ enum {
 // above it keeps that record for the whole boot.
 static constexpr uint32_t kYudiLogSnapshotBlock = 4096;
 
+// Version 3: a monotonic byte stream starting at block 1. Unlike the v2 ring
+// snapshot, later flushes append previously unseen bytes and never overwrite
+// earlier output. The last 4 KiB block of the 32 MiB window is reserved for the
+// stream header so a partially written data block cannot destroy its metadata.
+static constexpr uint32_t kYudiLogStreamBlock = 1;
+static constexpr uint32_t kYudiLogStreamHeaderBlock = 8191;
+static constexpr uint32_t kYudiLogStreamCapacity = 8190 * 4096;
+static constexpr uint32_t kYudiLogStreamVersion = 3;
+static constexpr uint32_t kYudiLogFlagStream = 8;
+
+struct YudiStreamHeader {
+	char magic[8];                  // YUDILOGS
+	uint32_t version;               // 3
+	uint32_t headerBytes;           // 4096
+	uint32_t sequence;              // header updates, not log bytes
+	uint32_t dataBytes;             // contiguous bytes committed at stream offset 0
+	uint32_t writeOffset;           // next byte to append (== dataBytes while open)
+	uint32_t msgSize;
+	uint32_t msgBufx;
+	uint32_t ringOverruns;          // detected wraps between successful appends
+	uint32_t streamDropped;         // bytes not appended because the ring wrapped
+	uint32_t streamOverflow;        // bytes refused after the persistent window filled
+	uint32_t flags;                 // kYudiLogFlagStream, plus panic bit
+	uint64_t bootSeconds;
+	uint64_t logLba;
+	char session[40];
+	char reason[24];
+	uint8_t reserved[4096 - 132];
+} __attribute__((packed));
+static_assert(sizeof(YudiStreamHeader) == 4096, "one stream header block");
+
 static bool gYudiLogOpen;
 static unsigned gYudiLogOpenFailures;
 static uint64_t gYudiLogFirst;
@@ -104,6 +140,15 @@ static unsigned gYudiLogPanicLength;
 static bool gYudiLogThreadStarted;
 static uint64_t gYudiLogBootSeconds;
 static char gYudiLogSession[40];
+static uint32_t gYudiStreamBytes;
+static uint32_t gYudiStreamSequence;
+static bool gYudiStreamActive;
+static uint32_t gYudiStreamRingOverruns;
+static uint32_t gYudiStreamDropped;
+static uint32_t gYudiStreamOverflow;
+static bool gYudiStreamHavePosition;
+static uint8_t gYudiStreamBlock[4096];
+static IOLock *gYudiStreamLock;
 
 static void yudi_log_putc(char c)
 {
@@ -163,11 +208,105 @@ static bool yudi_log_open(void)
 	return true;
 }
 
+static uint32_t
+yudi_stream_append(const uint8_t *message, uint32_t size, uint32_t bufx,
+    const char *reason, bool panic)
+{
+	if (!message || !size || size < 4096 || panic) {
+		return 0;
+	}
+	if (!gYudiStreamLock) {
+		gYudiStreamLock = IOLockAlloc();
+	}
+	if (!gYudiStreamLock) {
+		return 0;
+	}
+	IOLockLock(gYudiStreamLock);
+	// yudi_log_produced_bytes is incremented in log_putc_locked(). The delta
+	// distinguishes one ring wrap from several and counts bytes lost before a
+	// flush instead of inferring them from the two small ring pointers.
+	const uint64_t produced = yudi_log_produced_bytes;
+	const uint32_t available = produced > kYudiLogStreamCapacity ?
+	    kYudiLogStreamCapacity : static_cast<uint32_t>(produced);
+	const uint32_t start = gYudiStreamHavePosition ? gYudiStreamBytes : 0;
+	const uint32_t count = available > start ? available - start : 0;
+	gYudiStreamDropped = produced > kYudiLogStreamCapacity ?
+	    static_cast<uint32_t>(produced - kYudiLogStreamCapacity) : 0;
+	uint32_t written = 0;
+	while (written < count) {
+		const uint32_t at = start + written;
+		uint32_t take = count - written;
+		if (at + take > kYudiLogStreamCapacity) {
+			take = kYudiLogStreamCapacity - at;
+		}
+		const uint32_t remaining = kYudiLogStreamCapacity - gYudiStreamBytes;
+		if (!remaining) {
+			gYudiStreamOverflow += count - written;
+			break;
+		}
+		if (take > remaining) {
+			take = remaining;
+		}
+		const uint32_t byteOffset = gYudiStreamBytes % 4096;
+		const uint32_t block = kYudiLogStreamBlock + gYudiStreamBytes / 4096;
+		if (byteOffset == 0) {
+			memset(gYudiStreamBlock, 0, sizeof(gYudiStreamBlock));
+		}
+		const uint32_t copied = take < 4096 - byteOffset ? take : 4096 - byteOffset;
+		for (uint32_t i = 0; i < copied; ++i) {
+			gYudiStreamBlock[byteOffset + i] = yudi_log_stream_buffer[at + i];
+		}
+		if (!native_ufs_log_write(block, 1, gYudiStreamBlock)) {
+			IOLog("yudi-log: stream append failed at %u\n", gYudiStreamBytes);
+			break;
+		}
+		gYudiStreamBytes += copied;
+		written += copied;
+	}
+
+	gYudiStreamHavePosition = true;
+	gYudiStreamActive = true;
+
+	YudiStreamHeader header;
+	memset(&header, 0, sizeof(header));
+	memcpy(header.magic, "YUDILOGS", 8);
+	header.version = kYudiLogStreamVersion;
+	header.headerBytes = 4096;
+	header.sequence = ++gYudiStreamSequence; // streamSequence
+	header.dataBytes = gYudiStreamBytes;
+	header.writeOffset = gYudiStreamBytes;
+	header.msgSize = size;
+	header.msgBufx = bufx;
+	header.ringOverruns = gYudiStreamRingOverruns;
+	header.streamDropped = gYudiStreamDropped;
+	header.streamOverflow = gYudiStreamOverflow;
+	header.flags = kYudiLogFlagStream | (panic ? kYudiLogPanicRecord : 0);
+	header.bootSeconds = gYudiLogBootSeconds;
+	header.logLba = gYudiLogFirst;
+	memcpy(header.session, gYudiLogSession, sizeof(header.session));
+	if (reason) {
+		strlcpy(header.reason, reason, sizeof(header.reason));
+	}
+	(void)native_ufs_log_write(kYudiLogStreamHeaderBlock, 1, &header);
+	IOLockUnlock(gYudiStreamLock);
+	return written;
+}
+
 extern "C" void yudi_log_flush(const char *reason, const char *panicFormat,
     void *panicArgs, unsigned long caller)
 {
+	// Once the panic record is on disk, later flushes (the other CPUs keep
+	// running when the platform reset stalls) must not overwrite its header:
+	// block 0 is the only place that carries the panic text.
+	static bool panicRecorded = false;
+	if (panicRecorded) {
+		return;
+	}
 	if (!yudi_log_open()) {
 		return;
+	}
+	if (bootsessionuuid_string[0]) {
+		snprintf(gYudiLogSession, sizeof(gYudiLogSession), "%s", bootsessionuuid_string);
 	}
 	gYudiLogPanic[0] = 0;
 	gYudiLogPanicLength = 0;
@@ -192,6 +331,12 @@ extern "C" void yudi_log_flush(const char *reason, const char *panicFormat,
 	// Only whole blocks can be written, so the record stops at the last full
 	// block of the ring (the allocator makes msg_size a page multiple anyway).
 	const uint32_t writable = msgSize & ~4095u;
+	if (!panic) {
+		(void)yudi_stream_append(message, writable, msgBufx, reason, panic);
+	}
+	// The v2 header block is still updated with the current session so old
+	// readers can identify this boot, but its ring-data area is unused while
+	// the append stream is active.
 	// The header always describes the whole ring; start/count below only select
 	// the part this flush has to write.
 	uint32_t dataBytes = writable;
@@ -227,7 +372,7 @@ extern "C" void yudi_log_flush(const char *reason, const char *panicFormat,
 	header.sequence = ++gYudiLogSequence;
 	header.blockSize = 4096;
 	header.logLba = gYudiLogFirst;
-	header.dataLba = gYudiLogFirst + 1;
+	header.dataLba = gYudiLogFirst + kYudiLogSnapshotBlock + 2048;
 	header.userdataFirst = 0;
 	header.caller = caller;
 	// Until the data area lands, the record is marked incomplete; the final
@@ -282,7 +427,7 @@ extern "C" void yudi_log_flush(const char *reason, const char *panicFormat,
 		IOLog("yudi-log: pre-init snapshot %s bytes=%u\n", ok ? "written" : "failed", writable);
 	}
 
-	if (count && message) {
+	if (count && message && !gYudiStreamActive) {
 		uint32_t done = 0;
 		while (done < count) {
 			uint32_t take = count - done;
@@ -290,7 +435,7 @@ extern "C" void yudi_log_flush(const char *reason, const char *panicFormat,
 				take = 8192u;
 			}
 			const uint32_t blocks = (take + 4095u) / 4096u;
-			if (!native_ufs_log_write(1 + (start + done) / 4096u, blocks,
+			if (!native_ufs_log_write(kYudiLogSnapshotBlock + 2048 + (start + done) / 4096u, blocks,
 			    message + start + done)) {
 				// A panic record must still land when the ring copy cannot
 				// finish: drop the data area and keep the panic text.
@@ -316,6 +461,9 @@ extern "C" void yudi_log_flush(const char *reason, const char *panicFormat,
 	}
 	if (panic) {
 		IOLog("yudi-log: panic record %s data=%u\n", written ? "written" : "failed", dataBytes);
+		// Keep the record even when the write failed: a later flush has no
+		// panic text and would only replace it with an empty header.
+		panicRecorded = true;
 	}
 }
 

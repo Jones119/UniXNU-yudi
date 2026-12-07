@@ -27,7 +27,6 @@ extern "C" char bootsessionuuid_string[37];
 // vnode_internal.h declares these without C linkage, which a C++ translation unit would
 // mangle; the kernel exports the C symbols.
 extern "C" int vn_open(struct nameidata *, int, int);
-extern "C" int vn_close(vnode_t, int, vfs_context_t);
 extern "C" volatile uint32_t native_data_persist_state, native_data_persist_header;
 extern "C" volatile uint64_t native_data_persist_present, native_data_persist_writes;
 // E6: the ShengUfs store window (NativeUfs.cpp); read-only benchmark below.
@@ -54,6 +53,8 @@ bool readMarker(char *out, size_t size, size_t *length)
 	if (vnode_lookup(kPath, 0, &vp, vfs_context_kernel()) != 0 || !vp) {
 		return false;
 	}
+	IOLog("yudi-persist: read-vp id=%u io=%d use=%d\n", vnode_vid(vp),
+	      vnode_iocount(vp), vnode_usecount(vp));
 	int resid = 0;
 	const int error = vn_rdwr(UIO_READ, vp, out, (int)(size - 1), 0, UIO_SYSSPACE, 0,
 	                          kauth_cred_get(), &resid, NULL);
@@ -86,14 +87,27 @@ bool writeMarker(const char *record)
 		return false;
 	}
 	vnode_t vp = nd->ni_vp;
+	IOLog("yudi-persist: open-vp id=%u io=%d use=%d\n", vnode_vid(vp),
+	      vnode_iocount(vp), vnode_usecount(vp));
 	char padded[kRecord];
 	memset(padded, 0, sizeof(padded));
 	strlcpy(padded, record, sizeof(padded));
 	int resid = 0;
 	const int written = vn_rdwr(UIO_WRITE, vp, padded, (int)sizeof(padded), 0, UIO_SYSSPACE, 0,
 	                            kauth_cred_get(), &resid, NULL);
-	const int closed = vn_close(vp, FREAD | FWRITE, vfs_context_kernel());
+	IOLog("yudi-persist: preclose-vp id=%u io=%d use=%d\n", vnode_vid(vp),
+	      vnode_iocount(vp), vnode_usecount(vp));
+	const int closed = vnode_close(vp, FREAD | FWRITE, vfs_context_kernel());
 	IOFree(nd, sizeof(struct nameidata));
+	// A transient lookup must observe exactly its own io reference. A larger
+	// count means the open/close pair above left an iocount behind, which is
+	// what blocks vflush() on /private/var during erase.
+	vnode_t check = NULLVP;
+	if (vnode_lookup(kPath, 0, &check, vfs_context_kernel()) == 0 && check) {
+		IOLog("yudi-persist: postclose id=%u io=%d use=%d\n", vnode_vid(check),
+		      vnode_iocount(check), vnode_usecount(check));
+		vnode_put(check);
+	}
 	if (written || resid || closed) {
 		IOLog("yudi-persist: write=%d resid=%d close=%d\n", written, resid, closed);
 		return false;

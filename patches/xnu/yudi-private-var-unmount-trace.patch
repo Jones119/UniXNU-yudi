@@ -1,0 +1,128 @@
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -2754,6 +2754,26 @@
+ 	return error;
+ }
+ 
++#if DEVELOPMENT || DEBUG
++static void
++yudi_private_var_unmount_trace(struct mount *mp, const char *phase, int error)
++{
++	static volatile unsigned events;
++
++	if (strcmp(mp->mnt_vfsstat.f_mntonname, "/private/var") != 0) {
++		return;
++	}
++	if (__sync_fetch_and_add(&events, 1u) >= 64) {
++		return;
++	}
++	printf("yudi-unmount: %s error=%d\n", phase, error);
++	extern void yudi_log_flush_wait(const char *) __attribute__((weak_import));
++	if (yudi_log_flush_wait) {
++		yudi_log_flush_wait("unmount");
++	}
++}
++#endif
++
+ /*
+  * Do the actual file system unmount.
+  */
+@@ -2837,15 +2857,33 @@
+ 	name_cache_unlock();
+ 
+ 
++#if DEVELOPMENT || DEBUG
++	yudi_private_var_unmount_trace(mp, "rwlock-enter", 0);
++#endif
+ 	lck_rw_lock_exclusive(&mp->mnt_rwlock);
++#if DEVELOPMENT || DEBUG
++	yudi_private_var_unmount_trace(mp, "rwlock-acquired", 0);
++#endif
+ 	if (withref != 0) {
+ 		mount_drop(mp, 0);
+ 	}
+ 	error = 0;
+ 	if (forcedunmount == 0) {
++#if DEVELOPMENT || DEBUG
++		yudi_private_var_unmount_trace(mp, "ubc-enter", 0);
++#endif
+ 		ubc_umount(mp); /* release cached vnodes */
++#if DEVELOPMENT || DEBUG
++		yudi_private_var_unmount_trace(mp, "ubc-exit", 0);
++#endif
+ 		if ((mp->mnt_flag & MNT_RDONLY) == 0) {
++#if DEVELOPMENT || DEBUG
++			yudi_private_var_unmount_trace(mp, "sync-enter", 0);
++#endif
+ 			error = VFS_SYNC(mp, MNT_WAIT, ctx);
++#if DEVELOPMENT || DEBUG
++			yudi_private_var_unmount_trace(mp, "sync-exit", error);
++#endif
+ 			if (error) {
+ 				mount_lock(mp);
+ 				mp->mnt_kern_flag &= ~MNTK_UNMOUNT;
+@@ -2865,7 +2903,13 @@
+ 	if (forcedunmount) {
+ 		lflags |= FORCECLOSE;
+ 	}
++#if DEVELOPMENT || DEBUG
++	yudi_private_var_unmount_trace(mp, "vflush-enter", lflags);
++#endif
+ 	error = vflush(mp, NULLVP, SKIPSWAP | SKIPSYSTEM  | SKIPROOT | lflags);
++#if DEVELOPMENT || DEBUG
++	yudi_private_var_unmount_trace(mp, "vflush-exit", error);
++#endif
+ 	if ((forcedunmount == 0) && error) {
+ 		mount_lock(mp);
+ 		mp->mnt_kern_flag &= ~MNTK_UNMOUNT;
+@@ -2875,9 +2919,21 @@
+ 	}
+ 
+ 	/* make sure there are no one in the mount iterations or lookup */
++#if DEVELOPMENT || DEBUG
++	yudi_private_var_unmount_trace(mp, "iterdrain-enter", 0);
++#endif
+ 	mount_iterdrain(mp);
++#if DEVELOPMENT || DEBUG
++	yudi_private_var_unmount_trace(mp, "iterdrain-exit", 0);
++#endif
+ 
++#if DEVELOPMENT || DEBUG
++	yudi_private_var_unmount_trace(mp, "vfs-unmount-enter", flags);
++#endif
+ 	error = VFS_UNMOUNT(mp, flags, ctx);
++#if DEVELOPMENT || DEBUG
++	yudi_private_var_unmount_trace(mp, "vfs-unmount-exit", error);
++#endif
+ 	if (error) {
+ 		mount_iterreset(mp);
+ 		mount_lock(mp);
+@@ -2897,8 +2953,14 @@
+ 		devvp = mp->mnt_devvp;
+ 		vnode_getalways(devvp);
+ 		vnode_rele(devvp);
++#if DEVELOPMENT || DEBUG
++		yudi_private_var_unmount_trace(mp, "dev-close-enter", 0);
++#endif
+ 		VNOP_CLOSE(devvp, mp->mnt_flag & MNT_RDONLY ? FREAD : FREAD | FWRITE,
+ 		    ctx);
++#if DEVELOPMENT || DEBUG
++		yudi_private_var_unmount_trace(mp, "dev-close-exit", 0);
++#endif
+ 		vnode_clearmountedon(devvp);
+ 		vnode_put(devvp);
+ 	}
+@@ -2947,7 +3009,13 @@
+ 		mp->mnt_lflag &= ~MNT_LWAIT;
+ 		wakeup((caddr_t)mp);
+ 	}
++#if DEVELOPMENT || DEBUG
++	yudi_private_var_unmount_trace(mp, "refdrain-enter", mp->mnt_count);
++#endif
+ 	mount_refdrain(mp);
++#if DEVELOPMENT || DEBUG
++	yudi_private_var_unmount_trace(mp, "refdrain-exit", 0);
++#endif
+ 
+ 	/* free disk_conditioner_info structure for this mount */
+ 	disk_conditioner_unmount(mp);

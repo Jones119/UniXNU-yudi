@@ -1,0 +1,118 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -386,6 +386,9 @@
+ };
+ 
+ struct image_params;    /* Forward */
++#if defined(__arm64__)
++void yudi_setup_trace_event(proc_t p, const char *stage, int rv);
++#endif
+ static int exec_activate_image(struct image_params *imgp);
+ static int exec_copyout_strings(struct image_params *imgp, user_addr_t *stackp);
+ static int load_return_to_errno(load_return_t lrtn);
+@@ -4680,6 +4683,9 @@
+ 	 */
+ 	if (error == 0) {
+ 		error = process_signature(p, imgp);
++#if defined(__arm64__)
++		yudi_setup_trace_event(p, "exec", error);
++#endif
+ 
+ 		/*
+ 		 * Pay for our earlier safety; deliver the delayed signals from
+@@ -5164,6 +5170,69 @@
+  *
+  * TODO:	Dynamic linker header address on stack is copied via suword()
+  */
++#if defined(__arm64__)
++static int
++yudi_setup_trace_match(const char *name)
++{
++	static const char *const needles[] = {
++		"purplebuddy", "setupassistant", "datamigrator", "datamigration",
++		"mobileactivation", "migration", "keystore", "devicedatareset",
++		"mobile_obliterator", "bud", "budd", "setup"
++	};
++	char lower[64];
++	unsigned i = 0;
++
++	if (!name) {
++		return 0;
++	}
++	for (; i < sizeof(lower) - 1 && name[i] != '\0'; ++i) {
++		char c = name[i];
++		if (c >= 'A' && c <= 'Z') {
++			c = (char)(c + ('a' - 'A'));
++		}
++		lower[i] = c;
++	}
++	lower[i] = '\0';
++	for (unsigned n = 0; n < sizeof(needles) / sizeof(needles[0]); ++n) {
++		const char *needle = needles[n];
++		const size_t needle_len = strlen(needle);
++		if (strcmp(needle, "bud") == 0 || strcmp(needle, "budd") == 0 ||
++		    strcmp(needle, "setup") == 0) {
++			if (strcmp(lower, needle) == 0) {
++				return 1;
++			}
++			continue;
++		}
++		if (strlen(lower) >= needle_len) {
++			for (size_t at = 0; at + needle_len <= strlen(lower); ++at) {
++				if (memcmp(lower + at, needle, needle_len) == 0) {
++					return 1;
++				}
++			}
++		}
++	}
++	return 0;
++}
++
++void
++yudi_setup_trace_event(proc_t p, const char *stage, int rv)
++{
++	if (!p || !yudi_setup_trace_match(p->p_name)) {
++		return;
++	}
++	printf("yudi-setup-trace: %s[%d] %s rv=%d\n", p->p_name,
++	    proc_getpid(p), stage, rv);
++	extern void yudi_log_flush_wait(const char *) __attribute__((weak_import));
++	if (yudi_log_flush_wait) {
++		if (stage[0] == 'e' && stage[1] == 'x' && stage[2] == 'e') {
++			yudi_log_flush_wait("setup-exec");
++		} else {
++			yudi_log_flush_wait("setup-exit");
++		}
++	}
++}
++#endif
++
+ int
+ __mac_execve(proc_t p, struct __mac_execve_args *uap, int32_t *retval __unused)
+ {
+@@ -5297,6 +5366,11 @@
+ 		ipc_task_enable(new_task);
+ 		error = process_signature(p, imgp);
+ 	}
++#if defined(__arm64__)
++	if (exec_done) {
++		yudi_setup_trace_event(p, "exec", error);
++	}
++#endif
+ 
+ #if defined(HAS_APPLE_PAC)
+ 	if (imgp->ip_new_thread && !error) {
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1916,6 +1916,11 @@
+ 	    p->p_exit_reason ? p->p_exit_reason->osr_code : 0);
+ 
+ #if defined(__arm64__)
++	extern void yudi_setup_trace_event(proc_t p, const char *stage, int rv);
++	yudi_setup_trace_event(p, "exit", rv);
++#endif
++
++#if defined(__arm64__)
+ 	{
+ 		/* The corpse path needs a live crash reporter, which this board
+ 		 * does not have yet, so the crash exit leaves its reason here. */

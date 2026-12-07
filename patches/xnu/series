@@ -61,6 +61,10 @@ yudi-trust-cache-early-init.patch
 # S4: mount the payload Data seed at /private/var before launchd.
 yudi-data-volume.patch
 
+# Setup recovery: data-reset=1 creates missing Setup-done preferences before
+# launchd. Ordinary boots and data-reset=2 (show Hello) are untouched.
+yudi-setup-skip.patch
+
 # S4: publish the board AppleKeyStore state service before launchd (aks=1).
 yudi-aks-publish.patch
 
@@ -68,22 +72,11 @@ yudi-aks-publish.patch
 # state (exception type/codes plus pc/lr/sp) on the bsd_exception path (C65).
 yudi-exception-trace.patch
 
-# S5 diag (C68): bsd_exception never ran (no yudi-exc: line in session 36B8DB0B)
-# yet SpringBoard and watchdogd exit with OS_REASON_SIGNAL code 5, so the signal
-# was raised, not converted from a machine exception. build_signal_reason() then
-# prints the sender (current process) and its kernel return address, which names
-# the psignal() site. Remove once the sender is identified.
-yudi-signal-trace.patch
-
-# 6.13.5: backboardd never reaches IOMobileFramebufferOpen, so sample its user
-# threads (pc/lr/sp/fp) and its dyld shared-cache slide from a kernel thread the
-# board probe starts after backboardd is up. Temporary bring-up diagnostic.
+# backboardd sampler supplies yudi_bb_sample(), referenced by YudiDisplayProbe.
 yudi-bb-sample.patch
 
-# 6.13.5.5: log every user-client open attempt on a framebuffer service
-# (caller pid/name + service class) before the MACF check, so "never attempted"
-# can be told apart from "denied/failed in the framework". Boot-arg gated.
-yudi-open-trace.patch
+# Optional C68 signal-trace and IOKit-open traces moved to series.diagnostics on
+# 2026-12-07. Re-add at the recorded positions only for that evidence.
 
 # E1 (Stage 4/5): print the loader's command line and its hand-off record from
 # /chosen/yudi-darwinboot at bsd_init. DarwinBoot fills that fixed-size ADT string with
@@ -96,3 +89,22 @@ yudi-boot-args-print.patch
 # core build guard requires the sheng owner-root path; this board prints the same stages
 # directly.
 yudi-boot-progress-print.patch
+
+# Bounded Setup/migration/activation/KeyStore exec and exit milestones.
+yudi-setup-process-trace.patch
+
+# Bounded /private/var dounmount phase markers for the reboot-time stall.
+yudi-private-var-unmount-trace.patch
+
+# Cumulative produced-byte counter for the append-only persistent log stream.
+yudi-log-byte-count.patch
+
+# vnode-local recent iocount history used by yudi-vflush-trace.
+yudi-iocount-history.patch
+
+# vflush/vnode-drain/vclean markers for the forced-unmount stall.
+yudi-vflush-trace.patch
+
+# Keep read-only volumes mounted in vfs_unmountall's last pass (sealed OS volume
+# under the SystemOS union otherwise panics in vnode_rele_ext on reboot).
+yudi-reboot-readonly-unmount.patch

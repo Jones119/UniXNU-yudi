@@ -24,7 +24,7 @@ CONFIG_XNU_NATIVE_UFS_VERIFIED=n
 CONFIG_XNU_SHENG_PMGR=y
 # Persistent boot log (scripts/build-yudi-boot-log.py): the xnu hooks reference
 # yudi_log_flush() weakly, so the archive is force-loaded instead of pulled.
-CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/yudi-backlight/libYudiBacklight.a -Wl,-force_load,{tree}/build/yudi-persist/libYudiPersist.a -Wl,-force_load,{tree}/build/apple-key-store-state/libAppleKeyStoreState.a -Wl,-force_load,{tree}/build/yudi-boot-log/libYudiBootLog.a -Wl,-force_load,{tree}/build/yudi-keystore/libYudiKeyStore.a -Wl,-force_load,{tree}/build/yudi-crash-log/libYudiCrashLog.a -Wl,-force_load,{tree}/build/yudi-touch/libYudiTouch.a -Wl,-force_load,{tree}/build/yudi-spi/libYudiSpi.a"
+CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/yudi-backlight/libYudiBacklight.a -Wl,-force_load,{tree}/build/yudi-persist/libYudiPersist.a -Wl,-force_load,{tree}/build/apple-key-store-state/libAppleKeyStoreState.a -Wl,-force_load,{tree}/build/yudi-boot-log/libYudiBootLog.a -Wl,-force_load,{tree}/build/yudi-keystore/libYudiKeyStore.a -Wl,-force_load,{tree}/build/yudi-crash-log/libYudiCrashLog.a -Wl,-force_load,{tree}/build/yudi-touch/libYudiTouch.a -Wl,-force_load,{tree}/build/yudi-spi/libYudiSpi.a -Wl,-force_load,{tree}/build/yudi-keyboard/libYudiKeyboard.a"
 # Display (S5, plan B): GopFramebuffer's Legacy provider (NativeLegacyDisplay,
 # drivers/GopFramebuffer) subclasses the prelinked IOMobileFramebufferLegacy and
 # publishes IOMobileFramebuffer over the firmware GOP framebuffer. The four

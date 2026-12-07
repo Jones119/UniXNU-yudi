@@ -17,6 +17,7 @@
 #include <IOKit/IOMemoryDescriptor.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOService.h>
+#include <IOKit/IODeviceMemory.h>
 #include <libkern/c++/OSBoolean.h>
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSKext.h>
@@ -36,13 +37,53 @@ extern "C" IOService *yudi_touch_allocate(void);
 extern "C" void yudi_touch_probe(void);
 extern "C" bool yudi_touch_snapshot(uint32_t *seq, unsigned *count, int *xs, int *ys, int *ids,
                                     unsigned capacity);
+extern "C" void yudi_hid_map_point(int rawX, int rawY, unsigned rotation,
+                                   unsigned *hidX, unsigned *hidY);
 
 namespace {
 
-// Report ID 1: ten-finger Touch Screen collection. Each finger carries Tip Switch, Touch
+// 21H461's prelinked IOHIDEventDriver has no Digitizer/Touch Screen personality.
+// Report 1 is an ordinary keyboard collection so HID Keyboard Driver can match
+// when dk=0. Report 2 is Consumer Home. The touch collection follows as report 3;
+// once the event driver attaches, the guard publishes 0x0d/4 on its service.
+const uint8_t yudiKeyboardDescriptor[] = {
+	0x05, 0x01,       // Usage Page (Generic Desktop)
+	0x09, 0x06,       // Usage (Keyboard)
+	0xa1, 0x01,       // Collection (Application)
+	0x85, 0x01,       //   Report ID (1)
+	0x05, 0x07,       //   Usage Page (Keyboard/Keypad)
+	0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00, 0x25, 0x01,
+	0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
+	0x75, 0x08, 0x95, 0x01, 0x81, 0x03,
+	0x19, 0x00, 0x29, 0x65, 0x15, 0x00, 0x25, 0x65,
+	0x75, 0x08, 0x95, 0x06, 0x81, 0x00,
+	0xc0,
+	0x05, 0x0c,       // Usage Page (Consumer)
+	0x09, 0x01,       // Usage (Consumer Control)
+	0xa1, 0x01,       // Collection (Application)
+	0x85, 0x02,       //   Report ID (2)
+	0x15, 0x00,       //   Logical Minimum (0)
+	0x25, 0x01,       //   Logical Maximum (1)
+	0x75, 0x01,       //   Report Size (1)
+	0x95, 0x01,       //   Report Count (1)
+	0x09, 0x40,       //   Usage (Home/Menu), bit 0
+	0x09, 0x30,       //   Usage (Power), bit 1
+	0x09, 0xe9,       //   Usage (Volume Increment), bit 2
+	0x09, 0xea,       //   Usage (Volume Decrement), bit 3
+	0x15, 0x00,       //   Logical Minimum (0)
+	0x25, 0x01,       //   Logical Maximum (1)
+	0x75, 0x01,       //   Report Size (1)
+	0x95, 0x04,       //   Report Count (4)
+	0x81, 0x02,       //   Input (Data,Var,Abs)
+	0x95, 0x04,       //   Report Count (4)
+	0x81, 0x03,       //   Input (Const,Var,Abs)
+	0xc0,             // End Collection
+};
+
+// Report ID 3: ten-finger Touch Screen collection. Each finger carries Tip Switch, Touch
 // Valid, Contact Identifier, X/Y; Contact Count closes the collection. This is the same
 // layout as pipa's verified point-report HID path, with yudi's 28800x18000 firmware units
-// normalised to 0..32767 before transmission. Report ID 2 remains Consumer Home.
+// normalised to 0..32767 before transmission.
 #define YUDI_FINGER_DESC \
 	0x09, 0x22, 0xa1, 0x02, \
 	0x09, 0x42, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02, \
@@ -56,25 +97,65 @@ const uint8_t yudiReportDescriptor[] = {
 	0x05, 0x0d,       // Usage Page (Digitizer)
 	0x09, 0x04,       // Usage (Touch Screen)
 	0xa1, 0x01,       // Collection (Application)
-	0x85, 0x01,       //   Report ID (1)
+	0x85, 0x03,       //   Report ID (3)
 	YUDI_FINGER_DESC, YUDI_FINGER_DESC, YUDI_FINGER_DESC, YUDI_FINGER_DESC, YUDI_FINGER_DESC,
 	YUDI_FINGER_DESC, YUDI_FINGER_DESC, YUDI_FINGER_DESC, YUDI_FINGER_DESC, YUDI_FINGER_DESC,
 	0x09, 0x54,       //   Usage (Contact Count)
 	0x75, 0x08, 0x95, 0x01, 0x15, 0x00, 0x26, 0xff, 0x00, 0x81, 0x02,
 	0xc0,             // End Collection
-	0x05, 0x0c,       // Usage Page (Consumer)
-	0x09, 0x01,       // Usage (Consumer Control)
-	0xa1, 0x01,       // Collection (Application)
-	0x85, 0x02,       //   Report ID (2)
-	0x15, 0x00,       //   Logical Minimum (0)
-	0x25, 0x01,       //   Logical Maximum (1)
-	0x75, 0x01,       //   Report Size (1)
-	0x95, 0x01,       //   Report Count (1)
-	0x09, 0x40,       //   Usage (Home)
-	0x81, 0x02,       //   Input (Data,Var,Abs)
-	0x95, 0x07,       //   Report Count (7)
-	0x81, 0x03,       //   Input (Const,Var,Abs)
-	0xc0,             // End Collection
+};
+
+// Nanosic 803 keyboard report ID 5: ID, modifiers, reserved, six key codes.
+const uint8_t yudiCoverKeyboardDescriptor[] = {
+	0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x85, 0x05,
+	0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00, 0x25, 0x01,
+	0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
+	0x75, 0x08, 0x95, 0x01, 0x81, 0x03,
+	0x19, 0x00, 0x2a, 0xa4, 0x00, 0x15, 0x00, 0x26, 0xa4, 0x00,
+	0x75, 0x08, 0x95, 0x06, 0x81, 0x00,
+	0x85, 0x07, 0x09, 0x66, 0x15, 0x00, 0x25, 0x01, 0x95, 0x01, 0x75, 0x01,
+	0x81, 0x02, 0x75, 0x07, 0x81, 0x03,
+	0x09, 0x66, 0x75, 0x01, 0xb1, 0x02, 0x75, 0x07, 0xb1, 0x03,
+	0xc0,
+};
+
+// Physical finger collections and centimetre units are the iPadOS cover
+// contract used by ShengKeyboardCover. Yudi raw extents are 2879 x 1799;
+// the stock physical surface is 363 x 214 mm, i.e. 36.3 x 21.4 cm.
+#define YUDI_COVER_FINGER \
+	0x05, 0x0d, 0x09, 0x22, 0xa1, 0x00, \
+	0x09, 0x42, 0x09, 0x32, 0x09, 0x47, 0x15, 0x00, 0x25, 0x01, \
+	0x75, 0x01, 0x95, 0x03, 0x81, 0x02, \
+	0x95, 0x05, 0x81, 0x03, \
+	0x09, 0x51, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02, \
+	0x05, 0x01, 0x65, 0x11, 0x55, 0x0e, 0x75, 0x10, \
+	0x09, 0x30, 0x26, 0x3f, 0x0b, 0x46, 0x6b, 0x01, 0x81, 0x02, \
+	0x09, 0x31, 0x26, 0x07, 0x07, 0x46, 0xd6, 0x00, 0x81, 0x02, \
+	0x65, 0x00, 0x55, 0x00, 0x45, 0x00, \
+	0xc0,
+const uint8_t yudiCoverMouseDescriptor[] = {
+	0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x85, 0x1a,
+	0x09, 0x01, 0xa1, 0x00,
+	0x05, 0x09, 0x19, 0x01, 0x29, 0x02, 0x15, 0x00, 0x25, 0x01,
+	0x75, 0x01, 0x95, 0x02, 0x81, 0x02,
+	0x95, 0x06, 0x81, 0x03,
+	0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x38,
+	0x16, 0x01, 0x80, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x02, 0x81, 0x06,
+	0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06,
+	0x05, 0x0c, 0x0a, 0x38, 0x02, 0x95, 0x01, 0x81, 0x06,
+	0xc0, 0xc0,
+};
+
+const uint8_t yudiCoverTouchpadDescriptor[] = {
+	0x05, 0x0d, 0x09, 0x05, 0xa1, 0x01, 0x85, 0x19,
+	0x05, 0x09, 0x19, 0x01, 0x29, 0x02, 0x15, 0x00, 0x25, 0x01,
+	0x75, 0x01, 0x95, 0x02, 0x81, 0x02,
+	0x95, 0x06, 0x81, 0x03,
+	YUDI_COVER_FINGER YUDI_COVER_FINGER YUDI_COVER_FINGER
+	0x05, 0x0d, 0x09, 0x54, 0x15, 0x00, 0x25, 0x03,
+	0x75, 0x08, 0x95, 0x01, 0x81, 0x02,
+	0x09, 0x55, 0xb1, 0x02,
+	0xc0,
 };
 
 constexpr unsigned kTouchFingers = 10;
@@ -88,6 +169,10 @@ volatile uint32_t touchReports;
 volatile uint32_t touchFails;
 volatile int32_t touchStatus = -1;
 volatile uint32_t touchPairs;
+volatile uint64_t coverDevice;
+volatile uint32_t coverStarted;
+volatile uint32_t coverReports, coverFails, coverKeyboardReports, coverTouchReports;
+volatile int32_t coverStatus = -1;
 volatile uint64_t touchDevice;
 
 bool bootArg(const char *name, unsigned *value)
@@ -95,38 +180,96 @@ bool bootArg(const char *name, unsigned *value)
 	return PE_parse_boot_argn(name, value, sizeof *value);
 }
 
+IOReturn yudiSendReportTo(uint64_t deviceAddress, const uint8_t *bytes, size_t length,
+                          volatile uint32_t *reports, volatile uint32_t *fails,
+                          volatile int32_t *lastStatus);
+
 IOReturn yudiSendReport(const uint8_t *bytes, size_t length)
+{
+	return yudiSendReportTo(touchDevice, bytes, length, &touchReports, &touchFails, &touchStatus);
+}
+
+extern "C" void yudi_keyboard_cover_input(const uint8_t *report, uint32_t length)
+{
+	if (!report || !coverStarted) {
+		return;
+	}
+	if ((length == 9 && report[0] == 0x05) ||
+	    (length == 21 && report[0] == 0x19) ||
+	    (length == 8 && report[0] == 0x1a)) {
+		const IOReturn status = yudiSendReportTo(
+		    coverDevice, report, length, &coverReports, &coverFails, &coverStatus);
+		if (report[0] == 0x05) {
+			coverKeyboardReports = coverKeyboardReports + 1;
+		} else {
+			coverTouchReports = coverTouchReports + 1;
+		}
+		if ((coverReports % 250) == 1) {
+			IOLog("yudi-cover: reports=%u keyboard=%u touch=%u fails=%u status=%08x "
+			      "raw=%02x%02x%02x%02x%02x%02x%02x%02x\n",
+			      coverReports, coverKeyboardReports, coverTouchReports, coverFails,
+			      static_cast<unsigned>(status), report[0], report[1], report[2], report[3],
+			      report[4], report[5], report[6], report[7]);
+		}
+	}
+}
+
+IOReturn yudiSendReportTo(uint64_t deviceAddress, const uint8_t *bytes, size_t length,
+                          volatile uint32_t *reports, volatile uint32_t *fails,
+                          volatile int32_t *lastStatus)
 {
 	IOBufferMemoryDescriptor *report =
 	    IOBufferMemoryDescriptor::withBytes(bytes, length, kIODirectionNone);
 	if (!report) {
 		return kIOReturnNoMemory;
 	}
-	IOHIDDevice *device = reinterpret_cast<IOHIDDevice *>(static_cast<uintptr_t>(touchDevice));
+	IOHIDDevice *device = reinterpret_cast<IOHIDDevice *>(static_cast<uintptr_t>(deviceAddress));
 	IOReturn status = device ? device->handleReport(report, kReportTypeInput, 0) : kIOReturnNotReady;
 	report->release();
-	touchReports = touchReports + 1;
-	touchStatus = status;
-	if (status != kIOReturnSuccess) {
-		touchFails = touchFails + 1;
+	if (reports) {
+		*reports = *reports + 1;
+	}
+	if (lastStatus) {
+		*lastStatus = status;
+	}
+	if (status != kIOReturnSuccess && fails) {
+		*fails = *fails + 1;
 	}
 	return status;
 }
 
-// One upward swipe from the bottom edge to the top third, then lift.
+// One upward swipe from the bottom edge to the top third, then lift. Keep the
+// full ten-finger layout even for synthetic input: report ID 3 is followed by
+// the same fixed-size finger array and contact count as the real point path.
 void yudiSwipe(void)
 {
 	static const uint16_t ys[8] = {1600, 1400, 1200, 1000, 800, 600, 400, 200};
+	unsigned rotation = 0;
+	bootArg("yudi-touch-rotate", &rotation);
 	for (unsigned i = 0; i < 8; ++i) {
-		uint8_t report[7] = {
-			1, 1, 1,
-			static_cast<uint8_t>(1440 & 0xff), static_cast<uint8_t>(1440 >> 8),
-			static_cast<uint8_t>(ys[i] & 0xff), static_cast<uint8_t>(ys[i] >> 8),
-		};
+		unsigned x = 0, y = 0;
+		uint8_t report[kTouchReportLen] = {3};
+		yudi_hid_map_point(14400, ys[i] * 10, rotation, &x, &y);
+		report[1] = 3;  // tip switch + touch valid
+		report[2] = 0;  // contact identifier
+		report[3] = static_cast<uint8_t>(x);
+		report[4] = static_cast<uint8_t>(x >> 8);
+		report[5] = static_cast<uint8_t>(y);
+		report[6] = static_cast<uint8_t>(y >> 8);
+		report[1 + kTouchFingers * 6] = 1;
 		yudiSendReport(report, sizeof report);
 		IOSleep(20);
 	}
-	uint8_t lift[7] = {1, 1, 0, 0xa0, 0x05, 0xc8, 0x00};
+	unsigned x = 0, y = 0;
+	uint8_t lift[kTouchReportLen] = {3};
+	yudi_hid_map_point(14400, 2000, rotation, &x, &y);
+	lift[1] = 2;  // tip up + touch valid
+	lift[2] = 0;
+	lift[3] = static_cast<uint8_t>(x);
+	lift[4] = static_cast<uint8_t>(x >> 8);
+	lift[5] = static_cast<uint8_t>(y);
+	lift[6] = static_cast<uint8_t>(y >> 8);
+	lift[1 + kTouchFingers * 6] = 1;
 	yudiSendReport(lift, sizeof lift);
 }
 
@@ -137,6 +280,146 @@ void yudiHome(void)
 	yudiSendReport(down, sizeof down);
 	IOSleep(60);
 	yudiSendReport(up, sizeof up);
+}
+
+// UEFI YudiKeypadDeviceLib.c verified these yudi PMIC facts: PON PPID 0x013
+// pwrkey=bit7/resin=bit6, PM8350 GPIO6 PPID 0x18D active low bit0.
+extern "C" unsigned yudi_button_mask(uint8_t pon, uint8_t gpio)
+{
+	unsigned mask = 0;
+	if (pon & 0x80) {
+		mask |= 1u << 1;  // Consumer Power
+	}
+	if (!(gpio & 0x01)) {
+		mask |= 1u << 2;  // Volume Increment
+	}
+	if (pon & 0x40) {
+		mask |= 1u << 3;  // Volume Decrement
+	}
+	return mask;
+}
+
+struct YudiSpmi {
+	IOMemoryMap *map;
+	volatile uint8_t *obs;
+	uint32_t ponApid;
+	uint32_t gpioApid;
+};
+
+constexpr uint64_t kSpmiCoreBase = 0x0c400000;
+constexpr uint64_t kSpmiObsBase = 0x0c440000;
+constexpr uint32_t kSpmiMapOffset = 0x2000;
+constexpr uint32_t kSpmiApidCount = 758;
+constexpr uint32_t kSpmiPonPpid = 0x013;
+constexpr uint32_t kSpmiGpioPpid = 0x18d;
+
+uint32_t yudiSpmiFindApid(volatile uint32_t *core, uint32_t ppid)
+{
+	if (!core) {
+		return 0xffff;
+	}
+	for (uint32_t i = 0; i < kSpmiApidCount; ++i) {
+		const uint32_t entry = core[kSpmiMapOffset / 4 + i];
+		if (entry && ((entry >> 8) & 0xfff) == ppid) {
+			return i;
+		}
+	}
+	return 0xffff;
+}
+
+int yudiSpmiRead8(YudiSpmi &spmi, uint32_t apid, uint8_t reg, uint8_t &value)
+{
+	if (!spmi.obs || apid == 0xffff) {
+		return -1;
+	}
+	volatile uint8_t *channel = spmi.obs + apid * 0x20;
+	// PMIC arbiter v7 one-byte READ: opcode 15, register in bits 11..4, bc=0.
+	volatile uint32_t *command = reinterpret_cast<volatile uint32_t *>(
+	    const_cast<uint8_t *>(channel));
+	volatile uint32_t *status = reinterpret_cast<volatile uint32_t *>(
+	    const_cast<uint8_t *>(channel + 8));
+	volatile uint32_t *data = reinterpret_cast<volatile uint32_t *>(
+	    const_cast<uint8_t *>(channel + 0x18));
+	*command = (15u << 27) | (static_cast<uint32_t>(reg) << 4);
+	for (unsigned i = 0; i < 1000; ++i) {
+		const uint32_t state = *status;
+		if (state & 1) {
+			if (state & 0x0e) {
+				return static_cast<int>(state & 0x0e);
+			}
+			value = static_cast<uint8_t>(*data);
+			return 0;
+		}
+		IODelay(10);
+	}
+	return -2;
+}
+
+void yudiButtonsThread(void *, wait_result_t)
+{
+	unsigned enabled = 0;
+	bootArg("yudi-buttons", &enabled);
+	if (!enabled) {
+		return;
+	}
+	IODeviceMemory *coreMemory = IODeviceMemory::withRange(kSpmiCoreBase, 0x3000);
+	IODeviceMemory *obsMemory = IODeviceMemory::withRange(kSpmiObsBase, 0x6000);
+	IOMemoryMap *coreMap = coreMemory ? coreMemory->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+	IOMemoryMap *obsMap = obsMemory ? obsMemory->map(kIOMapAnywhere | kIOMapInhibitCache) : nullptr;
+	OSSafeReleaseNULL(coreMemory);
+	OSSafeReleaseNULL(obsMemory);
+	if (!coreMap || !obsMap) {
+		IOLog("yudi-buttons: SPMI map failed core=%d obs=%d\n", coreMap != nullptr, obsMap != nullptr);
+		if (coreMap) coreMap->release();
+		if (obsMap) obsMap->release();
+		return;
+	}
+	volatile uint32_t *core = reinterpret_cast<volatile uint32_t *>(coreMap->getVirtualAddress());
+	YudiSpmi spmi = {obsMap, reinterpret_cast<volatile uint8_t *>(obsMap->getVirtualAddress()),
+	                 yudiSpmiFindApid(core, kSpmiPonPpid),
+	                 yudiSpmiFindApid(core, kSpmiGpioPpid)};
+	IOLog("yudi-buttons: pon apid=%u gpio apid=%u\n", spmi.ponApid, spmi.gpioApid);
+	unsigned last = 0;
+	bool baseline = false;
+	unsigned errors = 0;
+	for (;;) {
+		uint8_t pon = 0, gpio = 0xff;
+		const int ponRc = yudiSpmiRead8(spmi, spmi.ponApid, 0x10, pon);
+		const int gpioRc = yudiSpmiRead8(spmi, spmi.gpioApid, 0x10, gpio);
+		if (ponRc || gpioRc) {
+			if ((errors++ % 100) == 0) {
+				IOLog("yudi-buttons: read rc=%d/%d errors=%u\n", ponRc, gpioRc, errors);
+			}
+			IOSleep(20);
+			continue;
+		}
+		const unsigned mask = yudi_button_mask(pon, gpio);
+		if (!baseline) {
+			baseline = true;
+			last = mask;
+			IOLog("yudi-buttons: baseline pon=%02x gpio=%02x mask=%u\n", pon, gpio, mask);
+		} else if (mask != last) {
+			uint8_t report[2] = {2, static_cast<uint8_t>(mask)};
+			const IOReturn rc = yudiSendReport(report, sizeof report);
+			IOLog("yudi-buttons: mask=%u->%u pon=%02x gpio=%02x rc=%08x\n",
+			      last, mask, pon, gpio, static_cast<unsigned>(rc));
+			last = mask;
+		}
+		IOSleep(20);
+	}
+}
+
+extern "C" unsigned yudi_bottom_swipe_home(unsigned startX, unsigned startY,
+                                            unsigned currentX, unsigned currentY,
+                                            unsigned elapsedMs)
+{
+	// Coordinates are HID logical units (0..32767) after yudi-touch-rotate.
+	if (startY < 27852 || startY <= currentY || elapsedMs > 2000) {
+		return 0;
+	}
+	const unsigned dy = startY - currentY;
+	const unsigned dx = startX > currentX ? startX - currentX : currentX - startX;
+	return dy >= 8192 && dx * 2 <= dy;
 }
 
 IORegistryEntry *findEventDriver(IORegistryEntry *parent, unsigned depth)
@@ -213,17 +496,38 @@ void yudiTouchGuard(void *, wait_result_t)
 			IOService *service = OSDynamicCast(IOService, driver);
 			OSObject *hidSupport = driver->copyProperty("HIDServiceSupport");
 			IORegistryEntry *parent = driver->getParentEntry(gIOServicePlane);
+			OSObject *pageValue = driver->copyProperty("PrimaryUsagePage");
+			OSObject *usageValue = driver->copyProperty("PrimaryUsage");
+			OSNumber *pageNumber = OSDynamicCast(OSNumber, pageValue);
+			OSNumber *usageNumber = OSDynamicCast(OSNumber, usageValue);
 			IOLog("yudi-touch: status +%u ms state=%08x registered=%u pair=%u "
-			      "hid-support=%u class=%s parent=%s\n", ms,
+			      "hid-support=%u class=%s parent=%s usage=%02x/%02x cover=%u/%u/%u\n", ms,
 			      service ? service->getState() : 0,
 			      service && (service->getState() & kIOServiceRegisteredState) ? 1u : 0u,
 			      hasDigitizerPair(driver) ? 1u : 0u, hidSupport ? 1u : 0u,
 			      driver->getMetaClass()->getClassName(),
-			      parent ? parent->getMetaClass()->getClassName() : "-");
+			      parent ? parent->getMetaClass()->getClassName() : "-",
+			      pageNumber ? pageNumber->unsigned32BitValue() : 0,
+			      usageNumber ? usageNumber->unsigned32BitValue() : 0,
+			      coverReports, coverTouchReports, coverFails);
+			OSSafeReleaseNULL(pageValue);
+			OSSafeReleaseNULL(usageValue);
 			OSSafeReleaseNULL(hidSupport);
-			nextStatusMs = ms + 5000;
+			nextStatusMs = ms + 30000;
 		}
 		IOSleep(2);
+	}
+	// C189: the first guard stops at 180 s. Keep observing the same state after
+	// display sleep/wake without republishing the pair or changing behavior.
+	for (;;) {
+		IOSleep(30000);
+		IORegistryEntry *driver = device ? findEventDriver(device, 4) : nullptr;
+		IOService *service = driver ? OSDynamicCast(IOService, driver) : nullptr;
+		OSObject *hidSupport = driver ? driver->copyProperty("HIDServiceSupport") : nullptr;
+		IOLog("yudi-touch: post-180 registered=%u pair=%u hid-support=%u\n",
+		      service && (service->getState() & kIOServiceRegisteredState) ? 1u : 0u,
+		      driver && hasDigitizerPair(driver) ? 1u : 0u, hidSupport ? 1u : 0u);
+		OSSafeReleaseNULL(hidSupport);
 	}
 }
 
@@ -244,14 +548,65 @@ unsigned hidAxis(int value, int maximum)
 	return static_cast<unsigned>(static_cast<long long>(value) * 32767 / (maximum - 1));
 }
 
+// C185: measured controller order was rotated relative to the landscape UI.
+// 90 degrees maps physical left-top (raw x low/y low) to HID left-top by
+// X'=Y, Y'=32767-X. The boot argument is deliberately explicit until the
+// remaining intermittent firmware-start issue is separated from geometry.
+extern "C" void yudi_hid_map_point(int rawX, int rawY, unsigned rotation,
+                                   unsigned *hidX, unsigned *hidY)
+{
+	const unsigned x = hidAxis(rawX, 28800);
+	const unsigned y = hidAxis(rawY, 18000);
+	if (!hidX || !hidY) {
+		return;
+	}
+	switch (rotation) {
+	case 90:
+		*hidX = y;
+		*hidY = 32767 - x;
+		break;
+	case 180:
+		*hidX = 32767 - x;
+		*hidY = 32767 - y;
+		break;
+	case 270:
+		*hidX = 32767 - y;
+		*hidY = x;
+		break;
+	default:
+		*hidX = x;
+		*hidY = y;
+		break;
+	}
+}
+
 void yudiRealTouchDriver(void *, wait_result_t)
 {
 	unsigned homeTest = 0;
-	bool homeSent = false;
+	unsigned homeDelayMs = 20000;
+	unsigned homeRetries = 3;
+	unsigned homeRetryIntervalMs = 10000;
+	unsigned homeSent = 0;
 	unsigned startedMs = 0;
+	unsigned rotation = 0;
+	unsigned swipeHome = 0;
+	bootArg("yudi-swipe-home", &swipeHome);
+	bootArg("yudi-swipe", &swipeHome);
+	bootArg("yudi-touch-rotate", &rotation);
+	bootArg("yudi-rot", &rotation);
 	bootArg("yudi-home-test", &homeTest);
+	bootArg("yudi-home-delay-ms", &homeDelayMs);
+	bootArg("yudi-home-retries", &homeRetries);
+	bootArg("yudi-home-retry-ms", &homeRetryIntervalMs);
+	if (homeRetries > 5) {
+		homeRetries = 5;
+	}
 	int previousIds[kTouchFingers] = {};
 	int previousX[kTouchFingers] = {}, previousY[kTouchFingers] = {};
+	unsigned gestureStartX[kTouchFingers] = {}, gestureStartY[kTouchFingers] = {};
+	unsigned gestureStartMs[kTouchFingers] = {};
+	bool gestureActive[kTouchFingers] = {};
+	bool homeFromSwipe = false;
 	for (unsigned i = 0; i < kTouchFingers; ++i) {
 		previousIds[i] = -1;
 	}
@@ -262,11 +617,12 @@ void yudiRealTouchDriver(void *, wait_result_t)
 			continue;
 		}
 		startedMs += 10;
-		if (homeTest && !homeSent && startedMs >= 20000) {
-			homeSent = true;
+		if (homeTest && homeSent < homeRetries &&
+		    startedMs >= homeDelayMs + homeSent * homeRetryIntervalMs) {
 			yudiHome();
-			IOLog("yudi-touch: one-shot consumer home sent status=%08x pairs=%u\n",
-			      touchStatus, touchPairs);
+			IOLog("yudi-touch: consumer home attempt=%u/%u status=%08x pairs=%u\n",
+			      homeSent + 1, homeRetries, touchStatus, touchPairs);
+			homeSent = homeSent + 1;
 		}
 		uint32_t seq = 0;
 		unsigned count = 0;
@@ -282,12 +638,12 @@ void yudiRealTouchDriver(void *, wait_result_t)
 		if (!touchPairs) {
 			continue;
 		}
-		uint8_t report[kTouchReportLen] = {1};
+		uint8_t report[kTouchReportLen] = {3};
 		unsigned slot = 0;
 		int nextIds[kTouchFingers], nextX[kTouchFingers], nextY[kTouchFingers];
 		for (unsigned i = 0; i < count && slot < kTouchFingers; ++i) {
-			const unsigned x = hidAxis(xs[i], 28800);
-			const unsigned y = hidAxis(ys[i], 18000);
+			unsigned x = 0, y = 0;
+			yudi_hid_map_point(xs[i], ys[i], rotation, &x, &y);
 			uint8_t *finger = report + 1 + slot * 6;
 			finger[0] = 3;  // tip switch + touch valid
 			finger[1] = static_cast<uint8_t>(ids[i]);
@@ -296,8 +652,14 @@ void yudiRealTouchDriver(void *, wait_result_t)
 			finger[4] = static_cast<uint8_t>(y);
 			finger[5] = static_cast<uint8_t>(y >> 8);
 			nextIds[slot] = ids[i];
-			nextX[slot] = static_cast<int>(x);
-			nextY[slot] = static_cast<int>(y);
+			nextX[slot] = xs[i];
+			nextY[slot] = ys[i];
+			if (swipeHome && ids[i] >= 0 && ids[i] < static_cast<int>(kTouchFingers) && !gestureActive[ids[i]]) {
+				gestureActive[ids[i]] = true;
+				gestureStartX[ids[i]] = x;
+				gestureStartY[ids[i]] = y;
+				gestureStartMs[ids[i]] = startedMs;
+			}
 			++slot;
 		}
 		const unsigned downCount = slot;
@@ -315,13 +677,27 @@ void yudiRealTouchDriver(void *, wait_result_t)
 			if (kept) {
 				continue;
 			}
+			unsigned x = 0, y = 0;
+			yudi_hid_map_point(previousX[j], previousY[j], rotation, &x, &y);
+			if (swipeHome && j < kTouchFingers && gestureActive[j]) {
+				const unsigned elapsed = startedMs - gestureStartMs[j];
+				const bool matched = yudi_bottom_swipe_home(
+				    gestureStartX[j], gestureStartY[j], x, y, elapsed) != 0;
+				if (matched && !homeFromSwipe) {
+					homeFromSwipe = true;
+					yudiHome();
+					IOLog("yudi-touch: bottom swipe home id=%u elapsed=%u start=%u,%u end=%u,%u\n",
+					      id, elapsed, gestureStartX[j], gestureStartY[j], x, y);
+				}
+				gestureActive[j] = false;
+			}
 			uint8_t *finger = report + 1 + slot * 6;
 			finger[0] = 2;  // tip up + touch valid
 			finger[1] = static_cast<uint8_t>(id);
-			finger[2] = static_cast<uint8_t>(previousX[j]);
-			finger[3] = static_cast<uint8_t>(previousX[j] >> 8);
-			finger[4] = static_cast<uint8_t>(previousY[j]);
-			finger[5] = static_cast<uint8_t>(previousY[j] >> 8);
+			finger[2] = static_cast<uint8_t>(x);
+			finger[3] = static_cast<uint8_t>(x >> 8);
+			finger[4] = static_cast<uint8_t>(y);
+			finger[5] = static_cast<uint8_t>(y >> 8);
 			++slot;
 			++realTouchUps;
 		}
@@ -333,6 +709,8 @@ void yudiRealTouchDriver(void *, wait_result_t)
 			}
 		}
 		if (!slot) {
+			// No down or lift remains: the next independent stroke may fire.
+			homeFromSwipe = false;
 			continue;
 		}
 		report[1 + kTouchFingers * 6] = static_cast<uint8_t>(slot);
@@ -348,10 +726,9 @@ void yudiRealTouchDriver(void *, wait_result_t)
 	}
 }
 
-// C109: reports only mean something once an event driver exists; on 21H461 the
-// driver is the DriverKit AppleUserHIDEventDriver and its user server starts
-// after backboardd, so wait for the guard to publish the pair, then retry the
-// gesture three times ten seconds apart.
+// C109: reports only mean something once an event driver exists. Wait for the
+// guard to publish the digitizer usage pair on the keyboard-matched service,
+// then send the synthetic gesture three times ten seconds apart.
 void yudiTouchDriver(void *, wait_result_t)
 {
 	unsigned delay = 20;
@@ -397,10 +774,13 @@ class YudiTouch : public IOHIDDevice
 {
 	OSDeclareDefaultStructors(YudiTouch)
 public:
+	bool coverOnly = false;
+	bool mouseOnly = false;
 	bool init(OSDictionary *properties) override;
 	void free() override;
 	bool start(IOService *provider) override;
 	void stop(IOService *provider) override;
+	IOReturn getReport(IOMemoryDescriptor *report, unsigned type, IOOptionBits options);
 	IOReturn newReportDescriptor(IOMemoryDescriptor **descriptor) const override;
 	OSString *newTransportString() const override;
 	OSString *newProductString() const override;
@@ -415,7 +795,7 @@ bool YudiTouch::init(OSDictionary *properties)
 	}
 	setProperty("Built-In", kOSBooleanTrue);
 	setProperty("DisplayIntegrated", kOSBooleanTrue);
-	setProperty("Transport", "YudiSynthetic");
+	setProperty("Transport", coverOnly ? "I2C" : "YudiSynthetic");
 	return true;
 }
 
@@ -426,12 +806,26 @@ void YudiTouch::free()
 
 OSString *YudiTouch::newTransportString() const
 {
-	return OSString::withCString("YudiSynthetic");
+	return OSString::withCString(coverOnly ? "I2C" : "YudiSynthetic");
 }
 
 OSString *YudiTouch::newProductString() const
 {
-	return OSString::withCString("Yudi Touch Screen");
+	return OSString::withCString(coverOnly ? "Xiaomi Keyboard Cover" : "Yudi Touch Screen");
+}
+
+IOReturn YudiTouch::getReport(IOMemoryDescriptor *report, unsigned type, IOOptionBits options)
+{
+	if (!coverOnly || !report || type != 2) {  // kIOHIDReportTypeFeature
+		return kIOReturnUnsupported;
+	}
+	const uint8_t id = static_cast<uint8_t>(options & 0xff);
+	if (id != 0x07 && (mouseOnly || id != 0x19)) {
+		return kIOReturnUnsupported;
+	}
+	uint8_t bytes[2] = {id, static_cast<uint8_t>(id == 0x07 ? 1 : 3)};
+	return report->writeBytes(0, bytes, sizeof bytes) == sizeof bytes
+	    ? kIOReturnSuccess : kIOReturnNoSpace;
 }
 
 IOReturn YudiTouch::newReportDescriptor(IOMemoryDescriptor **descriptor) const
@@ -439,8 +833,31 @@ IOReturn YudiTouch::newReportDescriptor(IOMemoryDescriptor **descriptor) const
 	if (!descriptor) {
 		return kIOReturnBadArgument;
 	}
+	uint8_t bytes[sizeof yudiKeyboardDescriptor + sizeof yudiReportDescriptor +
+	              sizeof yudiCoverKeyboardDescriptor + sizeof yudiCoverTouchpadDescriptor +
+	              sizeof yudiCoverMouseDescriptor];
+	size_t offset = 0;
+	if (coverOnly) {
+		__builtin_memcpy(bytes, yudiCoverKeyboardDescriptor, sizeof yudiCoverKeyboardDescriptor);
+		offset = sizeof yudiCoverKeyboardDescriptor;
+		if (!mouseOnly) {
+			__builtin_memcpy(bytes + offset, yudiCoverTouchpadDescriptor,
+			                 sizeof yudiCoverTouchpadDescriptor);
+			offset += sizeof yudiCoverTouchpadDescriptor;
+		}
+		if (mouseOnly) {
+			__builtin_memcpy(bytes + offset, yudiCoverMouseDescriptor,
+			                 sizeof yudiCoverMouseDescriptor);
+			offset += sizeof yudiCoverMouseDescriptor;
+		}
+	} else {
+		__builtin_memcpy(bytes + offset, yudiKeyboardDescriptor, sizeof yudiKeyboardDescriptor);
+		offset += sizeof yudiKeyboardDescriptor;
+		__builtin_memcpy(bytes + offset, yudiReportDescriptor, sizeof yudiReportDescriptor);
+		offset += sizeof yudiReportDescriptor;
+	}
 	IOBufferMemoryDescriptor *memory = IOBufferMemoryDescriptor::withBytes(
-	    yudiReportDescriptor, sizeof yudiReportDescriptor, kIODirectionNone);
+	    bytes, offset, kIODirectionNone);
 	if (!memory) {
 		return kIOReturnNoMemory;
 	}
@@ -450,13 +867,26 @@ IOReturn YudiTouch::newReportDescriptor(IOMemoryDescriptor **descriptor) const
 
 bool YudiTouch::start(IOService *provider)
 {
+	if (coverOnly) {
+		setProperty("HIDDefaultBehavior", kOSBooleanTrue);
+		setProperty("Built-In", kOSBooleanTrue);
+		setProperty("DisplayIntegrated", kOSBooleanFalse);
+		if (!IOHIDDevice::start(provider)) {
+			return false;
+		}
+		coverStarted = 1;
+		const uint8_t power[2] = {0x07, 0x01};
+		yudiSendReportTo(coverDevice, power, sizeof power, nullptr, nullptr, nullptr);
+		IOLog("yudi-cover: separate device started\n");
+		return true;
+	}
 	unsigned realHid = 0;
 	bootArg("yudi-touch-hid", &realHid);
-	if (realHid) {
-		// Must be visible before IOHIDDevice::start: the event driver reads the collection
-		// property while matching, not after the service has started.
-		setProperty("DigitizerCollectionDispatch", true);
-	}
+	// Both properties must be visible before IOHIDDevice::start. The generic
+	// keyboard personality matches HIDDefaultBehavior, and the event driver
+	// reads DigitizerCollectionDispatch while configuring the touch collection.
+	setProperty("HIDDefaultBehavior", kOSBooleanTrue);
+	setProperty("DigitizerCollectionDispatch", true);
 	if (!IOHIDDevice::start(provider)) {
 		return false;
 	}
@@ -472,7 +902,12 @@ bool YudiTouch::start(IOService *provider)
 	} else if (kernel_thread_start(yudiTouchDriver, nullptr, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
 	}
-	IOLog("yudi-touch: started reports=%u real-hid=%u\n", touchReports, realHid);
+	unsigned buttons = 0;
+	bootArg("yudi-buttons", &buttons);
+	if (buttons && kernel_thread_start(yudiButtonsThread, nullptr, &thread) == KERN_SUCCESS) {
+		thread_deallocate(thread);
+	}
+	IOLog("yudi-touch: started reports=%u real-hid=%u buttons=%u\n", touchReports, realHid, buttons);
 	return true;
 }
 
@@ -485,6 +920,39 @@ void YudiTouch::stop(IOService *provider)
 extern "C" IOService *yudi_touch_allocate(void)
 {
 	return new YudiTouch;
+}
+
+extern "C" IOService *yudi_cover_allocate()
+{
+	YudiTouch *device = new YudiTouch;
+	if (device) {
+		device->coverOnly = true;
+	}
+	return device;
+}
+
+bool startCoverDevice(IOService *resource, unsigned mode)
+{
+	IOService *device = yudi_cover_allocate();
+	YudiTouch *cover = static_cast<YudiTouch *>(device);
+	if (cover) {
+		cover->mouseOnly = mode == 2;
+	}
+	const bool valid = device && device->metaCast("IOHIDDevice") && device->init();
+	if (!valid) {
+		if (device) device->release();
+		return false;
+	}
+	coverDevice = reinterpret_cast<uintptr_t>(device);
+	const bool attached = device->attach(resource);
+	const bool started = attached && device->start(resource);
+	IOLog("yudi-cover: attach=%u start=%u\n", attached ? 1u : 0u, started ? 1u : 0u);
+	if (!started) {
+		coverDevice = 0;
+		if (attached) device->detach(resource);
+		device->release();
+	}
+	return started;
 }
 
 extern "C" void yudi_touch_probe(void)
@@ -546,5 +1014,8 @@ extern "C" void yudi_touch_probe(void)
 		}
 		device->release();
 	}
+	unsigned coverMode = 1;
+	bootArg("yudi-kb", &coverMode);
+	startCoverDevice(resource, coverMode);
 	resource->release();
 }

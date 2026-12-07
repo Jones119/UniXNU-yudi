@@ -105,6 +105,8 @@ int geni_i2c_start_read_bytes(GeniI2c *g, const uint8_t *bytes, uint32_t length,
  * read length bytes into buffer. RX watermark and last interrupts are enabled for the read only. */
 int geni_i2c_start_write_buffer(GeniI2c *g, const uint8_t *bytes, uint32_t length);
 int geni_i2c_start_read_buffer(GeniI2c *g, const uint8_t *command, uint32_t command_length, uint8_t *buffer, uint32_t length);
+/* Direct read without a preceding register-address write (some HID-like slaves use this). */
+int geni_i2c_start_direct_read_buffer(GeniI2c *g, uint8_t *buffer, uint32_t length);
 /* Feeds M_IRQ status bits (already cleared by whoever read them). Returns GeniPending, GeniDone (read value in g->data) or GeniFailed. */
 int geni_i2c_event(GeniI2c *g, uint32_t status);
 /* Reads and clears the status itself, then as geni_i2c_event (for a timer poll; the interrupt handler does the same in its context). */

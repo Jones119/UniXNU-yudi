@@ -1,0 +1,206 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8377,6 +8377,193 @@
+ }
+ #endif /* DEVELOPMENT || DEBUG */
+ 
++#if DEVELOPMENT || DEBUG
++/*
++ * Linux has no reliable APFS write path for this seed. After Install and boot
++ * discarded the old persistent store, create the same first-boot preferences
++ * as scripts/seed-data-skip-setup.py before launchd starts. O_EXCL|O_NOFOLLOW
++ * keeps this a one-shot operation: existing/edited preferences and symlinks
++ * are never followed or replaced. Errors are logged, never made fatal.
++ */
++#define YUDI_SETUP_PLIST_HEADER \
++	"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" \
++	"<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n" \
++	"<plist version=\"1.0\"><dict>\n"
++#define YUDI_SETUP_PLIST_FOOTER "</dict></plist>\n"
++
++struct yudi_setup_preference {
++	const char *name;
++	const char *xml;
++};
++
++static const char yudi_setup_purplebuddy[] =
++	YUDI_SETUP_PLIST_HEADER
++	"  <key>SetupDone</key><true/>\n"
++	"  <key>SetupFinishedAllSteps</key><true/>\n"
++	"  <key>SetupVersion</key><integer>11</integer>\n"
++	"  <key>daemonizeNeedsToRun</key><false/>\n"
++	YUDI_SETUP_PLIST_FOOTER;
++
++static const char yudi_setup_mini_buddy[] =
++	YUDI_SETUP_PLIST_HEADER
++	"  <key>ShouldRunDiagnosticsMiniBuddy</key><false/>\n"
++	"  <key>ShouldRunHSA2MiniBuddy</key><false/>\n"
++	"  <key>ShouldRunKeychainSyncMiniBuddy</key><false/>\n"
++	"  <key>ShouldRunMesaMiniBuddy</key><false/>\n"
++	"  <key>ShouldRunPaymentMiniBuddy</key><false/>\n"
++	"  <key>ShouldRunStandardMiniBuddy</key><false/>\n"
++	"  <key>SilentICDPUpgrade</key><false/>\n"
++	YUDI_SETUP_PLIST_FOOTER;
++
++static const char yudi_setup_managed_configuration[] =
++	YUDI_SETUP_PLIST_HEADER
++	"  <key>LockdownActivationIndicatesCloudConfigurationAvailable</key><false/>\n"
++	YUDI_SETUP_PLIST_FOOTER;
++
++static const char yudi_setup_migration[] =
++	YUDI_SETUP_PLIST_HEADER
++	"  <key>LastSystemVersion</key><string>21H461</string>\n"
++	"  <key>DMUserDataDisposition</key><dict>"
++	"<key>SyntheticDidUpgrade</key><false/>"
++	"<key>buildVersion</key><string>21H461</string></dict>\n"
++	YUDI_SETUP_PLIST_FOOTER;
++
++static const char yudi_setup_springboard[] =
++	YUDI_SETUP_PLIST_HEADER
++	"  <key>BKNoWatchdogs</key><true/>\n"
++	"  <key>FBLaunchWatchdogExceptions</key><dict>"
++	"<key>com.apple.purplebuddy</key><real>100.0</real></dict>\n"
++	"  <key>MCForceShowCloudConfigurationUI</key><false/>\n"
++	YUDI_SETUP_PLIST_FOOTER;
++
++static int
++yudi_setup_write_preference(proc_t p, user_addr_t scratch, const char *name,
++    const char *xml, int *created)
++{
++	const size_t length = strlen(xml);
++	static const char directory[] = "/private/var/mobile/Library/Preferences/";
++	char path[160];
++	int32_t result = 0;
++	int fd = -1;
++	int error;
++	int close_error;
++
++	*created = 0;
++	if (strlcpy(path, directory, sizeof(path)) >= sizeof(path) ||
++	    strlcat(path, name, sizeof(path)) >= sizeof(path)) {
++		return ENAMETOOLONG;
++	}
++	error = copyout(path, scratch, strlen(path) + 1);
++	if (error) {
++		return error;
++	}
++	struct open_args open_args = {
++		.path = scratch,
++		.flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW,
++		.mode = 0600,
++	};
++	error = open(p, &open_args, &result);
++	if (error == EEXIST) {
++		return 0;
++	}
++	if (error) {
++		return error;
++	}
++	fd = result;
++
++	struct fchown_args owner_args = {.fd = fd, .uid = 501, .gid = 501};
++	error = fchown(p, &owner_args, &result);
++	if (error) {
++		goto out;
++	}
++	struct fchmod_args mode_args = {.fd = fd, .mode = 0600};
++	error = fchmod(p, &mode_args, &result);
++	if (error) {
++		goto out;
++	}
++	for (size_t sent = 0; sent < length;) {
++		size_t piece = length - sent < 0x1f0 ? length - sent : 0x1f0;
++		error = copyout(xml + sent, scratch + 0x200, piece);
++		if (error) {
++			goto out;
++		}
++		struct write_args write_args = {
++			.fd = fd,
++			.cbuf = scratch + 0x200,
++			.nbyte = piece,
++		};
++		user_ssize_t written = 0;
++		error = write(p, &write_args, &written);
++		if (error) {
++			goto out;
++		}
++		if (written != (user_ssize_t)piece) {
++			error = EIO;
++			goto out;
++		}
++		sent += piece;
++	}
++	struct fsync_args sync_args = {.fd = fd};
++	error = fsync(p, &sync_args, &result);
++
++out:
++	close_error = 0;
++	if (fd >= 0) {
++		struct close_args close_args = {.fd = fd};
++		close_error = sys_close(p, &close_args, &result);
++	}
++	if (error || close_error) {
++		if (!error) {
++			error = close_error;
++		}
++		/* Remove only the incomplete file created above, never an existing one. */
++		if (copyout(path, scratch, strlen(path) + 1) == 0) {
++			struct unlink_args unlink_args = {.path = scratch};
++			(void)unlink(p, &unlink_args, &result);
++		}
++	} else {
++		*created = 1;
++	}
++	return error;
++}
++
++static int
++yudi_setup_skip_preferences(proc_t p, user_addr_t scratch)
++{
++	static const struct yudi_setup_preference preferences[] = {
++		{"com.apple.purplebuddy.plist", yudi_setup_purplebuddy},
++		{"com.apple.purplebuddy.notbackedup.plist", yudi_setup_mini_buddy},
++		{"com.apple.managedconfiguration.notbackedup.plist", yudi_setup_managed_configuration},
++		{"com.apple.migration.plist", yudi_setup_migration},
++		{"com.apple.springboard.plist", yudi_setup_springboard},
++	};
++	uint32_t reset = 0;
++	int first_error = 0;
++	unsigned created = 0;
++
++	if (!PE_parse_boot_argn("data-reset", &reset, sizeof(reset))) {
++		return 0;
++	}
++	if (reset != 1) {
++		return 0;
++	}
++	for (size_t i = 0; i < sizeof(preferences) / sizeof(preferences[0]); ++i) {
++		int one_created = 0;
++		int error = yudi_setup_write_preference(p, scratch, preferences[i].name,
++		    preferences[i].xml, &one_created);
++		if (error) {
++			printf("yudi-setup: %s failed error=%d\n", preferences[i].name, error);
++			if (!first_error) {
++				first_error = error;
++			}
++		}
++		created += (unsigned)one_created;
++	}
++	printf("yudi-setup: data-reset=1 created=%u errors=%d\n", created, first_error ? 1 : 0);
++	return first_error;
++}
++#endif /* DEVELOPMENT || DEBUG */
++
+ void
+ load_init_program(proc_t p)
+ {
+@@ -8400,6 +8587,8 @@
+ 	if (error) {
+ 		panic("yudi Data volume mount failed: %d", error);
+ 	}
++	/* Non-fatal: a missing preference must not turn Setup recovery into a boot panic. */
++	(void)yudi_setup_skip_preferences(p, (user_addr_t)scratch_addr);
+ #endif
+ #if defined(XNU_OWNER_CACHE_MOUNT) && XNU_OWNER_CACHE_MOUNT
+ 	boot_progress_stage("SystemOS mount enter");

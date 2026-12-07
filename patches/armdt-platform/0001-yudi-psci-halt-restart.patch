@@ -1,0 +1,64 @@
+diff --git a/ArmDTPlatform.cpp b/ArmDTPlatform.cpp
+index 317ce20..ae0f084 100644
+--- a/ArmDTPlatform.cpp
++++ b/ArmDTPlatform.cpp
+@@ -38,6 +38,7 @@ public:
+   const char *excludeList (void) override;
+   long getGMTTimeOfDay (void) override;
+   void setGMTTimeOfDay (long secs) override;
++  int haltRestart (unsigned int type) override;
+ private:
+   bool hasNVRAMProxy (IOService *provider);
+   bool createDeviceNubs (IOService *provider);
+@@ -211,6 +212,51 @@ static void platformStageReset (void)
+   for (;;) { __asm__ volatile ("wfe"); }
+ }
+ 
++// PSCI system call through the conduit the device tree declares for /psci.
++// SYSTEM_RESET and SYSTEM_OFF do not return on success, so returning at all
++// means the firmware refused the request or no conduit was declared.
++static bool psciSystemCall (uint64_t function)
++{
++  IORegistryEntry *psci = IORegistryEntry::fromPath ("/psci", gIODTPlane);
++  if (psci == nullptr) {
++    return false;
++  }
++  OSData *method = OSDynamicCast (OSData, psci->getProperty ("method"));
++  bool known = method != nullptr && method->getLength () == 4;
++  bool hvc = known && memcmp (method->getBytesNoCopy (), "hvc", 4) == 0;
++  if (known && !hvc && memcmp (method->getBytesNoCopy (), "smc", 4) != 0) {
++    known = false;
++  }
++  psci->release ();
++  if (!known) {
++    return false;
++  }
++
++  register uint64_t x0 __asm__ ("x0") = function;
++  register uint64_t x1 __asm__ ("x1") = 0;
++  register uint64_t x2 __asm__ ("x2") = 0;
++  register uint64_t x3 __asm__ ("x3") = 0;
++  if (hvc) {
++    __asm__ volatile ("hvc #0" : "+r" (x0), "+r" (x1), "+r" (x2), "+r" (x3) : : "memory");
++  } else {
++    __asm__ volatile ("smc #0" : "+r" (x0), "+r" (x1), "+r" (x2), "+r" (x3) : : "memory");
++  }
++  return false;
++}
++
++int ArmDTPlatform::haltRestart (unsigned int type)
++{
++  if (type != kPEPanicSync) {
++    // XNU's halt_all_cpus() spins forever when no platform hook takes the SoC
++    // down, so a completed erase stopped on the progress screen after "MACH
++    // Reboot". Restart and halt go through PSCI, the only reset conduit this
++    // platform exposes to the guest: SYSTEM_OFF 0x84000008, SYSTEM_RESET
++    // 0x84000009.
++    (void) psciSystemCall (type == kPEHaltCPU ? 0x84000008ULL : 0x84000009ULL);
++  }
++  return IODTPlatformExpert::haltRestart (type);
++}
++
+ bool ArmDTPlatform::configure (IOService *provider)
+ {
+   IORegistryEntry *cpus = provider->childFromPath ("cpus", gIODTPlane);

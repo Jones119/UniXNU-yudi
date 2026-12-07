@@ -42,6 +42,12 @@ constexpr unsigned kMaxWindows = 120;
 constexpr uint64_t kBefore = 64;
 constexpr uint64_t kAfter = 240;
 
+// The sampler rescans the same directory several times. Export an unchanged
+// report only once so stale watchdog JSON cannot push Setup evidence out of
+// the message ring. A new path or changed size is treated as a new report.
+static char exportedPath[256];
+static uint64_t exportedSize;
+
 // First entry that exists wins; the rest are only reported.
 const char *const kDirs[] = {
 	"/private/var/mobile/Library/Logs/CrashReporter",
@@ -270,6 +276,10 @@ extern "C" int yudi_crash_log_scan(void)
 		const int rd = readReport(path, data, &size);
 		IOLog("yudi-crash: file=%s size=%llu read=%d\n", path,
 		    (unsigned long long)size, rd);
+		if (rd > 0 && strcmp(path, exportedPath) == 0 && size == exportedSize) {
+			IOLog("yudi-crash: %s same report already exported\n", chosen);
+			break;
+		}
 		if (rd <= 0) {
 			continue;
 		}
@@ -278,6 +288,8 @@ extern "C" int yudi_crash_log_scan(void)
 			windows = scanKey(kKeys[k], data, (uint64_t)rd, windows);
 		}
 		IOLog("yudi-crash: file=%s windows=%u printed=%u\n", chosen, windows, windows ? 1 : 0);
+		strlcpy(exportedPath, path, sizeof(exportedPath));
+		exportedSize = size;
 		++printed;
 		break;
 	}

@@ -105,6 +105,21 @@ int geni_i2c_start_read_buffer(GeniI2c *g, const uint8_t *command, uint32_t comm
     return 0;
 }
 
+int geni_i2c_start_direct_read_buffer(GeniI2c *g, uint8_t *buffer, uint32_t length)
+{
+    if (g->phase != GeniIdle || !buffer || !length) return -1;
+    g->reading = 1; g->error = GeniOk;
+    g->rx_buffer = buffer; g->rx_done = 0; g->rx_total = length;
+    const uint32_t mark = g->rx_fifo_words > 1 ? g->rx_fifo_words - 1 : 1;
+    wr(g, GENI_RX_WATERMARK, mark);
+    wr(g, GENI_RX_RFR_WATERMARK, g->rx_fifo_words);
+    wr(g, GENI_M_IRQ_EN, GENI_M_IRQ_WANTED | GENI_M_RX_WATERMARK | GENI_M_RX_LAST);
+    wr(g, GENI_RX_LEN, length);
+    wr(g, GENI_M_CMD0, (GENI_OP_READ << 27) | ((uint32_t)g->address << 9));
+    g->phase = GeniReadDone;
+    return 0;
+}
+
 /* Fills the free TX FIFO words (a watermark event that finds the FIFO full writes nothing); the last word in ends the TX wait. */
 static void feed(GeniI2c *g)
 {

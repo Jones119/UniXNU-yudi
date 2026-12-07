@@ -42,6 +42,10 @@ FLAG_PANIC = 2
 # The one-shot pre-init record lives at this fixed block of the window; the
 # periodic mirror only uses blocks 0..33.
 FLAG_SNAPSHOT = 4
+FLAG_STREAM = 8
+STREAM_HEADER_BLOCK = 8191
+STREAM_CAPACITY = 8190 * BLOCK_BYTES
+STREAM_HEADER = struct.Struct('<8s3I8I2Q40s24s')
 SNAPSHOT_BLOCK = 4096
 BOARD = Path(__file__).resolve().parent.parent / 'board.toml'
 RECOVERY_REPORT = Path(__file__).resolve().parent.parent / 'build/recovery/build-report.json'
@@ -145,6 +149,45 @@ def pull_region(serial, partition, skip_blocks, blocks, destination):
     if pull.returncode:
         sys.exit('adb pull failed:\n%s' % (pull.stdout + pull.stderr).strip())
     return command
+
+
+def try_read_stream(serial, partition, skip_blocks, output, expected_session=''):
+    """Read the v3 contiguous append stream when this boot wrote one."""
+    scratch = output / '.yudi-stream-header.bin'
+    try:
+        pull_region(serial, partition, skip_blocks + STREAM_HEADER_BLOCK, 1, scratch)
+        raw = scratch.read_bytes()
+        if len(raw) < STREAM_HEADER.size or raw[:8] != b'YUDILOGS':
+            return None
+        values = STREAM_HEADER.unpack(raw[:STREAM_HEADER.size])
+        (magic, version, header_bytes, sequence, data_bytes, write_offset,
+         msg_size, msg_bufx, ring_overruns, dropped, overflow, flags,
+         boot_seconds, log_lba, session_raw, reason_raw) = values
+        if version != 3 or data_bytes > STREAM_CAPACITY or write_offset != data_bytes:
+            return None
+        session = session_raw.split(b'\0')[0].decode('utf-8', 'replace')
+        if expected_session and session != expected_session:
+            return None
+        reason = reason_raw.split(b'\0')[0].decode('utf-8', 'replace')
+        blocks = (data_bytes + BLOCK_BYTES - 1) // BLOCK_BYTES
+        raw_path = output / 'stream-region.bin'
+        command = pull_region(serial, partition, skip_blocks + 1, blocks, raw_path)
+        text_bytes = raw_path.read_bytes()[:data_bytes]
+        text = text_bytes.replace(b'\0', b'').decode('utf-8', 'replace')
+        text_path = output / 'kmsg-stream.txt'
+        text_path.write_text(text, encoding='utf-8')
+        return {
+            'session': session, 'boot_seconds': boot_seconds, 'sequence': sequence,
+            'data_bytes': data_bytes, 'msg_size': msg_size, 'msg_bufx': msg_bufx,
+            'ring_overruns': ring_overruns, 'streamDropped': dropped,
+            'streamOverflow': overflow, 'flags': flags, 'log_lba': log_lba,
+            'reason': reason, 'text': text, 'raw_path': raw_path,
+            'text_path': text_path, 'command': command,
+        }
+    except (OSError, struct.error):
+        return None
+    finally:
+        scratch.unlink(missing_ok=True)
 
 
 def read_snapshot(serial, partition, skip_blocks, window_blocks, output, session):
@@ -306,6 +349,24 @@ def main():
     text_path = output / 'kmsg.txt'
     text_path.write_text(text, encoding='utf-8')
 
+    stream = try_read_stream(serial, args.partition, skip_blocks, output, session_text)
+    if stream:
+        (output / 'ring.txt').write_text(text, encoding='utf-8')
+        text = stream['text']
+        text_path = stream['text_path']
+        raw_path = stream['raw_path']
+        data_bytes = stream['data_bytes']
+        msg_size = stream['msg_size']
+        bufx = stream['msg_bufx']
+        print('stream %u bytes, ring_overruns=%u dropped=%u overflow=%u reason=%s' %
+              (data_bytes, stream['ring_overruns'], stream['streamDropped'],
+               stream['streamOverflow'], stream['reason']))
+        if stream['ring_overruns'] or stream['streamDropped'] or stream['streamOverflow']:
+            print('warning: append stream is truncated; see ring_overruns/streamDropped/streamOverflow',
+                  file=sys.stderr)
+        else:
+            print('stream status: no detected loss or persistent overflow')
+
     snapshot = read_snapshot(serial, args.partition, skip_blocks,
                              window_blocks or LOG_BYTES // BLOCK_BYTES, output, session)
     if snapshot:
@@ -337,6 +398,17 @@ def main():
         '- 写入状态：%s%s' %
         ('完整（CRC 覆盖整环）' if flags & FLAG_DATA_COMPLETE else '镜像更新（无整环 CRC）',
          '，panic 记录' if flags & FLAG_PANIC else ''),
+    ]
+    if stream:
+        report += [
+        '- 连续流：%u bytes；ring_overruns=%u，streamDropped=%u，streamOverflow=%u' %
+        (data_bytes, stream['ring_overruns'], stream['streamDropped'],
+         stream['streamOverflow']),
+        '- 完整性：%s' % ('truncated（存在丢失或持久区溢出）' if
+            stream['ring_overruns'] or stream['streamDropped'] or stream['streamOverflow']
+            else '未检测到丢失或溢出'),
+    ]
+    report += [
         '- UFS：block size %u，log LBA 0x%x，data LBA 0x%x' %
         (block_size, log_lba, data_lba),
         '- 调用者：0x%x；panic：%s' %

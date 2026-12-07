@@ -79,6 +79,8 @@ archives = [
   # muxes gpio48-51 to qup13 and drives UniXNU's GENI SPI library over the Novatek
   # controller; build-yudi-spi.py compiles it with the pinned bootloader protocol.
   "build-yudi-spi.py",
+  # C191: read-only nanosic,803 keyboard-cover frame probe on QUP13 I2C.
+  "build-yudi-keyboard.py",
 ]
 
 # The ADT generator rebuilds /chosen and /product from this table; nodes of those
@@ -108,8 +110,10 @@ include_dirs = ["soc:dts"]
 [userdata]
 # Android /data in the dual-system layout written on 2026-12-05. It starts at the
 # stock LBA and ends at the 100 GiB boundary; unixnu follows immediately after.
-# Keep this section as the Android geometry: userdata image building and other
-# Android-side consumers must not silently switch to the UniXNU partition.
+# Keep this section as the Android/Data geometry for log/Data consumers. The
+# SHNGROOT image builder must instead use [unixnu] and print "flash unixnu";
+# never flash userdata-root.img to Android userdata in this layout.
+root_partition = "unixnu"
 first_lba = 3413504
 last_lba = 29627903
 lba_bytes = 4096
@@ -126,7 +130,7 @@ lba_bytes = 4096
 # Scripts that run before the firmware build, with UNIXNU_UEFI (the firmware checkout) and
 # UNIXNU_DEVICE (this repository) in the environment: extract the yudi firmware archive,
 # build the firmware device tree, check the memory map. Add them with the uefi-yudi repository.
-# preflight = ["scripts/check-yudi.py"]
+preflight = ["scripts/check-yudi.py --firmware-only --stage-dtb"]
 
 # The official fastboot archive of yudi the firmware inputs come from. The hashes below are the
 # package this repository was built from (OS3.0.6.0.VMHCNXM, 20260715); the download URL of that
@@ -149,9 +153,10 @@ fd = "Build/yudiPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
 packages = ["{uefi}", "{uefi}/Platforms/Xiaomi", "{uefi}/Silicon/Qualcomm", "{uefi}/Silicon/Silicium", "{uefi}/Common/Mu", "{uefi}/Common/Mu_OEM_Sample", "{tree}/package", "{tree}/drivers/DarwinBoot", "{edk2}"]
 
 [bootimg]
-# The device tree of the boot image, relative to the build tree; a firmware preflight
-# script builds it.
-# dtb = "build/yudi/yudi.dtb"
+# The boot image uses the stock base DTB (~470 KiB), not the small ADT hardware.dtb
+# generated for payload. firmware.preflight stages the verified uefi-yudi copy at
+# this build-tree-relative path before `unixnu release` creates boot.img.
+dtb = "build/yudi/yudi.dtb"
 
 # The stock ABL blanks the panel when the boot device tree has no splash region (seen on
 # liuqin, same bootloader family). Both the yudi base device tree (dtbo entry 34) and its
@@ -197,6 +202,10 @@ tools = true
 size_mib = 64
 loader = "firmware"
 title = "UniXNU"
+# Official macOS seed editor. On Linux use the pre-launch data-reset=1 fallback
+# in patches/xnu/yudi-setup-skip.patch, or edit the seed on a Mac and pass
+# --skip-setup (scripts/dev/build-all.sh: SKIP_SETUP=1).
+skip_setup_tool = "scripts/seed-data-skip-setup.py"
 # Must equal the size of the first memory node in dts/yudi.dts (devicetree.py rejects a
 # mismatch). The node uses the high run 0x840000000 +0x140000000 reported by a reference
 # bring-up (dtmem read of the bootloader tree); the low 4 GiB is fragmented and mostly
@@ -279,11 +288,14 @@ kernel_args = ["-v", "serial=3", "debug=0x8", "-enable_kprintf_spam",
   # runs the family's client probe. boot-progress/boot-ui-focus4/disable-watchdogd/
   # offline-legacy-unit-scale are sheng-specific args and are inert here (the unit scale
   # comes from /chosen/display-scale in the device tree).
-  "offline-mobile-graphics-client=1", "offline-legacy-unit-scale=2",
+  "offline-mobile-graphics-client=1",
   "vsync=120", "boot-progress=2", "disable-watchdogd=1",
-  # Discovery diagnostics: report the published service's registry identity and keep
-  # the open-attempt trace, so "not enumerated" and "open denied" stay distinguishable.
-  "yudi-ioservice=1", "yudi-iokit-open=1", "yudi-dyld-probe=1",
+  # Disabled in the default set to recover boot-arg space (2026-12-07):
+  #   offline-legacy-unit-scale=2  # explicitly inert on yudi; scale comes from ADT
+  #   yudi-ioservice=1             # one-shot registry discovery diagnostic
+  #   yudi-iokit-open=1            # kernel open-attempt trace patch
+  # Re-add only while collecting that specific evidence. scripts/check-yudi.py
+  # enforces the 1000-byte limit and prints the current free space.
   # 6.13.6: copy the newest SpringBoard*.ips key windows from the Data volume
   # into the message ring (200 s + 5 rounds x 30 s). yudi-crash-prefix selects
   # another process instead (the E4 backboardd run used it; C145/C148).
@@ -299,15 +311,22 @@ kernel_args = ["-v", "serial=3", "debug=0x8", "-enable_kprintf_spam",
   # firmware download and report observer. QUP SID 0x5a3 routes to the existing
   # UFS bypass bank74; bit-banged pin sweeps are skipped while use_dma=1.
   "yudi-spi=10", "yudi-spi-delay=25", "yudi-spi-mux=1", "yudi-nvt-lib=1",
-  "yudi-spi-dma=1", "yudi-touch=1", "yudi-touch-hid=1", "yudi-home-test=1",
+  "yudi-spi-dma=1", "yudi-touch=1", "yudi-touch-hid=1", "yudi-buttons=1",
+  # C191n: 2 = relative mouse fallback; 1 = absolute cover Touch Pad.
+  "yudi-swipe=1", "yudi-kb=2",
+  # C185: measured raw corner order is rotated relative to the landscape UI.
+  "yudi-rot=90",
+  # C184: 21H461 has no in-kernel digitizer personality. The combined HID
+  # descriptor's keyboard collection matches IOHIDEventDriver only after
+  # DriverKit personalities are disabled by gIODKDebug bit 0 clear.
+  "dk=0",
   # Input bring-up: without an input driver the system sees no activity and enters
   # idle sleep ~3.7 min after boot, which currently reboots the machine (C6B0092D:
   # PMRD ON_STATE->SLEEP_STATE then MACH Reboot). noidle keeps the idle timer off so
   # the frame observer's window stays alive; revisit once touch/buttons drive HID.
   "noidle=1",
-  # 6.13.6.1: .ips reports are not written inside the boot window, so dump the
-  # SIGTRAP thread's integer registers for SpringBoard (validator x24-x28).
-  "yudi-sig-regs=1",
+  # 6.13.6.1: optional SIGTRAP register diagnostic; re-add yudi-sig-regs=1 when
+  # investigating SpringBoard .ips/validator state. Disabled by default for args.
   # E4: start the KTZ8866 backlight service once the display provider is up, before
   # backboardd initializes CoreBrightness. backlight-control=0 would leave out the
   # AppleARMBacklight answer; the service is published with it (control defaults 1).
@@ -320,8 +339,12 @@ kernel_args = ["-v", "serial=3", "debug=0x8", "-enable_kprintf_spam",
   # E3: run the Data marker check 60 s after the display provider starts (Data is
   # mounted by launchd around 163 s); yudi-persist-delay overrides the wait.
   "yudi-persist=1",
-  # E6: after the marker check, run 512 4 KiB random reads at queue depths 1/8/32
-  # through the ShengUfs store window and print iops/MB/s (C144 slot expansion).
+  "yudi-iocount-trace=1",
+  # E6: read-only 4 KiB random/sequential benchmark over the first 16 MiB of the
+  # Data store window (4096 ops at qd=1/8/32 plus qd=1 sequential). It issues no
+  # writes and runs after the persistent marker check. Re-enabled 2026-12-07 now
+  # that diagnostic argument cleanup recovered space; compare the same relative
+  # LBA range with Linux before claiming performance parity.
   "yudi-ufs-bench=1",
   # Retention for boot diagnosis: raise XNU's message ring from the 128 KiB
   # CONFIG_MSG_BSIZE default to 1 MiB (subr_log.c parses this and calls

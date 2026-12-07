@@ -22,3 +22,23 @@ yudi-stock/images/uefiplat.cfg|5116faca4329b3b9677b22051f2edb079083a6b4180a3688c
 yudi-stock/firmware/novatek/novatek_nt36532_m80_fw_csot.bin|3a1e294219570984698211b9c0d3e7cda736848ff2aef5d8d4d5d9619381634d
 yudi-stock/firmware/novatek/novatek_nt36532_m80_mp_csot.bin|84058de8f61b824e91ad2fc93915eab6b8f828221b8eae9e13d350203e8a3038
 yudi-stock/firmware/novatek/novatek_spi_fw.bin|b32283d2427451f6e1dbe73eb450793e03e2644995c88fa0023ce20f77b68c05
+
+# QCA6490 WLAN/BT and Qualcomm DSP/A730 firmware provenance was measured from
+# the same stock build. The complete 302-file SHA-256 inventory and source
+# partition mapping live in firmware-sources.toml plus logs/e5-firmware-20261203/.
+# These key files identify the component versions; use scripts/firmware_inventory.py
+# --modem-root <mounted modem image/> --bt-root <mounted bluetooth image/>
+# --vendor-root <stock vendor mount> --strict after extraction. Files remain in
+# .cache/firmware or another ignored extraction directory, not in Git.
+stock-firmware/modem/image/qca6490/amss.bin|a626cfc1882b3e386154fac655652005e8f20ff0176b4c63de99cd082d5d75c2
+stock-firmware/modem/image/qca6490/amss20.bin|66054324f34668f7da7eb01c2d78a710d382094a08ca7759d1d7bb2173b4768a
+stock-firmware/modem/image/adsp.mdt|8f116df2cb9abe715db6a8914b1ab6683f95ef731a2baceb95498d826fc8cfbf
+stock-firmware/modem/image/cdsp.mdt|aa3d3bc322a73a5b431d74432b0f1868add858b368dc7ebd494b782273b4582e
+stock-firmware/modem/image/slpi.mdt|fddee2e3eccd938e9f46eb0c30b25b4393cf9efa8904f1fa9d094e1f33124092
+stock-firmware/bluetooth/image/hpbtfw20.tlv|b7fcf643ee458eab7bb21e7324b915e8772f81ee9d222e039425fa65f614f929
+stock-firmware/bluetooth/image/hpbtfw21.tlv|8ccb65437781f31e52ea065c0e71f0c3a0e876ef56f7abec20020f63da5fbe72
+stock-firmware/bluetooth/image/hpnv20.bin|a48f55389677340a8b4a9a0531e606172909e506e1dfdbe460b684e285a830bf
+stock-firmware/bluetooth/image/hpnv21.bin|bacab7345f02c4f34b7e95fef09be941bef82569781507a5ad42aaff41d3a859
+stock-firmware/vendor/firmware/a730_sqe.fw|e67d1829f57fc8326d806234b932dc3b78e28a9940df34c70752f17d5f38b7aa
+stock-firmware/vendor/firmware/a730_zap.mbn|9a3dbbaedda3615506bf46d5069b4bda57c33b5b280fca4ba28ddefbc0b54b7b
+stock-firmware/vendor/firmware/a730_zap.mdt|a75cb49c7d6027a35ff690f8020eb9a52f0405385fa1f53190b9bafbcf15d1ef

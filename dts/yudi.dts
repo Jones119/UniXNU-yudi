@@ -53,10 +53,21 @@
 // MAX_CPU_CLUSTERS 1, so MAX_CPU_CLUSTER_PHY_ID is 0. With HAS_CLUSTER off, XNU derives the
 // physical cluster from this property, and a "P" CPU makes it 1: ml_parse_cpu_topology()
 // trips assert(phys_cluster_id <= MAX_CPU_CLUSTER_PHY_ID) at cpu4 and panics silently (C24).
-// All CPUs therefore stay CLUSTER_TYPE_SMP for the S3 bring-up; E/P comes back once the
-// cluster count is raised and verified. Qualcomm numbers its cores in MPIDR Aff1, which XNU
-// only uses as a physical id for PSCI, so nothing else needs the E/P split yet.
-// &cpu0..&cpu7 keep the sm8475.dtsi topology (4x A510, 3x A710, 1x X2).
+// MAX_CPU_CLUSTERS was raised to 2 by yudi-smp-clusters.patch, and the ADT generator
+// converts unixnu,cluster-type into XNU's integer 'E'/'P' property. The 2026-12-07
+// E/P candidate stalled before persistent log open and twice needed recovery; the
+// otherwise-identical SMP control (vendor_boot 15956264) reached Setup. Keep the
+// topology tags disabled by default until the second-cluster failure is understood.
+// E/P experiment (4x A510 + 3x A710 + 1x X2); test-cpu-topology.py enables this block
+// in a temporary DTS and verifies its ADT encoding without changing the default boot.
+// &cpu0 { unixnu,cluster-type = "E"; };
+// &cpu1 { unixnu,cluster-type = "E"; };
+// &cpu2 { unixnu,cluster-type = "E"; };
+// &cpu3 { unixnu,cluster-type = "E"; };
+// &cpu4 { unixnu,cluster-type = "P"; };
+// &cpu5 { unixnu,cluster-type = "P"; };
+// &cpu6 { unixnu,cluster-type = "P"; };
+// &cpu7 { unixnu,cluster-type = "P"; };
 
 // Storage, step 3: read-only UFS bring-up. The SM8475 PHY/power sequence comes from the
 // liuqin-sm8475-v56 ShengUfs branch (same SoC), wired through scripts/build-yudi-ufs.py; the

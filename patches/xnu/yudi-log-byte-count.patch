@@ -1,0 +1,26 @@
+--- a/bsd/kern/subr_log.c
++++ b/bsd/kern/subr_log.c
+@@ -117,6 +117,10 @@
+ char smsg_bufc[CONFIG_MSG_BSIZE]; /* static buffer */
+ struct msgbuf msgbuf = {.msg_magic  = MSG_MAGIC, .msg_size = sizeof(smsg_bufc), .msg_bufx = 0, .msg_bufr = 0, .msg_bufc = smsg_bufc};
+ struct msgbuf *msgbufp __attribute__((used)) = &msgbuf;
++/* yudi persistent append stream: no ring overwrite before UFS export. */
++#define YUDI_LOG_STREAM_CAPACITY (32 * 1024 * 1024)
++uint64_t yudi_log_produced_bytes;
++uint8_t yudi_log_stream_buffer[YUDI_LOG_STREAM_CAPACITY];
+ 
+ /* oslogsoftc only valid while oslog_open=true */
+ struct oslogsoftc {
+@@ -551,6 +555,12 @@
+ void
+ log_putc_locked(struct msgbuf *mbp, char c)
+ {
++	if (mbp == msgbufp) {
++		uint64_t at = yudi_log_produced_bytes++;
++		if (at < YUDI_LOG_STREAM_CAPACITY) {
++			yudi_log_stream_buffer[at] = (uint8_t)c;
++		}
++	}
+ 	mbp->msg_bufc[mbp->msg_bufx++] = c;
+ 	if (mbp->msg_bufx >= mbp->msg_size) {
+ 		mbp->msg_bufx = 0;

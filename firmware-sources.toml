@@ -1,0 +1,46 @@
+# Signed-off inventory of firmware observed on the stock OS3.0.6.0.VMHCNXM build.
+# The SHA-256 values come from logs/e5-firmware-20261203/inventory-*.txt. Large
+# partition images are intentionally not committed. Use scripts/firmware_inventory.py
+# with extracted mount roots to verify local copies.
+
+[group.qca6490]
+inventory = "logs/e5-firmware-20261203/inventory-qca6490.txt"
+source = "modem_a:/image/qca6490"
+mount = "/mnt/yudi-modem/image"
+kind = "modem"
+cache = "qca6490"
+
+[group.adsp]
+inventory = "logs/e5-firmware-20261203/inventory-adsp.txt"
+source = "modem_a:/image"
+mount = "/mnt/yudi-modem/image"
+kind = "modem"
+cache = "adsp"
+
+[group.cdsp]
+inventory = "logs/e5-firmware-20261203/inventory-cdsp.txt"
+source = "modem_a:/image"
+mount = "/mnt/yudi-modem/image"
+kind = "modem"
+cache = "cdsp"
+
+[group.slpi]
+inventory = "logs/e5-firmware-20261203/inventory-slpi.txt"
+source = "modem_a:/image"
+mount = "/mnt/yudi-modem/image"
+kind = "modem"
+cache = "slpi"
+
+[group.bt]
+inventory = "logs/e5-firmware-20261203/inventory-bt.txt"
+source = "bluetooth_a:/image"
+mount = "/mnt/yudi-bt/image"
+kind = "bt"
+cache = "bt"
+
+[group.gpu]
+inventory = "logs/e5-firmware-20261203/inventory-gpu.txt"
+source = "vendor.img:/firmware"
+mount = "/mnt/yudi-vendor/firmware"
+kind = "vendor"
+cache = "gpu"
