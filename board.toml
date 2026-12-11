@@ -60,6 +60,45 @@ archives = [
   # IOMobileFramebuffer over the firmware GOP framebuffer; the probe attaches its
   # display-subsystem node under /arm-io so userland discovery can enumerate it.
   "build-gop-legacy-display.py",
+  # GPU M3 preflight only: GPUCC read-only snapshot behind yudi-gmu=1. This is
+  # not the A730 provider and does not touch GMU/SMMU/reset/firmware. The
+  # archive is built for explicit candidate force_load; without yudi-gmu it
+  # stays inactive even when linked.
+  "build-yudi-gpu-diag.py",
+  # M1 power input evidence: read-only AOP command-db parser behind
+  # yudi-cmddb=1. Not an RPMh provider and no voting/message path.
+  "build-yudi-cmddb-probe.py",
+  # M2 gated CX power experiment: independent archive, yudi-gpupwr=1 audit,
+  # =2 one cx.lvl ARC vote, =3 CX GDSC with timed restore. No GX/BCR/GMU.
+  "build-yudi-gpu-power-probe.py",
+  # M2 clock: yudi-gpuclk=1 read-only post-CX snapshot; =2 only AHB/SMMU
+  # HLOS1 bit0 requests with bounded halt checks/own-request rollback; =3 adds
+  # read-only GCC/GPLL0 (MODE/OPMODE/L/ALPHA/USER_CTL/vote/branches) and
+  # GPUCC PLL0/1 snapshots plus hub controls; =4 bounded A1 RCG/GCC/AHB
+  # transaction; =5 one AHB write with 0-1000us samples; =6 sets only CX
+  # GDSCR CLK_DIS_WAIT[15:12]=8 before CX enable, repeats =5 trace, then
+  # restores the original wait field after collapse; =7 only screens existing
+  # non-AHB CX/HUB/GCC requests and reads five GMU/GBIF words in two 4KiB
+  # read-only mappings, with no GPU/GMU writes or firmware/CM3 reset access;
+  # =8 samples only GBIF HALT/ACK seven times over 100ms from one read-only
+  # GPU page and does not map GMU; =9 dumps a fixed 27-entry GPUCC/GCC
+  # read-only route table behind the same non-AHB prerequisite screen;
+  # =10 measures eight fixed GPUCC sources through the GCC debug counter;
+  # =11 is measurement v2 (also enables/configures GCC debug CBCR 0x72008 and
+  # postdiv 0x72004, val-1 encoding, x4 rate, CBCR_ENA-only restore check);
+  # =12 programs only the HUB RCG 150 MHz row (0x93ec/0x93f0), measures the
+  # ahb tap before/after, then requests AHB 0x911c bit0 with five readbacks
+  # and restores cfg/cmd/bit0 (0x9430 read-only);
+  # =13 is a read-only audit of hub BCR/CBCR/RCG, GDSCR and GPLL0 votes;
+  # =14 reruns the =12 sequence and audits the same 28 entries at the
+  # refusal point, before any restore; =15 probes branch write semantics with
+  # the freq_measure control and then memnoc/ahb bit0, restoring each baseline;
+  # =16 programs the GMU 200 MHz and XO 19.2 MHz RCG rows, then retries 0x911c
+  # bit0 with repeated 32-bit, 8-bit and 16-bit writes, all restored; the
+  # stage16c build also force-flushes the persistent log after every step so
+  # a reset names the last completed register group.
+  # No PLL/BCR/GX writes.
+  "build-yudi-gpu-clock-probe.py",
   # 6.13.6: kernel-side export of the Data volume's SpringBoard*.ips crash
   # report (scripts/YudiCrashLog.cpp). YudiDisplayProbe.o references
   # yudi_crash_log_scan(), so this archive must come after the display one.
@@ -339,7 +378,8 @@ kernel_args = ["-v", "serial=3", "debug=0x8", "-enable_kprintf_spam",
   # E3: run the Data marker check 60 s after the display provider starts (Data is
   # mounted by launchd around 163 s); yudi-persist-delay overrides the wait.
   "yudi-persist=1",
-  "yudi-iocount-trace=1",
+  # Vflush/iocount history is now opt-in through yudi-log=3:0x08 (or the
+  # legacy yudi-iocount-trace=1). Quiet unmount phase markers remain.
   # E6: read-only 4 KiB random/sequential benchmark over the first 16 MiB of the
   # Data store window (4096 ops at qd=1/8/32 plus qd=1 sequential). It issues no
   # writes and runs after the persistent marker check. Re-enabled 2026-12-07 now

@@ -1,0 +1,588 @@
+{
+  "schema": 1,
+  "evidence_kind": "offline source/FDT/binary-derived analysis; no XNU backend and no hardware execution",
+  "source_revision": "202c7eaa (pinned yudi-t-oss); runtime.dts extracted from stock device",
+  "source_sha256": {
+    "drivers/clk/qcom/gpucc-waipio.c": "bdfe68be781a035f59e20860c28634aad5e65a2e066de2d25628f09de407a6e0",
+    "drivers/clk/qcom/gcc-waipio.c": "64ea080dbefe415837c7977030ddbd5d630d91ac3ff37b3ba6566f259afcc77e",
+    "drivers/clk/qcom/gdsc-regulator.c": "f272aef20be10417cccc1d4ab3212ddfb2988920c984cd219f15b6c8bfc99c3d",
+    "drivers/gpu/msm/adreno_gen7_gmu.c": "4d980425cbe896d80b5df7ac6d8140f5b3c15596757db86e565643c357361813",
+    "drivers/gpu/msm/kgsl_iommu.c": "f8b858a2200316b1c322827e426a711c3c1bc773d6ffc5e70c01f92d6191b055",
+    "drivers/clk/qcom/clk-rcg2.c": "6e35b0c01b0338560e032ba5b3272b0c34f5542673945c0c0cc32d99e3643060",
+    "drivers/clk/clk-bulk.c": "321fcedc1bf566d1dcb33388c6f8f5b9148178faf34ee32bd6887464d70edb7f",
+    "drivers/clk/qcom/clk-alpha-pll.c": "688c0e9071ce5b32eb2fb83dd0a4670f9d2c095e7e881ffce54d4b5de90f05ba",
+    "logs/yudi-dram-20261203/runtime.dts": "f8a1f2e8f5ec9306fa8f4b61943e6ad2ecf42339d59d62661d97f6fc4b9226df",
+    "scripts/data/yudi-gpu-hardware-profile.json": "489b1ec63f178d7902d335dd1611dafcb8474bb2d700ed99d6da098efbc3ef8c"
+  },
+  "gmu_bulk_clocks": {
+    "gmu_clk": {
+      "controller": "gpucc",
+      "id": 4,
+      "rcg_offset": 37656,
+      "branch_offset": 37180
+    },
+    "cxo_clk": {
+      "controller": "gpucc",
+      "id": 7,
+      "rcg_offset": 36880,
+      "branch_offset": 37188
+    },
+    "axi_clk": {
+      "controller": "gcc",
+      "id": 25,
+      "rcg_offset": null,
+      "branch_offset": 528724,
+      "branch": "gcc_ddrss_gpu_axi_clk"
+    },
+    "memnoc_clk": {
+      "controller": "gcc",
+      "id": 45,
+      "rcg_offset": null,
+      "branch_offset": 528400,
+      "branch": "gcc_gpu_memnoc_gfx_clk"
+    },
+    "ahb_clk": {
+      "controller": "gpucc",
+      "id": 0,
+      "rcg_offset": null,
+      "branch_offset": 37148
+    },
+    "hub_clk": {
+      "controller": "gpucc",
+      "id": 22,
+      "rcg_offset": 37868,
+      "branch_offset": 37192
+    },
+    "apb_pclk": {
+      "controller": "aoss_qmp",
+      "id": null,
+      "fdt_cell_count": 1,
+      "fdt_phandle": 140,
+      "provider_compatible": "qcom,waipio-aoss-qmp",
+      "enabled_when_qdss_stm_disabled": false,
+      "note": "Linux gen7_gmu_clk_probe sets this clk pointer to NULL when CONFIG_QCOM_KGSL_QDSS_STM=n; provider/QDSS semantics need no GMU MMIO substitution."
+    }
+  },
+  "gpucc_rcg": {
+    "gmu": {
+      "cmd": 37656,
+      "cfg": 37660,
+      "mnd_width": 0,
+      "requested_rate_hz": 200000000,
+      "selected_rate_hz": 200000000,
+      "selection_policy": "clk_rcg2_set_rate -> CEIL",
+      "freq_table": [
+        {
+          "freq_hz": 19200000,
+          "src": "P_BI_TCXO",
+          "pre_div_h": 1.0,
+          "pre_div_raw": 1,
+          "m": 0,
+          "n": 0,
+          "src_sel": 0,
+          "cfg_value": 1048577
+        },
+        {
+          "freq_hz": 200000000,
+          "src": "P_GPLL0_OUT_MAIN_DIV",
+          "pre_div_h": 1.5,
+          "pre_div_raw": 2,
+          "m": 0,
+          "n": 0,
+          "src_sel": 6,
+          "cfg_value": 1050114
+        },
+        {
+          "freq_hz": 500000000,
+          "src": "P_GPU_CC_PLL1_OUT_MAIN",
+          "pre_div_h": 2.0,
+          "pre_div_raw": 3,
+          "m": 0,
+          "n": 0,
+          "src_sel": 3,
+          "cfg_value": 1049347
+        }
+      ],
+      "chosen_cfg": 1050114,
+      "update": {
+        "bit": 0,
+        "polls": 500,
+        "delay_us": 1
+      },
+      "root_off_bit": 31,
+      "note": "CFG bit20 HW_CLK_CTRL comes from HW_CLK_CTRL_MODE; actual rate also depends on GPLL0 parent.",
+      "default_first_rate_hz": 200000000
+    },
+    "hub": {
+      "cmd": 37868,
+      "cfg": 37872,
+      "mnd_width": 0,
+      "requested_rate_hz": 150000000,
+      "selected_rate_hz": 150000000,
+      "selection_policy": "clk_rcg2_set_rate -> CEIL",
+      "freq_table": [
+        {
+          "freq_hz": 150000000,
+          "src": "P_GPLL0_OUT_MAIN_DIV",
+          "pre_div_h": 2.0,
+          "pre_div_raw": 3,
+          "m": 0,
+          "n": 0,
+          "src_sel": 6,
+          "cfg_value": 1050115
+        },
+        {
+          "freq_hz": 240000000,
+          "src": "P_GPLL0_OUT_MAIN",
+          "pre_div_h": 2.5,
+          "pre_div_raw": 4,
+          "m": 0,
+          "n": 0,
+          "src_sel": 5,
+          "cfg_value": 1049860
+        },
+        {
+          "freq_hz": 300000000,
+          "src": "P_GPLL0_OUT_MAIN",
+          "pre_div_h": 2.0,
+          "pre_div_raw": 3,
+          "m": 0,
+          "n": 0,
+          "src_sel": 5,
+          "cfg_value": 1049859
+        }
+      ],
+      "chosen_cfg": 1050115,
+      "update": {
+        "bit": 0,
+        "polls": 500,
+        "delay_us": 1
+      },
+      "root_off_bit": 31,
+      "note": "CFG bit20 HW_CLK_CTRL comes from HW_CLK_CTRL_MODE; actual rate also depends on GPLL0 parent."
+    },
+    "hub_cx_div": {
+      "offset": 37932,
+      "width": 4
+    },
+    "hub_ahb_div": {
+      "offset": 37936,
+      "width": 4
+    },
+    "hub_cx_int_branch": 37192,
+    "hub_aon_branch": 37864,
+    "gmu_defaults": {
+      "freqs[0]": 200000000,
+      "freqs[1]": 500000000,
+      "source": "gen7_gmu_clk_probe default when no valid qcom,gmu-freq-table"
+    },
+    "hub_default_source": "gen7_init: gen7-4-0 has no gmu_hub_clk_freq, so freq ? freq : 150000000"
+  },
+  "gcc_branches": {
+    "gcc_ddrss_gpu_axi": {
+      "offset": 528724,
+      "mask": 1,
+      "halt_check": "BRANCH_HALT_SKIP"
+    },
+    "gcc_gpu_memnoc_gfx": {
+      "offset": 528400,
+      "mask": 1,
+      "halt_check": "BRANCH_HALT_VOTED"
+    },
+    "gcc_gpu_snoc_dvm_gfx": {
+      "offset": 528408,
+      "mask": 1,
+      "halt_check": "BRANCH_HALT_DELAY"
+    },
+    "gcc_gpu_cfg_ahb": {
+      "offset": 528388,
+      "mask": 1,
+      "halt_check": "BRANCH_HALT_VOTED",
+      "clock_id": 42
+    }
+  },
+  "iommu_clock_bulk": {
+    "candidate_names_count": 10,
+    "candidate_names": [
+      "gcc_gpu_memnoc_gfx",
+      "gcc_gpu_snoc_dvm_gfx",
+      "gpu_cc_ahb",
+      "gpu_cc_cx_gmu",
+      "gpu_cc_hlos1_vote_gpu_smmu",
+      "gpu_cc_hub_aon",
+      "gpu_cc_hub_cx_int",
+      "gcc_bimc_gpu_axi",
+      "gcc_gpu_ahb",
+      "gcc_gpu_axi_clk"
+    ],
+    "stock_fdt_references_count": 6,
+    "stock_fdt_names": [
+      "gpu_cc_cx_gmu",
+      "gpu_cc_hub_cx_int",
+      "gpu_cc_hlos1_vote_gpu_smmu",
+      "gcc_gpu_memnoc_gfx",
+      "gcc_gpu_snoc_dvm_gfx",
+      "gpu_cc_ahb"
+    ],
+    "acquisition": "for each of 10 names, devm_clk_get; errors are skipped; num_clks counts only successfully obtained clocks",
+    "runtime_enabled_count": null,
+    "note": "10 is the candidate table length, 6 is what this stock IOMMU node references; neither proves the runtime number successfully acquired or enabled.",
+    "cx_gdsc": "iommu->cx_gdsc is obtained from the IOMMU node vddcx and enabled separately before the bulk clocks"
+  },
+  "gpll0_parent": {
+    "pll_offset": 0,
+    "mode_offset": 0,
+    "l_val_offset": 16,
+    "alpha_offset": 20,
+    "user_ctl_offset": 24,
+    "opmode_offset": 4,
+    "vote_offset": 401432,
+    "postdiv_shift": 10,
+    "postdiv_table": [
+      {
+        "raw": 1,
+        "div": 2
+      }
+    ],
+    "gpu_main_branch": {
+      "offset": 401408,
+      "bit": 15
+    },
+    "gpu_div_branch": {
+      "offset": 401408,
+      "bit": 16
+    },
+    "gpu_branch_halt_check": "BRANCH_HALT_DELAY",
+    "tcxo_hz": 19200000,
+    "decode": "rate=round_up_khz(19.2e6*L + (19.2e6*ALPHA>>16)); L[15:0]",
+    "fixed_ops": "clk_alpha_pll_fixed_lucid_evo_ops: prepare/enable/disable/is_enabled/recalc_rate; no set_rate",
+    "xnu_may_program_pll": false,
+    "enable_vote": {
+      "reg": 401432,
+      "bit": 0,
+      "rmw": "bits 2/3/4 are other GCC PLL votes; never write a whole value"
+    },
+    "fsm_vote_run": {
+      "user_ctl_bit": 25,
+      "path": "alpha_pll_lucid_evo_enable: vote bit0 then wait MODE bit31; no OUTCTRL programming"
+    },
+    "pll_enabled_check": "trion_pll_is_enabled: OPMODE bit0 RUN && MODE bit0 OUTCTRL; in LUCID_EVO FSM vote-run mode this raw check is not the enable path: alpha_pll_lucid_evo_enable only votes and waits for MODE lock, so OPMODE=0 is compatible",
+    "lock_bit": 31,
+    "recalc": "LUCID_EVO recalc always reads ALPHA as 16-bit; do not apply the generic PLL_ALPHA_EN gate",
+    "branch_semantics": "BRANCH_HALT_DELAY has no readiness bit; setting bit15/16 is only a request",
+    "parent_selection": {
+      "gpu_cc_parent_map_1": {
+        "main": {
+          "src_sel": 5,
+          "fw_name": "gpll0_out_main"
+        },
+        "div": {
+          "src_sel": 6,
+          "fw_name": "gpll0_out_main_div"
+        }
+      }
+    },
+    "rcg_math": {
+      "formula": "rate = parent * 2 / (pre_div_raw + 1) when pre_div_raw != 0",
+      "gmu": {
+        "pre_div_raw": 2,
+        "divisor": 1.5,
+        "target_hz": 200000000
+      },
+      "hub": {
+        "pre_div_raw": 3,
+        "divisor": 2.0,
+        "target_hz": 150000000
+      }
+    },
+    "root_en_poll": {
+      "polls": 500,
+      "delay_us": 1,
+      "source": "clk_rcg2_set_force_enable polls !ROOT_OFF; yudi_gpu_rcg_force_root implements only the bit write"
+    },
+    "measured_rate_hz": null,
+    "hypothetical_600m": {
+      "l": 31,
+      "alpha": 16384,
+      "not_measured": true
+    },
+    "expected_600m_chain": {
+      "l": 31,
+      "alpha": 16384,
+      "pll_hz": 600000000,
+      "out_even_hz": 300000000,
+      "gmu_hz": 200000000,
+      "hub_hz": 150000000,
+      "not_measured": true
+    },
+    "a1_gate": [
+      "require MODE bit31 locked and L!=0; in FSM mode (USER_CTL bit25) require the vote register readable and set bit0 if zero; OPMODE=0 is expected in FSM ownership and is not a blocker",
+      "in direct mode (USER_CTL bit25=0) require OPMODE bit0 RUN and MODE bit0 OUTCTRL",
+      "never write GPLL0 L/ALPHA/PCAL/OPMODE; only RMW vote bit0 when needed",
+      "request 0x62000 bit16 only when it is 0; record that BRANCH_HALT_DELAY cannot confirm readiness",
+      "decode parent and compute GMU/HUB rates from it; a non-600 MHz parent blocks A1 (parent_rate_not_nominal) pending review"
+    ]
+  },
+  "rcg_safe_config": {
+    "gmu_hub_xo_enable_safe_config": true,
+    "cxo_cfg": {
+      "src_sel": 0,
+      "pre_div_raw": 1,
+      "hw_clk_ctrl": 1,
+      "cfg_field": 1048577,
+      "not_cfg_field": 1048833
+    },
+    "gmu_cfg_field": 1050114,
+    "hub_cfg_field": 1050115,
+    "gmu_enable_sequence": "set_rate(gmu200), set_rate(hub150; -ENODEV tolerated), clk_bulk_prepare_enable in FDT array order",
+    "bulk_order": {
+      "prepare_and_enable": "forward array order; prepare failure unprepares prior prepared entries; enable failure disables prior enabled entries",
+      "wrapper_rollback": "verify clk_bulk_prepare_enable inline wrapper in the actual headers before implementing failure cleanup",
+      "disable_and_unprepare": "reverse array order",
+      "fdt_clock_names": [
+        "gmu_clk",
+        "cxo_clk",
+        "axi_clk",
+        "memnoc_clk",
+        "ahb_clk",
+        "hub_clk",
+        "apb_pclk"
+      ],
+      "apb_pclk_when_qdss_stm_disabled": null
+    },
+    "unprepared_behavior": "set_rate caches current_freq and returns without CFG/UPDATE; enable performs force ROOT_EN + configure + clear ROOT_EN",
+    "disable": "force ROOT_EN, configure cxo_f 19.2 MHz, clear ROOT_EN",
+    "update": {
+      "bit": 0,
+      "polls": 500,
+      "delay_us": 1,
+      "timeout": -16
+    },
+    "root_en_bit": 1,
+    "hub_disable_warning": "HUB freq table lacks CXO; use standalone cxo_f, not qcom_find_freq() lowest 150 MHz row",
+    "not_a_complete_provider": true
+  },
+  "gx_power_sequence": {
+    "gdscr": 36956,
+    "poll": {
+      "offset": 36956,
+      "bit": 31,
+      "timeout_us": 500,
+      "post_timeout_settle_us": 500,
+      "second_poll": false,
+      "timeout_source": "stock GX node qcom,gds-timeout=<0x1f4>; no hw_ctrl so gdsc_enable does not re-poll"
+    },
+    "sw_reset_bcrs": [
+      {
+        "offset": 36952,
+        "bit": 0
+      },
+      {
+        "offset": 37720,
+        "bit": 0
+      },
+      {
+        "offset": 38284,
+        "bit": 0
+      }
+    ],
+    "domain": {
+      "offset": 38148,
+      "gmem_reset_bit": 4,
+      "clamp_io_bit": 0
+    },
+    "reset_assert_delay_us": 1,
+    "post_collapse_delay_us": 1,
+    "parent": {
+      "resource": "mxc.lvl",
+      "rail": "pm8350c_s2_gfx_voter_level",
+      "phandle": 53,
+      "upstream_resource": "gfx.lvl",
+      "upstream_rail": "pm8350_s5_level",
+      "upstream_phandle": 67
+    },
+    "disable_order": "collapse SW bit0, poll PWR_ON=0 (GX has no no-status-check-on-disable), then set CLAMP_IO bit0",
+    "source": "gdsc-regulator.c gdsc_enable/gdsc_disable + stock FDT"
+  },
+  "first_boot_order": [
+    {
+      "order": 1,
+      "id": "acd_aop",
+      "owner": "AOP mailbox",
+      "evidence": "gen7_gmu_first_boot: gen7_gmu_aop_send_acd_state before CX enable"
+    },
+    {
+      "order": 2,
+      "id": "cx_regulator",
+      "owner": "regulator/RPMh provider",
+      "evidence": "kgsl_pwrctrl_enable_cx_gdsc -> regulator_enable(vddcx)"
+    },
+    {
+      "order": 3,
+      "id": "gmu_set_rates",
+      "owner": "Linux clock provider",
+      "evidence": "gen7_gmu_enable_clks: gmu_clk then hub_clk; CEIL selection"
+    },
+    {
+      "order": 4,
+      "id": "gmu_bulk_enable",
+      "owner": "Linux clock provider",
+      "evidence": "clk_bulk_prepare_enable(all non-NULL GMU clocks), including GCC DDRSS/MEMNOC and GPUCC AHB"
+    },
+    {
+      "order": 5,
+      "id": "load_fw_and_config",
+      "owner": "GMU mapping + firmware loader",
+      "evidence": "gen7_gmu_load_fw then gen7_gmu_register_config; no CPU GX BCR sequence in gen7_gmu_first_boot"
+    },
+    {
+      "order": 6,
+      "id": "cm3_sysreset",
+      "owner": "GMU register after GMU mapping",
+      "offset": "GEN7_GMU_CM3_SYSRESET 0x1f800",
+      "release_value": 0,
+      "poll": "GEN7_GMU_CM3_FW_INIT_RESULT 0x1f81c BIT8, mask GENMASK(8,0), 100",
+      "may_execute_before_gmu_mapping": false
+    },
+    {
+      "order": 7,
+      "id": "pdc_rsc_and_hfi",
+      "owner": "PDC/RSCC/AOP/HFI backend",
+      "evidence": "after device start: load PDC/RSC ucode on first boot, then HFI start"
+    },
+    {
+      "order": 8,
+      "id": "iommu_start",
+      "owner": "IOMMU domain + separate IOMMU clock bulk",
+      "evidence": "gen7_gpu_boot -> kgsl_mmu_start before GMU OOB/HFI GPU boot; kgsl_iommu_enable_clk separately enables CX and all successfully acquired IOMMU bulk clocks"
+    },
+    {
+      "order": 9,
+      "id": "gpu_boot",
+      "owner": "GMU OOB/HFI + gen7_start + ring/IRQ backend",
+      "evidence": "not evidence of CP submission or Metal readiness"
+    }
+  ],
+  "power_path_distinctions": {
+    "gmu_first_boot": "gen7_gmu_first_boot explicitly enables CX and GMU clocks; it does not call the generic KGSL GX enable path or CPU GX BCR sequence.",
+    "generic_kgsl_non_gmu": "kgsl_pwrctrl_pwrrail/clk return early when gmu_core_gpmu_isenabled; do not copy their GX-before-GPU-clock order to the GMU first-boot path.",
+    "gx_gdsc_framework": "the FDT GX regulator can perform parent mxc/gfx enable, three BCR resets, GMEM reset/clamp and GDSCR collapse when regulator_enable is called. Whether XNU uses GMU votes or CPU regulator emulation is undecided.",
+    "gpu_node_parent": "stock GPU node has no vdd-parent-supply/vdd-parent-min-corner; GX parent belongs to the GX GDSC node parent-supply=<0x35>."
+  },
+  "xnu_missing_backends": [
+    "RPMh ARC/regulator",
+    "Linux clock/RCG provider",
+    "ICC paths",
+    "GMU/AO/RSCC mapping",
+    "IOMMU domains",
+    "AOP mailbox",
+    "firmware loader"
+  ],
+  "stock_binary_crosscheck": {
+    "module": ".cache/firmware/yudi-stock/modules/gpucc-waipio.ko",
+    "sha256": "8d09cab2deb3ab4fdc39c093c5cb1d7d74c1ebb69ef8480ec823a45b65858c9d",
+    "build_id": "cf1800e69b0432c322132a8b52e40474f6dbb612",
+    "gmu_cmd_rcgr": "0x9318",
+    "hub_cmd_rcgr": "0x93ec",
+    "gmu_200m_row": {
+      "src_index": 2,
+      "pre_div_raw": 2
+    },
+    "hub_150m_row": {
+      "src_index": 2,
+      "pre_div_raw": 3
+    },
+    "parent_map_struct_size_bytes": 2,
+    "gmu_parents": [
+      [
+        0,
+        0
+      ],
+      [
+        3,
+        1
+      ],
+      [
+        4,
+        3
+      ],
+      [
+        1,
+        5
+      ],
+      [
+        2,
+        6
+      ]
+    ],
+    "hub_parents": [
+      [
+        0,
+        0
+      ],
+      [
+        4,
+        3
+      ],
+      [
+        1,
+        5
+      ],
+      [
+        2,
+        6
+      ]
+    ],
+    "result": "stock .ko matches source freq tables, cmd_rcgr and GPLL0_DIV src_sel=6; src_freq relocation fields are not evidence."
+  },
+  "hardware_tested": false,
+  "hardware_tested_meaning": "No clock/reset/regulator write sequence in this matrix was executed. A read-only stage3b probe did run; see read_only_stage3b.",
+  "read_only_stage3b": {
+    "session": "55EC11C7-A0A9-4A50-BFF3-7770CB35D913",
+    "vendor_boot_sha256": "0fb25743dcd14e359d4403a5e78f5db705d0928725014dbbf872330ab2b43bae",
+    "boot_sha256": "dce319bc642a8d28f0f62f5b61827b0a5938acca1d3e92e8fa2c9b7d55959b2a",
+    "probe_end_rc": 0,
+    "gpll0_mode": "e0000005",
+    "gpll0_opmode": "00000000",
+    "gpll0_l_val": "4444001f",
+    "gpll0_alpha": "00004000",
+    "gpll0_user_ctl": "02000403",
+    "gpll0_vote": "00000001",
+    "gpu_gpll0_branches": "00e0257f",
+    "decoded_gpll0_hz": 600000000,
+    "decoded_out_even_hz": 300000000,
+    "gpu_gpll0_main_request": false,
+    "gpu_gpll0_div_request": false,
+    "gpucc_ahb_0x911c": 0,
+    "gmu_rcg_cmd_cfg": [
+      0,
+      0
+    ],
+    "hub_rcg_cmd_cfg": [
+      0,
+      0
+    ],
+    "xo_rcg_cmd_cfg": [
+      0,
+      0
+    ],
+    "gpucc_pll0_all_zero": true,
+    "gpucc_pll1_l_alpha": [
+      0,
+      0
+    ],
+    "cape_probe_0x9534": 1,
+    "device_returned_to_fastboot": true,
+    "return_cause": "not established; no panic in collected stream; do not blame or exonerate the probe without evidence",
+    "b_slot_restored_to": "40d176a726a7a0a123fb7b8a6a972a2d1b175eeb3b7b29f04669a1d7d8e1222e"
+  },
+  "xnu_backend_integrated": false,
+  "gmu_firmware_loaded": false,
+  "device_operations": "2026-12-09 authorized stage3b flash/boot/recovery-log-read/B-slot restore; no set_active/A/userdata/unixnu/data-reset and no clock writes.",
+  "next_experiment_boundary": [
+    "A1 may only set missing requests: 0x62000 bit16 and 0x911c bit0 were zero; GPLL0 vote, GMU/CXO/HUB branches and GCC AXI/MEMNOC/SNOC request bits were already set and must not be cleared on rollback.",
+    "Do not rewrite CXO RCG by default; configure GMU/HUB RCGs only after ROOT_OFF handling and pre-write sampling. Preserve all pre-existing enables.",
+    "Do not write an isolated RCG/PLL/BCR or map GMU until the A1 fake-register/ownership review passes; obtain separate approval for any write/flash/boot.",
+    "GX requires its parent mxc/gfx vote plus BCR/domain/clamp sequence, not just 0x905c bit0."
+  ]
+}

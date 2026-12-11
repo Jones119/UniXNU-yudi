@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Build the gated post-CX yudi GPU clock snapshot/minimal-gate archive."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from yudi_kernel_archive import ROOT, active_config, archive_objects, build_sources, set_linked, sha256
+
+OUT = ROOT / 'build/yudi-gpu-clock-probe'
+FLAG = '-Wl,-force_load,{tree}/build/yudi-gpu-clock-probe/libYudiGpuClockProbe.a'
+
+
+def find_unixnu() -> Path:
+    """Locate the UniXNU checkout in both the device repo and the staged tree."""
+    override = os.environ.get('YUDI_UNIXNU')
+    if override:
+        return Path(override)
+    for base in [ROOT, *ROOT.parents]:
+        for candidate in (base / 'UniXNU-Yudi' / 'UniXNU', base / 'UniXNU'):
+            if (candidate / 'kits/ArmSmmu4K/ArmSmmu4K.h').is_file():
+                return candidate
+    raise SystemExit('cannot locate a UniXNU checkout with kits/ArmSmmu4K')
+
+
+UNIXNU = find_unixnu()
+
+
+def build_firmware_object() -> Path:
+    """Regenerate and compile the hash-pinned GMU/SQE archive object."""
+    manifest = UNIXNU.parent / 'UniXNU-yudi' / 'proprietary-files.txt'
+    if not manifest.is_file():
+        manifest = ROOT / 'proprietary-files.txt'
+    subprocess.run([sys.executable, str(ROOT / 'scripts/build-yudi-gpu-firmware.py'),
+                    '--manifest', str(manifest)],
+                   check=True, capture_output=True, text=True)
+    assembly = ROOT / 'build/yudi-gpu-firmware/yudi-gpu-firmware.S'
+    output = OUT / 'yudi-gpu-firmware.o'
+    subprocess.run(['xcrun', 'clang', '-target', 'arm64-apple-ios17.0', '-c',
+                    str(assembly), '-o', str(output)], check=True)
+    return output
+
+
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--tree', type=Path,
+                        default=Path('/home/gaojie/work/out/yudi/ipados-17.7.11-21H461/yudi/tree'))
+    parser.add_argument('--enable-link', action='store_true')
+    parser.add_argument('--disable-link', action='store_true')
+    parser.add_argument('--config', type=Path, default=active_config())
+    args = parser.parse_args()
+    if args.enable_link and args.disable_link:
+        raise SystemExit('--enable-link and --disable-link are exclusive')
+    if args.enable_link or args.disable_link:
+        print(f'{set_linked(args.config, FLAG, args.enable_link, ".gpu-clock.tmp")}: {args.config}')
+        return 0
+
+    sources = [ROOT / 'scripts/YudiGpuClockProbe.cpp',
+               ROOT / 'scripts/yudi-gpu/yudi_smmu_memory_io.cpp',
+               ROOT / 'scripts/yudi-gpu/yudi_cx_power.c',
+               ROOT / 'scripts/yudi-gpu/yudi_icc.c',
+               ROOT / 'scripts/yudi-gpu/yudi_cmd_db.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gpu_profile.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gpu_access.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gpu_clock.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gpu_rcg.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gpu_measure.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gpu_hub_ahb.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gpu_hub_audit.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gpu_branch_probe.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gpu_rcg_probe.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gpu_ahb_variant.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu_platform.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu_prereq.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu_audit.c',
+               ROOT / 'scripts/yudi-gpu/yudi_hfi.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu_load.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu_memory.c',
+               ROOT / 'scripts/yudi-gpu/yudi_smmu_audit.c',
+               ROOT / 'scripts/yudi-gpu/yudi_smmu_context.c',
+               UNIXNU / 'kits/ArmSmmu4K/ArmSmmu4K.c',
+               UNIXNU / 'kits/ArmSmmu4K/ArmSmmu4KContext.c',
+               UNIXNU / 'kits/ArmSmmu4K/ArmSmmu4KProgram.c',
+               UNIXNU / 'kits/ArmSmmu4K/ArmSmmu4KStreams.c',
+               UNIXNU / 'kits/ArmSmmu4K/ArmSmmu4KAudit.c',
+               UNIXNU / 'kits/AdrenoFirmware/AdrenoFirmware.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gpu_a1.c']
+    includes = [ROOT / 'scripts', UNIXNU / 'kits/ArmSmmu4K',
+                UNIXNU / 'kits/AdrenoFirmware']
+    objects = build_sources(args.tree, OUT, sources, includes)
+    objects.append(build_firmware_object())
+    archive = OUT / 'libYudiGpuClockProbe.a'
+    archive_objects(archive, objects)
+    report = {
+        'source_sha256': {str(p.relative_to(ROOT)) if p.is_relative_to(ROOT) else str(p): sha256(p)
+                          for p in sources},
+        'header_sha256': {
+            'yudi_cx_power.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_cx_power.h'),
+            'yudi_icc.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_icc.h'),
+            'yudi_cmd_db.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_cmd_db.h'),
+            'yudi_gpu_profile.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gpu_profile.h'),
+            'yudi_gpu_access.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gpu_access.h'),
+            'yudi_gpu_clock.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gpu_clock.h'),
+            'yudi_gpu_rcg.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gpu_rcg.h'),
+            'yudi_gpu_a1.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gpu_a1.h'),
+            'yudi_gpu_measure.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gpu_measure.h'),
+            'yudi_gpu_hub_ahb.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gpu_hub_ahb.h'),
+            'yudi_gpu_hub_audit.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gpu_hub_audit.h'),
+            'yudi_gpu_branch_probe.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gpu_branch_probe.h'),
+            'yudi_gpu_rcg_probe.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gpu_rcg_probe.h'),
+            'yudi_gpu_ahb_variant.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gpu_ahb_variant.h'),
+            'yudi_gmu.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu.h'),
+            'yudi_gmu_load.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu_load.h'),
+            'yudi_gmu_platform.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu_platform.h'),
+            'yudi_gmu_prereq.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu_prereq.h'),
+            'yudi_gmu_audit.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu_audit.h'),
+            'yudi_hfi.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_hfi.h'),
+            'yudi_gmu_memory.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu_memory.h'),
+            'yudi_smmu_audit.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_smmu_audit.h'),
+            'yudi_smmu_context.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_smmu_context.h'),
+            'yudi_smmu_memory_io.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_smmu_memory_io.h'),
+            'ArmSmmu4K.h': sha256(UNIXNU / 'kits/ArmSmmu4K/ArmSmmu4K.h'),
+        },
+        'object_sha256': {p.name: sha256(p) for p in objects},
+        'archive_sha256': sha256(archive),
+        'firmware_inputs_sha256': sha256(ROOT / 'build/yudi-gpu-firmware/firmware-inputs.json'),
+        'boot_arg': 'yudi-gpuclk=1..26 or 28; 27 is offline-only', 'default_boot_argument': False,
+
+        'scope': 'stage24 is an independent read-only PDC/RSC/main-GMU-AO audit after CX power and the existing read-only clock screen: 33 fixed entries cover PDC enable/start, RSC config/hidden-TCS/ucode words/TCS status and RSCC request/ack controls; no stage21-23 context, firmware, SMMU, HFI backing or prepare operation runs. Stock releases CM3 before loading PDC/RSC, so observed signatures are not prerequisites for CM3 release and never set ready_for_cm3 or ready_for_hfi. AOP and ICC are not accessed. stage1 GPUCC read; stage2 AHB/SMMU bit0 gates with rollback; stage3 read-only GCC/GPLL0, GPU branches and GPUCC PLL0/1/0x9534 plus hub/reset controls; stage4 bounded A1 GCC div request + GMU/HUB RCG + AHB with prerequisite gate and rollback; stage5 one AHB RMW and 0/1/10/50/100/500/1000us samples with adjacent CBCR snapshots and no retry/disable; stage6 CX CLK_DIS_WAIT=8 before enable, readback gate before the same AHB trace, collapse then original wait-field restore; stage7 non-AHB CX/HUB/GCC prerequisite screen then five read-only GMU/GBIF registers in two 4KiB pages; stage8 same prerequisite screen then seven read-only GBIF HALT/ACK samples at 0/10/100us/1/10/50/100ms from one GPU page, no GMU mapping and no write; stage9 same prerequisite screen then the fixed 27-entry GPUCC/GCC route table read-only, no GPU/GMU mapping and no write; stage10 measurement v1 was run on hardware and exposed a missing parent GCC debug CBCR plus a CLK_OFF-aware restore bug; stage11 uses measurement v2: eight fixed GPUCC sources through the GCC counter, GPUCC+GCC debug mux/postdiv (vendor val-1 encoding), both debug CBCRs and XO/4 enabled, count read after CNT_EN clears, rate x4 for both postdivs, 0/0 reported as no_edges rather than clock_off, and restore/check limited to CBCR_ENA because bit31 is live CLK_OFF; stage12 programs only the gpu_cc_hub_clk_src 150 MHz row (0x93ec/0x93f0, raw 3 = /4, source 6, HW_CLK_CTRL) with bounded ROOT_OFF/UPDATE polls, measures the ahb tap before and after to see whether it leaves the parked 19.2 MHz CXO rate, then requests gpu_cc_ahb_clk bit0 0x911c with five readbacks at 0/1/10/50/100 us and restores cfg/cmd/branch bit0 (0x9430 is read-only and reported only); stage14 reruns the stage12 HUB/AHB sequence with an observer that reads the same 28-entry audit immediately after the five bit0 readbacks and before any restore, so the refusal-point GDSCR/HW_CTRL/CBCR state is captured; stage13 is a read-only audit of the vendor reset/BCR addresses (XO 0x9000, GX 0x9058, CX 0x9104, GFX3D_AON 0x9198, GMU 0x9314, FAST_HUB 0x93e4, FF 0x9470), every CX/hub CBCR, CX GDSCR/HW_CTRL, the hub/XO RCGs with both dividers, HLOS1 vote and the GCC GPLL0 vote/branches, read through separate read-only GPUCC and GCC mappings with no write of any kind; stage12 writes touch only those debug/measurement/branch registers and restore all saved values; stage15 is the branch write probe: gpu_cc_freq_measure_clk 0x9008 (plain clk_branch2 + BRANCH_HALT, XO domain, currently off) is the writability/CLK_OFF control, and only when its bit0 holds are gpu_cc_memnoc_gfx 0x9150 and gpu_cc_ahb_clk 0x911c written with five readbacks at 0/1/10/50/100 us and an exact baseline restore; a channel whose baseline has CLK_DIS bit22 is never written and no write value can set it; stage16 programs the GMU RCG 200 MHz row (0x9318/0x931c, pre_div raw 2, source 6, HW_CLK_CTRL) and the XO-only row (0x9010/0x9014, raw 1, source 0), verifies them with the cx_gmu/cxo taps, then chases the 0x911c refusal with repeated 32-bit writes of bit0 (the 8/16-bit variants were removed in stage16d after session B19D3C1E proved the 8-bit write hard-resets the SoC), each restored exactly and with CLK_DIS never set; stage16c keeps that register sequence unchanged but adds a per-step observer that logs and force-flushes through weak yudi_log_flush_wait after enter, baseline, every RCG/root/cfg/program/measure group and before/after the 32-bit AHB write group, so a reset is localized to the last durable step; stage16e fixes the RCG tap sources to use the yudi_gpu_measure kSources indices (cxo 7, cx_gmu 4, gx_gmu 12) instead of hardware selector values, which previously returned INVALID for cxo/cx_gmu and measured the wrong gx_gmu source; stage17 is a read-only GMU/HFI preflight: it maps the GMU 0x3d68000+0x37000 and GPU 0x3d00000+0x40000 windows read-only, reads a fixed 26-entry audit (CM3_SYSRESET/BOOT_CONFIG/FW_INIT/CM3_CFG, HFI status/tables/init, cache/bus/AHB-fence, GBIF HALT/ACK, GPUCC clocks), and builds/validates the 840-byte HFI table plus three queue addresses locally with no GPU writes and no firmware load; stage18 is an offline memory/SMMU dry-run that runs before any RSC vote or CX enable: it parses the embedded hash-pinned GMU firmware, reserves the four SMMU-backed firmware blocks plus the two persistent NONCACHED blocks, the HFI table/queues and the 16 KiB GMU log, assigns synthetic physical pages (0x80000000 backing, 0x90000000 table pool), and builds the native-4K stage-1 tables with ArmSmmu4KBuild; it performs no MMIO at all and does not read SMMU ID registers, choose a context bank/ASID or attach streams; HFI command IDs and payload sizes are recorded in yudi_hfi; ICC/BW votes, PDC/RSC ucode and AOP ACD remain device-gated and out of this stage; stage19 first requests the already validated shared HLOS1 SMMU clock, then maps 0x03da0000+0x40000 read-only and audits ID0/1/2, global fault policy, every implemented SMR/S2CR and every CB (CBAR/CBA2R/SCTLR/TCR/TCR2/TTBR/MAIR/FSR/FAR) without writing SMMU registers, clearing faults, programming a context or attaching a route; its purpose is to choose a genuinely owned bank/ASID/slot before stage20/21; stage20 runs before CX and without any SMMU MMIO, allocates one real physically contiguous 384KiB cacheable buffer (32 table pages + 64 backing pages) below ID2.OAS=36, builds the same 8-block/59-leaf plan with real PA values and walks every descriptor through ArmSmmu4KAuditTables, then releases the buffer because no context is installed; stage21/22 install the reviewed GMU context and retain resources; stage23 reuses one stage22 load, initializes the planned HFI table/queues and zeroes the GMU log in CPU backing, publishes those exact ranges, then performs the stock gen7 non-BCL register sequence: FAL/FALNEXT, independent cx_misc TCM retention, FW_INIT clear, boot config, QTBL_ADDR/INFO, AHB fence, CM3_CFG, whole-word GBIF_HALT clear, retained GENERAL_9, encoded chipid GENERAL_10, log GENERAL_8 and SYS_BUS/ICACHE/DCACHE disable, each with a 32-bit readback. The probe write gate rejects CM3_SYSRESET and HFI_CTRL_INIT; CM3 remains in reset and no IRQ/HFI command/ICC vote/PDC-RSC ucode/AOP/GX/PAS/ZAP operation is issued. ICC/DDR bandwidth remains unproven, and register readback does not prove SMMU walks, coherence, DMA, log validity or CM3 execution; all resources and CX are retained. All other stages use CX vote/enable/collapse and no GPUCC PLL/BCR/GX writes except stage7/8 reads',
+        'runtime_qualified': False,
+    }
+    (OUT / 'build-report.json').write_text(json.dumps(report, indent=2) + '\n')
+    print(f'PASS: {archive} arm64, yudi-gpuclk=1..26 or 28; stage28 is read-only BCM aux + ACTIVE TCS0-2 series (no RPMh write/echo or CM3 release)')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

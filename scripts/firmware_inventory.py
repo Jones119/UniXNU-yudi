@@ -115,6 +115,10 @@ def verify_record(record: Record, roots: dict[str, Path | None]) -> Result:
         return Result(record.group, record.name, record.source, 'root-unavailable',
                       record.sha256, None, None, f'provide the extracted {kind} mount root')
     path = root / record.name
+    if kind == 'vendor.img' and not path.is_file() and root.name != 'firmware':
+        firmware_path = root / 'firmware' / record.name
+        if firmware_path.is_file():
+            path = firmware_path
     if not path.is_file():
         return Result(record.group, record.name, record.source, 'missing',
                       record.sha256, None, str(path), 'file is absent from the supplied root')

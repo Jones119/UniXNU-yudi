@@ -20,7 +20,7 @@ class FirmwareInventoryTests(unittest.TestCase):
         records = fw.load_records(ROOT / 'firmware-sources.toml', ROOT)
         groups = {record.group for record in records}
         self.assertEqual(groups, {'qca6490', 'bt', 'adsp', 'cdsp', 'slpi', 'gpu'})
-        self.assertEqual(len(records), 302)
+        self.assertEqual(len(records), 303)
         by_name = {record.name: record for record in records}
         self.assertEqual(by_name['qca6490/amss.bin'].sha256,
                          'a626cfc1882b3e386154fac655652005e8f20ff0176b4c63de99cd082d5d75c2')
@@ -31,6 +31,8 @@ class FirmwareInventoryTests(unittest.TestCase):
         self.assertEqual(by_name['a730_sqe.fw'].source, 'vendor.img:/firmware')
         self.assertEqual(by_name['a730_zap.mbn'].sha256,
                          '9a3dbbaedda3615506bf46d5069b4bda57c33b5b280fca4ba28ddefbc0b54b7b')
+        self.assertEqual(by_name['gmu_gen70000.bin'].sha256,
+                         'b2d3f0e2a98fd6259ab9ffef16df63265542e6cc9a970d53d476e823d432042a')
 
     def test_verification_distinguishes_missing_and_exact_files(self):
         with tempfile.TemporaryDirectory() as td:
@@ -57,6 +59,23 @@ class FirmwareInventoryTests(unittest.TestCase):
 
             result = fw.verify_record(record, {'modem': None, 'bt': None, 'vendor': None})
             self.assertEqual(result.status, 'root-unavailable')
+
+    def test_vendor_root_accepts_mount_and_firmware_layouts(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            payload = b'a730 firmware'
+            digest = hashlib.sha256(payload).hexdigest()
+            record = fw.Record('gpu', 'a730_sqe.fw', 'vendor.img:/firmware', digest,
+                               '/mnt/yudi-vendor/firmware/a730_sqe.fw')
+            mount = root / 'vendor-root'
+            firmware = mount / 'firmware'
+            firmware.mkdir(parents=True)
+            (firmware / 'a730_sqe.fw').write_bytes(payload)
+            for vendor_root in (mount, firmware):
+                with self.subTest(vendor_root=vendor_root.name):
+                    result = fw.verify_record(record, {'vendor': vendor_root})
+                    self.assertEqual(result.status, 'ok', result.detail)
+                    self.assertEqual(Path(result.path), firmware / 'a730_sqe.fw')
 
     def test_strict_group_and_json_report(self):
         with tempfile.TemporaryDirectory() as td:

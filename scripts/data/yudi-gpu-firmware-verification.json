@@ -1,0 +1,3079 @@
+{
+  "schema": 1,
+  "summary": {
+    "ok": 8,
+    "missing": 0,
+    "mismatch": 0,
+    "root-unavailable": 295
+  },
+  "groups": {
+    "adsp": {
+      "ok": 0,
+      "missing": 0,
+      "mismatch": 0,
+      "root-unavailable": 26
+    },
+    "bt": {
+      "ok": 0,
+      "missing": 0,
+      "mismatch": 0,
+      "root-unavailable": 5
+    },
+    "cdsp": {
+      "ok": 0,
+      "missing": 0,
+      "mismatch": 0,
+      "root-unavailable": 18
+    },
+    "gpu": {
+      "ok": 8,
+      "missing": 0,
+      "mismatch": 0,
+      "root-unavailable": 0
+    },
+    "qca6490": {
+      "ok": 0,
+      "missing": 0,
+      "mismatch": 0,
+      "root-unavailable": 222
+    },
+    "slpi": {
+      "ok": 0,
+      "missing": 0,
+      "mismatch": 0,
+      "root-unavailable": 24
+    }
+  },
+  "results": [
+    {
+      "group": "adsp",
+      "name": "adsp.mdt",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "8f116df2cb9abe715db6a8914b1ab6683f95ef731a2baceb95498d826fc8cfbf",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b00",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "2ae7daed25132c907deec5ddb2f4a8b7951e656f20b2f286b7fc57b47f7055ad",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b01",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "86189c1a91031af1a752e9dc2870ffe9428df18fb0d6568719512b0df6ce6147",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b02",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "9236b909f0db45584120da52509bcc8766363cbcac0e056ac539f0f59d10619f",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b03",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "5da5f260b596f7dec24d812e7aed63ea51c2df8ac868a9bf949fd8593e87c5b2",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b04",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "63b4a31546c755a9af7c3e4cf3320f896c39e0bf5b05eed2fea41353b1b2b71b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b05",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "b6018d88d11d5cd57bd7db30c721a486f48720a5f09ab169308f6dd25c0f7c49",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b06",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "ba44e20e02514f0aa0d2ae12eb68f003aecedde9d4decbc908107a2d7b5a6e7c",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b07",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "a2e92212c47ef06ad51f5c18da478520b6d81cd8a57c9e82643068e673f76d7b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b08",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "e9315eb11871cb2ee3044981427555a93c0adeaea9611c207697e9630ed1bb44",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b09",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "3b7943a7cb4f6c74dfe67c9a46bea866825b18d5b0f41e8c6af89fa31dc901aa",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b10",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "2dd820156d2e4394aab396a5f7bb1c0266abfe42eefd4ae8115234a5236b0ffc",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b11",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "9e3638e5c66be7b3d3e07f28d82d9b52463cdf6345ee987085fbb9ae528105a8",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b12",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "02bec4dcc4237d0e4d1edf5ce7edfa21184b047e52109a66ea11d76055152708",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b13",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "420556ca6507418dc149161918aad4562a95946bd12a7224a9b950a25ad8583c",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b14",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "4f3bd5bd24e95a58a136fb5032a812e089d1e86765b548431c6064002659d16a",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b15",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "d203342f498f15bc6a747e47cc457aa56e22fc6ff1c1ec0b93aefe27dd865de0",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b16",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "315f26eccb77441d76d53979ee9bf60e79dff6cd86ab7ffa077ddddf55c821eb",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b17",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "14b2a7ac0b14ba35fe0b4b659ed1db7c32d25723dee2620d9565ab8005d484a0",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b18",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "f70374af2f992c78cb5f74fc163fae3e3c8d4c2ccae8dc7ac417105cd29a1eae",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b19",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "f38b43e338faf218d8c0ead3679de90045bd7cc705f1d6e187a27d8cb8d8cd33",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b20",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "53924afdad39a03e63c24376c83d6fcc9aba97af105df47ffac36dd2b70a1f2c",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b21",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "9f7aa6cc53f9594bc02fb11c812d0251694d65e278e5e7f0786b24f1a8254b74",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b22",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "03ac9dc5bf67a31167981ab263cc9ca5b91ad4ee5c56fd47923c744e78dbf11b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b23",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "01ba45007af25e86986680cad197057ff8b669c77f0c8a715d99cb9ba3bf962e",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "adsp",
+      "name": "adsp.b25",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "cd1db0e933a10d4c99cc72a79b39d8d6e24a01d7713c6bf7cfa68eb3f56cdd6e",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "bt",
+      "name": "hpbtfw20.tlv",
+      "source": "bluetooth_a:/image",
+      "status": "root-unavailable",
+      "expected": "b7fcf643ee458eab7bb21e7324b915e8772f81ee9d222e039425fa65f614f929",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted bluetooth_a mount root"
+    },
+    {
+      "group": "bt",
+      "name": "hpbtfw21.tlv",
+      "source": "bluetooth_a:/image",
+      "status": "root-unavailable",
+      "expected": "8ccb65437781f31e52ea065c0e71f0c3a0e876ef56f7abec20020f63da5fbe72",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted bluetooth_a mount root"
+    },
+    {
+      "group": "bt",
+      "name": "hpbtfw20.ver",
+      "source": "bluetooth_a:/image",
+      "status": "root-unavailable",
+      "expected": "11d526728c6cab43d2d1200bf4e18040ec4857a1b4437e61f2ece9ff3c7c17b7",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted bluetooth_a mount root"
+    },
+    {
+      "group": "bt",
+      "name": "hpnv20.bin",
+      "source": "bluetooth_a:/image",
+      "status": "root-unavailable",
+      "expected": "a48f55389677340a8b4a9a0531e606172909e506e1dfdbe460b684e285a830bf",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted bluetooth_a mount root"
+    },
+    {
+      "group": "bt",
+      "name": "hpnv21.bin",
+      "source": "bluetooth_a:/image",
+      "status": "root-unavailable",
+      "expected": "bacab7345f02c4f34b7e95fef09be941bef82569781507a5ad42aaff41d3a859",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted bluetooth_a mount root"
+    },
+    {
+      "group": "cdsp",
+      "name": "cdsp.mdt",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "aa3d3bc322a73a5b431d74432b0f1868add858b368dc7ebd494b782273b4582e",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "cdsp",
+      "name": "cdsp.b00",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "9a888942e75affb76d004cf1aba9535461b99f331e0eb956b4ec82abf658f57a",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "cdsp",
+      "name": "cdsp.b01",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "4ef174ac57e7025987f40ee5ca4cb9bdfc1c6ab9c511d59459190e6a8c0fcb7e",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "cdsp",
+      "name": "cdsp.b02",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "934d3d2827833d05aa84b7f9a9628f5167acb0b1479e1edfab91776dc09eee0b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "cdsp",
+      "name": "cdsp.b03",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "5a5e06af9baa590f9fd3dd506296037d137c0f9b2d06f3bb3d4cfcb2edcb9379",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "cdsp",
+      "name": "cdsp.b04",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "0c115bbc1074042c8476435a1e4f50d7c8a742ff4a051e3e8f0273116bc634d2",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "cdsp",
+      "name": "cdsp.b05",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "073873ba1deb19f0e21d674f4bf047d78b0c5bd5d46cd3b90a1dd5c748c51896",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "cdsp",
+      "name": "cdsp.b06",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "70350767c6bf33e00f4004ffe9dcea67b4ee726aefdc0fb8b7c527fbab1b3daf",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "cdsp",
+      "name": "cdsp.b07",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "05398bc9d204a003ca081a4bdd14d70eba38d34b10b24df1e27902377f0d0d1f",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "cdsp",
+      "name": "cdsp.b08",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "fd119ad8eb09e5ac06f013b05df50fcff4c2298e62436abaf6547557b603cc69",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "cdsp",
+      "name": "cdsp.b09",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "6e27042ca2568e3c821cfc428d5080231bfc047774414875e4e4c75249a806db",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "cdsp",
+      "name": "cdsp.b10",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "2cce87ddcd934d1c7cdf52f084c965973a8e7556979a8f7adf22f68c71046e33",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "cdsp",
+      "name": "cdsp.b11",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "d4cfd1262ff2e7717b34fa65c56ae9229ee90d87c01361fcd3015362b52923cc",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "cdsp",
+      "name": "cdsp.b12",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "00e6614c3e3679d319e8229a09dbe5cf293e0850255dbc3f2a69a92a42292afa",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "cdsp",
+      "name": "cdsp.b13",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "956a38a353926578bc564b37d2dc64c3ad0cb9bfea463cfa5ae572bc4928913e",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "cdsp",
+      "name": "cdsp.b14",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "77e34f56377f81499fc59d604e667ac2da37571751130bab70d07246867ea2c2",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "cdsp",
+      "name": "cdsp.b15",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "5a4d99d3193f5a2351984ac558661e9c1d6316d0492c347c11e6e029e9fc4d45",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "cdsp",
+      "name": "cdsp.b17",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "85d5b31da5fed4c42432a97c128386235b68d03de4623c182850c296df9738f3",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "gpu",
+      "name": "gmu_gen70000.bin",
+      "source": "vendor.img:/firmware",
+      "status": "ok",
+      "expected": "b2d3f0e2a98fd6259ab9ffef16df63265542e6cc9a970d53d476e823d432042a",
+      "actual": "b2d3f0e2a98fd6259ab9ffef16df63265542e6cc9a970d53d476e823d432042a",
+      "path": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/.cache/firmware/stock-firmware/vendor/firmware/gmu_gen70000.bin",
+      "detail": "SHA-256 match"
+    },
+    {
+      "group": "gpu",
+      "name": "a730_sqe.fw",
+      "source": "vendor.img:/firmware",
+      "status": "ok",
+      "expected": "e67d1829f57fc8326d806234b932dc3b78e28a9940df34c70752f17d5f38b7aa",
+      "actual": "e67d1829f57fc8326d806234b932dc3b78e28a9940df34c70752f17d5f38b7aa",
+      "path": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/.cache/firmware/stock-firmware/vendor/firmware/a730_sqe.fw",
+      "detail": "SHA-256 match"
+    },
+    {
+      "group": "gpu",
+      "name": "a730_zap.b00",
+      "source": "vendor.img:/firmware",
+      "status": "ok",
+      "expected": "72686cdeedc16a47b320a91121763f8522fbd5cad26d0239ca12332f9b9fd661",
+      "actual": "72686cdeedc16a47b320a91121763f8522fbd5cad26d0239ca12332f9b9fd661",
+      "path": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/.cache/firmware/stock-firmware/vendor/firmware/a730_zap.b00",
+      "detail": "SHA-256 match"
+    },
+    {
+      "group": "gpu",
+      "name": "a730_zap.b01",
+      "source": "vendor.img:/firmware",
+      "status": "ok",
+      "expected": "1fc98f97cf354b9704b20d0848f7b2739638539a57d88ecf5cc71ca1c5c4e6b9",
+      "actual": "1fc98f97cf354b9704b20d0848f7b2739638539a57d88ecf5cc71ca1c5c4e6b9",
+      "path": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/.cache/firmware/stock-firmware/vendor/firmware/a730_zap.b01",
+      "detail": "SHA-256 match"
+    },
+    {
+      "group": "gpu",
+      "name": "a730_zap.b02",
+      "source": "vendor.img:/firmware",
+      "status": "ok",
+      "expected": "cd089369c3fb104c979087b9d9e4afd36b8b01cf0e3eeb1a8e1c4dc83ca651be",
+      "actual": "cd089369c3fb104c979087b9d9e4afd36b8b01cf0e3eeb1a8e1c4dc83ca651be",
+      "path": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/.cache/firmware/stock-firmware/vendor/firmware/a730_zap.b02",
+      "detail": "SHA-256 match"
+    },
+    {
+      "group": "gpu",
+      "name": "a730_zap.elf",
+      "source": "vendor.img:/firmware",
+      "status": "ok",
+      "expected": "b4fc62da3de90d50228815b016b2eafef7bf6bc6854bf24f8d721b9ee9bef5bd",
+      "actual": "b4fc62da3de90d50228815b016b2eafef7bf6bc6854bf24f8d721b9ee9bef5bd",
+      "path": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/.cache/firmware/stock-firmware/vendor/firmware/a730_zap.elf",
+      "detail": "SHA-256 match"
+    },
+    {
+      "group": "gpu",
+      "name": "a730_zap.mbn",
+      "source": "vendor.img:/firmware",
+      "status": "ok",
+      "expected": "9a3dbbaedda3615506bf46d5069b4bda57c33b5b280fca4ba28ddefbc0b54b7b",
+      "actual": "9a3dbbaedda3615506bf46d5069b4bda57c33b5b280fca4ba28ddefbc0b54b7b",
+      "path": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/.cache/firmware/stock-firmware/vendor/firmware/a730_zap.mbn",
+      "detail": "SHA-256 match"
+    },
+    {
+      "group": "gpu",
+      "name": "a730_zap.mdt",
+      "source": "vendor.img:/firmware",
+      "status": "ok",
+      "expected": "a75cb49c7d6027a35ff690f8020eb9a52f0405385fa1f53190b9bafbcf15d1ef",
+      "actual": "a75cb49c7d6027a35ff690f8020eb9a52f0405385fa1f53190b9bafbcf15d1ef",
+      "path": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/.cache/firmware/stock-firmware/vendor/firmware/a730_zap.mdt",
+      "detail": "SHA-256 match"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/amss20.bin",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "66054324f34668f7da7eb01c2d78a710d382094a08ca7759d1d7bb2173b4768a",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/amss.bin",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "a626cfc1882b3e386154fac655652005e8f20ff0176b4c63de99cd082d5d75c2",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l10.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "850e1d2ca76f639354ed6c8be6cf49d4a4f095199b03dd862fce97466a5c7efb",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l10gf.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "b0215448f916978786edf3156e8a7915e3c5f5f5fbc7afcdee1778ee9ee65361",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l10gfgl.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "93992203dd62322117833a9438c24e2c5e5c13663e4069cf755cc10506eec929",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l10gl.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "8d8f12b1f41e8d08377238217e5bcbc1270642f3cb7722653de4447cead1db38",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l12.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "b593509bd08b222c52552e3225516fcdb20973aee87b848790c1c7ec63036c7b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l12gf.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "4476e074bbb28ce5fb385411d31d5ff322b8ef1557bc44d0c7e18934f05da0d0",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l12gfgl.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "395a07cf5489677fd736d29167c40555f6ab1d16cfb2422f430377f5cba997a5",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l12gfjp.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "366aaefb9e2d2b7e210015d42930d1f1e7d333a08bca24636b81425a5c7b9aa4",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l12gl.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "3d8b43cb2119af127aafa30fc53aeb052c026179b0ac95aa2060d3f00a818962",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l12jp.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "b91489af5bc937907439253881d6dc415bdfb350a24186c7dc3f2688ea6428a8",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l18.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "7fc8f8b97acb48f6ad032c2c92dd8f3bc66bfdb22c3578e73ea22b6756421955",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l18gf.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "2b9fb35d839193e5a039ce9e352ed3ad89319a609c07eaa98b2ebffd5f2bd82b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l1.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "928c29dd3b54885ce1163a1089b74cd37ee469e7e06c804654fb07011a585784",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l1gf.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "d034c653e84c294e91de1690f3047f02d5635659534c4d7fdc9bf8d568958156",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l2.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "82a4aa5bcd56249701695a1540d30b8c5ee08f9a2cf5e40613f482400a8ee604",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l2gf.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "421cb0fd49ab70ecfcb449959c60d7c8febd41be778243b5a6e8e272003f1ab7",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l2gfgl.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "a5c95ede0e407f930b30d8254692455dfd90c43006608d8ec4f4e39952fcc4f7",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l2gl.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "2951c12f31f8153c39c06c551222daff787dd6e1dd7dccdb1fe7008737ead098",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l2s.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "00c84955b24ec389efd94a87b69d34ee166349a1ed4b7ceced2e2a4dbd544400",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l2sgf.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "f36f2213c10173ad85a2fcf5706e1a76de3cf4c0be5cf301530df6752795b0f6",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l3.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "637d2e875a570c856b31315250978bc6fb1abe1a86a66dc928fada28dd965063",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l3gf.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "df3b63022221828873a9748dbb2a1d3b7d17f1da3c57ba68a94c736443be9f4b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l3gfgl.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "d84f4066ebf47f604016c49379b81c32b7c94742887dbc0af619fce4defe97a6",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l3gl.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "a608572bddaf1f9a6e3906a144d6a3473d8531572d9cd2be36612ca32caf54ef",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l3s.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "64c67363c62946f03fa12d5ad40f670ba8dafd06208b485c94476e0c63101356",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_l3sgf.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "2448be1855de8352a5faef32320007e8579c2a1f7cd8660f248a1cc1efaca635",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_m11a.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "54bc7c3c9b7fcb724ab65349965ce6ac599c818c3a37177aa29ec0f75febf3df",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_m11agf.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "3bdf15da626a317629fbb52091f4ff616e33c070351e5d38ccd433adaddc9ed8",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_m11agfgl.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "4a2cd7b83387bad8132f8076538145e3b6e9d2698135894e88d75baa199f9d33",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_m11agfin.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "3bdf15da626a317629fbb52091f4ff616e33c070351e5d38ccd433adaddc9ed8",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_m11agl.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "d78ce73ca081fa68b4a9bc067806d8edac5cba0a8ad5af89defd4fae78b9576a",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_m11ain.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "54bc7c3c9b7fcb724ab65349965ce6ac599c818c3a37177aa29ec0f75febf3df",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_m16t.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "7230acb9964107a45ed73eca2e3c816ede7cd18a2deb6d221bcf19e2242bd6af",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_m16tgf.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "829525bf245688e852d883362969ddd423b4399ffd4067a4f67eeb1a30f463b4",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_m16tgfgl.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "e0d1ca0d77e6bd310111b174cee40de434e004e270210829332f0938a08e725d",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_m16tgfin.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "0b25adc24704db6c2b6536df49a20cf78096a31d179dee763af76ac123f5f1bd",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_m16tgl.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "f42cc6a225b7ae81c7ec4a1c7f89c056969e34ab439a370ca73e5b00629de625",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_m16tin.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "805dfbb3d46f047f0634070ef08037a4b61975011d93f621390d8ee86a70f5a2",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_m80.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "6b56e70d98ef033a2bd13efdcdf1a3d67d9df07c1138334081cb7cc0fffae2b6",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_m80gf.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "6b56e70d98ef033a2bd13efdcdf1a3d67d9df07c1138334081cb7cc0fffae2b6",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_m81.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "aa8ae92d781e09db8cffa960b00c9606e4bb65d9c7a89f9b32df1bd24aee8573",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bd_m81gf.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "aa8ae92d781e09db8cffa960b00c9606e4bb65d9c7a89f9b32df1bd24aee8573",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e01",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "cf88b70c969bba3057d172fa3f9f2ee4d2082c6630e437f61cd2e10f2f0e17ab",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e02",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "1ff32ca743e6089d61946918493e39d076937000935116a2801bb773499e3bfc",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e03",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "abc80ec28f604fda94741c0250aec4c77eb3719bb1908c71471f1777893a880b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e04",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "80b876d1e24c49ecc135582ea76e3190cbf9413d672ebe48e9d12a73d46b5d8e",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e05",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "3a17ce790741bc47bfde26d644eda184738961e78d8f758f0d6c64c08585bdc5",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e06",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "b6a58511ff8878f8fc9a3559bb300ae5050fb3694f229217e71eaab585bf69d1",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e07",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "1ef251d098512828f02c2d77115ee2cb24bee3f777d457d2859fbbd4027b0d72",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e08",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "e850b5aaa10d694270143fdcd98b2a64904e81e3142bf565cfc5e47b58b97a0b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e09",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "de97e150a6a594624af3c86ab6f7c359a7f847071c11d2e89aae204d543719f2",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e0a",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "8baeb2129f7bac54dc309be269384eacdaf27223a12235b4b8fc1aa7aabcea74",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e0b",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "4bc41a6f1ab2980992080a812dab0b4ff3facc081276a908dafb8453126627e9",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e0c",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "8c826c5eb9552be80968fa68626bfa4edf63d6dbedbe75761d19b08c88dcfa4c",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e0d",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "a88040751e7b3a1ca83dfa0edbcbc197c5f780cbcd83fd26e99194f487b8b880",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e0e",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "f965ce8aa1ce5ff44ec91236fbd36d0c9668fa7b25490799cdc2d475e0720869",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e0f",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "82335b000ec7c2abba98c728b1b1d4436a8bfd880059822d44600080bce3b533",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e10",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "d06f7710c2d5cf63c752ac72135ae1cd11cdd72fa77191cd7da2608320545414",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e11",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "97b0a72c072a9aa3063de65ccc63c3e52ca706874acf135a89883c45ca38ae8b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e12",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "acfcd481aef7337232a4efff2c6b6ced054bbffb0408c560fff63d62d440c75e",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e13",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "84017f39921d6d506629111b51183ba1cd14caf8ecffb84e4ab4bc4e24c21306",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e14",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "8c7c1a6175d01fb025fa8351d3a800466e995a2b8eb69ba0de48519c616a8509",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e15",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "a608daeda3972fec9459e2ec4c133a187af7c19f5593d86eff105f6da95e8467",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e16",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "6189b9f222ac8187a7459bec1f2b5ca85016bc52454d1d66c0bc6ee1b5edebb1",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e17",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "4a09ed646392b2c451ac4a862e8460774fe0e108af1eb71b9831c4a2bd8f06ba",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e18",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "c1434bd87ea53609943709ab3d8719af86565368415123960b383e86c0904854",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e19",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "ca171d33b0438d9beee541867271eed38f5bc5286b197e6ea836825c7904f56b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e1a",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "9dcee5d3ee370a49d762151893e5dd8c589492042b6979c17f65be99fec17b77",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e1c",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "e526d7ebc960fa798da4b0f8727eac592eb562558e237e26a55bdb5245acb671",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e1d",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "044f79236825c512fc7ad9fecf9e219305195af7c1e35b6c0bc4680f38f39e5c",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e1e",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "477d61b8a876d9dc6851edc3414412213674b92661d329fc0666b1126fd472ab",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e1f",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "769c93fa98b7fff9575724de7accf06f968d6be4a7d73273d2f58e41995bbe51",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e20",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "970b4395c94d4d8e189fee5e38d2d268932026c1044f286d70e427bfb14c7f13",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e21",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "68e142dcf6d19d68fcf9bd9fdd1d02f383ef07057132e651a4a6e35f7b717108",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e22",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "eaf4efb138b5f57f37e5a09145e2259f2c5e6fdb3c320696a6f0e9291673a419",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e23",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "e913ca7f8b462414dc0cb23fe56258ecabedfedd094270e9660272834526090b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e24",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "173911d59c57a4c77c6e18a804d969ccba866c7fb846817b9c5972feb93c96f3",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e25",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "daa0d978db5dd42e6549b01ee5fa044febf472bc76f5bbfa2721194b5ac4ada0",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e26",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "84d8ca9e6b757caa3f602e082bdec12aeb40708923e8c98637ec6e63f8ed8382",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e27",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "28a60bc6e981fc274f737f5dfcb68d8b51c44a3643a222967aeadb90d7719f74",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e28",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "ecff1e02cb27c92a38f786fec8578fb68a0fcbca49c51b3c38b7a0bdb4f9c0bb",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e29",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "f8b2c06815302be83d3af442e52e7cae315d72efde5e8b522ca140f0772ab233",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e2a",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "b45b5818374e2b3f67835113a54f016199326e09135dd8375a2c068ced1cb7f9",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e2b",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "d3420e98b8afe6fa0172edc7f940e96bb7fa7af6803681b356680f3f004cd588",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e2c",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "4cd9ff04745843759efc8e3f7d98fcd17b3053bc1b4d33346109402b025ffe8a",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e2d",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "631dad085f1320c3897fc381be40be56aadabb76f04818f817dba3a240d3485b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e2e",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "0dcf1ec14e8b944655cc890b1e99a1c8e9bed927deb57d4cf7cd68eee55d9c04",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e2f",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "0aad343edb969b3a8acda9b62ec9608925fa93a19f460c6544bafcb3bd29b0af",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e30",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "4a7feb5d728038fe0be5b9f0802fb01b5938c2ff649eb06d5fc2220e1d90c333",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e31",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "ab737f12266caf613e80d751525470f817dcca895a12d314a4b393d0be057c70",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e32",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "44e679815e2f20d16de1b826413ac93ec19b099ed82dc852a07659879e527d18",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e33",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "90e1c8883496499ddca1e9d8b9d6198e681c8c93d26c60b19c3496fa2be470fd",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e34",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "9d83935a5cf048fbec069f0fbca0c2a832776c6a7023b158fb949d716743254f",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e35",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "f4615cdcc856bfb8d02684e83dffa8cac494c02b4902386f96c8610e7ff8a50e",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e36",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "86881b30d118f326292e04a98fd38c1864a020f310f9f96520280382337f3edc",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e37",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "283e8d1acb0283176621c6febf6d75b8f4ed053ce3d7951046ca1609d37b1b48",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e38",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "e46afcd8ce68f935f35bcea4e2ac4f42ce2c26b39240c96fbafb91e64e03c960",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e39",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "a0e350eea7308c22392f81612a7df3c31254e123dbb9d4ec7c2cc359d45d62ea",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e3a",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "c4d75b1bd7b564b2b4e3546435de8aa41d19a0d453435c8740a4c24e9eb3c42b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e3b",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "1fe132f1005f7e602c2bbb360c108df15a25102cc5737914647922a8235314b6",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e3c",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "f97d2a3bde3db1ffc7ef9cb9808321715a763151e6175d51e51ecedd34044a45",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e3d",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "32b586c36f3f58fe521cc0772280b91ebc4d4491e0aa22dce508f8e3b618ec3f",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e3e",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "c3db80265921caada78291fafa1189b5bd975123fde1cc04555f07dfad87155a",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e3f",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "5ecaa894f9eec54e0bd16928625b754d14bf33bdf0bd998ef9f9b1b0b4be3aaa",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e40",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "b8b5e83d5fd22db8ed6b49b09cce169f87b617ca6fbc10864591ec05e9ee8db1",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e41",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "ed2d9cad9ea6c63175604e4ac5bfb272d7e1f494c8c8b1bb18182f930f18923d",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e42",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "29d5174dd65550f91a57e9c017cf765cdb1fcb0a3361cceeccb995728dc42282",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e43",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "fcab371ca6b71a2fe218fa62274bab0bcb6c39bfd35603015f03d1f3642a5d2a",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e44",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "171c544d240ee9688240f5bfae94a3dee9f9bee2b52fd74e4a2369431786daa0",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e45",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "699bdc020383e0b563728bf8169ed564753b3c7ae0f09b0a973fd54ec734dfd5",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e46",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "31a55766f6f96dcf9da2c5cbe1c54074a0341b9aae6e3d8973740f3e69ca3243",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e47",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "2042688fac0bb0f6b930161fe8e6c32dbc1b8d6743a1392ee6cf571f7c91a22a",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e48",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "caaf676f860f1e61d17a05bbbc06d21e6a95e5c2c84065759adbe01fa9f8677f",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e49",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "7b35ce68171d56100e10212e25d1799d311ea208dc0318983fd9fe4d04a27b7e",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e4a",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "dbc4c5a083fd6fac205bda08e1f7700dc0da2f35b4f7150692f585dd274a7b12",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e4b",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "a1a6891591bfa228f074a0146c6aef7c0723d9f5cdc9b3eeb0985cf0b0196249",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e4c",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "21d067f0da896304667b492732fa3133bdfc9399f8bd57e445601284c005404f",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e4d",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "f7ccd390f569ccdaf1b0e4dec11776466075969dabf0c4a92978583a7de94de1",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e4e",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "6d303ff8d0e4c0477e03e1fd3570e432609d6ba13ee4ece2a7a603a3b6a7250d",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e4f",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "f6bd8ddbaec521bf5f57ff5946517a5da46ebffff93ab497fbf0a753a06a0c10",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e50",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "9757f64c26efe715c5a484e663f7ef0a29a28c428f23e956f1c0e1dcf09b2060",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e51",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "8c30f917732a222042960396c823e9c6717643b9f5c24aa302622c197f043211",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e52",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "536f103b3530114b267de3a0625ecdcb14d97accb0b2f8baae24b540cc6904f3",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e53",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "f7a9fd5fe179e2f3c0c021d254ba196949be65f99204040a2094723a5f42227f",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e54",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "7062fb9827c389c5e5a03133abd8a1eb00bdc9fa817efd3edec49e41cb43d460",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e55",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "a87f77f79b11bce9cde5db1c677c0dc3418e9341339af39696aff454318ac0a8",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e56",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "246e70172fdbf40994bac878faea6ca5c55805126f066e45f6ba2b2c37cbcb17",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e57",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "dd47d1ebfae9869e28276ecf1b46368a7a39a0a53027033793d1c3f9ddc626b9",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e59",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "e7ca698975f9487866fc3c754adb00a86b49633e3491902fcdf1f04f3dbab6f9",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e5a",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "e480dd36e912dba8579393dfac09c1e789a1f8f2c2768e16621bf1dabfa54b61",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e5b",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "318088554a6375953d42b3328efd7938985437d4dbe10a07119e3c259d901f3d",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e5c",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "a038b85514ef4046739d020005eb7d82c215263efbd08fe47b6aaec57648be83",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e5d",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "4f46e02008821a2eb74bbfe6e4dafc2ad4754cf07219eb7fb9a5c642cf518e48",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e5e",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "98f590a59c63d99dc9959aa4b42bcafdd0d53dbf32ca87a8bf08d0641636a674",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e5f",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "78b1ed0c9ef7f6207fecd3da184118925c7d2384453eef6e0e788fdbbb8c784b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e60",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "9f227d76996d97b41282a962663f1b556a091d8368ef8c2515324136a0f0b64c",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e61",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "115402028e29f3f86b7a79bb1cb41d9743009a1f0306405fa61d60aea2fb65f0",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e62",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "a86ecffddd50462e4c30f1ed8e570023d66d777104488979d9eefa8f318c8e06",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e63",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "27d0987660c3935456947df736a6116c3e23e158f5a55db7b941fbbb05aa5a62",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e64",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "807e6622df4b6c1140bb477fb63e4939ff0072c94eb9ac88fc4b6394e6a9670e",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e65",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "2a84a5c3edfc52e0a447ce39fb12e16c9c9e946131db9a0116821bed69a053da",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e66",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "eae289788329e5e8722316777351f2b5722fd1f3cf9a2a2af3a35b9abab45598",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e67",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "c46624de909c55c7fcf7adf476e40455d65bd8236a0848f25ad0544025b1d860",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e68",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "27c9516f7ea5f87e7de5fade4c5e0289e893c1912545cd08e9c0bb3477b7d50f",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e69",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "508d53cd7aa6acb5ba236dab05a2a8b05e0d9f2e2d392b2678cdd0c0ec460fc6",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e6a",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "af1f3fc9b70a5b9a7b21e73a509388d4d03896464113451e5984fc6e705c9d41",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e6b",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "2f8a63d27f6025efa0ce0ab7c3edfdb768613bd376ebeeceff432a2f83166c76",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e6c",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "c8060e674ccab84cf9efc20875a5a0425eecd832f5dddc8edf59c3e7ec54ea0d",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e6d",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "24ae6c040fc5fee4fc02a7de88e5432b35eb0e1a0099c9d0661e63d6c9756ce5",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e6e",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "ac0a5668a4b5f4986c4c2dda21c4967c9fcddc4d8b617c2dcca4f52a9c1e0b2a",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e6f",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "2211f151f9b5a038ef7f6e242463128238efccd5c8883f9a40b8834f3a02c72d",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e70",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "1280424b55677e54244ff719d769c28bff373913cb4e2df4af75a79b6919ce33",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e71",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "13dbc33cde14cd733d3903cdd6ebc20756991e79ee09e980a87eba0a36befd91",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e72",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "158032e8dc47845d7cdbf28f95426df0e4ca2583b97e880b4d088d0c1440b12b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e73",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "caf077f2915f46cf6e223811b510562cd7f7cb8e075604a48c1247e38f8038e6",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e74",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "5513dfd0984b6f387987e104faeb54151f98ed424b7d8c4300b2b91229c6a0e5",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e75",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "941775ed3e8c09f89a13348fd9e3f2eaffc0f2b53b2db080caafc4ed7e3dda30",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e76",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "7de2616fb69b483ba73d8f916d59484e324becf59d0aa21ff66dbda11b33b592",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e77",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "9962c0671be6de6768e544b630bf762c44419c0cb1a51aa91218a24934841810",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e78",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "fb2fd2513f8f39259d4be89193704f9ae52e723e431f48a6a46c4a5af6a6c63c",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e79",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "d072479788a7a07b99ea83a46e0c11f54a7a40d616eebd5c9a6d4bf51e710843",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e7a",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "8d95680c333aa7e551f98b4b6244dfd03bd492f08c623ef028b7d68192669116",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e7b",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "3acf715505fd6d86679ed7534b2961af939b2afbf6d9ef473b7faa00115c4e3a",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e7c",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "c28730e88cb8c1c12fde6563833ff70bcaecd57a264c808855c244877cbe6095",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e7d",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "b21c165c3b36b9863fae4a9abd150e5068eaf68aa486ff8ca9573c299c1b11c9",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e7e",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "f9221e764bd5235d809a5d91625c202c1764dd4c5658222a3be3b9c6a91f84db",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e7f",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "3dc0265825d0bea6ce3adad4717427305c306f0cb37225d86f7cd132b794fbbc",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e80",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "4755dbf40e7eff08fb53ba00e78a7058fe5ddcf6b3c949c3a83b705cd02f2303",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e81",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "11002e8cb0b45d738470b86f270ee854afe7499e788fb9a9ba62366d03c9cfd9",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e82",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "5b55d45fce14ebcdc69094b79cc3fd011b97b506b76bfc9217112f46ba27b4c9",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e83",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "7560eea77fe1419398b770102efd2c64a8e8def535944387e421b9fb0f9197be",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e84",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "83bd15c01f1f1600c46fea1492b524336e0aa948df10169489ab13b90377a2cc",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e85",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "0f69c7b20a5fa1fe8aba1be1e24f275a4105ffe7b02166b6a1964960c6deb61b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e86",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "c3c33a46ecadf161eabeaa522e27783848914633c4b2e455c89adfdb533c4b93",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e87",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "ba06f90faa06d4e5d84b1cc529bc5d2dcc5e3b10a2da10e8cb9934c9c6a02cb9",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e88",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "40725c438e6088545efecba1fca731a31edd5e025f02c67e9c9fdc66ae2ea526",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e89",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "ed54fb2f3ca65cdd7f34286dfd392828ff5a3e4e6c6971b3b40f1ff3a5610eed",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e8a",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "989029df394f6d74c3c0d2b37561edc480a7d851556ee97ac28a73ab3afddbaf",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e8b",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "0003d29715f618f6e0d335be83f7b3a05bd33a040bb4dc4132134e7cd9ae4df7",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e8c",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "83d35e4b0e8556eab397305dc959317381317b79bf6ed1651e10cec7f29b3ac9",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e8d",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "312275cd731961437ec3ad7c4664a16c1006434b5dce61178a8e6f0e1618ec3e",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e8e",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "cb2f4fc0ca310403549accf9f56c13d48a92ade069fc6c955b0407edc4f510a2",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e8f",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "9cba0aa920264c9be2b63d64fe5ea50d350b96e13916f6b47e3dd40b2a7a98f7",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e90",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "7d0bf6149832bad3c3a45d6ee3fef0127898f3f5a189b1aa946ec2e434d36340",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e91",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "422c7720021c4eefb4e2e93017854b6365ef9de6a0c133f735a29002d085e39a",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e92",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "75235e6d303f471115488604e30d0c44be124d14ea4e4aead430b52535731fe3",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e93",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "21c8dc3fb6e9b2b265f792b4bb47ce23605a2d3425b61246d6c00c7681e83115",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e94",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "cf32bc2a571d228ce56ab89de031254e3936294635bfe9bd9de0046933d9c2e9",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e95",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "9ea58eec6ed6b4fe104144da9269fc8229badb1af4c6568b15340cb1c73180d4",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e96",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "3dcc92a99aa4eb2baa5e48e8c0b9b00dd078504e87b7e71534b873a91952af6c",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e97",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "a9c7f340aaf36ca5c77d2e2a1909cc7c80b734d552eb49ff32d22d8be83631c5",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e98",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "3d5c5c3f88a8da3c6e8c11a55494e56f860e825c5ea8748696396e6e99732db5",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e9a",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "4157aa8a6d858f11aa8a8350278c0beef48bf91c004887a78351fc8fdf59d3ef",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e9b",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "63d41d761b31d0de4b1be80445ecffc02afb330293581954217ba017aa37fb83",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e9c",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "2352bbfd8184702f6e8b7dcaa9748e6b3f2989fb93b006648f0d8294cb7e08b3",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e9e",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "97b9fd48a683e770cade33acb91c9b2ea6c4f7928ee91026928e2996b931e574",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.e9f",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "b47e340bb82305d069751b764ce5582c2dce8d6f55d09ccd93baa988d0d5ed95",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.ea6",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "e33bd7841b83e5464eb150c9c4c0d7b66930b0983a4f75a888620ec7fc82ade8",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.ea7",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "3999d7bde662e87b055e1ef17fb6807e40e39acc9a569e4b0bd7fe816ad83ea7",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.ea9",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "4e74c11eca2b3acd9f4e5cc897e649e05ea23e14ab92d99380dc4a65276eeb90",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.eac",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "fcd4456bcf847878a7c549a92bc34169def602ddff2f4b4257815e5803c75317",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.ee1",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "05c035d64024d297a6f0516ec852b08537d19f88a92a8c91c66882c9b2b3bf2f",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlan.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "2ddf43c01f2ef490cd5128c56e6ef0f8704dbc675a351ea37d8ae6eb93404231",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlang.e8b",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "f47c9e9565ca2dfd7653ee451f03c90486f7a2eab4f7d8eece7a511ad4ba9851",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlang.e90",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "717cee557ca3eeb8c8a8b233adbed0af1bcf4b701a6ac3de7499947f86f6e062",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlang.e97",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "992613b5c01316c240774163fcfe39e204bf42313a4655a866ef52cf08f707dd",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlang.e98",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "a30a2b7a0f85616929c6f890eaeb07b9035c3cbb42a8c3855e12b234d4198ba0",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlang.e9a",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "3eea1c41b37a266fe388cba329e22ef38be507289f6191afd10fe266e466cc95",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlang.e9b",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "387b4d185f3c32f02fd95f8db7ef0b9448494980c2f964ce9c6910954cf72654",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlang.e9d",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "306b5577d4ff54e64f1b497c8a1ffa5f6a618c4d1ef3a5500f137e0f1d86c57f",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlang.e9e",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "302f7b08965f5165ea73c5668753992418b786e75db7ea81ad4a8f8cbbd89b73",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlang.e9f",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "bdf4c68afffd63683ef337fb78b1ed01aa079428331f624be3cb7d09ad4d919c",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlang.ea6",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "3bcfa4459f88dd8bcdcf402a8b1d87b1ddb918a810ab4490c78cb2af237ea498",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlang.ea9",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "e7725cb854742b649f8625e2505fb2833e476c04174a2ee556dbfdc07de230d3",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/bdwlang.elf",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "895d5028b5a40f9e0ca84c0f3ac9619d5f99f97d0f36031310f2638f4c7e002b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/Data20.msc",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "07a4b2a4b705c772df3c96e8306b36e6f045da4b4d20572a59a3d58a332b9a2f",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/Data.msc",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "31d5fee12d94bf86841c4c06d3460959373f3468ea4ca0f13d7da67de739a0cc",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/m3.bin",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "6938b4bba268a02659ee5e16992971aa0e2fab103a4f60cbccf65e4bd8ac9836",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/regdb.bin",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "06810e85c94c8f412c4e72cb38546cac90db7fdbadd45aae00f977f862d38a7b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "qca6490",
+      "name": "qca6490/regdb_xiaomi.bin",
+      "source": "modem_a:/image/qca6490",
+      "status": "root-unavailable",
+      "expected": "b7647cde6c6b157c11d2ed54f4da74abce653a3d70456e52665292369e560588",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.mdt",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "fddee2e3eccd938e9f46eb0c30b25b4393cf9efa8904f1fa9d094e1f33124092",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b00",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "2b8ccb5cf4844b243da9e8b8661a4447217a4807fd07d1e678c96fdb55ea744b",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b01",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "d663bb8802909b616438130585eca87d28fe61b3f0cfc0e4bc5fbe27ed3bf362",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b02",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "670541f6c375d02f262b5f6a2f7506d62b9b24d2c1b9e2aea49a39b40bd15382",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b03",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "a30110c4e071c02e54f605024280261dc51328fad46974a4680291792ac3a70f",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b04",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "c5f1a3cbfb75d9215210f2c2e7b0ac30f2ce301ac2009359517bd500b117c3c3",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b05",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "9d1f574d4980cf5537b7fdf6b94fdd6aaaaa67e54318ea0034f12f25a6ef4d60",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b06",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "072eba152725516cb8de8919e3151920281292c30531d4ea9054cb2cffca0da4",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b07",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "d71eb24525bc365df0fb777a465adb6a77f057fa8f09b5633bae6e21ed9468e5",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b08",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "8111087a87219f83b34ce70d0b40903fe89665991a5a4d2ab0b8c80041a7c51e",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b09",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "300023d55dcf4df085ec2c11ad61bddc8605fad386201d47ee23f37e2701a70f",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b10",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "fcae129ecba83f68b5561d98e7e464e514f6db9233e0d883ab3ef58e06ed0fd8",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b11",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "c94e144ae05dc484bb6969ddc02119ac1f594c061623d798af0b508d04a9e1ea",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b12",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "9183e8291b3ecd8a3b5ef277aafcf21b68fed81c87c671894079c0f1877a5ad6",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b13",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "f9e91ee17f786d56c1f571f65d1653b1de6e4db5a4b49e7c5f6e9234d01a970d",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b14",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "8201b42146c1c4f50f589dba4e812bbc50f92a885c9063376f53597372335156",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b15",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "6efa2c2b6e552a35230cfaa28a7fb92cdb72cb5764e903e6a2747f84385916b2",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b16",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "55f6089d40aaa58202cc7872cb4dfd74b44a30d8e95b764085650390f5d6bf81",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b17",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "1ed1b7040c433052e0967dd84f6adf93e00a007fbc54a4ceb8ae3911a2776a77",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b18",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "d80f58ca3e07b9d57547a297367b3077655a103df1f09f533a97a91937eb0fed",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b19",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "89a4b150a5ce1bdb75d670a7f9e1c1024b8a2aeb628e0cd48959449d9fe3d1eb",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b20",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "1d2c82ceeafd4b1722293a8987b0f0513edc19bbcc758d0a5713c77d7c461a30",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b21",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "8c95b9b71abf2181bae074bc90992ed81453c4c510a932c41c0098400467962c",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    },
+    {
+      "group": "slpi",
+      "name": "slpi.b23",
+      "source": "modem_a:/image",
+      "status": "root-unavailable",
+      "expected": "41847fd36d283749e8c26863e4f0dd97f2be0182f2a0d8b5bce00e35cc1fa631",
+      "actual": null,
+      "path": null,
+      "detail": "provide the extracted modem_a mount root"
+    }
+  ]
+}

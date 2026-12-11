@@ -69,6 +69,24 @@ extern "C" void yudi_backlight_start(void);
 extern "C" void yudi_persist_check(void);
 // 7.3.5: the Novatek controller's GENI SPI bus (scripts/YudiSpi.cpp, C113).
 extern "C" void yudi_spi_probe(void);
+// Optional GPUCC diagnostic archive supplies a strong override. The weak stub
+// keeps the default kernel link unchanged without an unresolved Mach-O import.
+extern "C" __attribute__((weak)) kern_return_t yudi_gpu_diag_probe(void)
+{
+	return KERN_NOT_SUPPORTED;
+}
+extern "C" __attribute__((weak)) kern_return_t yudi_cmddb_probe(void)
+{
+	return KERN_NOT_SUPPORTED;
+}
+extern "C" __attribute__((weak)) kern_return_t yudi_gpupwr_probe(void)
+{
+	return KERN_NOT_SUPPORTED;
+}
+extern "C" __attribute__((weak)) kern_return_t yudi_gpuclk_probe(void)
+{
+	return KERN_NOT_SUPPORTED;
+}
 extern "C" kern_return_t yudi_keyboard_probe(void);
 // Start periodic persistence before the SPI/crash threads and before
 // load_init_program, so a stall in Data volume preparation cannot leave the
@@ -163,6 +181,10 @@ volatile uint32_t consoleReleased;
 volatile uint32_t gpuFallbacks;
 volatile int32_t gpuLastStatus;
 volatile uint64_t startedDisplay;
+volatile uint32_t gpuDiagThreadStarted;
+volatile uint32_t cmdDbThreadStarted;
+volatile uint32_t gpuPowerThreadStarted;
+volatile uint32_t gpuClockThreadStarted;
 
 IOService *pendingDisplay;
 
@@ -563,6 +585,101 @@ static void yudi_spi_thread(void *, wait_result_t)
 	bootArgUnsigned("yudi-spi-delay", &delay);
 	IOSleep((uint32_t)delay * 1000);
 	yudi_spi_probe();
+}
+
+// M3 preflight: yudi-gmu=1 is consumed by the optional GPUCC archive. Start
+// this before display publication so a display-only failure cannot hide it.
+// The weak default definition returns immediately and touches no hardware.
+static void yudi_gpu_diag_thread(void *, wait_result_t)
+{
+	const kern_return_t result = yudi_gpu_diag_probe();
+	IOLog("yudi-gmu: probe rc=0x%x\n", result);
+}
+
+static void yudiGpuDiagStart(void)
+{
+	unsigned stage = 0;
+	if (!bootArgUnsigned("yudi-gmu", &stage) || !stage || gpuDiagThreadStarted) {
+		return;
+	}
+	gpuDiagThreadStarted = 1;
+	yudi_log_start();
+	thread_t thread = THREAD_NULL;
+	const kern_return_t result = kernel_thread_start(yudi_gpu_diag_thread, nullptr, &thread);
+	IOLog("yudi-gmu: thread start=0x%x stage=%u\n", result, stage);
+	if (result == KERN_SUCCESS) {
+		thread_deallocate(thread);
+	} else {
+		gpuDiagThreadStarted = 0;
+	}
+}
+
+static void yudi_cmddb_thread(void *, wait_result_t)
+{
+	const kern_return_t result = yudi_cmddb_probe();
+	IOLog("yudi-cmddb: probe rc=0x%x\n", result);
+}
+
+static void yudiCmdDbStart(void)
+{
+	unsigned stage = 0;
+	if (!bootArgUnsigned("yudi-cmddb", &stage) || !stage || cmdDbThreadStarted) {
+		return;
+	}
+	cmdDbThreadStarted = 1;
+	yudi_log_start();
+	thread_t thread = THREAD_NULL;
+	const kern_return_t result = kernel_thread_start(yudi_cmddb_thread, nullptr, &thread);
+	IOLog("yudi-cmddb: thread start=0x%x stage=%u\n", result, stage);
+	if (result == KERN_SUCCESS) {
+		thread_deallocate(thread);
+	} else {
+		cmdDbThreadStarted = 0;
+	}
+}
+
+static void yudi_gpu_power_thread(void *, wait_result_t)
+{
+	const kern_return_t result = yudi_gpupwr_probe();
+	IOLog("yudi-gpupwr: probe rc=0x%x\n", result);
+}
+
+static void yudiGpuPowerStart(void)
+{
+	unsigned stage = 0;
+	if (!bootArgUnsigned("yudi-gpupwr", &stage) || !stage || gpuPowerThreadStarted) {
+		return;
+	}
+	gpuPowerThreadStarted = 1;
+	yudi_log_start();
+	thread_t thread = THREAD_NULL;
+	const kern_return_t result = kernel_thread_start(yudi_gpu_power_thread, nullptr, &thread);
+	IOLog("yudi-gpupwr: thread start=0x%x stage=%u\n", result, stage);
+	if (result == KERN_SUCCESS) {
+		thread_deallocate(thread);
+	} else {
+		gpuPowerThreadStarted = 0;
+	}
+}
+
+static void yudi_gpu_clock_thread(void *, wait_result_t)
+{
+	const kern_return_t result = yudi_gpuclk_probe();
+	IOLog("yudi-gpuclk: probe rc=0x%x\n", result);
+}
+
+static void yudiGpuClockStart(void)
+{
+	unsigned stage = 0;
+	if (!bootArgUnsigned("yudi-gpuclk", &stage) || !stage || gpuClockThreadStarted)
+		return;
+	gpuClockThreadStarted = 1;
+	yudi_log_start();
+	thread_t thread = THREAD_NULL;
+	const kern_return_t result = kernel_thread_start(yudi_gpu_clock_thread, nullptr, &thread);
+	IOLog("yudi-gpuclk: thread start=0x%x stage=%u\n", result, stage);
+	if (result == KERN_SUCCESS) thread_deallocate(thread);
+	else gpuClockThreadStarted = 0;
 }
 
 
@@ -1002,6 +1119,12 @@ static void yudiReportRegistry(IOService *display)
 // needs the genuine IOBSD resource, which exists only from here on.
 extern "C" void native_legacy_display_late_probe(void)
 {
+	// This path also runs when pendingDisplay is absent (for example an early
+	// framebuffer validation failure), so keep the diagnostic gate first.
+	yudiGpuDiagStart();
+	yudiCmdDbStart();
+	yudiGpuPowerStart();
+	yudiGpuClockStart();
 	IOService *display = pendingDisplay;
 	if (!display) {
 		return;

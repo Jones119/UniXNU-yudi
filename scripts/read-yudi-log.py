@@ -378,7 +378,7 @@ def main():
             'yudi-root', 'load_init_program', 'launchd', 'watchdog', 'panic',
             'AMFI', 'trustcache', 'apfs_vfsop_mountroot', 'Root Volume',
             'exited', 'UFS', 'NativeUfs', 'DriverKit', 'yudi-display:', 'IOSurface',
-            'yudi-spi:', 'yudi-smmu:')
+            'yudi-spi:', 'yudi-smmu:', 'yudi-gmu:', 'yudi-cmddb:', 'yudi-gpupwr:', 'yudi-gpuclk:')
     milestones = [line for line in text.splitlines() if any(key in line for key in keys)]
     report_path = output / 'report.md'
     report = [

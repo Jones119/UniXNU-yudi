@@ -1,0 +1,18 @@
+2026-12-08T02:01:46+08:00
+71d90cc1df7da38f71c4f1277616cf1aa8cb4956761ca31b421c11eb828900be  .cache/firmware/yudi-stock/modules/msm_kgsl.ko
+8d09cab2deb3ab4fdc39c093c5cb1d7d74c1ebb69ef8480ec823a45b65858c9d  .cache/firmware/yudi-stock/modules/gpucc-waipio.ko
+filename:       /home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/.cache/firmware/yudi-stock/modules/msm_kgsl.ko
+description:    3D Graphics driver
+license:        GPL v2
+softdep:        pre: arm_smmu nvmem_qfprom
+vermagic:       5.10.160-gki-gd28eeb36ae86 SMP preempt mod_unload modversions aarch64
+name:           msm_kgsl
+intree:         Y
+depends:        qcom_iommu_util,qcom-scm,msm_performance,cmd-db,llcc-qcom,clk-qcom,qcom-dcvs,minidump,mdt_loader,secure_buffer,mem_buf_dev
+alias:          of:N*T*Cqcom,kgsl-3d0
+alias:          of:N*T*Cqcom,kgsl-3d0C*
+scmversion:     gd28eeb36ae86
+    Build ID: 09a21574903c443ad553558e43c8558ad312416f
+
+Displaying notes found in: .note.gnu.property
+.cache/firmware/stock-firmware/vendor/firmware/gmu_gen70000.bin 57272 bytes

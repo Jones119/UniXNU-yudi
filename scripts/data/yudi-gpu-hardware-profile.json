@@ -1,0 +1,374 @@
+{
+  "schema": 1,
+  "evidence_kind": "stock decoded FDT; not XNU runtime verification",
+  "gpu": {
+    "model": "Adreno730v3",
+    "compatible": [
+      "qcom,adreno-gpu-gen7-4-0",
+      "qcom,kgsl-3d0"
+    ],
+    "chip_id": "0x07030002",
+    "windows": {
+      "kgsl_3d0_reg_memory": {
+        "base": "0x03d00000",
+        "size": 262144
+      },
+      "cx_dbgc": {
+        "base": "0x03d61000",
+        "size": 2048
+      },
+      "rscc": {
+        "base": "0x03d50000",
+        "size": 65536
+      },
+      "isense_cntl": {
+        "base": "0x03d8b000",
+        "size": 8192
+      },
+      "cx_misc": {
+        "base": "0x03d9e000",
+        "size": 4096
+      },
+      "qdss_gfx": {
+        "base": "0x10900000",
+        "size": 524288
+      },
+      "rdpm_cx": {
+        "base": "0x00634000",
+        "size": 4096
+      }
+    },
+    "interrupts": {
+      "kgsl_3d0_irq": 300,
+      "freq_limiter_irq": 286
+    },
+    "initial_pwrlevel": 11,
+    "ubwc_mode": 4,
+    "bus_table_cnoc": [
+      0,
+      100
+    ],
+    "bus_table_ddr": [
+      0,
+      781250,
+      1761718,
+      2136718,
+      2660156,
+      3000000,
+      6074218,
+      6671875,
+      8171875,
+      10687500,
+      12484375,
+      13085937
+    ],
+    "power_levels": [
+      {
+        "index": 0,
+        "gpu_freq_hz": 900000000,
+        "level": 416,
+        "cx_level": 416,
+        "bus_min": 11,
+        "bus_max": 11,
+        "acd_level": 2284543997
+      },
+      {
+        "index": 1,
+        "gpu_freq_hz": 862000000,
+        "level": 384,
+        "cx_level": 384,
+        "bus_min": 11,
+        "bus_max": 11,
+        "acd_level": 2284543997
+      },
+      {
+        "index": 2,
+        "gpu_freq_hz": 815000000,
+        "level": 320,
+        "cx_level": 320,
+        "bus_min": 10,
+        "bus_max": 11,
+        "acd_level": 2284543997
+      },
+      {
+        "index": 3,
+        "gpu_freq_hz": 765000000,
+        "level": 256,
+        "cx_level": 256,
+        "bus_min": 9,
+        "bus_max": 11,
+        "acd_level": 2284609533
+      },
+      {
+        "index": 4,
+        "gpu_freq_hz": 710000000,
+        "level": 224,
+        "cx_level": 256,
+        "bus_min": 6,
+        "bus_max": 11,
+        "acd_level": 2284609533
+      },
+      {
+        "index": 5,
+        "gpu_freq_hz": 645000000,
+        "level": 192,
+        "cx_level": 192,
+        "bus_min": 6,
+        "bus_max": 9,
+        "acd_level": 2284675069
+      },
+      {
+        "index": 6,
+        "gpu_freq_hz": 580000000,
+        "level": 144,
+        "cx_level": 192,
+        "bus_min": 6,
+        "bus_max": 9,
+        "acd_level": 2284740605
+      },
+      {
+        "index": 7,
+        "gpu_freq_hz": 515000000,
+        "level": 128,
+        "cx_level": 128,
+        "bus_min": 6,
+        "bus_max": 8,
+        "acd_level": 2284740605
+      },
+      {
+        "index": 8,
+        "gpu_freq_hz": 439000000,
+        "level": 96,
+        "cx_level": 128,
+        "bus_min": 3,
+        "bus_max": 8,
+        "acd_level": 3223871485
+      },
+      {
+        "index": 9,
+        "gpu_freq_hz": 364000000,
+        "level": 80,
+        "cx_level": 128,
+        "bus_min": 1,
+        "bus_max": 6,
+        "acd_level": 3223871485
+      },
+      {
+        "index": 10,
+        "gpu_freq_hz": 324000000,
+        "level": 64,
+        "cx_level": 64,
+        "bus_min": 1,
+        "bus_max": 6,
+        "acd_level": 3224002557
+      },
+      {
+        "index": 11,
+        "gpu_freq_hz": 285000000,
+        "level": 56,
+        "cx_level": 64,
+        "bus_min": 1,
+        "bus_max": 5,
+        "acd_level": 3224133629
+      },
+      {
+        "index": 12,
+        "gpu_freq_hz": 220000000,
+        "level": 48,
+        "cx_level": 64,
+        "bus_min": 1,
+        "bus_max": 5,
+        "acd_level": 3358089213
+      }
+    ],
+    "resets": {
+      "freq_limiter_irq_clear": [
+        40,
+        8
+      ]
+    },
+    "interconnects": [
+      73,
+      21,
+      70,
+      512
+    ]
+  },
+  "gmu": {
+    "compatible": [
+      "qcom,gen7-gmu"
+    ],
+    "windows": {
+      "gmu": {
+        "base": "0x03d68000",
+        "size": 225280
+      },
+      "gmu_pdc": {
+        "base": "0x0b290000",
+        "size": 65536
+      },
+      "gmu_ao_blk_dec0": {
+        "base": "0x03d40000",
+        "size": 65536
+      }
+    },
+    "interrupts": {
+      "hfi": 304,
+      "gmu": 305
+    },
+    "iommus": [
+      [
+        545,
+        5,
+        1024
+      ]
+    ],
+    "clocks": {
+      "gmu_clk": [
+        40,
+        4
+      ],
+      "cxo_clk": [
+        40,
+        7
+      ],
+      "axi_clk": [
+        36,
+        25
+      ],
+      "memnoc_clk": [
+        36,
+        45
+      ],
+      "ahb_clk": [
+        40,
+        0
+      ],
+      "hub_clk": [
+        40,
+        22
+      ],
+      "apb_pclk": [
+        140
+      ]
+    },
+    "regulators": {
+      "vddcx": [
+        544
+      ],
+      "vdd": [
+        555
+      ]
+    },
+    "aop_mailbox": [
+      144,
+      0
+    ]
+  },
+  "smmu": {
+    "compatible": [
+      "qcom,qsmmu-v500",
+      "qcom,adreno-smmu"
+    ],
+    "base": "0x03da0000",
+    "actlr": [
+      0,
+      2047,
+      811
+    ],
+    "num_context_banks_override": 21,
+    "num_smr_override": 24,
+    "use_3_lvl_tables": true,
+    "dma_coherent": true,
+    "clocks": {
+      "gpu_cc_cx_gmu": [
+        40,
+        4
+      ],
+      "gpu_cc_hub_cx_int": [
+        40,
+        22
+      ],
+      "gpu_cc_hlos1_vote_gpu_smmu": [
+        40,
+        18
+      ],
+      "gcc_gpu_memnoc_gfx": [
+        36,
+        45
+      ],
+      "gcc_gpu_snoc_dvm_gfx": [
+        36,
+        46
+      ],
+      "gpu_cc_ahb": [
+        40,
+        0
+      ]
+    },
+    "regulators": {
+      "vdd": [
+        544
+      ]
+    }
+  },
+  "power_domains": {
+    "cx": {
+      "reg": [
+        64590088,
+        4
+      ],
+      "hw_ctrl_phandle": 48,
+      "parent_phandle": 30,
+      "no_status_check_on_disable": true
+    },
+    "gx": {
+      "reg": [
+        64589916,
+        4
+      ],
+      "domain_phandle": 49,
+      "sw_reset_phandles": [
+        50,
+        51,
+        52
+      ],
+      "parent_phandle": 53,
+      "reset_aon_logic": true
+    }
+  },
+  "contexts": {
+    "gfx3d_user": [
+      545,
+      0,
+      1024
+    ],
+    "gfx3d_lpac": [
+      545,
+      1,
+      1024
+    ],
+    "gfx3d_secure": [
+      545,
+      2,
+      1024
+    ]
+  },
+  "reserved": {
+    "zap": {
+      "base": "0x8b91a000",
+      "size": 8192,
+      "no_map": true
+    }
+  },
+  "unknowns": [
+    "stream-id to context-bank/ASID assignment and stage-1 page-table ownership",
+    "whether the simplified sm8475.dtsi GMU/RSCC window split is functionally equivalent to stock",
+    "RPMh ARC/command-db values, interconnect paths and reset/clock ownership in XNU",
+    "ZAP PAS id, SCM call convention and whether the 8 KiB reserved region is sufficient for every component",
+    "cache coherency and GPU pool memory outside the XNU-managed DRAM window",
+    "21H461 IOAccelerator/IOSurface/Metal ABI and display fence integration"
+  ],
+  "source": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/logs/yudi-dram-20261203/runtime.dts",
+  "source_sha256": "f8a1f2e8f5ec9306fa8f4b61943e6ad2ecf42339d59d62661d97f6fc4b9226df"
+}
