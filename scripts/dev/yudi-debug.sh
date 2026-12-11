@@ -24,6 +24,16 @@ BOOT_IMG=${BOOT_IMG:-$T/boot/boot.img}
 READER=${READER:-$ROOT/build/recovery/recovery-boot.img}
 FB_TIMEOUT=${FB_TIMEOUT:-20}
 ADB_WAIT=${ADB_WAIT:-300}
+# 2026-12-09: plain fastboot can enumerate the serial but block in
+# "< waiting for SERIAL >" while sudo fastboot succeeds immediately on this
+# host. Use passwordless sudo when available; override FB_PREFIX/ADB_PREFIX
+# explicitly on hosts where plain access works.
+if [ -z "${FB_PREFIX+x}" ]; then
+	if sudo -n true >/dev/null 2>&1; then FB_PREFIX=(sudo -n); else FB_PREFIX=(); fi
+fi
+if [ -z "${ADB_PREFIX+x}" ]; then
+	if sudo -n true >/dev/null 2>&1; then ADB_PREFIX=(sudo -n); else ADB_PREFIX=(); fi
+fi
 # A/B experiment (C175): SLOT=a keeps Android's stock vendor_boot on a; SLOT=b
 # carries our payload. The partition suffix is explicit so read-log can never
 # overwrite the inactive slot by accident. Empty SLOT restores the old behavior.
@@ -31,9 +41,32 @@ SLOT=${SLOT:-a}
 VB_PART=${VB_PART:-vendor_boot_$SLOT}
 
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
-fb() { timeout "$FB_TIMEOUT" fastboot -s "$SERIAL" "$@"; }
+fb() { timeout "$FB_TIMEOUT" "${FB_PREFIX[@]}" fastboot -s "$SERIAL" "$@"; }
+adb_cmd() { timeout "$FB_TIMEOUT" "${ADB_PREFIX[@]}" adb "$@"; }
 
-have_fastboot() { fastboot devices 2>/dev/null | grep -q "$SERIAL"; }
+have_fastboot() { timeout "$FB_TIMEOUT" "${FB_PREFIX[@]}" fastboot devices 2>/dev/null | grep -q "$SERIAL"; }
+
+kill_stale_fastboot() {
+	# Only kill identified fastboot clients; never broad pkill.
+	local p
+	while read -r p _; do
+		[ -n "$p" ] || continue
+		log "kill stale fastboot pid $p"
+		kill "$p" 2>/dev/null || true
+	done < <(pgrep -a -x fastboot 2>/dev/null || true)
+	sleep 1
+}
+
+preflight_fastboot() {
+	kill_stale_fastboot
+	have_fastboot || { log "no fastboot device $SERIAL"; return 1; }
+	# One short getvar opens a fresh USB session. Do not sit in an unbounded
+	# "< waiting for SERIAL >" and do not repeatedly flash on failure.
+	fb getvar current-slot >/dev/null 2>&1 || {
+		log "fastboot device listed but getvar failed after ${FB_TIMEOUT}s; stop for USB/permission review"
+		return 1
+	}
+}
 
 wait_fastboot() {
 	local _
@@ -51,11 +84,11 @@ wait_fastboot() {
 wait_adb() {
 	# A server left behind by an interrupted command cannot open the device node
 	# and reports "no permissions"; restarting it is the fix (2026-12-04).
-	adb kill-server >/dev/null 2>&1 || true
-	adb start-server >/dev/null 2>&1 || true
+	if adb_cmd kill-server >/dev/null 2>&1; then :; fi
+	adb_cmd start-server >/dev/null 2>&1 || true
 	local i
 	for i in $(seq 1 $((ADB_WAIT / 10))); do
-		if adb devices 2>/dev/null | awk 'NR > 1 && ($2 == "device" || $2 == "recovery") { found = 1 } END { exit !found }'; then
+		if adb_cmd devices 2>/dev/null | awk 'NR > 1 && ($2 == "device" || $2 == "recovery") { found = 1 } END { exit !found }'; then
 			log "adb up after $((i * 10)) s"
 			return 0
 		fi
@@ -77,7 +110,7 @@ cmd_check() {
 
 cmd_flash_vb() {
 	local img=${1:-$OUR_VB}
-	have_fastboot || { log "no fastboot device $SERIAL"; return 1; }
+	preflight_fastboot || return 1
 	log "flash $VB_PART $(basename "$img") $(sha256sum "$img" | cut -c1-12)"
 	fb flash "$VB_PART" "$img" || return 1
 	log "START $(date '+%Y-%m-%d %H:%M:%S')"
@@ -85,13 +118,14 @@ cmd_flash_vb() {
 
 cmd_boot() {
 	local img=${1:-$BOOT_IMG}
+	preflight_fastboot || return 1
 	log "boot $(basename "$img")"
 	fb boot "$img" || return 1
 	log "BOOT-ISSUED $(date '+%Y-%m-%d %H:%M:%S')"
 }
 
 cmd_read_log() {
-	have_fastboot || { log "no fastboot device $SERIAL"; return 1; }
+	preflight_fastboot || return 1
 	log "1/6 flash stock $VB_PART"
 	fb flash "$VB_PART" "$STOCK_VB" || return 1
 	log "2/6 reboot-bootloader"
@@ -102,9 +136,9 @@ cmd_read_log() {
 	log "4/6 wait adb"
 	wait_adb || return 1
 	log "5/6 read log"
-	(cd "$ROOT" && python3 scripts/read-yudi-log.py --serial "$SERIAL" --output logs) || return 1
+	(cd "$ROOT" && ADB="${ADB_PREFIX[*]} adb" python3 scripts/read-yudi-log.py --serial "$SERIAL" --output logs) || return 1
 	log "6/6 restore payload $VB_PART"
-	adb -s "$SERIAL" reboot bootloader >/dev/null 2>&1 || true
+	adb_cmd -s "$SERIAL" reboot bootloader >/dev/null 2>&1 || true
 	wait_fastboot || return 1
 	fb flash "$VB_PART" "$OUR_VB" || return 1
 	log "restored payload $VB_PART"
@@ -126,7 +160,8 @@ cmd_slot() {
 }
 
 case "${1:-check}" in
-	check) cmd_check ;;
+check) cmd_check ;;
+preflight) preflight_fastboot ;;
 	flash-vb) shift; cmd_flash_vb "$@" ;;
 	boot) shift; cmd_boot "$@" ;;
 	read-log) cmd_read_log ;;
@@ -134,7 +169,7 @@ case "${1:-check}" in
 	set-slot) shift; cmd_set_slot "$@" ;;
 	slot) cmd_slot ;;
 	*)
-		echo "usage: SLOT=a|b $0 check|flash-vb [img]|boot [img]|read-log|restore-vb|set-slot a|b|slot" >&2
+		echo "usage: SLOT=a|b $0 check|preflight|flash-vb [img]|boot [img]|read-log|restore-vb|set-slot a|b|slot" >&2
 		exit 2
 		;;
 esac

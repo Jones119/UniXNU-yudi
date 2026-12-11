@@ -231,7 +231,9 @@ class SetupTraceAndLogNoiseTests(unittest.TestCase):
         self.assertIn('YUDI_IOCOUNT_TRACK_LIMIT', text)
         self.assertIn('yudi-iocount: stack', text)
         self.assertIn('yudi-iocount-trace', text)
-        self.assertIn('"yudi-iocount-trace=1"', board)
+        self.assertNotIn('"yudi-iocount-trace=1"', board)
+        self.assertIn('yudi-log=3:0x08', board)
+        self.assertIn('yudi_iocount_trace_active', text)
         self.assertNotIn('no_vnode_drain', board)
         self.assertIn('yudi_iocount_history', text)
 

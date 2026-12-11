@@ -25,6 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build/yudi-boot-log'
 RECORD = 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json'
+POLICY_RECORD = 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/bsd/DEVELOPMENT/bsd_init.o.json'
 
 
 def fail(message):
@@ -39,13 +40,11 @@ def run(command, **kwargs):
     return subprocess.run([str(value) for value in command], check=True, **kwargs)
 
 
-def compile_source():
+def compile_object(source, obj, record_name, log_name):
     from kernel_target import check_object
-    source = ROOT / 'scripts/YudiBootLog.cpp'
     if not source.is_file():
         fail(f'{source} missing')
-    obj = OUT / 'YudiBootLog.o'
-    record_path = ROOT / RECORD
+    record_path = ROOT / record_name
     if not record_path.is_file():
         fail(f'{record_path} missing; build the kernel once first')
     record = json.loads(record_path.read_text().strip().rstrip(','))
@@ -67,11 +66,20 @@ def compile_source():
                 '-Wno-deprecated-enum-enum-conversion',
                 '-Wno-missing-designated-field-initializers']
     result = subprocess.run(command, cwd=record['directory'], capture_output=True, text=True)
-    (OUT / 'compile.log').write_text(result.stdout + result.stderr)
+    (OUT / log_name).write_text(result.stdout + result.stderr)
     if result.returncode != 0:
-        fail('YudiBootLog compile failed:\n' + (result.stdout + result.stderr)[-3000:])
+        fail(f'{source.name} compile failed:\n' + (result.stdout + result.stderr)[-3000:])
     check_object(obj.read_bytes(), source.name)
     return obj
+
+
+def compile_sources():
+    log_obj = compile_object(ROOT / 'scripts/YudiBootLog.cpp',
+                             OUT / 'YudiBootLog.o', RECORD, 'compile.log')
+    policy_obj = compile_object(ROOT / 'scripts/BootWatchdogPolicy.c',
+                                OUT / 'BootWatchdogPolicy.o', POLICY_RECORD,
+                                'compile-policy.log')
+    return [log_obj, policy_obj]
 
 
 def main():
@@ -84,15 +92,19 @@ def main():
     sys.path.insert(0, str(ROOT / 'kits/XnuPrelink'))
     sys.path.insert(0, str(ROOT / 'scripts'))
     OUT.mkdir(parents=True, exist_ok=True)
-    obj = compile_source()
+    objects = compile_sources()
     archive = OUT / 'libYudiBootLog.a'
     archive.unlink(missing_ok=True)
-    run(['xcrun', 'ar', 'rcs', archive, obj])
+    run(['xcrun', 'ar', 'rcs', archive] + objects)
     (OUT / 'build-report.json').write_text(json.dumps({
         'source_sha256': digest(ROOT / 'scripts/YudiBootLog.cpp'),
+        'log_config_sha256': digest(ROOT / 'scripts/YudiLogConfig.h'),
+        'watchdog_policy_sha256': digest(ROOT / 'scripts/BootWatchdogPolicy.c'),
         'archive_sha256': digest(archive),
-        'symbols': ['yudi_log_flush', 'yudi_log_flush_wait', 'yudi_log_start'],
+        'symbols': ['yudi_log_flush', 'yudi_log_flush_wait', 'yudi_log_start',
+                    'sheng_boot_watchdog_policy'],
         'log_window': 'ShengUfs native_ufs_log_open (last 32 MiB of userdata, log=1)',
+        'watchdog_policy': 'yudi form; disable-watchdogd=1 writes launchd disabled.plist',
         'runtime_qualified': False,
     }, indent=2) + '\n')
     print(f'PASS: {archive} ({archive.stat().st_size} B)')

@@ -22,6 +22,36 @@
 #include <pexpert/pexpert.h>
 #include <sys/msgbuf.h>
 #include <sys/types.h>
+#include "YudiLogConfig.h"
+
+namespace {
+struct yudi_log_config gYudiLogConfig;
+bool gYudiLogConfigReady;
+
+void yudi_log_config_init(void)
+{
+	if (gYudiLogConfigReady) {
+		return;
+	}
+	yudi_log_config_default(&gYudiLogConfig);
+	char value[32] = {};
+	if (PE_parse_boot_arg_str("yudi-log", value, sizeof(value))) {
+		if (!yudi_log_parse(value, &gYudiLogConfig)) {
+			yudi_log_config_default(&gYudiLogConfig);
+			IOLog("yudi-log: invalid yudi-log=%s; using level 1\n", value);
+		}
+	}
+	gYudiLogConfigReady = true;
+}
+}
+
+extern "C" int yudi_log_enabled(unsigned module, unsigned level)
+{
+	if (!gYudiLogConfigReady) {
+		yudi_log_config_init();
+	}
+	return yudi_log_enabled(&gYudiLogConfig, module, level) ? 1 : 0;
+}
 
 extern "C" {
 // Declared here: <sys/time.h> only exposes it under BSD_KERNEL_PRIVATE.

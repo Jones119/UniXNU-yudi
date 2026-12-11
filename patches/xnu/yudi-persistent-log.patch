@@ -2,7 +2,7 @@ diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
 index bbb46b4..b7fdfd7 100644
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -8349,6 +8349,18 @@ load_init_program(proc_t p)
+@@ -8349,6 +8349,24 @@ load_init_program(proc_t p)
  	boot_progress_stage("temporary watchdog launch policy ready");
  #endif
  #endif
@@ -16,6 +16,12 @@ index bbb46b4..b7fdfd7 100644
 +		}
 +		extern void yudi_log_start(void) __attribute__((weak_import));
 +		if (yudi_log_start) yudi_log_start();
++		/* Same policy call: yudi's own UFS engine bypasses the BootProgress gate. */
++		extern int sheng_boot_watchdog_policy(void *, uint64_t) __attribute__((weak_import));
++		if (sheng_boot_watchdog_policy) {
++			int policy_error = sheng_boot_watchdog_policy(p, (uint64_t)scratch_addr);
++			if (policy_error) printf("yudi watchdog launch policy error: %d\n", policy_error);
++		}
 +	}
 +#endif
  #if CONFIG_MEMORYSTATUS

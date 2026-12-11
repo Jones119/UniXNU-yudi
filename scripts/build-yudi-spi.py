@@ -226,7 +226,8 @@ def main():
         'firmware': dict(image or {}, source=str(image_path) if image_path else None),
         'objects': {o.name: digest(o) for o in objects},
         'sources': {str(p.name): digest(p) for p in
-                    [spi_source, gcc / 'GeniSpi.c', nvt] + ([image_path] if image else [])},
+                    [spi_source, ROOT / 'scripts/YudiLogConfig.h', gcc / 'GeniSpi.c', nvt] +
+                    ([image_path] if image else [])},
         'archive_sha256': digest(archive),
         'runtime_qualified': False,
     }, indent=2) + '\n')

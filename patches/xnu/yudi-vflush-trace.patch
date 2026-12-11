@@ -1,11 +1,12 @@
 --- a/bsd/vfs/vfs_subr.c
 +++ b/bsd/vfs/vfs_subr.c
-@@ -237,6 +237,12 @@
+@@ -237,6 +237,13 @@
  static TUNABLE(int, bootarg_uthread_iocount_trace, "uthread_iocount_trace", 0);
  #endif /* CONFIG_IOCOUNT_TRACE */
  
 +#if DEVELOPMENT || DEBUG
 +static TUNABLE(int, yudi_iocount_trace_enabled, "yudi-iocount-trace", 0);
++extern int yudi_log_enabled(unsigned module, unsigned level) __attribute__((weak_import));
 +static void yudi_iocount_record(vnode_t vp, int delta, int line);
 +static void yudi_iocount_dump(vnode_t vp);
 +#endif
@@ -13,7 +14,7 @@
  #if CONFIG_JETSAM && (DEVELOPMENT || DEBUG)
  static TUNABLE(bool, bootarg_no_vnode_jetsam, "-no_vnode_jetsam", false);
  #endif /* CONFIG_JETSAM && (DEVELOPMENT || DEBUG) */
-@@ -2749,6 +2755,7 @@
+@@ -2749,6 +2756,7 @@
  	 * VNOP_INACTIVE with the vnode lock unheld
  	 */
  	vp->v_iocount++;
@@ -21,7 +22,7 @@
  #ifdef CONFIG_IOCOUNT_TRACE
  	record_vp(vp, 1);
  #endif
-@@ -2811,6 +2818,152 @@
+@@ -2811,6 +2819,164 @@
   * that are found.
   */
  
@@ -29,10 +30,18 @@
 +#include <libkern/OSDebug.h>
 +
 +static int
++yudi_iocount_trace_active(void)
++{
++	return yudi_iocount_trace_enabled ||
++	    (yudi_log_enabled && yudi_log_enabled(8, 3));
++}
++
++static int
 +yudi_vflush_trace_mount(struct mount *mp)
 +{
 +	return strcmp(mp->mnt_vfsstat.f_mntonname, "/private/var") == 0 &&
-+	    (yudi_iocount_trace_enabled || (mp->mnt_lflag & MNT_LUNMOUNT) != 0);
++	    (yudi_iocount_trace_active() ||
++	    (mp->mnt_lflag & MNT_LUNMOUNT) != 0);
 +}
 +
 +static void
@@ -61,7 +70,7 @@
 +static void
 +yudi_iocount_record(struct vnode *vp, int delta, int line)
 +{
-+	if (!yudi_iocount_trace_enabled || !vp || !vp->v_mount ||
++	if (!yudi_iocount_trace_active() || !vp || !vp->v_mount ||
 +	    !yudi_vflush_trace_mount(vp->v_mount)) {
 +		return;
 +	}
@@ -157,6 +166,10 @@
 +	if (!yudi_vflush_trace_mount(mp)) {
 +		return;
 +	}
++	if (vp ? !yudi_iocount_trace_active() :
++	    !(yudi_log_enabled && yudi_log_enabled(8, 1))) {
++		return;
++	}
 +	if (vp) {
 +		printf("yudi-vflush: %s id=%u type=%d use=%d kuse=%d io=%d out=%d owner=%p flags=0x%x value=%d\n",
 +		    phase, vp->v_id, vp->v_type, vp->v_usecount, vp->v_kusecount,
@@ -174,7 +187,7 @@
  int
  vflush(struct mount *mp, struct vnode *skipvp, int flags)
  {
-@@ -2821,6 +2974,10 @@
+@@ -2821,6 +2987,10 @@
  	unsigned int vid;
  	bool first_try = true;
  
@@ -185,7 +198,7 @@
  	/*
  	 * See comments in vnode_iterate() for the rationale for this lock
  	 */
-@@ -2845,10 +3002,22 @@
+@@ -2845,10 +3015,22 @@
  	}
  loop:
  	/* If it returns 0 then there is nothing to do */
@@ -208,7 +221,7 @@
  		mount_unlock(mp);
  		mount_iterate_unlock(mp);
  		return retval;
-@@ -2870,6 +3039,9 @@
+@@ -2870,6 +3052,9 @@
  
  		// If vnode is already terminating, wait for it...
  		while (vp->v_id == vid && ISSET(vp->v_lflag, VL_TERMINATE)) {
@@ -218,7 +231,7 @@
  			vp->v_lflag |= VL_TERMWANT;
  			msleep(&vp->v_lflag, &vp->v_lock, PVFS, "vflush", NULL);
  		}
-@@ -2925,10 +3097,17 @@
+@@ -2925,10 +3110,17 @@
  			vnode_lock_convert(vp);
  			vnode_hold(vp);
  			vp->v_iocount++;        /* so that drain waits for * other iocounts */
@@ -236,7 +249,7 @@
  			vnode_dropiocount(vp);
  			vnode_list_add(vp);
  			vnode_drop_and_unlock(vp);
-@@ -2947,19 +3126,32 @@
+@@ -2947,19 +3139,32 @@
  
  			if (vp->v_type != VBLK && vp->v_type != VCHR) {
  				vp->v_iocount++;        /* so that drain waits * for other iocounts */
@@ -269,7 +282,7 @@
  				vp->v_lflag &= ~VL_DEAD;
  				vp->v_op = spec_vnodeop_p;
  				vp->v_flag |= VDEVFLUSH;
-@@ -2991,13 +3183,26 @@
+@@ -2991,13 +3196,26 @@
  	}
  
  	/* if new vnodes were created in between retry the reclaim */
@@ -296,7 +309,7 @@
  	mount_unlock(mp);
  	mount_iterate_unlock(mp);
  
-@@ -3016,6 +3221,18 @@
+@@ -3016,6 +3234,18 @@
  vclean(vnode_t vp, int flags)
  {
  	vfs_context_t ctx = vfs_context_current();
@@ -315,7 +328,7 @@
  	int active;
  	int need_inactive;
  	int already_terminating;
-@@ -3031,6 +3248,7 @@
+@@ -3031,6 +3261,7 @@
  	 * race against ourselves to recycle it.
  	 */
  	active = vp->v_usecount;
@@ -323,7 +336,7 @@
  
  	/*
  	 * just in case we missed sending a needed
-@@ -3075,7 +3293,9 @@
+@@ -3075,7 +3306,9 @@
  #endif
  
  	if (active && (flags & DOCLOSE)) {
@@ -333,7 +346,7 @@
  	}
  
  	/*
-@@ -3085,7 +3305,9 @@
+@@ -3085,7 +3318,9 @@
  		if (vp->v_tag == VT_NFS) {
  			nfs_vinvalbuf(vp, V_SAVE, ctx, 0);
  		} else {
@@ -343,7 +356,7 @@
  
  			/*
  			 * If the vnode is still in use (by the journal for
-@@ -3100,11 +3322,15 @@
+@@ -3100,11 +3335,15 @@
  			/*
  			 * Clean the pages in VM.
  			 */
@@ -359,7 +372,7 @@
  	}
  
  #if NAMEDSTREAMS
-@@ -3166,9 +3392,11 @@
+@@ -3166,9 +3405,11 @@
  	/*
  	 * Reclaim the vnode.
  	 */
@@ -371,7 +384,7 @@
  
  	// make sure the name & parent ptrs get cleaned out!
  	vnode_update_identity(vp, NULLVP, NULL, 0, 0, VNODE_UPDATE_PARENT | VNODE_UPDATE_NAME | VNODE_UPDATE_PURGE | VNODE_UPDATE_PURGEFIRMLINK);
-@@ -3184,6 +3412,15 @@
+@@ -3184,6 +3425,15 @@
  	insmntque(vp, (struct mount *)0);
  
  	vp->v_lflag |= VL_DEAD;
@@ -387,7 +400,7 @@
  	vp->v_mount = dead_mountp;
  	vp->v_op = dead_vnodeop_p;
  	vp->v_tag = VT_NON;
-@@ -3201,6 +3438,8 @@
+@@ -3201,6 +3451,8 @@
  			wakeup(&vp->v_lflag);
  		}
  	}
@@ -396,7 +409,7 @@
  }
  
  /*
-@@ -3323,13 +3562,26 @@
+@@ -3323,13 +3575,26 @@
  {
  	struct vnode *vq;
  	struct vnode *vx;
@@ -423,7 +436,7 @@
  
  	/*
  	 * If special device, remove it from special device alias list
-@@ -5392,6 +5644,7 @@
+@@ -5392,6 +5657,7 @@
  		 * so we'll just go grab a new candidate
  		 */
  		vp->v_iocount++;
@@ -431,7 +444,7 @@
  #ifdef CONFIG_IOCOUNT_TRACE
  		record_vp(vp, 1);
  #endif
-@@ -5789,6 +6042,11 @@
+@@ -5789,6 +6055,11 @@
  #endif
  
  		vp->v_iocount = 1;
@@ -443,7 +456,7 @@
  
  		goto done;
  	}
-@@ -6299,6 +6557,7 @@
+@@ -6299,6 +6570,7 @@
  	if (os_add_overflow(vp->v_iocount, 1, &vp->v_iocount)) {
  		panic("v_iocount overflow");
  	}
@@ -451,7 +464,7 @@
  
  #ifdef CONFIG_IOCOUNT_TRACE
  	record_vp(vp, 1);
-@@ -6580,6 +6839,12 @@
+@@ -6580,6 +6852,12 @@
  static errno_t
  vnode_drain(vnode_t vp)
  {
@@ -464,7 +477,7 @@
  	if (vp->v_lflag & VL_DRAIN) {
  		panic("vnode_drain: recursive drain");
  		return ENOENT;
-@@ -6588,6 +6853,12 @@
+@@ -6588,6 +6866,12 @@
  	vp->v_owner = current_thread();
  
  	while (vp->v_iocount > 1) {
@@ -477,7 +490,7 @@
  		if (bootarg_no_vnode_drain) {
  			struct timespec ts = {.tv_sec = 10, .tv_nsec = 0};
  			int error;
-@@ -6610,6 +6881,11 @@
+@@ -6610,6 +6894,11 @@
  	}
  
  	vp->v_lflag &= ~VL_DRAIN;
@@ -489,7 +502,7 @@
  
  	return 0;
  }
-@@ -6736,6 +7012,7 @@
+@@ -6736,6 +7025,7 @@
  		vnode_list_remove(vp);
  	}
  	vp->v_iocount++;
@@ -497,7 +510,7 @@
  #ifdef CONFIG_IOCOUNT_TRACE
  	record_vp(vp, 1);
  #endif
-@@ -6750,6 +7027,7 @@
+@@ -6750,6 +7040,7 @@
  	}
  
  	vp->v_iocount--;

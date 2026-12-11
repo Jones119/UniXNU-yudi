@@ -18,6 +18,7 @@
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <pexpert/pexpert.h>
 #include <string.h>
+#include "YudiLogConfig.h"
 
 extern "C" {
 #include "GeniSpi.h"
@@ -29,8 +30,18 @@ extern "C" {
 // scripts/YudiBootLog.cpp: the persistent window writer, used here to make each
 // stage-1 read durable before the next one (C115).
 extern "C" void yudi_log_flush_wait(const char *reason);
+extern "C" int yudi_log_enabled(unsigned module, unsigned level);
 
 namespace {
+bool spiVerbose()
+{
+	return yudi_log_enabled(YUDI_LOG_SPI, 2) != 0;
+}
+
+bool spiTrace()
+{
+	return yudi_log_enabled(YUDI_LOG_SPI, 3) != 0;
+}
 
 // Stock base DTB: spi@a94000 reg 0xa94000+0x4000 (GIC SPI 358), wrapper
 // qupv3_1_geni_se@ac0000 reg 0xac0000+0x2000, clock-controller@100000, pinctrl@f000000.
@@ -1534,6 +1545,8 @@ void nvtFrameWatch(void *param, wait_result_t)
 	struct nvt_chip &chip = io.chip;
 	Board *board = static_cast<Board *>(io.bus.ctx);
 	unsigned seconds = defaultFrameSeconds, mcapEnabled = 1, diagEnabled = 1;
+	const bool verbose = spiVerbose();
+	const bool trace = spiTrace();
 	// C178: stock only calls nvt_clear_fw_status from raw/diff/baseline/selftest/fw-read
 	// debug interfaces, never in probe/resume/point-report work. The liuqin-derived periodic
 	// write is therefore opt-in for an A/B comparison; the one-time post-download clear and
@@ -1626,7 +1639,7 @@ void nvtFrameWatch(void *param, wait_result_t)
 		// disagreed, TOUCH.md says rising). It never gates the report read; the counter below
 		// only counts low samples, so read it as "time spent low", not as "asserted".
 		const unsigned low = level ? 0u : 1u;
-		if (low && !lastAsserted) {
+		if (low && !lastAsserted && verbose) {
 			IOLog("yudi-spi: report irq21 low at poll=%u\n", i);
 		}
 		lastAsserted = low;
@@ -1639,7 +1652,7 @@ void nvtFrameWatch(void *param, wait_result_t)
 		unsigned burstAt = ~0u;
 		if (rc == 0 && low) {
 			++bursts;
-			if (bursts == 1) {
+			if (bursts == 1 && verbose) {
 				// First time the line is asserted: what the firmware itself recorded.
 				uint8_t history[96];
 				for (unsigned h = 0; h < 4; ++h) {
@@ -1707,19 +1720,24 @@ void nvtFrameWatch(void *param, wait_result_t)
 				const unsigned firstX = points ? parsed[0].x : 0;
 				const unsigned firstY = points ? parsed[0].y : 0;
 				const unsigned firstId = points ? parsed[0].id : 0;
-				if (points || burstAt != ~0u || changes <= 8 || (changes % 256) == 0) {
-					IOLog("yudi-spi: report %u n=%u crc=%u rec=%d b0=%02x b1=%02x id=%u x=%u y=%u p=%u burst=%d low=%u/%u seq=%u\n",
-					      changes, points, crcOk ? 1 : 0, recoveryKind, report[0], report[1],
-					      firstId, firstX, firstY, points ? parsed[0].pressure : 0,
-					      burstAt == ~0u ? -1 : static_cast<int>(burstAt), low, lowAfter,
-					      native_touch_seq);
-					yudi_log_flush_wait("spi");
-					if (points || burstAt != ~0u || changes <= 3) {
+				const bool detailed = points || burstAt != ~0u;
+				const bool reportLog = verbose ?
+				    (detailed || changes <= 8 || (changes % 256) == 0) :
+				    (changes <= 2 || (changes % 1024) == 0);
+				if (reportLog || (!crcOk && crcFailLogs < 8)) {
+					if (reportLog) {
+						IOLog("yudi-spi: report %u n=%u crc=%u rec=%d b0=%02x b1=%02x id=%u x=%u y=%u p=%u burst=%d low=%u/%u seq=%u\n",
+						      changes, points, crcOk ? 1 : 0, recoveryKind, report[0], report[1],
+						      firstId, firstX, firstY, points ? parsed[0].pressure : 0,
+						      burstAt == ~0u ? -1 : static_cast<int>(burstAt), low, lowAfter,
+						      native_touch_seq);
+						yudi_log_flush_wait("spi");
+					}
+					if (trace && (detailed || changes <= 3)) {
 						nvtHexLog("report", report, sizeof report);
 						yudi_log_flush_wait("spi");
 					} else if (!crcOk && crcFailLogs < 8) {
-						// Later bad frames are otherwise invisible; keep bounded evidence
-						// for static empty buffers versus misaligned/point payloads.
+						// CRC failures remain bounded evidence even at the quiet level.
 						++crcFailLogs;
 						nvtHexLog("crc-fail", report, sizeof report);
 						yudi_log_flush_wait("spi");
@@ -1742,7 +1760,7 @@ void nvtFrameWatch(void *param, wait_result_t)
 		}
 		// C164: byte deltas over the four windows. Endianness is irrelevant: the same
 		// permutation applies to both samples, and a touch moves either byte of a node.
-		if (diagEnabled && mcapEnabled && i % mcapEveryPolls == mcapEveryPolls - 1) {
+		if (verbose && diagEnabled && mcapEnabled && i % mcapEveryPolls == mcapEveryPolls - 1) {
 			unsigned worst = 0, worstWin = 0, sum[mcapWindowCount] = {0};
 			const bool hadMcap = mcapHave;
 			bool mcapReadOk = true;
@@ -1794,7 +1812,7 @@ void nvtFrameWatch(void *param, wait_result_t)
 				yudi_log_flush_wait("spi");
 			}
 		}
-		if (diagEnabled && i % mcapEveryPolls == mcapEveryPolls - 1) {
+		if (verbose && diagEnabled && i % mcapEveryPolls == mcapEveryPolls - 1) {
 			// C165: 4-byte time series per candidate; log only the first three changes of each.
 			for (unsigned a = 0; a < liveCount; ++a) {				uint8_t cur[4] = {0};
 				if (nvt_read(&chip, liveAddr[a], cur, sizeof cur) != 0) {
@@ -1822,7 +1840,7 @@ void nvtFrameWatch(void *param, wait_result_t)
 		// C168: 0.5 s time series of the event/status/fw-info block. The 109-byte report read
 		// already samples +0x00..+0x6c every poll, so a change here is either a host-command
 		// handshake or the firmware rewriting its own info block.
-		if (diagEnabled && i % mcapEveryPolls == mcapEveryPolls - 1) {
+		if (verbose && diagEnabled && i % mcapEveryPolls == mcapEveryPolls - 1) {
 			uint8_t evt[0x50];
 			if (nvt_read(&chip, chip.map->event_buf + 0x50, evt, sizeof evt) == 0) {
 				if (evtHave && memcmp(evt, evtPrev, sizeof evt) != 0 && ++evtChanges <= 3) {
@@ -1841,7 +1859,7 @@ void nvtFrameWatch(void *param, wait_result_t)
 				}
 			}
 		}
-		if (diagEnabled && wideBuf && i % 500 == 499) {
+		if (verbose && diagEnabled && wideBuf && i % 500 == 499) {
 			bool ok = true;
 			for (unsigned off = 0; off < wideBytes; off += widePage) {
 				if (nvt_read(&chip, wideBase + off, wideCur + off, widePage) != 0) {

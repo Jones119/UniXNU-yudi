@@ -298,6 +298,7 @@ def main():
         'instance_size': hex(INSTANCE_SIZE),
         'owned_slots': owned,
         'source_sha256': digest(ROOT / 'scripts/YudiTouch.cpp'),
+        'log_config_sha256': digest(ROOT / 'scripts/YudiLogConfig.h'),
         'archive_sha256': digest(archive),
         'bindings': {k: hex(v) for k, v in sorted(bindings.items())},
         'runtime_qualified': False,

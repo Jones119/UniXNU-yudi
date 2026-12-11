@@ -29,7 +29,9 @@
 #include <pexpert/pexpert.h>
 
 #include "OriginalHidDeviceABI.h"
+#include "YudiLogConfig.h"
 
+extern "C" int yudi_log_enabled(unsigned module, unsigned level);
 extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *);
 extern "C" void yudi_touch_static_init(void) __asm__("__GLOBAL__sub_I_YudiTouch.cpp");
@@ -492,7 +494,8 @@ void yudiTouchGuard(void *, wait_result_t)
 			published = true;
 			IOLog("yudi-touch: pair at +%u ms (0x0d/4)\n", ms);
 		}
-		if (driver && ms >= nextStatusMs) {
+		if (driver && ms >= nextStatusMs &&
+		    yudi_log_enabled(YUDI_LOG_TOUCH, 2)) {
 			IOService *service = OSDynamicCast(IOService, driver);
 			OSObject *hidSupport = driver->copyProperty("HIDServiceSupport");
 			IORegistryEntry *parent = driver->getParentEntry(gIOServicePlane);
@@ -521,6 +524,9 @@ void yudiTouchGuard(void *, wait_result_t)
 	// display sleep/wake without republishing the pair or changing behavior.
 	for (;;) {
 		IOSleep(30000);
+		if (!yudi_log_enabled(YUDI_LOG_TOUCH, 2)) {
+			continue;
+		}
 		IORegistryEntry *driver = device ? findEventDriver(device, 4) : nullptr;
 		IOService *service = driver ? OSDynamicCast(IOService, driver) : nullptr;
 		OSObject *hidSupport = driver ? driver->copyProperty("HIDServiceSupport") : nullptr;
