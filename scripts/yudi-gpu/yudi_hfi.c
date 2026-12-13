@@ -115,6 +115,58 @@ int yudi_hfi_gen7_ack_parse(const uint32_t *ack, unsigned dwords,
     return YUDI_HFI_GEN7_ACK_OK;
 }
 
+int yudi_hfi_get_value_reply_parse(const uint32_t *reply, unsigned dwords,
+                                   uint32_t request, uint32_t *payload,
+                                   unsigned capacity_dwords,
+                                   YudiHfiGetValueReply *out)
+{
+    YudiHfiMessage response, request_message;
+    unsigned expected, payload_dwords;
+
+    if (!reply || !out || !request ||
+        (!payload && capacity_dwords != 0) ||
+        (payload && capacity_dwords == 0))
+        return YUDI_HFI_GET_VALUE_INVALID;
+    if (yudi_hfi_msg_parse(request, &request_message) ||
+        request_message.id != YUDI_HFI_MSG_GET_VALUE ||
+        request_message.type != YUDI_HFI_MSG_TYPE_CMD)
+        return YUDI_HFI_GET_VALUE_INVALID;
+    if (dwords < 2)
+        return YUDI_HFI_GET_VALUE_TRUNCATED;
+    if (yudi_hfi_msg_parse(reply[0], &response))
+        return YUDI_HFI_GET_VALUE_BAD_HEADER;
+    if (response.type != YUDI_HFI_MSG_TYPE_ACK)
+        return YUDI_HFI_GET_VALUE_NOT_ACK;
+    if (response.size_bytes < 8)
+        return YUDI_HFI_GET_VALUE_BAD_HEADER;
+
+    payload_dwords = response.size_bytes / 4 - 2;
+    if (payload_dwords > YUDI_HFI_GET_VALUE_MAX_DWORDS)
+        return YUDI_HFI_GET_VALUE_UNSUPPORTED;
+    expected = payload_dwords + 2;
+    if (dwords < expected)
+        return YUDI_HFI_GET_VALUE_TRUNCATED;
+    if (dwords > expected)
+        return YUDI_HFI_GET_VALUE_EXTRA;
+
+    if (((reply[1] ^ request) >> 20) & 0xfff)
+        return YUDI_HFI_GET_VALUE_SEQ_MISMATCH;
+    if (reply[1] != request)
+        return YUDI_HFI_GET_VALUE_REQUEST_MISMATCH;
+    if (payload_dwords > capacity_dwords)
+        return YUDI_HFI_GET_VALUE_NO_SPACE;
+
+    /* Commit outputs only after every validation succeeds. */
+    for (unsigned i = 0; i < payload_dwords; ++i)
+        payload[i] = reply[2 + i];
+    out->response_header = reply[0];
+    out->request_header = reply[1];
+    out->payload_dwords = payload_dwords;
+    out->has_value = payload_dwords != 0;
+    out->value = payload_dwords ? reply[2] : 0;
+    return YUDI_HFI_GET_VALUE_OK;
+}
+
 int yudi_hfi_msg_parse(uint32_t header, YudiHfiMessage *out)
 {
     if (!out) return -1;
