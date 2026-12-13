@@ -10,7 +10,27 @@ B=${YUDI_GPU_BUILD:-"$ROOT/build/yudi-gpu-host"}
 METAL_BUILD="$B/adreno-metal"
 COMPONENT="$ROOT/components/AdrenoMetal"
 PATCH="$ROOT/metal/patches/adreno-metal-yudi-a730.patch"
-REPORT="$ROOT/metal/reports/run-results.txt"
+RECORD=0
+
+case "${1:-}" in
+    --record) RECORD=1 ;;
+    "") ;;
+    -h|--help)
+        echo "usage: $0 [--record]"
+        echo "  default: write build/yudi-gpu-metal/run-results.txt"
+        echo "  --record: also replace the tracked metal/reports/run-results.txt"
+        exit 0 ;;
+    *)
+        echo "unknown argument: $1" >&2
+        echo "usage: $0 [--record]" >&2
+        exit 2 ;;
+esac
+
+if [ "$RECORD" -eq 1 ]; then
+    REPORT="$ROOT/metal/reports/run-results.txt"
+else
+    REPORT="$ROOT/build/yudi-gpu-metal/run-results.txt"
+fi
 CC=${CC:-clang}
 CXX=${CXX:-clang++}
 
@@ -24,6 +44,7 @@ echo "== S3 Metal/IOGPU host tests =="
 echo "worktree: $ROOT"
 echo "UniXNU:   $UNIXNU"
 echo "build:    $METAL_BUILD"
+echo "log:      $REPORT ($([ "$RECORD" -eq 1 ] && echo record || echo transient))"
 echo "component: $COMPONENT_BRANCH @ $COMPONENT_HEAD (patch target b25e48e..$COMPONENT_HEAD)"
 echo "date:     $(date -Is)"
 echo
