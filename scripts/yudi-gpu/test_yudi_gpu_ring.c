@@ -1,0 +1,343 @@
+/* SPDX-License-Identifier: BSD-2-Clause-Patent */
+#include <stdio.h>
+
+#include "test_yudi_gpu_fake.h"
+#include "yudi_gpu_ring.h"
+
+static int failures;
+
+#define CHECK(condition) do { \
+    if (!(condition)) { \
+        printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #condition); \
+        ++failures; \
+    } \
+} while (0)
+
+static FakeMem mem;
+static FakeRegs regs;
+
+static void default_config(YudiGpuRingConfig *config)
+{
+    memset(config, 0, sizeof(*config));
+    config->rb_base = 0x800;
+    config->rb_cntl = 0x802;
+    config->rb_rptr_addr = 0x804;
+    config->rb_rptr = 0x806;
+    config->rb_wptr = 0x807;
+    config->rb_scratch = 0x885;
+    config->ring_bytes = 8192;
+    config->block_bytes = 32;
+    config->fence_word_offset = 4;
+    config->indirect_opcode = 0x3f;
+    config->fence_opcode = 0x46;
+    config->fence_event = 0x31;
+    config->fence_enable_bit = 27;
+    config->fence_irq_bit = 31;
+}
+
+static int setup(YudiGpuBo *ring_bo, YudiGpuBo *fence_bo, YudiGpuRing *ring,
+                 YudiGpuRingConfig *config, uint32_t rb_rptr)
+{
+    const YudiGpuMemOps *ops = fake_mem_init(&mem);
+    const YudiGpuRegOps *rops = fake_regs_init(&regs);
+
+    default_config(config);
+    config->rb_rptr = rb_rptr;
+    if (yudi_gpu_bo_alloc(ring_bo, ops, 8192, 8192,
+                          YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) !=
+        YUDI_GPU_BO_OK)
+        return -1;
+    if (yudi_gpu_bo_map(ring_bo, 0x10000000u) != YUDI_GPU_BO_OK)
+        return -1;
+    if (yudi_gpu_bo_alloc(fence_bo, ops, 4096, 0,
+                          YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) !=
+        YUDI_GPU_BO_OK)
+        return -1;
+    if (yudi_gpu_bo_map(fence_bo, 0x20000000u) != YUDI_GPU_BO_OK)
+        return -1;
+    return yudi_gpu_ring_program(ring, rops, ring_bo, fence_bo, config);
+}
+
+static void test_program_and_submit(void)
+{
+    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuRing ring;
+    YudiGpuRingConfig config;
+    YudiFence fence;
+    FakeClock clock;
+    uint32_t fence_value = 0, observed = 0;
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) == YUDI_GPU_RING_OK);
+    CHECK(ring.programmed && !ring.poisoned && ring.uses_register_rptr);
+    CHECK(regs.words[0x800] == 0x10000000u);
+    CHECK(regs.words[0x801] == 0);
+    CHECK(regs.words[0x802] == 0x20au);
+    CHECK(regs.words[0x804] == 0x20000000u);
+    CHECK(regs.words[0x805] == 0);
+    CHECK(regs.words[0x807] == 0);
+    CHECK(regs.words[0x885] == 0);
+    CHECK(*fake_bo_word(&fence_bo, 0) == 0);
+    CHECK(mem.cache_clean == 1);
+    CHECK(regs.words[0x806] == 0);
+
+    CHECK(yudi_gpu_ring_submit_ib(&ring, 0x30000000u, 16, &fence_value) ==
+          YUDI_GPU_RING_OK);
+    CHECK(fence_value == 1 && ring.last_fence == 1);
+    CHECK(ring.submissions == 1);
+    CHECK(regs.words[0x807] == 9);
+    CHECK(*fake_bo_word(&ring_bo, 0) == yudi_gpu_pm4_type7(0x3f, 3));
+    CHECK(*fake_bo_word(&ring_bo, 4) == 0x30000000u);
+    CHECK(*fake_bo_word(&ring_bo, 8) == 0);
+    CHECK(*fake_bo_word(&ring_bo, 12) == 16);
+    CHECK(*fake_bo_word(&ring_bo, 16) == yudi_gpu_pm4_type7(0x46, 4));
+    CHECK(*fake_bo_word(&ring_bo, 20) ==
+          (0x31u | (UINT32_C(1) << 27) | (UINT32_C(1) << 31)));
+    CHECK(*fake_bo_word(&ring_bo, 24) == 0x20000004u);
+    CHECK(*fake_bo_word(&ring_bo, 28) == 0);
+    CHECK(*fake_bo_word(&ring_bo, 32) == 1);
+
+    CHECK(yudi_fence_init(&fence, &fence_bo, 4) == YUDI_GPU_BO_OK);
+    CHECK(yudi_fence_arm(&fence, fence_value) == YUDI_GPU_BO_OK);
+    *fake_bo_word(&fence_bo, 4) = fence_value;
+    fake_clock_init(&clock, 1);
+    CHECK(yudi_fence_wait(&fence, &clock.ops, 100, &observed) ==
+          YUDI_FENCE_COMPLETE);
+
+    CHECK(yudi_gpu_ring_submit_ib(&ring, 0x30001000u, 8, &fence_value) ==
+          YUDI_GPU_RING_OK);
+    CHECK(fence_value == 2);
+    CHECK(regs.words[0x807] == 18);
+    CHECK(*fake_bo_word(&ring_bo, 36) == yudi_gpu_pm4_type7(0x3f, 3));
+    CHECK(*fake_bo_word(&ring_bo, 52) == yudi_gpu_pm4_type7(0x46, 4));
+    CHECK(*fake_bo_word(&ring_bo, 68) == 2);
+}
+
+static void test_wrap_and_capacity(void)
+{
+    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuRing ring;
+    YudiGpuRingConfig config;
+    uint32_t fence_value = 0;
+    uint32_t words[3000];
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) == YUDI_GPU_RING_OK);
+    regs.words[0x806] = 2040;
+    ring.next = 2044;
+    CHECK(yudi_gpu_ring_submit_ib(&ring, 0x30002000u, 4, &fence_value) ==
+          YUDI_GPU_RING_OK);
+    CHECK(fence_value == 1);
+    CHECK(regs.words[0x807] == 5);
+    CHECK(*fake_bo_word(&ring_bo, 2044u * 4u) ==
+          yudi_gpu_pm4_type7(0x3f, 3));
+    CHECK(*fake_bo_word(&ring_bo, 2045u * 4u) == 0x30002000u);
+    CHECK(*fake_bo_word(&ring_bo, 2047u * 4u) == 4);
+    CHECK(*fake_bo_word(&ring_bo, 0) == yudi_gpu_pm4_type7(0x46, 4));
+    CHECK(*fake_bo_word(&ring_bo, 8) == 0x20000004u);
+    CHECK(*fake_bo_word(&ring_bo, 16) == 1);
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) == YUDI_GPU_RING_OK);
+    for (unsigned i = 0; i < 3000; ++i) words[i] = i;
+    CHECK(yudi_gpu_ring_submit_words(&ring, words, 3000, &fence_value) ==
+          YUDI_GPU_RING_CAPACITY);
+    CHECK(!ring.poisoned);
+    CHECK(regs.words[0x807] == 0);
+}
+
+static void test_rptr_sources_and_errors(void)
+{
+    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuRing ring;
+    YudiGpuRingConfig config;
+    uint32_t rptr = 0, fence_value = 0;
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) == YUDI_GPU_RING_OK);
+    regs.words[0x806] = 7;
+    CHECK(yudi_gpu_ring_read_rptr(&ring, &rptr) == YUDI_GPU_RING_OK);
+    CHECK(rptr == 7 && ring.rptr_shadow == 7);
+    regs.words[0x806] = 2048;
+    CHECK(yudi_gpu_ring_read_rptr(&ring, &rptr) == YUDI_GPU_RING_IO);
+    CHECK(ring.poisoned);
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0) == YUDI_GPU_RING_OK);
+    CHECK(!ring.uses_register_rptr);
+    CHECK(yudi_gpu_ring_read_rptr(&ring, &rptr) == YUDI_GPU_RING_OK);
+    CHECK(rptr == 0);
+    *fake_bo_word(&fence_bo, 0) = 7;
+    CHECK(yudi_gpu_ring_read_rptr(&ring, &rptr) == YUDI_GPU_RING_OK);
+    CHECK(rptr == 7);
+    CHECK(mem.cache_invalidate >= 2);
+
+    CHECK(yudi_gpu_ring_write_wptr(&ring, 2048) == YUDI_GPU_RING_INVALID);
+    regs.fail_write_at = regs.writes + 1;
+    CHECK(yudi_gpu_ring_write_wptr(&ring, 8) == YUDI_GPU_RING_IO);
+    CHECK(ring.poisoned);
+    regs.fail_write_at = 0;
+    CHECK(yudi_gpu_ring_submit_ib(&ring, 0x30000000u, 4, &fence_value) ==
+          YUDI_GPU_RING_STATE);
+}
+
+static void test_idle_and_irq(void)
+{
+    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuRing ring;
+    YudiGpuRingConfig config;
+    FakeClock clock;
+    uint32_t fence_value = 0, status = 0;
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) == YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_submit_ib(&ring, 0x30000000u, 4, &fence_value) ==
+          YUDI_GPU_RING_OK);
+    fake_clock_init(&clock, 10);
+    CHECK(yudi_gpu_ring_idle(&ring, &clock.ops, 25) == YUDI_GPU_RING_TIMEOUT);
+    regs.words[0x806] = ring.next;
+    fake_clock_init(&clock, 10);
+    CHECK(yudi_gpu_ring_idle(&ring, &clock.ops, 25) == YUDI_GPU_RING_OK);
+
+    regs.irq_rc = 0;
+    regs.irq_status = 5;
+    CHECK(yudi_gpu_ring_irq_wait(&ring, 0x10, 100, &status) ==
+          YUDI_GPU_RING_OK);
+    CHECK(regs.irq_waits == 1 && status == 5);
+    regs.irq_rc = 1;
+    CHECK(yudi_gpu_ring_irq_wait(&ring, 0x10, 100, &status) ==
+          YUDI_GPU_RING_TIMEOUT);
+    regs.irq_rc = -1;
+    CHECK(yudi_gpu_ring_irq_wait(&ring, 0x10, 100, &status) ==
+          YUDI_GPU_RING_IO);
+    CHECK(!ring.poisoned);
+}
+
+static void test_invalid_program(void)
+{
+    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuRing ring;
+    YudiGpuRingConfig config;
+    const YudiGpuMemOps *ops = fake_mem_init(&mem);
+    const YudiGpuRegOps *rops = fake_regs_init(&regs);
+
+    default_config(&config);
+    CHECK(yudi_gpu_bo_alloc(&ring_bo, ops, 8192, 8192,
+                            YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) ==
+          YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_map(&ring_bo, 0x10000000u) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_alloc(&fence_bo, ops, 4096, 0,
+                            YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) ==
+          YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_map(&fence_bo, 0x20000000u) == YUDI_GPU_BO_OK);
+
+    config.fence_word_offset = 2;
+    CHECK(yudi_gpu_ring_program(&ring, rops, &ring_bo, &fence_bo, &config) ==
+          YUDI_GPU_RING_INVALID);
+    default_config(&config);
+    config.ring_bytes = 4096;
+    CHECK(yudi_gpu_ring_program(&ring, rops, &ring_bo, &fence_bo, &config) ==
+          YUDI_GPU_RING_INVALID);
+    default_config(&config);
+    config.block_bytes = 24;
+    CHECK(yudi_gpu_ring_program(&ring, rops, &ring_bo, &fence_bo, &config) ==
+          YUDI_GPU_RING_INVALID);
+    default_config(&config);
+    CHECK(regs.writes == 0);
+    CHECK(yudi_gpu_ring_program(&ring, rops, &ring_bo, &fence_bo, &config) ==
+          YUDI_GPU_RING_OK);
+    CHECK(regs.writes > 0);
+}
+
+static void test_pm4_vectors(void)
+{
+    CHECK(yudi_gpu_pm4_type7(0x26, 0) == 0x70268000u);
+    CHECK(yudi_gpu_pm4_type7(0x10, 1) == 0x70100001u);
+    CHECK(yudi_gpu_pm4_type7(0x3d, 3) == 0x703d8003u);
+    CHECK(yudi_gpu_pm4_type7(0x17, 1) == 0x70970001u);
+    CHECK(yudi_gpu_pm4_type7(0x48, 7) == 0x70c80007u);
+}
+
+static void test_unfenced_submit(void)
+{
+    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuRing ring;
+    YudiGpuRingConfig config;
+    FakeClock clock;
+    uint32_t fence_value = 0xff;
+    const uint32_t words[] = { 0x70100001u, 0xdeadbeefu };
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
+          YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_submit_words_unfenced(&ring, words, 2,
+                                              &fence_value) ==
+          YUDI_GPU_RING_OK);
+    CHECK(fence_value == 0 && ring.last_fence == 0);
+    CHECK(ring.submissions == 1 && ring.next == 2);
+    CHECK(regs.words[0x807] == 2);
+    CHECK(*fake_bo_word(&ring_bo, 0) == 0x70100001u);
+    CHECK(*fake_bo_word(&ring_bo, 4) == 0xdeadbeefu);
+    CHECK(*fake_bo_word(&ring_bo, 8) == 0);
+    regs.words[0x806] = 2;
+    fake_clock_init(&clock, 1);
+    CHECK(yudi_gpu_ring_idle(&ring, &clock.ops, 100) == YUDI_GPU_RING_OK);
+}
+
+static void test_known_ib_chain(void)
+{
+    YudiGpuBo ring_bo, fence_bo, ib_bo;
+    YudiGpuRing ring;
+    YudiGpuRingConfig config;
+    YudiFence fence;
+    FakeClock clock;
+    uint32_t seq = 0, observed = 0;
+    const uint32_t known[] = { 0x70100001u, 0xdeadbeefu };
+
+    /* A known, self-contained IB.  This is the submission shape only: it is
+     * not a rendered image and proves no firmware or GPU execution. */
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
+          YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_bo_alloc(&ib_bo, ring.ring_bo->ops, 4096, 0,
+                            YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) ==
+          YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_map(&ib_bo, 0x30000000u) == YUDI_GPU_BO_OK);
+    memcpy(ib_bo.allocation.cpu, known, sizeof(known));
+    CHECK(yudi_gpu_bo_cache_sync(&ib_bo, 0, sizeof(known),
+                                 YUDI_GPU_CACHE_CLEAN) == YUDI_GPU_BO_OK);
+
+    CHECK(yudi_gpu_ring_submit_ib(&ring, ib_bo.iova, 2, &seq) ==
+          YUDI_GPU_RING_OK);
+    CHECK(seq == 1);
+    CHECK(*fake_bo_word(&ring_bo, 0) == yudi_gpu_pm4_type7(0x3f, 3));
+    CHECK(*fake_bo_word(&ring_bo, 4) == 0x30000000u);
+    CHECK(*fake_bo_word(&ring_bo, 12) == 2);
+    CHECK(*fake_bo_word(&ring_bo, 16) == yudi_gpu_pm4_type7(0x46, 4));
+
+    CHECK(yudi_fence_init(&fence, &fence_bo, 4) == YUDI_GPU_BO_OK);
+    CHECK(yudi_fence_arm(&fence, seq) == YUDI_GPU_BO_OK);
+    /* The device writes the timestamp; the fake does it on its behalf. */
+    *fake_bo_word(&fence_bo, 4) = seq;
+    fake_clock_init(&clock, 1);
+    CHECK(yudi_fence_wait(&fence, &clock.ops, 100, &observed) ==
+          YUDI_FENCE_COMPLETE);
+    CHECK(observed == seq);
+
+    regs.words[0x806] = ring.next;
+    fake_clock_init(&clock, 1);
+    CHECK(yudi_gpu_ring_idle(&ring, &clock.ops, 100) == YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_bo_unmap(&ib_bo) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_release(&ib_bo) == YUDI_GPU_BO_OK);
+}
+
+int main(void)
+{
+    test_program_and_submit();
+    test_wrap_and_capacity();
+    test_rptr_sources_and_errors();
+    test_idle_and_irq();
+    test_invalid_program();
+    test_pm4_vectors();
+    test_unfenced_submit();
+    test_known_ib_chain();
+
+    if (failures) {
+        printf("test-yudi-gpu-ring: %d failure(s)\n", failures);
+        return 1;
+    }
+    printf("test-yudi-gpu-ring: PASS\n");
+    return 0;
+}
