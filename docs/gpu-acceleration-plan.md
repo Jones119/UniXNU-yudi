@@ -1705,6 +1705,29 @@ sequence 仅属于 `yudi-icc-sampler-v1` 后端域：每个 DRV 轮次和每个 
 
 完整 `bash scripts/yudi-gpu/run-host-tests.sh` 返回 0：**33 条 `PASS:` C 测试输出**（含 ICC commit 与接入的隔离 GMU/HFI 套件；原 30 条唯一标签无回退），clock/RSC history/topology/VM diff/client audit/sampler-log Python 套件全部通过；`yudi_icc_commit.c`、`yudi_gmu.c`、`yudi_hfi.c` arm64 freestanding 编译成功，符号门仅允许 `_yudi_pl_*`、`_yudi_vm_*`、`_yudi_icc_txn_*`、`_AdrenoFirmwarePlanGmu` 和 stack guard；`git diff --check` 通过。该模块尚未加入 `build-yudi-gpu-clock-probe.py` 的 kernel archive，`send_allowed`、`absolute_commit_allowed`、`real_ddr_commit` 和 CM3/HFI 释放门继续关闭。下一步仍是实现平台 transport 与真实 client census/owner/generation/freshness 取证，而不是用合成 fixture 放行提交。
 
+### 4.7.42 EXEC stage31 离线设计归档（2026-12-13，未实现/未上机）
+
+S2/S4 的 stage31 EXEC 内容目前只是**离线验收设计**，不是已接入的启动阶段：stage31 仍以“仅 FW_INIT、不写 HFI INIT”为边界，后续 HFI INIT + 一条匹配 ACK 才进入 stage32；BO/SMMU/CP/ring/fence 不因这份设计自动获得执行或上机许可。
+
+设计输入：
+
+- [stage31-line-contract.draft.json](file:///home/gaojie/work/UniXNU-Yudi/s4-verify/contracts/stage31-line-contract.draft.json)：`status=draft`，其中 EXEC 要求映射时证明 ring/fence BO 非别名、CP 只在显式 quiesce 后重置、fence target/observed 与最后提交的 IB 一致、超时后 ring/fence 可安全保留；这些字段和正则均待 owner 批准，不能用于正式验收。
+- [03-stage31-acceptance.md](file:///home/gaojie/work/UniXNU-Yudi/s4-verify/reports/03-stage31-acceptance.md)：明确截至 2026-12-13 19:55 **没有 stage31+ 真机日志、stage31 未验收**；stage30 的 `yudi-icc-sampler-v1` 解析器不得直接复用于 stage31，必须显式声明新 domain/schema。
+
+当前实现边界：`yudi_gpu_bo`、`yudi_fence`、`yudi_gpu_ring`、`yudi_a730_cp` 只有主机假后端测试和 arm64 编译/符号门；它们**不在** candidate-591a95bc 的 linked GPU archive 中。没有新增 stage31 探针、没有把 EXEC 提交路径接入 `YudiGpuClockProbe.cpp`、没有内核候选重建、没有默认启动参数或分发配置。
+
+因此 `hardware_tested=false`、`default_build=false`、`distributed=false`、`device_operation=false`。本设计不得表述为“CP/EXEC stage31 已实现”或“fence/ring 已在硬件验证”。下一步需先定义并评审精确的 stage31 结构化日志/schema、真实平台 BO/SMMU/ring 后端和隔离的探针入口，再按“主机测试 → 链接候选 → 单独授权真机”的顺序推进。
+
+### 4.7.43 ICC commit 三态提交证据与 GMU 安全拒绝（2026-12-13，主机侧）
+
+核心 `yudi_icc_commit.[ch]` 已移除 `yudi_gmu.h` 依赖，改用中立的 `YUDI_ICC_XFER_OK/PENDING/TIMEOUT/REJECTED` 和 `YUDI_ICC_SUBMISSION_UNKNOWN/NOT_SUBMITTED/SUBMITTED`；GMU 绑定拆到 `yudi_icc_commit_gmu.[ch]`，只在适配层映射 `YUDI_GMU_DDR_*`。arm64 核心对象没有 GMU 未定义符号。
+
+每次 transport 调用必须显式填写 submission；零初始化是 UNKNOWN，表示“可能已写出”，不再默认未提交。`YudiIccCommitResult` 分别记录 `transport_calls`、`submitted_segments`、`succeeded_segments`、`segments_done`、`active/last_segment`、`last_complete`、`partial_send`、`generation_changed_after_send`、`protocol_error`，并独立区分 `retained`、`hardware_retained` 与 `ledger_unsynced`。`sent` 只表示至少一段已提交或状态不明。
+
+no-change 在 `yudi_icc_commit_run()` 仍为 `OK + no_change=1 + sent=0`，GMU 适配转为 `YUDI_GMU_DDR_REJECTED=3`；只有零 transport 调用的证据/计划拒绝，或唯一一次调用被明确证明 NOT_SUBMITTED、`REJECTED`、complete=0、cleanup=0 且无 generation 变化，才允许返回 3。任何前段成功、UNKNOWN/SUBMITTED、partial、generation 变化、cleanup 失败或协议矛盾都 retained，GMU 按 TIMEOUT/PENDING/硬失败 poison，不能整批重试。账本未同步不等于 TCS 硬件仍需保留；全部 payload 完成后的 ledger publication 失败单独标记。
+
+新增回归覆盖 no-change→3→GMU PREREQUISITE/不 poison/CM3 不释放及同 session 去 freshness 后重试成功、预检拒绝、REJECTED+SUBMITTED/UNKNOWN 协议矛盾、两段计划的第二段 REJECTED/TIMEOUT/PENDING/cleanup 失败、段间和第二段后 generation 变化、txn exec 异常状态及 binding 计数。完整共享套件 rc=0；这些仍是主机假 transport 证据，真实 XNU transport/client census/owner/freshness 未闭合。
+
 ### 4.8 模块日志开关与降噪（2026-12-08）
 
 D1D23DE3 的 19,088 行 stream 中，`yudi-vflush` 为 17,188 行（约 90%），SPI 报告/扫描细节次之。为避免下一阶段日志被覆盖，新增统一运行期开关：
