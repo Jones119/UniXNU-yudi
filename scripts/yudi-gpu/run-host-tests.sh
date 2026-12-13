@@ -111,6 +111,11 @@ clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -I "$HERE" "$HERE/test_yudi_hfi.c" "$HERE/yudi_hfi.c" \
   -o "$OUT/test-yudi-hfi-san"
 "$OUT/test-yudi-hfi-san"
+# S1 GMU/HFI slice: CM3 release gating, ddr_commit result paths, HFI queue
+# table/ring corruption and gen7 ACK. Kept in its own script but always run
+# from the shared suite so integration cannot silently skip it.
+UNIXNU="$UNIXNU" YUDI_GMU_FW="$FW" YUDI_GPU_BUILD="$OUT" \
+  bash "$HERE/run-gmu-tests.sh"
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -I "$HERE" "$HERE/test_yudi_gpu_measure.c" "$HERE/yudi_gpu_measure.c" \
   -o "$OUT/test-yudi-gpu-measure-san"
@@ -359,6 +364,18 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
     case "$symbol" in
       U|_yudi_pl_*|_yudi_vm_*|_yudi_icc_txn_*|___stack_chk_fail|___stack_chk_guard) ;;
       *) printf 'Unexpected ICC commit undefined symbol: %s\n' "$symbol" >&2; exit 1 ;;
+    esac
+  done
+  for symbol in $(xcrun llvm-nm -u "$OUT/arm64/yudi_gmu.o"); do
+    case "$symbol" in
+      U|_AdrenoFirmwarePlanGmu|___stack_chk_fail|___stack_chk_guard) ;;
+      *) printf 'Unexpected GMU undefined symbol: %s\n' "$symbol" >&2; exit 1 ;;
+    esac
+  done
+  for symbol in $(xcrun llvm-nm -u "$OUT/arm64/yudi_hfi.o"); do
+    case "$symbol" in
+      U) ;;
+      *) printf 'Unexpected HFI undefined symbol: %s\n' "$symbol" >&2; exit 1 ;;
     esac
   done
 fi
