@@ -2,11 +2,12 @@
 
 - 日期：2026-12-13
 - 设备工作树：`/home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal`
-- 设备基线：`gpu-metal` @ `896d1d33`（route30-baseline）
-- 组件基线：`AdrenoMetal` @ `b25e48e`
-- 组件分支/实际 HEAD：`yudi/a730-metal-transport` @ `2b49dd4`（`fe40dda` 仅为中间提交，不是最终 pin）
+- 设备基线：`gpu-metal` 从 `896d1d33` 起步；本轮已 `git merge --ff-only route30-baseline` 到 `b36cfb15`（未 rebase、未合并其他分支）
+- 组件基线：`AdrenoMetal` @ `b25e48e51dfdf4b3889ede6e701ab7dd59929a03`（tree `d3c891f0a056ddad9fe6ba4a27cc62a66dad7ca6`）
+- 组件分支/实际 HEAD：`yudi/a730-metal-transport` @ `2b49dd4ffc129786895416a426a147bfd9624cd7`（tree `0d8176f014562a2bb876667a8fccc99a9b7edb67`；`fe40dda` 仅为中间提交，不是最终 pin）
 - 组件 patch：[adreno-metal-yudi-a730.patch](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/patches/adreno-metal-yudi-a730.patch)
-- patch 为 `b25e48e..2b49dd4` 的合并 diff，含 stock FDT 校准后的 model/compatible/13 级功耗/初始索引 11；已在 `AdrenoMetal` @ `b25e48e` 上 `git apply --check` 通过。
+- patch SHA-256：`9169951e0148589a629c2b1f08c198e85b1615b22969def5b09f4b4ac4ef837d`
+- patch 为 `b25e48e..2b49dd4` 的合并 diff，含 stock FDT 校准后的 model/compatible/13 级功耗/初始索引 11。**不仅 `git apply --check` 通过**：已在临时 detached worktree 从 `b25e48e` 应用并 `git add -A`，`write-tree` 得到 `0d8176f0…`，与 `2b49dd4` tree 完全相同；`git diff --cached --exit-code 2b49dd4` 与 `git diff --exit-code 2b49dd4` 均为空。patch 与 `git diff b25e48e..2b49dd4` 逐字节一致。复现脚本：[verify_patch_tree.sh](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/tests/verify_patch_tree.sh)。
 
 ## 1. 交付物
 
@@ -16,7 +17,8 @@
 | 缺失 selector/structure 清单 | [missing-selectors-structures.md](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/reports/missing-selectors-structures.md) | provider 168..214、userclient 186..188、私有结构、前端 stub、Adreno wire 4 项缺口 |
 | Chip profile | [chip-profile-yudi-a730v3.json](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/reports/chip-profile-yudi-a730v3.json) | A730v3 / gen7-4-0 / chip 0x07030002 / GMEM 2 MiB / hbb 16 / UBWC 4.0 / FD725（expected） |
 | 前端 fake transport 验证 | [fake_transport_test.cpp](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/components/AdrenoMetal/tests/fake_transport_test.cpp) | 真实 `NativeAdrenoClient` + 镜像前端 tunnel/`runTest`，含失败路径 |
-| ABI 静态检查 | [check_abi_contract.py](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/tests/check_abi_contract.py) | 解析 ABI 头、两张内核 dispatch 表、size switch、tunnel magic、源码 hash |
+| ABI 静态检查 | [check_abi_contract.py](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/tests/check_abi_contract.py) | 解析 ABI 头、两张内核 dispatch 表、size switch、tunnel magic、源码 hash；区分 AGX wrapper 与核心 dispatch |
+| Patch 树一致性 | [verify_patch_tree.sh](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/tests/verify_patch_tree.sh) | 临时 detached worktree：`b25e48e` + patch → tree 必须等于 `2b49dd4`；退出时删除临时 worktree |
 | 统一测试入口 | [run-metal-tests.sh](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/run-metal-tests.sh) | 仅本 worktree；不接集成会话前可直接运行 |
 | 本轮真实输出 | [run-results.txt](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/reports/run-results.txt) | `rc=0`，完整 PASS/GAP 行 |
 
@@ -40,6 +42,7 @@
 - `metal/reports/run-results.txt`
 - `metal/reports/delivery.md`
 - `metal/tests/check_abi_contract.py`
+- `metal/tests/verify_patch_tree.sh`
 - `metal/patches/adreno-metal-yudi-a730.patch`
 - `components/AdrenoMetal/`：组件独立 worktree（不是设备仓库内容）
 
@@ -49,13 +52,15 @@
 
 ```sh
 cd /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal
-./run-metal-tests.sh
+./run-metal-tests.sh            # 日志只写 build/yudi-gpu-metal/run-results.txt
+./run-metal-tests.sh --record   # 仅在需要更新受控验证记录时使用
 ```
 
-真实结果（2026-12-13，`rc=0`）：
+真实结果（2026-12-13，`rc=0`；完整记录仅在显式 `--record` 时写入受控文件）：
 
+- **Patch 树一致性**：`APPLY_CHECK_OK` → `git apply` → `INDEX_DIFF_EMPTY` → `WORKTREE_DIFF_EMPTY`；applied tree = component tree = `0d8176f014562a2bb876667a8fccc99a9b7edb67`；patch 与 raw diff 逐字节一致。临时 worktree 已清理，`components/AdrenoMetal` 未加入设备仓库。
 - ABI 静态检查：`PASS abi-enum`、`PASS dispatch`（service 14 项 / publish 18 项）、`PASS sizes`（方法 1..16）、`PASS tunnel`、`PASS mirror`、`PASS profile-source`（header 与 JSON 一致）。
-- 4 个 `GAP`：`SetPriority`/`Note` 被 publish 表声明但无 size/dispatch；`GetDeviceInfo` 只在 tunnel 可达；`BoImport` 声明但 `dispatch` 返回 `kIOReturnUnsupported`。
+- 4 个 `GAP` 的准确表述：17/18 只在 AGX `runTimed` 包装层实现，核心 size/dispatch 没有；15 核心与 AGX/tunnel 已实现，但独立 `NativeAdrenoGpuClient` 直连表只有 14 项；16 在 AGX 包装层调用 `importBo`，核心 `dispatch` 仍显式 `kIOReturnUnsupported`。详见 [METAL-5](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/reports/missing-selectors-structures.md#35-adreno-user-client-wire-契约缺口metal-5)。
 - fake transport：`PASS abi-layout`、`PASS frontend`（`verified=4`，17 步，fence=1）、`PASS frontend-failure`（submit 拒绝被上报，fence 保持 0）、`PASS client`（真实 `NativeAdrenoClient` 全流程）、`PASS client-failures`（版本、open 超时、submit 超时、坏 IB、记录大小、未知方法）。
 - chip profile：`PASS chip-profile`（`pwr=13/11`，即 13 个 power level、初始索引 11），并明确 FD725/GMEM 未在目标读回。
 - arm64：`clang++ -target arm64-apple-ios17.0` 生成 Mach-O arm64 object；新增符号：
@@ -80,7 +85,8 @@ cd /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal
 - 未执行：IOGPU provider/userclient start、Metal device/client/pipeline/drawable、GMU/HFI/ZAP/CP/fence、SMMU、display fence、任何 fastboot/adb/set_active。
 - fake transport 成功只证明 ABI/前端序列与失败路径，**不是 GPU 硬件成功**。
 - 邮箱路径（`Gpu::mailboxMethod`）未在 host 模拟；本轮覆盖 tunnel 路径。
-- `SetPriority`/`Note`/`BoImport` 的“声明-实现”缺口仍需产品决策。
+- 四个 GAP 的完整阻塞矩阵见 [METAL-5](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/reports/missing-selectors-structures.md#35-adreno-user-client-wire-契约缺口metal-5)：均不阻塞当前 E1/E2；17/18/16 只阻塞各自对应的优先级、诊断、外部内存子项；15 的 yudi 真值是 Turnip 初始化的硬前置。
+- 未修改共享 `Adreno740`；本轮对它的结论是静态阅读，不是内核路径执行证明。
 
 ## 6. 需要集成会话合并的公共改动
 
@@ -95,8 +101,9 @@ cd /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal
 **不建议。** 建议先完成：
 
 1. 找回并重跑 21H461 provider/userclient/start 三份 audit，确认槽集合未漂移；
-2. 决定 `SetPriority`/`Note`/`BoImport` 是实现还是从 ABI 表删除；
-3. 由 board 代码给出 `NativeAdrenoAbiDeviceInfo` 的 yudi 真值（GMEM、va_start/va_size、gmem_base、hbb），并在目标读回 FD725；
-4. 至少让内核侧 IB 提交/等待 fence 在 fake/真实 transport 上可观测，再谈 Metal pipeline。
+2. 先让 board 给出并核验 `NativeAdrenoAbiDeviceInfo` 的 yudi 真值，保证 AGX/tunnel 的 GetDeviceInfo（15）可达；这是 Turnip 初始化前置；
+3. 明确 17/18/16 是 AGX-only 还是下沉到核心/mailbox/直连路径，并修正 Query 的 host-import 能力声明；不要把“Publish 表有条目”当功能可用；
+4. 在 CP/fence 稳定后分别验证优先级、Note 诊断和外部内存导入；普通自有 BO 的 stage31+ 执行探针不以 17/18/16 为前置；
+5. 至少让内核侧 IB 提交/等待 fence 在 fake/真实 transport 上可观测，再谈 Metal pipeline。
 
 在此之前，本线的结果只应作为 ABI/pipeline 对接与失败路径的基线，不能作为 GPU bring-up 候选。

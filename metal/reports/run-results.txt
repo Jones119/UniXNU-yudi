@@ -2,10 +2,27 @@
 worktree: /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal
 UniXNU:   /home/gaojie/work/UniXNU-Yudi/UniXNU
 build:    /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/build/yudi-gpu-host/adreno-metal
+log:      /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/reports/run-results.txt (record)
 component: yudi/a730-metal-transport @ 2b49dd4 (patch target b25e48e..2b49dd4)
-date:     2026-12-13T18:17:43+08:00
+date:     2026-12-13T19:34:12+08:00
 
-PASS component-patch: /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/patches/adreno-metal-yudi-a730.patch applies cleanly to AdrenoMetal @ b25e48e
+-- 0. component patch reproduces its declared HEAD tree --
+patch:      /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/patches/adreno-metal-yudi-a730.patch
+patch sha256: 9169951e0148589a629c2b1f08c198e85b1615b22969def5b09f4b4ac4ef837d
+base:       b25e48e51dfdf4b3889ede6e701ab7dd59929a03 (tree d3c891f0a056ddad9fe6ba4a27cc62a66dad7ca6)
+component:  2b49dd4ffc129786895416a426a147bfd9624cd7 (tree 0d8176f014562a2bb876667a8fccc99a9b7edb67)
+date:       2026-12-13T19:34:12+08:00
+准备工作区（分离头指针 b25e48e）
+$ git -C <tmp> apply --check /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/patches/adreno-metal-yudi-a730.patch
+APPLY_CHECK_OK
+$ git -C <tmp> apply /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/patches/adreno-metal-yudi-a730.patch
+applied tree: 0d8176f014562a2bb876667a8fccc99a9b7edb67
+$ git -C <tmp> diff --cached --exit-code 2b49dd4ffc129786895416a426a147bfd9624cd7
+INDEX_DIFF_EMPTY
+$ git -C <tmp> diff --exit-code 2b49dd4ffc129786895416a426a147bfd9624cd7
+WORKTREE_DIFF_EMPTY
+PASS patch-tree: applied tree 0d8176f014562a2bb876667a8fccc99a9b7edb67 equals 2b49dd4ffc129786895416a426a147bfd9624cd7
+PASS patch-bytes: patch is byte-identical to git diff b25e48e51dfdf4b3889ede6e701ab7dd59929a03..2b49dd4ffc129786895416a426a147bfd9624cd7
 
 -- 1. static ABI contract --
 PASS abi-enum: methods 1..18 = Query, BoAlloc, BoMap, BoFree, Submit, WaitFence, GetTimestamp, GetStatus, SetMetadata, GetMetadata, CreateQueue, CloseQueue, BoCpuMap, BoCpuUnmap, GetDeviceInfo, BoImport, SetPriority, Note
@@ -14,10 +31,10 @@ PASS sizes: inputSize/outputSize match the publish table for methods 1..16
 PASS tunnel: 'NTNL' magic in driver and in fake transport tunnel path
 PASS mirror: NativeAdrenoUserTest.h sha256=6cd762e0dce1ab37b7365b45d97898e88bb0cb84effbd5443abcfabf4292795d
 PASS profile-source: header and chip-profile JSON agree (A730v3/gen7-4-0, 13 levels, level 11)
-GAP  SetPriority (method 17) is advertised by the publish table but has no inputSize/outputSize or dispatch implementation
-GAP  Note (method 18) is advertised by the publish table but has no inputSize/outputSize or dispatch implementation
-GAP  NativeAdrenoService.cpp direct table has no GetDeviceInfo (method 15); that method is tunnel-only
-GAP  NativeAdrenoPublish.cpp advertises BoImport (16), but NativeAdrenoUserClient::dispatch returns kIOReturnUnsupported
+GAP  SetPriority (method 17): implemented only in AGXDeviceUserClient::runTimed before runCore; no size switch/core case, so mailbox and NativeAdrenoGpuClient paths reject it
+GAP  Note (method 18): implemented only in AGXDeviceUserClient::runTimed before runCore; no size switch/core case, so mailbox and NativeAdrenoGpuClient paths reject it
+GAP  GetDeviceInfo (method 15): core + AGX/tunnel implemented; absent from NativeAdrenoService's 14-entry direct table, so that service rejects selector 15
+GAP  BoImport (method 16): AGX wrapper calls core_->importBo; NativeAdrenoUserClient::dispatch has an explicit unsupported case, so mailbox/direct NativeAdrenoGpuClient paths cannot import
 PASS abi-contract: no core mismatch; gaps are reported above and in metal/reports/missing-selectors-structures.md
 
 -- 2. chip profile + frontend fake transport --
