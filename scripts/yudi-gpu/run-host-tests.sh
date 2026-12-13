@@ -74,6 +74,12 @@ clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -o "$OUT/test-yudi-session-id-san"
 "$OUT/test-yudi-session-id-san"
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+  -I "$HERE" "$HERE/test_yudi_icc_commit.c" "$HERE/yudi_icc_commit.c" \
+  "$HERE/yudi_icc_txn.c" "$HERE/yudi_provider_ledger.c" \
+  "$HERE/yudi_voter_model.c" \
+  -o "$OUT/test-yudi-icc-commit-san"
+"$OUT/test-yudi-icc-commit-san"
+clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -fno-omit-frame-pointer -I "$HERE" \
   "$HERE/test_yudi_icc_sampler.c" "$HERE/yudi_icc_sampler.c" \
   "$HERE/yudi_icc.c" "$HERE/yudi_cmd_db.c" "$HERE/yudi_cx_power.c" \
@@ -227,6 +233,10 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
   xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra -Werror \
     -Wno-incompatible-sysroot -ffreestanding \
     -I "$HERE" \
+    -c "$HERE/yudi_icc_commit.c" -o "$OUT/arm64/yudi_icc_commit.o"
+  xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra -Werror \
+    -Wno-incompatible-sysroot -ffreestanding \
+    -I "$HERE" \
     -c "$HERE/yudi_gpu_access.c" -o "$OUT/arm64/yudi_gpu_access.o"
   xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra -Werror \
     -Wno-incompatible-sysroot -ffreestanding \
@@ -320,7 +330,7 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
       -c "$UNIXNU/kits/ArmSmmu4K/$src.c" -o "$OUT/arm64/$src.o"
   done
   file "$OUT/arm64/yudi_gmu.o" "$OUT/arm64/yudi_gpu_profile.o" "$OUT/arm64/yudi_cmd_db.o" "$OUT/arm64/yudi_cx_power.o" "$OUT/arm64/yudi_gpu_access.o" "$OUT/arm64/yudi_gpu_clock.o" "$OUT/arm64/yudi_gpu_rcg.o" "$OUT/arm64/yudi_gpu_a1.o" "$OUT/arm64/yudi_gx.o" "$OUT/arm64/yudi_hfi.o" "$OUT/arm64/yudi_icc_txn.o" "$OUT/arm64/yudi_gpu_measure.o" "$OUT/arm64/yudi_gpu_hub_ahb.o" "$OUT/arm64/yudi_gpu_hub_audit.o" "$OUT/arm64/yudi_gpu_branch_probe.o" "$OUT/arm64/yudi_gpu_rcg_probe.o" "$OUT/arm64/yudi_gpu_ahb_variant.o" "$OUT/arm64/yudi_gmu_platform.o" "$OUT/arm64/yudi_gmu_prereq.o" "$OUT/arm64/yudi_gmu_audit.o" "$OUT/arm64/yudi_gmu_memory.o" "$OUT/arm64/yudi_gmu_load.o" "$OUT/arm64/ArmSmmu4K.o" "$OUT/arm64/ArmSmmu4KContext.o" "$OUT/arm64/ArmSmmu4KProgram.o" "$OUT/arm64/ArmSmmu4KAudit.o" "$OUT/arm64/ArmSmmu4KStreams.o" "$OUT/arm64/yudi_smmu_audit.o" "$OUT/arm64/yudi_smmu_context.o"
-  file "$OUT/arm64/yudi_provider_ledger.o" "$OUT/arm64/yudi_voter_model.o" "$OUT/arm64/yudi_icc_evidence.o" "$OUT/arm64/yudi_session_id.o" "$OUT/arm64/yudi_icc_sampler.o"
+  file "$OUT/arm64/yudi_provider_ledger.o" "$OUT/arm64/yudi_voter_model.o" "$OUT/arm64/yudi_icc_evidence.o" "$OUT/arm64/yudi_session_id.o" "$OUT/arm64/yudi_icc_sampler.o" "$OUT/arm64/yudi_icc_commit.o"
   for symbol in $(xcrun llvm-nm -u "$OUT/arm64/yudi_session_id.o"); do
     case "$symbol" in
       U) ;;
@@ -343,6 +353,12 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
     case "$symbol" in
       U|_yudi_pl_*|_yudi_session_id_parse|___stack_chk_fail|___stack_chk_guard) ;;
       *) printf 'Unexpected ICC evidence undefined symbol: %s\n' "$symbol" >&2; exit 1 ;;
+    esac
+  done
+  for symbol in $(xcrun llvm-nm -u "$OUT/arm64/yudi_icc_commit.o"); do
+    case "$symbol" in
+      U|_yudi_pl_*|_yudi_vm_*|_yudi_icc_txn_*|___stack_chk_fail|___stack_chk_guard) ;;
+      *) printf 'Unexpected ICC commit undefined symbol: %s\n' "$symbol" >&2; exit 1 ;;
     esac
   done
 fi

@@ -1690,6 +1690,21 @@ sequence 仅属于 `yudi-icc-sampler-v1` 后端域：每个 DRV 轮次和每个 
 
 下一步不是提交投票或启用 display，而是真实 XNU client/floor census、可认证的 owner/generation/freshness、统一锁与跨 voter 顺序。`all_client_requests_complete`、`recomputed_aggregate_ready`、`send_allowed`、`absolute_commit_allowed`、`real_ddr_commit`、CM3/HFI 释放门继续关闭。display `0xaf20000` 首读仍需单独明确授权；任何最终恢复目标也需用户指定，不能自动选择 route24/25/28c/28d/known-good。
 
+### 4.7.41 受门控的 ICC aggregate commit 编排与 ddr_commit 适配（2026-12-13，纯离线）
+
+新增 [yudi_icc_commit.h](file:///home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/scripts/yudi-gpu/yudi_icc_commit.h)/[.c](file:///home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/scripts/yudi-gpu/yudi_icc_commit.c) 及主机测试，把既有 `YudiProviderLedger`、`yudi_icc_txn` 与平台 transport 串成一条受门控的提交路径；**没有 MMIO、RPMh、DDR 访问，没有新候选镜像，也没有设备操作**。
+
+- `yudi_icc_commit_build()` 只从已重算且未变脏的账本生成一个 voter 的排序命令模板。AMC 选择沿用 stock `qcom_icc_pre_aggregate()` 语义：先把所有已占用请求的 node 标记为 touched，再由 `yudi_vm_batch()` 选出 BCM；容量要求至少 `YUDI_VM_MAX_BCMS`。
+- `yudi_icc_commit_run()` 在发送前后都重新检查账本仍是同一已发布候选（generation、`candidate_dirty`、`current_shared_aggregate`、census、topology、session、voter 和 runtime floor）。只有 `topology_complete`、`all_clients_current`、`ledger_recomputed`、`ownership_current`、`unified_lock_held`、`cross_voter_order_valid` 全部为 1 时 `yudi_icc_txn_plan()` 才接受计划。
+- 超时是显式边界：0 采用 1 s 默认值，超过 stock 10 s 上限直接拒绝，不截断、不无限等待。每段 transport 必须 `rc=0`、`complete=1`（`2/unknown` 不算成功）且 `cleanup_rc=0`；任一段失败、generation 变化或 cleanup 非零都进入 RETAINED，后续段不再发送。
+- 全部段完成后再次核对账本，然后把平台提供的 `YudiPlPlatformEvidence`（boot session、read sequence、RSC generation、ownership/lock/order、freshness）交给 `yudi_pl_observe_commit()`；本模块只填 `completion`、ledger/observed generation 和 voter，**不伪造 RSC 代次、会话或完成证据**。账本拒绝时返回 `ERR_COMMIT` 并保持未同步。
+- `yudi_icc_commit_ddr()` 保持 GMU 现有 `int (*)(void *, uint32_t ib_kbps)` 契约：账本中必须已有 `(client_id,node_id)` 的 active 请求且 `peak_kbps` 与传入 IB 完全一致，否则在调用 transport 前拒绝。GMU 释放不接受 no-change 跳过，只有真实发送、全部段完成且 `observe_commit` 成功才返回 0。该适配器**尚未接入任何真实 XNU transport**，因此当前不会执行 RPMh/DDR 写。
+- no-change 仅当精确命令基线、相同 baseline generation 与单独确认的 RSC freshness 同时成立时跳过；跳过不产生新 RSC 代次，也不把账本标为已同步。
+
+主机测试 [test_yudi_icc_commit.c](file:///home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/scripts/yudi-gpu/test_yudi_icc_commit.c) 覆盖：成功提交与代次发布、证据关闭时不调用 transport、超时越界、`complete=2`/cleanup/transport 失败保留、发送期间 generation 变化、发送后请求变化拒绝发布、no-change 的基线/新鲜度条件、`ddr_commit` 的 IB 绑定、inactive 请求拒绝、容量与未发布账本拒绝；并用 `YudiGmuOps.ddr_commit` 赋值做函数指针契约编译检查。
+
+完整 `bash scripts/yudi-gpu/run-host-tests.sh` 返回 0：**30 条 `PASS:` C 测试输出**（新增 ICC commit 一条），clock/RSC history/topology/VM diff/client audit/sampler-log Python 套件全部通过；`yudi_icc_commit.c` arm64 freestanding 编译成功，未定义符号仅为 `_yudi_pl_*`、`_yudi_vm_*`、`_yudi_icc_txn_*` 和 stack guard；`git diff --check` 通过。该模块尚未加入 `build-yudi-gpu-clock-probe.py` 的 kernel archive，`send_allowed`、`absolute_commit_allowed`、`real_ddr_commit` 和 CM3/HFI 释放门继续关闭。下一步仍是实现平台 transport 与真实 client census/owner/generation/freshness 取证，而不是用合成 fixture 放行提交。
+
 ### 4.8 模块日志开关与降噪（2026-12-08）
 
 D1D23DE3 的 19,088 行 stream 中，`yudi-vflush` 为 17,188 行（约 90%），SPI 报告/扫描细节次之。为避免下一阶段日志被覆盖，新增统一运行期开关：
