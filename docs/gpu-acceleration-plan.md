@@ -1770,7 +1770,7 @@ stage33 仅是未来的**最小 gated CP/IB 探针设计**，当前 `hardware_te
 每行带统一前缀 `yudi-exec33-v1`，至少覆盖：
 
 ```text
-gate stage=31 enabled=... build=... archive_sha256=... session=...
+gate stage=33 enabled=... build=... archive_sha256=... session=...
 prereq gmu=... hfi=... smmu_cp=... gx=... cp_reset=... sqe=... pm4=... iova_window=...
 bo role=ring|fence|ib|sqe|pwrup iova=... pa=... bytes=... align=... flags=... cache_rc=...
 rb base=... cntl=... rptr_addr=... initial_rptr=... wptr=... rc=...
@@ -1798,7 +1798,7 @@ gate 关闭/重复参数、GMU/HFI 未 ready、CP SMMU 域缺失、GX/reset 未�
 
 ```text
 \byudi-gpuclk=33\b
-yudi-exec33-v1 gate .*stage=31 .*enabled=1
+yudi-exec33-v1 gate .*stage=33 .*enabled=1
 yudi-exec33-v1 prereq .*gmu=ready .*hfi=ready .*smmu_cp=ready .*gx=ready .*cp_reset=quiescent .*sqe=verified .*pm4=verified
 yudi-exec33-v1 bo role=ring .*cache_rc=0
 yudi-exec33-v1 bo role=fence .*cache_rc=0
