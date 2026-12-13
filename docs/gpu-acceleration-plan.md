@@ -1705,9 +1705,13 @@ sequence 仅属于 `yudi-icc-sampler-v1` 后端域：每个 DRV 轮次和每个 
 
 完整 `bash scripts/yudi-gpu/run-host-tests.sh` 返回 0：**33 条 `PASS:` C 测试输出**（含 ICC commit 与接入的隔离 GMU/HFI 套件；原 30 条唯一标签无回退），clock/RSC history/topology/VM diff/client audit/sampler-log Python 套件全部通过；`yudi_icc_commit.c`、`yudi_gmu.c`、`yudi_hfi.c` arm64 freestanding 编译成功，符号门仅允许 `_yudi_pl_*`、`_yudi_vm_*`、`_yudi_icc_txn_*`、`_AdrenoFirmwarePlanGmu` 和 stack guard；`git diff --check` 通过。该模块尚未加入 `build-yudi-gpu-clock-probe.py` 的 kernel archive，`send_allowed`、`absolute_commit_allowed`、`real_ddr_commit` 和 CM3/HFI 释放门继续关闭。下一步仍是实现平台 transport 与真实 client census/owner/generation/freshness 取证，而不是用合成 fixture 放行提交。
 
-### 4.7.42 EXEC 真实 BO/SMMU 接入审计与 stage31 离线门控设计（2026-12-13，纯离线，hardware_tested=false）
+### 4.7.42 EXEC 真实 BO/SMMU 接入审计与 stage33+ 离线门控设计（2026-12-13，纯离线，hardware_tested=false）
 
-本节由 S2 EXEC 线归档，供 S0 集成。审计基线为 `591a95bc`，只覆盖现有 `YudiGpuMemOps`、ring/fence/CP、GMU memory planner、stage20/21/22 与其 XNU/IOKit backing。**没有新增 XNU 平台后端、没有 stage31 探针实现、没有 MMIO/SMMU/CP 写入、没有新候选镜像或设备操作。** 通用 BO 的 `2^48` 对齐/地址防御上限不是 yudi 可映射 48 位 IOVA 的证据；stage19b 实测 SMMU `UBS=48/OAS=36/IAS=32`，真实 CP IOVA 窗口仍必须来自 CP 域配置和硬件证据。
+**阶段编号裁决：stage31 仅 CM3 release/FW_INIT，不写 HFI INIT；stage32 为 HFI INIT + 匹配 ACK；EXEC/CP/ring/fence 及其 BO/SMMU 提交路径均为 stage33+。** 本节完整保留 S2 EXEC 线的 A–H 设计，仅把原草案的 stage31、`yudi-gpuclk=31`、`yudi-exec31-v1` 和 `yudi_exec31_*` 顺序重编号为 stage33、`yudi-gpuclk=33`、`yudi-exec33-v1` 和 `yudi_exec33_*`；外部尚未改名的历史合同文件名仍按原名引用，其中 EXEC 字段必须按 stage33+ 解释。
+
+早期 S4 输入 [stage31-line-contract.draft.json](file:///home/gaojie/work/UniXNU-Yudi/s4-verify/contracts/stage31-line-contract.draft.json) 与 [03-stage31-acceptance.md](file:///home/gaojie/work/UniXNU-Yudi/s4-verify/reports/03-stage31-acceptance.md) 使用旧编号：前者的 EXEC 正则/字段待 owner 批准且不能用于正式验收；后者截至 2026-12-13 19:55 没有 stage31+ 真机日志，stage30 的 `yudi-icc-sampler-v1` 解析器不得直接复用于后续阶段，必须显式声明新 domain/schema。该报告中对 stage31 未验收的结论只适用于重新界定后的 CM3/FW_INIT；HFI 与 EXEC 同样没有真机成功证据。
+
+本节由 S2 EXEC 线归档，供 S0 集成。审计基线为 `591a95bc`，只覆盖现有 `YudiGpuMemOps`、ring/fence/CP、GMU memory planner、stage20/21/22 与其 XNU/IOKit backing。**没有新增 XNU 平台后端、没有 stage33 探针实现、没有 MMIO/SMMU/CP 写入、没有新候选镜像或设备操作。** 通用 BO 的 `2^48` 对齐/地址防御上限不是 yudi 可映射 48 位 IOVA 的证据；stage19b 实测 SMMU `UBS=48/OAS=36/IAS=32`，真实 CP IOVA 窗口仍必须来自 CP 域配置和硬件证据。
 
 #### A. 真实平台能力逐项矩阵
 
@@ -1722,11 +1726,11 @@ sequence 仅属于 `yudi-icc-sampler-v1` 后端域：每个 DRV 轮次和每个 
 
 **适配结论：** 现有代码足以复用连续物理池的分配/取 PA 和 clean 发布原语，但不足以构成完整的真实 `YudiGpuMemOps`。本轮**不新增平台适配代码、不修改 BO 接口实现**，只提交上述缺口和两项最小接口建议（PRIV/COHERENT 属性、retain 隔离），避免在缺少 XNU API/SMMU 证据时制造已可用的假象。下一步应由 S0/平台线提供 CP 域与 IOVA 证据后，在 `yudi_smmu_memory_io` 或同类薄适配层实现 `alloc/free/map/unmap/cache_sync/retain`，并直接把 `YudiGpuMemOps` 交给 BO；不允许让 ring/CP 直接调用 IOKit 或绕过 BO。
 
-#### B. stage31 目标与硬门
+#### B. stage33 目标与硬门
 
-stage31 仅是未来的**最小 gated CP/IB 探针设计**，当前 `hardware_tested=false`，且**不建议现在生成真机 CP/IB 候选**。实现前必须同时满足：
+stage33 仅是未来的**最小 gated CP/IB 探针设计**，当前 `hardware_tested=false`，且**不建议现在生成真机 CP/IB 候选**。实现前必须同时满足：
 
-1. 默认不进入内核 archive、不分发；只有显式构建开关和唯一 `yudi-gpuclk=31` 才允许运行，重复参数/重复分发拒绝。
+1. 默认不进入内核 archive、不分发；只有显式构建开关和唯一 `yudi-gpuclk=33` 才允许运行，重复参数/重复分发拒绝。
 2. S1 已证明 CM3/HFI ready；stage22 仅装载、stage23 仅 prepare 都不算 HFI/CP ready。GMU/HFI 故障或 poison 时拒绝。
 3. CP 对应 SMMU 域的 SID/SMR mask、CB、ASID、IOVA 窗口、RW/PRIV/cache 属性、fault/IRQ 归属已经由 yudi 运行时证据确认；stage21 的 GMU SID5 不得复用为 CP 结论。
 4. GX/GPUCC/reset 状态与 CP idle/quiesce 可证明，且没有其他 GPU 客户端或显示提交正在使用 CP。
@@ -1761,9 +1765,9 @@ stage31 仅是未来的**最小 gated CP/IB 探针设计**，当前 `hardware_te
 - quiesce 只允许只读检查 CM3/CP reset、RPTR 变化、FSR/FAR 和必要的静默等待；不得用循环写 WPTR 代替恢复。
 - 默认自动重试次数为 **0**。人工重试必须先导出本次结构化证据，由 S0/硬件负责人确认 CP 已静默、无剩余 DMA、fault 已读取，并完成经批准的 reset/新域建立；随后使用全新 BO/ring/fence 周期，不能复用旧 in-flight 序号或映射。
 
-#### F. `yudi-exec31-v1` 结构化日志字段
+#### F. `yudi-exec33-v1` 结构化日志字段
 
-每行带统一前缀 `yudi-exec31-v1`，至少覆盖：
+每行带统一前缀 `yudi-exec33-v1`，至少覆盖：
 
 ```text
 gate stage=31 enabled=... build=... archive_sha256=... session=...
@@ -1786,25 +1790,25 @@ gate 关闭/重复参数、GMU/HFI 未 ready、CP SMMU 域缺失、GX/reset 未�
 
 #### H. S4 符号与日志合同边界
 
-当前 `candidate-591a95bc` 的 gmu-clock-link-only 内核**不应被要求包含 exec 符号**。只有未来显式链接 exec 探针的候选才使用强符号门：`_yudi_gpu_bo_*`、`_yudi_fence_*`、`_yudi_gpu_ring_*`、`_yudi_a730_cp_*`，以及实际 platform adapter 的 `_yudi_exec31_*`（若实现）。`yudi_gpu_pm4_type7` 必须强定义；允许的跨对象依赖仅限 `_yudi_gpu_bo_*`、`_yudi_fence_*`、`_yudi_gpu_ring_*`、`_yudi_gpu_pm4_type7` 和 compiler stack guard。禁止 undefined 的 IOKit/libc 分配、未审计 MMIO、设备 reset 或 ICC/GMU 发送新依赖。
+当前 `candidate-591a95bc` 的 gmu-clock-link-only 内核**不应被要求包含 exec 符号**。只有未来显式链接 exec 探针的候选才使用强符号门：`_yudi_gpu_bo_*`、`_yudi_fence_*`、`_yudi_gpu_ring_*`、`_yudi_a730_cp_*`，以及实际 platform adapter 的 `_yudi_exec33_*`（若实现）。`yudi_gpu_pm4_type7` 必须强定义；允许的跨对象依赖仅限 `_yudi_gpu_bo_*`、`_yudi_fence_*`、`_yudi_gpu_ring_*`、`_yudi_gpu_pm4_type7` 和 compiler stack guard。禁止 undefined 的 IOKit/libc 分配、未审计 MMIO、设备 reset 或 ICC/GMU 发送新依赖。
 
-日志验收必须显式提供 stage31 schema/line contract；现有验收器对 31+ 无内置映射。必要正则至少包括唯一 `yudi-gpuclk=31`、`yudi-exec31-v1 gate`、`prereq ... ready=1`、`summary rc=0 phase=done` 和对应 `bo/rb/sqe/submit/poll` 行；禁止 `unmap=allowed`、`free=allowed`、`retry>0`、`send_allowed=1`、`cm3_release=1`、`hfi_init=1`、`bv_ring=programmed`、`apriv_write=1` 及越权 window 写入。缺行、错误 schema、重复 session、流损失或非零 probe rc 均失败；负例必须验证禁用 gate、缺失前置和故障保留不会被误判为成功。
+日志验收必须显式提供 stage33 schema/line contract；现有验收器对 31+ 无内置映射。必要正则至少包括唯一 `yudi-gpuclk=33`、`yudi-exec33-v1 gate`、`prereq ... ready=1`、`summary rc=0 phase=done` 和对应 `bo/rb/sqe/submit/poll` 行；禁止 `unmap=allowed`、`free=allowed`、`retry>0`、`send_allowed=1`、`cm3_release=1`、`hfi_init=1`、`bv_ring=programmed`、`apriv_write=1` 及越权 window 写入。缺行、错误 schema、重复 session、流损失或非零 probe rc 均失败；负例必须验证禁用 gate、缺失前置和故障保留不会被误判为成功。
 
-给 S4 的未来日志 `--expect` 正则草案（仅用于真正的 stage31 候选，当前不得执行或据此放行）：
+给 S4 的未来日志 `--expect` 正则草案（仅用于真正的 stage33 候选，当前不得执行或据此放行）：
 
 ```text
-\byudi-gpuclk=31\b
-yudi-exec31-v1 gate .*stage=31 .*enabled=1
-yudi-exec31-v1 prereq .*gmu=ready .*hfi=ready .*smmu_cp=ready .*gx=ready .*cp_reset=quiescent .*sqe=verified .*pm4=verified
-yudi-exec31-v1 bo role=ring .*cache_rc=0
-yudi-exec31-v1 bo role=fence .*cache_rc=0
-yudi-exec31-v1 bo role=ib .*cache_rc=0
-yudi-exec31-v1 rb .*initial_rptr=[0-9]+ .*rc=0
-yudi-exec31-v1 sqe .*rc=0
-yudi-exec31-v1 submit phase=cp_init .*rc=0
-yudi-exec31-v1 submit phase=ib .*rc=0
-yudi-exec31-v1 poll phase=fence .*rc=0
-yudi-exec31-v1 summary rc=0 phase=done
+\byudi-gpuclk=33\b
+yudi-exec33-v1 gate .*stage=31 .*enabled=1
+yudi-exec33-v1 prereq .*gmu=ready .*hfi=ready .*smmu_cp=ready .*gx=ready .*cp_reset=quiescent .*sqe=verified .*pm4=verified
+yudi-exec33-v1 bo role=ring .*cache_rc=0
+yudi-exec33-v1 bo role=fence .*cache_rc=0
+yudi-exec33-v1 bo role=ib .*cache_rc=0
+yudi-exec33-v1 rb .*initial_rptr=[0-9]+ .*rc=0
+yudi-exec33-v1 sqe .*rc=0
+yudi-exec33-v1 submit phase=cp_init .*rc=0
+yudi-exec33-v1 submit phase=ib .*rc=0
+yudi-exec33-v1 poll phase=fence .*rc=0
+yudi-exec33-v1 summary rc=0 phase=done
 ```
 
 禁止正则（通过 line-contract negative cases，而不是放宽成功匹配）：
@@ -1849,7 +1853,21 @@ _yudi_a730_cp_init
 _yudi_a730_a740_diff
 ```
 
-未来实现 `yudi_exec31_*` platform/probe 后，再增加其入口与状态符号；当前不虚构名称。独立 arm64 BO/fence/ring/CP 对象仍禁止出现 IOKit/libc 分配等未解析外部符号；最终 XNU adapter 可以引用由内核解析的 IOKit/XNU 符号，但最终内核不得留下 unexpected undefined，也不得新增 ICC/GMU 发送、设备 reset 或未审计 MMIO 依赖。符号存在只证明链接，不证明 stage31 在硬件上执行。
+未来实现 `yudi_exec33_*` platform/probe 后，再增加其入口与状态符号；当前不虚构名称。独立 arm64 BO/fence/ring/CP 对象仍禁止出现 IOKit/libc 分配等未解析外部符号；最终 XNU adapter 可以引用由内核解析的 IOKit/XNU 符号，但最终内核不得留下 unexpected undefined，也不得新增 ICC/GMU 发送、设备 reset 或未审计 MMIO 依赖。符号存在只证明链接，不证明 stage33 在硬件上执行。
+
+### 4.8 模块日志开关与降噪（2026-12-08）
+
+### 4.7.43 ICC commit 三态提交证据与 GMU 安全拒绝（2026-12-13，主机侧）
+
+核心 `yudi_icc_commit.[ch]` 已移除 `yudi_gmu.h` 依赖，改用中立的 `YUDI_ICC_XFER_OK/PENDING/TIMEOUT/REJECTED` 和 `YUDI_ICC_SUBMISSION_UNKNOWN/NOT_SUBMITTED/SUBMITTED`；GMU 绑定拆到 `yudi_icc_commit_gmu.[ch]`，只在适配层映射 `YUDI_GMU_DDR_*`。arm64 核心对象没有 GMU 未定义符号。
+
+每次 transport 调用必须显式填写 submission；零初始化是 UNKNOWN，表示“可能已写出”，不再默认未提交。`YudiIccCommitResult` 分别记录 `transport_calls`、`submitted_segments`、`succeeded_segments`、`segments_done`、`active/last_segment`、`last_complete`、`partial_send`、`generation_changed_after_send`、`protocol_error`，并独立区分 `retained`、`hardware_retained` 与 `ledger_unsynced`。`sent` 只表示至少一段已提交或状态不明。
+
+no-change 在 `yudi_icc_commit_run()` 仍为 `OK + no_change=1 + sent=0`，GMU 适配转为 `YUDI_GMU_DDR_REJECTED=3`；只有零 transport 调用的证据/计划拒绝，或唯一一次调用被明确证明 NOT_SUBMITTED、`REJECTED`、complete=0、cleanup=0 且无 generation 变化，才允许返回 3。任何前段成功、UNKNOWN/SUBMITTED、partial、generation 变化、cleanup 失败或协议矛盾都 retained，GMU 按 TIMEOUT/PENDING/硬失败 poison，不能整批重试。账本未同步不等于 TCS 硬件仍需保留；全部 payload 完成后的 ledger publication 失败单独标记。
+
+R3 复审的四个 OPEN 已在主机侧闭合：`partial_send` 与 `safe_reject` 统一由“是否已有成功段、SUBMITTED/UNKNOWN 段或调用前内部异常”判定，adapter 不再另算一套计数。首次且唯一一次明确 `NOT_SUBMITTED + REJECTED + complete=0`、零成功/提交/sent、cleanup=0 且 generation 不变时，核心为 `partial_send=0/retained=0/hardware_retained=0/safe_reject=1`，adapter 返回 DDR 3；多段中前段已成功或可能写出后，后段即使明确 NOT_SUBMITTED 也不得返回整批可重试 3。缺 ledger/transport/ib_kbps 及 inactive/mismatch 请求统一保留具体 `INPUT/EVIDENCE` 错误，并记录 `last_status=REJECTED`、`safe_reject=1`、`ledger_unsynced=1`；空 binding 无法记录，是唯一例外。`exec_next/exec_done` 异常标记 `PROTOCOL/protocol_error=1`，由同一失败收尾强制 `safe_reject=0` 并 retained；即使 `exec_next` 在零 transport 调用时异常，也不允许 `retained=1` 与 `safe_reject=1` 并存。
+
+新增回归覆盖 no-change→3→GMU PREREQUISITE/不 poison/CM3 不释放及同 session 去 freshness 后重试成功、**首段 NOT_SUBMITTED+REJECTED→ddr=3→真实 `yudi_gmu_start()` 返回 PREREQUISITE/不 poison/CM3 不释放→修正 transport 后同 session 重试成功**、预检字段归因、分别注册的 REJECTED+SUBMITTED 与 REJECTED+UNKNOWN 协议矛盾、两段计划的第二段 REJECTED/TIMEOUT/PENDING/cleanup 失败、段间和第二段后 generation 变化，以及 commit 层 `exec_next/exec_done` 异常注入（真实 txn 实现 + 调用点故障注入）。两项有效性变异均被测试捕获：把 `sent=1` 提前到 transport 调用前导致 GMU 重试回归断言失败；删除 `exec_done` 异常 retained 导致 fault 测试断言失败；变异后源码已恢复并核对哈希。完整共享套件 rc=0；这些仍是主机假 transport 证据，真实 XNU transport/client census/owner/freshness 未闭合。
 
 ### 4.8 模块日志开关与降噪（2026-12-08）
 
