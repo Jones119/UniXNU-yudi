@@ -7,8 +7,6 @@ static void commit_zero(void *destination, unsigned bytes)
     for (unsigned i = 0; i < bytes; ++i) p[i] = 0;
 }
 
-/* Live ledger gate. Caller-supplied evidence is necessary but not sufficient:
- * the ledger must still be the same published candidate. */
 static int commit_ledger_current(const YudiProviderLedger *l,
                                  uint32_t generation, uint32_t voter_index)
 {
@@ -33,8 +31,6 @@ int yudi_icc_commit_build(YudiProviderLedger *l, unsigned bucket,
     if (!l->recompute_generation || l->candidate_dirty || !l->topology_complete)
         return YUDI_ICC_COMMIT_ERR_STATE;
 
-    /* qcom_icc_pre_aggregate() marks every node reached by this update. Only
-     * these nodes select BCMs into the AMC commit list. */
     for (unsigned i = 0; i < YUDI_VM_MAX_REQUESTS; ++i) {
         const YudiPlRequestRecord *r = &l->requests[i];
         if (!r->occupied) continue;
@@ -55,6 +51,34 @@ static int commit_plan_error(int rc)
                                        : YUDI_ICC_COMMIT_ERR_PLAN;
 }
 
+static void commit_mark_partial(YudiIccCommitResult *out)
+{
+    out->segments_done = out->succeeded_segments;
+    out->partial_send = out->transport_calls > 0 && !out->complete;
+    out->ledger_unsynced = 1;
+}
+
+/* Decide whether a failure can truthfully be returned as a deterministic,
+ * retryable rejection. Any prior success or possibly-written payload forbids
+ * this. */
+static void commit_update_safe_reject(YudiIccCommitResult *out)
+{
+    out->safe_reject = 0;
+    if (out->succeeded_segments != 0 || out->submitted_segments != 0 ||
+        out->sent || out->generation_changed_after_send ||
+        out->protocol_error || out->cleanup_rc != 0)
+        return;
+    if (out->transport_calls == 0) {
+        out->safe_reject = 1;
+        return;
+    }
+    if (out->transport_calls == 1 &&
+        out->submission == YUDI_ICC_SUBMISSION_NOT_SUBMITTED &&
+        out->transport_rc == YUDI_ICC_XFER_REJECTED &&
+        out->last_complete == 0 && out->cleanup_rc == 0)
+        out->safe_reject = 1;
+}
+
 int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidence,
                         const YudiIccCommitTransport *transport,
                         YudiPlPlatformEvidence *proof,
@@ -70,10 +94,14 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
     unsigned count = 0, decision = 0;
     int rc;
 
-    if (!l || !evidence || !transport || !transport->send_segment ||
-        !proof || !out || tcs >= 3)
-        return YUDI_ICC_COMMIT_ERR_INPUT;
+    if (!out) return YUDI_ICC_COMMIT_ERR_INPUT;
     commit_zero(out, sizeof(*out));
+    out->active_segment = -1;
+    out->last_segment = -1;
+    out->ledger_unsynced = 1;
+    if (!l || !evidence || !transport || !transport->send_segment ||
+        !proof || tcs >= 3)
+        return YUDI_ICC_COMMIT_ERR_INPUT;
 
     if (config) {
         local.timeout_us = config->timeout_us;
@@ -86,19 +114,30 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
     }
     timeout_us = local.timeout_us ? local.timeout_us
                                   : YUDI_ICC_COMMIT_DEFAULT_TIMEOUT_US;
-    if (timeout_us > YUDI_ICC_COMMIT_MAX_TIMEOUT_US)
+    if (timeout_us > YUDI_ICC_COMMIT_MAX_TIMEOUT_US) {
+        commit_update_safe_reject(out);
         return YUDI_ICC_COMMIT_ERR_INPUT;
+    }
 
     if (evidence->ledger_generation == 0 ||
-        evidence->observed_generation != evidence->ledger_generation)
+        evidence->observed_generation != evidence->ledger_generation) {
+        commit_update_safe_reject(out);
         return YUDI_ICC_COMMIT_ERR_EVIDENCE;
+    }
     if (!commit_ledger_current(l, evidence->ledger_generation,
-                               evidence->voter_index))
+                               evidence->voter_index)) {
+        out->status = YUDI_ICC_COMMIT_STATUS_REJECTED;
+        commit_update_safe_reject(out);
         return YUDI_ICC_COMMIT_ERR_EVIDENCE;
+    }
 
     rc = yudi_icc_commit_build(l, bucket, tcs_wait_mask, commands,
                                YUDI_ICC_COMMIT_MAX_COMMANDS, &count);
-    if (rc != YUDI_ICC_COMMIT_OK) return rc;
+    if (rc != YUDI_ICC_COMMIT_OK) {
+        out->status = YUDI_ICC_COMMIT_STATUS_FAILED;
+        commit_update_safe_reject(out);
+        return rc;
+    }
 
     out->command_count = count;
     out->ledger_generation = l->recompute_generation;
@@ -106,72 +145,171 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
     if (local.baseline) {
         rc = yudi_icc_txn_no_change(commands, count, local.baseline,
                                     local.baseline_count, evidence, &decision);
-        if (rc != YUDI_ICC_TXN_OK) return commit_plan_error(rc);
+        if (rc != YUDI_ICC_TXN_OK) {
+            out->status = YUDI_ICC_COMMIT_STATUS_FAILED;
+            commit_update_safe_reject(out);
+            return commit_plan_error(rc);
+        }
         if (decision) {
             out->no_change = 1;
+            out->status = YUDI_ICC_COMMIT_STATUS_NO_CHANGE;
+            out->safe_reject = 1;
+            out->ledger_unsynced = 1;
             return YUDI_ICC_COMMIT_OK;
         }
     }
 
     rc = yudi_icc_txn_plan(commands, count, evidence, &plan);
-    if (rc != YUDI_ICC_TXN_OK) return commit_plan_error(rc);
+    if (rc != YUDI_ICC_TXN_OK) {
+        out->status = YUDI_ICC_COMMIT_STATUS_FAILED;
+        commit_update_safe_reject(out);
+        return commit_plan_error(rc);
+    }
     out->segment_count = plan.segment_count;
     out->ledger_generation = plan.ledger_generation;
     yudi_icc_txn_exec_init(&exec, &plan);
 
     for (;;) {
-        unsigned segment = 0, complete = 0;
+        unsigned segment = 0, submission = YUDI_ICC_SUBMISSION_UNKNOWN;
+        unsigned complete = 0;
+        uint32_t before_generation, after_generation;
         int transport_rc = 0, cleanup_rc = 0;
 
+        if (exec.state == YUDI_ICC_TXN_EXEC_COMPLETE) break;
+        if (exec.state == YUDI_ICC_TXN_EXEC_RETAINED) break;
         if (!commit_ledger_current(l, plan.ledger_generation,
                                    evidence->voter_index)) {
+            if (out->transport_calls != 0)
+                out->generation_changed_after_send = 1;
             exec.state = YUDI_ICC_TXN_EXEC_RETAINED;
             break;
         }
-        rc = yudi_icc_txn_exec_next(&exec, l->recompute_generation, 1,
-                                    &segment);
-        if (rc != YUDI_ICC_TXN_OK) return YUDI_ICC_COMMIT_ERR_STATE;
-        if (exec.state == YUDI_ICC_TXN_EXEC_RETAINED ||
-            exec.state == YUDI_ICC_TXN_EXEC_COMPLETE)
-            break;
+        before_generation = l->recompute_generation;
+        rc = yudi_icc_txn_exec_next(&exec, before_generation, 1, &segment);
+        if (rc != YUDI_ICC_TXN_OK) {
+            out->status = YUDI_ICC_COMMIT_STATUS_FAILED;
+            out->retained = 1;
+            out->hardware_retained = out->sent;
+            commit_mark_partial(out);
+            commit_update_safe_reject(out);
+            return YUDI_ICC_COMMIT_ERR_STATE;
+        }
+        if (exec.state == YUDI_ICC_TXN_EXEC_RETAINED) break;
 
-        out->sent = 1;
+        out->active_segment = (int)segment;
+        out->last_segment = (int)segment;
+        out->submission = YUDI_ICC_SUBMISSION_UNKNOWN;
+        ++out->transport_calls;
         transport_rc = transport->send_segment(
             transport->cookie, tcs, commands, &plan.segments[segment],
-            timeout_us, l->recompute_generation, proof, &complete,
+            timeout_us, before_generation, proof, &submission, &complete,
             &cleanup_rc);
+        after_generation = l->recompute_generation;
         out->transport_rc = transport_rc;
         out->cleanup_rc = cleanup_rc;
-        if (transport_rc == YUDI_GMU_DDR_TIMEOUT)
-            out->status = YUDI_ICC_COMMIT_STATUS_TIMEOUT;
-        else if (transport_rc == YUDI_GMU_DDR_PENDING)
-            out->status = YUDI_ICC_COMMIT_STATUS_PENDING;
-        else if (transport_rc != 0)
+        out->last_complete = complete;
+        out->submission = (uint8_t)submission;
+        if (after_generation != before_generation)
+            out->generation_changed_after_send = 1;
+        if (submission == YUDI_ICC_SUBMISSION_SUBMITTED) {
+            ++out->submitted_segments;
+            out->sent = 1;
+        } else if (submission == YUDI_ICC_SUBMISSION_UNKNOWN) {
+            /* Zero-initialized evidence is deliberately not "not submitted":
+             * the payload may already be written or active. */
+            out->sent = 1;
+        } else if (submission != YUDI_ICC_SUBMISSION_NOT_SUBMITTED) {
+            out->protocol_error = 1;
+            out->sent = 1;
+        }
+
+        if (submission == YUDI_ICC_SUBMISSION_NOT_SUBMITTED &&
+            (transport_rc != YUDI_ICC_XFER_REJECTED || complete != 0 ||
+             cleanup_rc != 0))
+            out->protocol_error = 1;
+        if (transport_rc == YUDI_ICC_XFER_REJECTED &&
+            submission != YUDI_ICC_SUBMISSION_NOT_SUBMITTED)
+            out->protocol_error = 1;
+        if (submission == YUDI_ICC_SUBMISSION_UNKNOWN &&
+            transport_rc == 0 && complete == 1)
+            out->protocol_error = 1;
+
+        if (out->protocol_error) {
+            out->status = YUDI_ICC_COMMIT_STATUS_PROTOCOL;
+            /* Contradictory evidence cannot prove "nothing was written". */
+            out->sent = 1;
+        }
+        else if (out->generation_changed_after_send)
             out->status = YUDI_ICC_COMMIT_STATUS_FAILED;
+        else if (transport_rc == YUDI_ICC_XFER_TIMEOUT)
+            out->status = YUDI_ICC_COMMIT_STATUS_TIMEOUT;
+        else if (transport_rc == YUDI_ICC_XFER_PENDING)
+            out->status = YUDI_ICC_COMMIT_STATUS_PENDING;
+        else if (transport_rc == YUDI_ICC_XFER_REJECTED)
+            out->status = YUDI_ICC_COMMIT_STATUS_REJECTED;
         else if (complete != 1)
             out->status = YUDI_ICC_COMMIT_STATUS_PENDING;
-        else if (cleanup_rc != 0)
+        else if (transport_rc != 0 || cleanup_rc != 0)
             out->status = YUDI_ICC_COMMIT_STATUS_FAILED;
-        rc = yudi_icc_txn_exec_done(&exec, segment, l->recompute_generation,
-                                    transport_rc, complete, cleanup_rc);
-        if (rc != YUDI_ICC_TXN_OK) return YUDI_ICC_COMMIT_ERR_STATE;
-        out->segments_done = exec.next_segment;
-        if (exec.state == YUDI_ICC_TXN_EXEC_RETAINED ||
-            exec.state == YUDI_ICC_TXN_EXEC_COMPLETE)
+
+        if (out->protocol_error ||
+            transport_rc != 0 || complete != 1 || cleanup_rc != 0) {
+            /* Failure: leave the transaction RETAINED and never advance to
+             * another segment, including when the last payload was cleanly
+             * rejected before submission. A generation change is handled by
+             * exec_done below after successful transport accounting. */
+            exec.state = YUDI_ICC_TXN_EXEC_RETAINED;
+            exec.last_transport_rc = transport_rc;
+            exec.last_cleanup_rc = cleanup_rc;
+            exec.completion_seen = complete;
             break;
+        }
+        rc = yudi_icc_txn_exec_done(&exec, segment, after_generation,
+                                    transport_rc, complete, cleanup_rc);
+        if (rc != YUDI_ICC_TXN_OK) {
+            out->status = YUDI_ICC_COMMIT_STATUS_PROTOCOL;
+            out->protocol_error = 1;
+            out->retained = 1;
+            out->hardware_retained = out->sent != 0;
+            commit_mark_partial(out);
+            commit_update_safe_reject(out);
+            return YUDI_ICC_COMMIT_ERR_STATE;
+        }
+        if (exec.state == YUDI_ICC_TXN_EXEC_COMPLETE) {
+            ++out->succeeded_segments;
+            out->segments_done = exec.next_segment;
+            break;
+        }
+        if (exec.state == YUDI_ICC_TXN_EXEC_RETAINED) break;
+        /* A segment only reaches READY when transport, completion, cleanup
+         * and generation all succeeded. */
+        ++out->succeeded_segments;
+        out->segments_done = exec.next_segment;
     }
 
     if (exec.state != YUDI_ICC_TXN_EXEC_COMPLETE) {
+        commit_mark_partial(out);
         out->retained = 1;
+        out->hardware_retained = out->sent != 0 &&
+                                 out->succeeded_segments < out->segment_count;
+        commit_update_safe_reject(out);
+        if (out->safe_reject) {
+            out->retained = 0;
+            out->hardware_retained = 0;
+            out->status = YUDI_ICC_COMMIT_STATUS_REJECTED;
+        }
         return YUDI_ICC_COMMIT_ERR_RETAINED;
     }
-    /* The transport proved every payload, but the ledger must still describe
-     * the same published candidate before this completion can be recorded. */
+
+    /* Every payload completed and was cleaned up. A ledger publication
+     * failure does not imply active TCS hardware still needs retention. */
     if (!commit_ledger_current(l, plan.ledger_generation,
                                evidence->voter_index)) {
         out->complete = 1;
         out->retained = 1;
+        out->hardware_retained = 0;
         out->status = YUDI_ICC_COMMIT_STATUS_FAILED;
+        out->ledger_unsynced = 1;
         return YUDI_ICC_COMMIT_ERR_COMMIT;
     }
 
@@ -183,92 +321,14 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
     rc = yudi_pl_observe_commit(l, proof);
     if (rc != YUDI_PL_OK) {
         out->retained = 1;
+        out->hardware_retained = 0;
         out->status = YUDI_ICC_COMMIT_STATUS_FAILED;
+        out->ledger_unsynced = 1;
         return YUDI_ICC_COMMIT_ERR_COMMIT;
     }
     out->status = YUDI_ICC_COMMIT_STATUS_COMMITTED;
+    out->ledger_unsynced = 0;
+    out->retained = 0;
+    out->hardware_retained = 0;
     return YUDI_ICC_COMMIT_OK;
-}
-
-void yudi_icc_commit_binding_init(YudiIccCommitBinding *binding)
-{
-    if (binding) commit_zero(binding, sizeof(*binding));
-}
-
-static const YudiPlRequestRecord *binding_request(
-    const YudiProviderLedger *l, uint32_t client_id, uint32_t node_id)
-{
-    for (unsigned i = 0; i < YUDI_VM_MAX_REQUESTS; ++i) {
-        const YudiPlRequestRecord *r = &l->requests[i];
-        if (r->occupied && r->client_id == client_id &&
-            r->path.node_id == node_id)
-            return r;
-    }
-    return (void *)0;
-}
-
-int yudi_icc_commit_ddr(void *cookie, uint32_t ib_kbps)
-{
-    YudiIccCommitBinding *binding = (YudiIccCommitBinding *)cookie;
-    YudiIccCommitConfig config;
-    YudiIccCommitResult result;
-    const YudiPlRequestRecord *request;
-    int rc;
-
-    if (!binding) return YUDI_ICC_COMMIT_ERR_INPUT;
-    binding->last_error = YUDI_ICC_COMMIT_ERR_INPUT;
-    binding->last_transport_rc = 0;
-    binding->last_cleanup_rc = 0;
-    binding->last_status = YUDI_ICC_COMMIT_STATUS_NONE;
-
-    if (!binding->ledger || !binding->transport.send_segment || !ib_kbps)
-        return YUDI_ICC_COMMIT_ERR_INPUT;
-
-    request = binding_request(binding->ledger, binding->client_id,
-                              binding->node_id);
-    if (!request || !request->active) {
-        binding->last_error = YUDI_ICC_COMMIT_ERR_EVIDENCE;
-        return YUDI_ICC_COMMIT_ERR_EVIDENCE;
-    }
-    /* The GMU passes the stock first-boot IB. It must match a request that was
-     * already observed from the client census; this adapter never creates or
-     * rewrites a request from the IB value alone. */
-    if (request->peak_kbps != ib_kbps) {
-        binding->last_error = YUDI_ICC_COMMIT_ERR_EVIDENCE;
-        return YUDI_ICC_COMMIT_ERR_EVIDENCE;
-    }
-
-    config.timeout_us = binding->timeout_us;
-    config.baseline = binding->baseline;
-    config.baseline_count = binding->baseline_count;
-    rc = yudi_icc_commit_run(binding->ledger, &binding->evidence,
-                             &binding->transport, &binding->proof,
-                             binding->bucket, binding->tcs_wait_mask,
-                             binding->tcs, &config, &result);
-    binding->last_error = rc;
-    binding->last_transport_rc = result.transport_rc;
-    binding->last_cleanup_rc = result.cleanup_rc;
-    binding->last_status = result.status;
-
-    if (rc == YUDI_ICC_COMMIT_OK) {
-        /* The GMU release requires a proven write; a skipped no-change batch
-         * or any unproven completion is reported as pending, never as 0. */
-        if (result.no_change || !result.sent || !result.complete ||
-            result.retained) {
-            binding->last_error = YUDI_ICC_COMMIT_ERR_EVIDENCE;
-            binding->last_status = result.no_change
-                                       ? YUDI_ICC_COMMIT_STATUS_NONE
-                                       : YUDI_ICC_COMMIT_STATUS_PENDING;
-            return YUDI_GMU_DDR_PENDING;
-        }
-        binding->last_status = YUDI_ICC_COMMIT_STATUS_COMMITTED;
-        return YUDI_GMU_DDR_COMMITTED;
-    }
-    /* Preserve S1's 1/2 convention for unproven completion and timeout; every
-     * other failure keeps the fine-grained negative ICC code. */
-    if (result.status == YUDI_ICC_COMMIT_STATUS_TIMEOUT)
-        return YUDI_GMU_DDR_TIMEOUT;
-    if (result.status == YUDI_ICC_COMMIT_STATUS_PENDING)
-        return YUDI_GMU_DDR_PENDING;
-    return rc;
 }
