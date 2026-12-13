@@ -117,9 +117,24 @@ static void test_cp_init(void)
     CHECK(yudi_fence_wait(&fence, &clock.ops, 100, &observed) ==
           YUDI_FENCE_COMPLETE);
     CHECK(observed == seq);
+}
 
+static void test_stale_state_reset(void)
+{
+    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuRing ring;
+    YudiA730CpConfig config;
+    YudiA730Cp cp;
+    uint32_t seq = 0;
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring) == YUDI_GPU_RING_OK);
+    yudi_a730_cp_config_init(&config, 0x40000000u, 0x40001000u);
+    /* Simulate a reused instance whose bytes are not zeroed. */
+    memset(&cp, 0xa5, sizeof(cp));
     CHECK(yudi_a730_cp_init(&cp, ring.regs, &ring, &config, &seq) ==
-          YUDI_A730_CP_STATE);
+          YUDI_A730_CP_OK);
+    CHECK(seq == 1 && cp.done && !cp.poisoned);
+    CHECK(cp.fence == 1 && cp.me_init_mask == 0x14b && cp.writes == 12);
 }
 
 static void test_installed_sqe_and_cntl(void)
@@ -150,6 +165,13 @@ static void test_installed_sqe_and_cntl(void)
           YUDI_A730_CP_STATE);
     CHECK(cp.poisoned);
     CHECK(regs.words[0x807] == 0);
+
+    /* Clean-reset semantics: the same instance may be retried without a memset
+     * once the caller has corrected the register state. */
+    regs.words[0x830] = 0x40000000u;
+    CHECK(yudi_a730_cp_init(&cp, ring.regs, &ring, &config, &seq) ==
+          YUDI_A730_CP_OK);
+    CHECK(!cp.poisoned && cp.done && cp.fence == 1);
 
     CHECK(setup(&ring_bo, &fence_bo, &ring) == YUDI_GPU_RING_OK);
     memset(&cp, 0, sizeof(cp));
@@ -277,6 +299,7 @@ int main(void)
 {
     test_config_defaults();
     test_cp_init();
+    test_stale_state_reset();
     test_installed_sqe_and_cntl();
     test_unfenced_init();
     test_failures();

@@ -31,7 +31,10 @@ enum {
     YUDI_GPU_RING_STATE = -2,
     YUDI_GPU_RING_IO = -3,
     YUDI_GPU_RING_CAPACITY = -4,
-    YUDI_GPU_RING_TIMEOUT = -5
+    YUDI_GPU_RING_TIMEOUT = -5,
+    /* ring_bo and fence_bo describe the same or overlapping memory, so
+     * programming would zero the ring or its read-pointer shadow. */
+    YUDI_GPU_RING_ALIAS = -6
 };
 
 #define YUDI_GPU_RING_MIN_BYTES 8192u
