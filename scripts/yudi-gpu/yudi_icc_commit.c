@@ -142,6 +142,16 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
             &cleanup_rc);
         out->transport_rc = transport_rc;
         out->cleanup_rc = cleanup_rc;
+        if (transport_rc == YUDI_GMU_DDR_TIMEOUT)
+            out->status = YUDI_ICC_COMMIT_STATUS_TIMEOUT;
+        else if (transport_rc == YUDI_GMU_DDR_PENDING)
+            out->status = YUDI_ICC_COMMIT_STATUS_PENDING;
+        else if (transport_rc != 0)
+            out->status = YUDI_ICC_COMMIT_STATUS_FAILED;
+        else if (complete != 1)
+            out->status = YUDI_ICC_COMMIT_STATUS_PENDING;
+        else if (cleanup_rc != 0)
+            out->status = YUDI_ICC_COMMIT_STATUS_FAILED;
         rc = yudi_icc_txn_exec_done(&exec, segment, l->recompute_generation,
                                     transport_rc, complete, cleanup_rc);
         if (rc != YUDI_ICC_TXN_OK) return YUDI_ICC_COMMIT_ERR_STATE;
@@ -161,6 +171,7 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
                                evidence->voter_index)) {
         out->complete = 1;
         out->retained = 1;
+        out->status = YUDI_ICC_COMMIT_STATUS_FAILED;
         return YUDI_ICC_COMMIT_ERR_COMMIT;
     }
 
@@ -172,8 +183,10 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
     rc = yudi_pl_observe_commit(l, proof);
     if (rc != YUDI_PL_OK) {
         out->retained = 1;
+        out->status = YUDI_ICC_COMMIT_STATUS_FAILED;
         return YUDI_ICC_COMMIT_ERR_COMMIT;
     }
+    out->status = YUDI_ICC_COMMIT_STATUS_COMMITTED;
     return YUDI_ICC_COMMIT_OK;
 }
 
@@ -202,17 +215,28 @@ int yudi_icc_commit_ddr(void *cookie, uint32_t ib_kbps)
     const YudiPlRequestRecord *request;
     int rc;
 
-    if (!binding || !binding->ledger || !binding->transport.send_segment ||
-        !ib_kbps)
+    if (!binding) return YUDI_ICC_COMMIT_ERR_INPUT;
+    binding->last_error = YUDI_ICC_COMMIT_ERR_INPUT;
+    binding->last_transport_rc = 0;
+    binding->last_cleanup_rc = 0;
+    binding->last_status = YUDI_ICC_COMMIT_STATUS_NONE;
+
+    if (!binding->ledger || !binding->transport.send_segment || !ib_kbps)
         return YUDI_ICC_COMMIT_ERR_INPUT;
 
     request = binding_request(binding->ledger, binding->client_id,
                               binding->node_id);
-    if (!request || !request->active) return YUDI_ICC_COMMIT_ERR_EVIDENCE;
+    if (!request || !request->active) {
+        binding->last_error = YUDI_ICC_COMMIT_ERR_EVIDENCE;
+        return YUDI_ICC_COMMIT_ERR_EVIDENCE;
+    }
     /* The GMU passes the stock first-boot IB. It must match a request that was
      * already observed from the client census; this adapter never creates or
      * rewrites a request from the IB value alone. */
-    if (request->peak_kbps != ib_kbps) return YUDI_ICC_COMMIT_ERR_EVIDENCE;
+    if (request->peak_kbps != ib_kbps) {
+        binding->last_error = YUDI_ICC_COMMIT_ERR_EVIDENCE;
+        return YUDI_ICC_COMMIT_ERR_EVIDENCE;
+    }
 
     config.timeout_us = binding->timeout_us;
     config.baseline = binding->baseline;
@@ -221,10 +245,30 @@ int yudi_icc_commit_ddr(void *cookie, uint32_t ib_kbps)
                              &binding->transport, &binding->proof,
                              binding->bucket, binding->tcs_wait_mask,
                              binding->tcs, &config, &result);
-    if (rc != YUDI_ICC_COMMIT_OK) return rc;
-    /* The GMU release requires a proven write; a skipped no-change batch is
-     * not accepted as the DDR commit. */
-    if (result.no_change || !result.sent || !result.complete || result.retained)
-        return YUDI_ICC_COMMIT_ERR_EVIDENCE;
-    return 0;
+    binding->last_error = rc;
+    binding->last_transport_rc = result.transport_rc;
+    binding->last_cleanup_rc = result.cleanup_rc;
+    binding->last_status = result.status;
+
+    if (rc == YUDI_ICC_COMMIT_OK) {
+        /* The GMU release requires a proven write; a skipped no-change batch
+         * or any unproven completion is reported as pending, never as 0. */
+        if (result.no_change || !result.sent || !result.complete ||
+            result.retained) {
+            binding->last_error = YUDI_ICC_COMMIT_ERR_EVIDENCE;
+            binding->last_status = result.no_change
+                                       ? YUDI_ICC_COMMIT_STATUS_NONE
+                                       : YUDI_ICC_COMMIT_STATUS_PENDING;
+            return YUDI_GMU_DDR_PENDING;
+        }
+        binding->last_status = YUDI_ICC_COMMIT_STATUS_COMMITTED;
+        return YUDI_GMU_DDR_COMMITTED;
+    }
+    /* Preserve S1's 1/2 convention for unproven completion and timeout; every
+     * other failure keeps the fine-grained negative ICC code. */
+    if (result.status == YUDI_ICC_COMMIT_STATUS_TIMEOUT)
+        return YUDI_GMU_DDR_TIMEOUT;
+    if (result.status == YUDI_ICC_COMMIT_STATUS_PENDING)
+        return YUDI_GMU_DDR_PENDING;
+    return rc;
 }

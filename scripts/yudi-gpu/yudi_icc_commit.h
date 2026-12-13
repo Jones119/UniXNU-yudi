@@ -15,6 +15,7 @@
 #define YUDI_ICC_COMMIT_H
 
 #include <stdint.h>
+#include "yudi_gmu.h"
 #include "yudi_icc_txn.h"
 #include "yudi_provider_ledger.h"
 #include "yudi_voter_model.h"
@@ -42,6 +43,17 @@ enum {
     YUDI_ICC_COMMIT_ERR_COMMIT = -75,
 };
 
+/* Classification of the last transport segment. The detailed ICC error code
+ * stays in YudiIccCommitResult.transport_rc / the caller's binding; this enum
+ * only tells ddr_commit which S1 result to return. */
+typedef enum {
+    YUDI_ICC_COMMIT_STATUS_NONE = 0,
+    YUDI_ICC_COMMIT_STATUS_COMMITTED = 1,
+    YUDI_ICC_COMMIT_STATUS_PENDING = 2,
+    YUDI_ICC_COMMIT_STATUS_TIMEOUT = 3,
+    YUDI_ICC_COMMIT_STATUS_FAILED = 4,
+} YudiIccCommitStatus;
+
 typedef struct {
     uint32_t timeout_us;
     /* Optional exact baseline from an earlier confirmed batch. A no-change
@@ -53,8 +65,11 @@ typedef struct {
 
 typedef struct {
     /* Send one planned payload through the platform transport. Return 0 only
-     * after the hardware finished. *complete must be 1 only for proven
-     * completion; an unknown value (for example 2) is not success.
+     * after the hardware finished. Report YUDI_GMU_DDR_PENDING or
+     * YUDI_GMU_DDR_TIMEOUT when the request was submitted but completion was
+     * not proven; these values are forwarded unchanged by ddr_commit(). Any
+     * other nonzero value is a hard failure. *complete must be 1 only for
+     * proven completion; an unknown value (for example 2) is not success.
      * *cleanup_rc reports the release step and must be 0 before another
      * payload may run. proof is platform-owned: the transport may update
      * rsc_generation, ownership/lock/order and freshness. This module only
@@ -72,6 +87,7 @@ typedef struct {
     uint32_t command_count, segment_count, segments_done;
     uint32_t ledger_generation;
     int transport_rc, cleanup_rc;
+    uint8_t status; /* YudiIccCommitStatus of the last segment */
     uint8_t sent, no_change, complete, retained;
 } YudiIccCommitResult;
 
@@ -98,7 +114,14 @@ int yudi_icc_commit_run(YudiProviderLedger *, const YudiIccTxnEvidence *,
 /* Bound adapter for YudiGmuOps.ddr_commit. The ledger must already contain an
  * active request for (client_id, node_id) whose peak_kbps equals ib_kbps, and
  * the platform proof must be initialized before the call. A no-change skip is
- * not accepted here: the GMU release requires a proven commit. */
+ * not accepted here: the GMU release requires a proven commit.
+ *
+ * Return values use the S1 convention without changing its meaning:
+ * YUDI_GMU_DDR_COMMITTED (0) only after a proven write, YUDI_GMU_DDR_TIMEOUT
+ * (2) for a transport timeout, YUDI_GMU_DDR_PENDING (1) for submitted but
+ * unproven completion (including a no-change skip), and the fine-grained
+ * negative YUDI_ICC_COMMIT_ERR_* value for every other failure. The detailed
+ * cause is also stored in the binding's last_* fields for logging. */
 typedef struct {
     YudiProviderLedger *ledger;
     YudiIccTxnEvidence evidence;
@@ -109,6 +132,11 @@ typedef struct {
     uint32_t tcs_wait_mask, timeout_us;
     const YudiVmCmd *baseline;
     unsigned baseline_count;
+    /* Last-call attribution for logs. ddr_commit() may return 1/2 instead of
+     * the detailed ICC error; this keeps the original code and transport
+     * status available without changing the GMU signature. */
+    int last_error, last_transport_rc, last_cleanup_rc;
+    uint8_t last_status; /* YudiIccCommitStatus */
 } YudiIccCommitBinding;
 
 void yudi_icc_commit_binding_init(YudiIccCommitBinding *);

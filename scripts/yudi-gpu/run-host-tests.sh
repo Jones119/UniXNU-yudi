@@ -74,9 +74,11 @@ clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -o "$OUT/test-yudi-session-id-san"
 "$OUT/test-yudi-session-id-san"
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
-  -I "$HERE" "$HERE/test_yudi_icc_commit.c" "$HERE/yudi_icc_commit.c" \
+  -I "$HERE" -I "$UNIXNU/kits/AdrenoFirmware" \
+  "$HERE/test_yudi_icc_commit.c" "$HERE/yudi_icc_commit.c" \
   "$HERE/yudi_icc_txn.c" "$HERE/yudi_provider_ledger.c" \
-  "$HERE/yudi_voter_model.c" \
+  "$HERE/yudi_voter_model.c" "$HERE/yudi_gmu.c" \
+  "$UNIXNU/kits/AdrenoFirmware/AdrenoFirmware.c" \
   -o "$OUT/test-yudi-icc-commit-san"
 "$OUT/test-yudi-icc-commit-san"
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \

@@ -140,6 +140,107 @@ static Fake make_fake(YudiProviderLedger *l)
     return f;
 }
 
+/* Minimal MMIO fake for the real yudi_gmu_start() path. Only the windows used
+ * by prepare/start are modeled: GMU, GPU and CX_MISC. */
+#define ICC_GMU_WORDS 0x30000u
+#define ICC_GPU_WORDS 0x4000u
+#define ICC_SMALL_WORDS 0x100u
+
+typedef struct {
+    uint32_t gmu[ICC_GMU_WORDS];
+    uint32_t gpu[ICC_GPU_WORDS];
+    uint32_t cx[ICC_SMALL_WORDS];
+    unsigned writes, ddr_calls, release_after_ddr;
+    uint32_t last_ib;
+    int fw_ready;
+    YudiIccCommitBinding binding;
+} GmuFake;
+
+static int gmu_bounds(unsigned window, uint32_t reg)
+{
+    switch (window) {
+    case YUDI_GMU_WINDOW_GMU: return reg < ICC_GMU_WORDS;
+    case YUDI_GMU_WINDOW_GPU: return reg < ICC_GPU_WORDS;
+    case YUDI_GMU_WINDOW_CX_MISC: return reg < ICC_SMALL_WORDS;
+    default: return 0;
+    }
+}
+
+static int gmu_write(void *cookie, unsigned window, uint32_t reg,
+                     uint32_t value)
+{
+    GmuFake *g = cookie;
+
+    if (!gmu_bounds(window, reg)) return -1;
+    if (window == YUDI_GMU_WINDOW_GMU)
+        g->gmu[reg] = value;
+    else if (window == YUDI_GMU_WINDOW_GPU)
+        g->gpu[reg] = value;
+    else
+        g->cx[reg] = value;
+    ++g->writes;
+    if (window == YUDI_GMU_WINDOW_GMU &&
+        reg == YUDI_GMU_CM3_SYSRESET && value == 0) {
+        if (g->ddr_calls) ++g->release_after_ddr;
+        if (g->fw_ready) g->gmu[YUDI_GMU_CM3_FW_INIT_RESULT] = 0x100;
+    }
+    if (window == YUDI_GMU_WINDOW_GMU &&
+        reg == YUDI_GMU_HFI_CTRL_INIT && value == 1 && g->fw_ready)
+        g->gmu[YUDI_GMU_HFI_CTRL_STATUS] = 1;
+    return 0;
+}
+
+static int gmu_read(void *cookie, unsigned window, uint32_t reg,
+                    uint32_t *value)
+{
+    GmuFake *g = cookie;
+
+    if (!value || !gmu_bounds(window, reg)) return -1;
+    if (window == YUDI_GMU_WINDOW_GMU)
+        *value = g->gmu[reg];
+    else if (window == YUDI_GMU_WINDOW_GPU)
+        *value = g->gpu[reg];
+    else
+        *value = g->cx[reg];
+    return 0;
+}
+
+static int gmu_barrier(void *cookie) { (void)cookie; return 0; }
+static void gmu_wait(void *cookie, unsigned us)
+{
+    (void)cookie;
+    (void)us;
+}
+static int gmu_load(void *cookie, unsigned region, uint32_t address,
+                    const void *data, size_t bytes)
+{
+    (void)cookie;
+    (void)region;
+    (void)address;
+    (void)data;
+    (void)bytes;
+    return 0;
+}
+static int gmu_prealloc(void *cookie, unsigned region, uint32_t address,
+                        uint32_t bytes, unsigned persistent)
+{
+    (void)cookie;
+    (void)region;
+    (void)address;
+    (void)bytes;
+    (void)persistent;
+    return 0;
+}
+
+static int gmu_ddr(void *cookie, uint32_t ib_kbps)
+{
+    GmuFake *g = cookie;
+
+    ++g->ddr_calls;
+    g->last_ib = ib_kbps;
+    return yudi_icc_commit_ddr(&g->binding, ib_kbps);
+}
+
 static void test_commit_success_records_platform_generation(void)
 {
     YudiProviderLedger *l = calloc(1, sizeof(*l));
@@ -449,6 +550,169 @@ static void test_ddr_adapter_refuses_inactive_request(void)
     free(l);
 }
 
+static void test_transport_timeout_and_pending_are_classified(void)
+{
+    YudiProviderLedger *l = calloc(1, sizeof(*l));
+    YudiIccTxnEvidence evidence;
+    YudiIccCommitTransport transport;
+    YudiIccCommitResult result;
+    YudiPlPlatformEvidence proof;
+    Fake fake;
+
+    assert(l != NULL);
+    fixture(l);
+    evidence = make_evidence(l);
+    memset(&proof, 0, sizeof(proof));
+
+    fake = make_fake(l);
+    fake.transport_rc = YUDI_GMU_DDR_TIMEOUT;
+    fake.complete_value = 0;
+    transport.send_segment = fake_send;
+    transport.cookie = &fake;
+    assert(yudi_icc_commit_run(l, &evidence, &transport, &proof, 0, 1u, 0,
+                               NULL, &result) ==
+           YUDI_ICC_COMMIT_ERR_RETAINED);
+    assert(result.status == YUDI_ICC_COMMIT_STATUS_TIMEOUT);
+    assert(result.transport_rc == YUDI_GMU_DDR_TIMEOUT);
+    assert(result.retained == 1 && l->synced_generation == 0);
+
+    fake = make_fake(l);
+    fake.transport_rc = YUDI_GMU_DDR_PENDING;
+    fake.complete_value = 0;
+    transport.cookie = &fake;
+    assert(yudi_icc_commit_run(l, &evidence, &transport, &proof, 0, 1u, 0,
+                               NULL, &result) ==
+           YUDI_ICC_COMMIT_ERR_RETAINED);
+    assert(result.status == YUDI_ICC_COMMIT_STATUS_PENDING);
+    assert(result.transport_rc == YUDI_GMU_DDR_PENDING);
+
+    fake = make_fake(l);
+    fake.transport_rc = -5;
+    transport.cookie = &fake;
+    assert(yudi_icc_commit_run(l, &evidence, &transport, &proof, 0, 1u, 0,
+                               NULL, &result) ==
+           YUDI_ICC_COMMIT_ERR_RETAINED);
+    assert(result.status == YUDI_ICC_COMMIT_STATUS_FAILED);
+    assert(result.transport_rc == -5);
+    free(l);
+}
+
+static void test_ddr_forwards_timeout_and_pending(void)
+{
+    YudiProviderLedger *l = calloc(1, sizeof(*l));
+    YudiIccCommitBinding binding;
+    Fake fake;
+
+    assert(l != NULL);
+    fixture(l);
+    yudi_icc_commit_binding_init(&binding);
+    binding.ledger = l;
+    binding.evidence = make_evidence(l);
+    binding.client_id = 0;
+    binding.node_id = NODE_A;
+    binding.bucket = YUDI_VM_BUCKET_AMC;
+    binding.tcs = 0;
+    binding.tcs_wait_mask = 1u;
+
+    fake = make_fake(l);
+    fake.transport_rc = YUDI_GMU_DDR_TIMEOUT;
+    fake.complete_value = 0;
+    binding.transport.send_segment = fake_send;
+    binding.transport.cookie = &fake;
+    assert(yudi_icc_commit_ddr(&binding, 781250) == YUDI_GMU_DDR_TIMEOUT);
+    assert(binding.last_error == YUDI_ICC_COMMIT_ERR_RETAINED);
+    assert(binding.last_status == YUDI_ICC_COMMIT_STATUS_TIMEOUT);
+    assert(binding.last_transport_rc == YUDI_GMU_DDR_TIMEOUT);
+    assert(l->synced_generation == 0);
+    assert(fake.calls == 1);
+
+    fake = make_fake(l);
+    fake.transport_rc = YUDI_GMU_DDR_PENDING;
+    fake.complete_value = 0;
+    binding.transport.cookie = &fake;
+    assert(yudi_icc_commit_ddr(&binding, 781250) == YUDI_GMU_DDR_PENDING);
+    assert(binding.last_status == YUDI_ICC_COMMIT_STATUS_PENDING);
+
+    /* A hard transport failure keeps the fine-grained negative ICC code. */
+    fake = make_fake(l);
+    fake.transport_rc = -5;
+    binding.transport.cookie = &fake;
+    assert(yudi_icc_commit_ddr(&binding, 781250) ==
+           YUDI_ICC_COMMIT_ERR_RETAINED);
+    assert(binding.last_status == YUDI_ICC_COMMIT_STATUS_FAILED);
+    assert(binding.last_transport_rc == -5);
+    assert(l->synced_generation == 0);
+    free(l);
+}
+
+static void test_gmu_treats_icc_timeout_as_timeout_and_keeps_cm3_reset(void)
+{
+    YudiProviderLedger *l = calloc(1, sizeof(*l));
+    GmuFake *g = calloc(1, sizeof(*g));
+    YudiGmuDevice device;
+    YudiGmuResult result;
+    YudiGmuOps ops;
+    YudiGmuConfig config;
+    Fake transport;
+
+    assert(l != NULL && g != NULL);
+    fixture(l);
+    memset(&transport, 0, sizeof(transport));
+    transport.ledger = l;
+    transport.complete_value = 0;
+    transport.transport_rc = YUDI_GMU_DDR_TIMEOUT;
+    transport.expected_timeout = YUDI_ICC_COMMIT_DEFAULT_TIMEOUT_US;
+
+    g->fw_ready = 1;
+    g->gmu[YUDI_GMU_CM3_SYSRESET] = 1;
+    g->binding.ledger = l;
+    g->binding.evidence = make_evidence(l);
+    g->binding.client_id = 0;
+    g->binding.node_id = NODE_A;
+    g->binding.bucket = YUDI_VM_BUCKET_AMC;
+    g->binding.tcs = 0;
+    g->binding.tcs_wait_mask = 1u;
+    g->binding.transport.send_segment = fake_send;
+    g->binding.transport.cookie = &transport;
+
+    memset(&ops, 0, sizeof(ops));
+    ops.cookie = g;
+    ops.read32 = gmu_read;
+    ops.write32 = gmu_write;
+    ops.barrier = gmu_barrier;
+    ops.ddr_commit = gmu_ddr;
+    ops.wait_us = gmu_wait;
+    ops.load_block = gmu_load;
+    ops.prealloc_block = gmu_prealloc;
+
+    memset(&config, 0, sizeof(config));
+    config.hfi_table_iova = 0x60100000;
+    config.log_iova = 0x60104000;
+    config.chipid = 0x7030002;
+    config.prerequisites_ready = 1;
+    config.poll_count = 10;
+
+    yudi_gmu_init(&device);
+    device.firmware_loaded = 1;
+    assert(yudi_gmu_prepare(&device, &ops, &config, &result) == YUDI_GMU_OK);
+    assert(yudi_gmu_start(&device, &ops, 781250, 10, &result) ==
+           YUDI_GMU_TIMEOUT);
+    assert(g->ddr_calls == 1 && g->last_ib == 781250);
+    assert(transport.calls == 1);
+    assert(device.poisoned == 1);
+    assert(device.fw_ready == 0);
+    assert(g->release_after_ddr == 0);
+    assert(g->gmu[YUDI_GMU_CM3_SYSRESET] == 1);
+    assert(g->gmu[YUDI_GMU_HFI_CTRL_INIT] == 0);
+    assert(result.stage == YUDI_GMU_STAGE_PREREQUISITE);
+    assert(result.ddr_commit_called == 1);
+    assert(result.ddr_commit_result == YUDI_GMU_DDR_TIMEOUT);
+    assert(g->binding.last_error == YUDI_ICC_COMMIT_ERR_RETAINED);
+    assert(g->binding.last_status == YUDI_ICC_COMMIT_STATUS_TIMEOUT);
+    free(g);
+    free(l);
+}
+
 static void test_build_rejects_unpublished_or_bad_capacity(void)
 {
     YudiProviderLedger *l = calloc(1, sizeof(*l));
@@ -477,6 +741,9 @@ int main(void)
     test_no_change_requires_exact_baseline_and_freshness();
     test_ddr_adapter_binds_ib_and_requires_proven_commit();
     test_ddr_adapter_refuses_inactive_request();
+    test_transport_timeout_and_pending_are_classified();
+    test_ddr_forwards_timeout_and_pending();
+    test_gmu_treats_icc_timeout_as_timeout_and_keeps_cm3_reset();
     test_build_rejects_unpublished_or_bad_capacity();
     puts("PASS: yudi ICC commit is generation-gated, timeout-bounded and "
          "advances only on proven platform completion");
