@@ -90,7 +90,79 @@
 | `GetDeviceInfo`（15） | 核心 `inputSize/outputSize/dispatch/deviceInfo` 已实现：要求已 open 且 board 已 `attachDeviceInfo`，返回 64 B；若 client window 存在，用 `window_start_/window_bytes_` 覆盖 `va_start/va_size`。AGX publish 表第 15 项和 tunnel 可达。**`NativeAdrenoService.cpp` 的独立 `NativeAdrenoGpuClient` 表只有 14 项**，selector 15 在进入 action 前即被拒。 | ABI 15；AGX publish 第 15 项；tunnel `{NTNL,15}`；Turnip `dw_open_connection` 在 Query 后立即调用。直连 service `NativeAdrenoGpuService` 的 selector 15 不可用。 | **否**；fake transport 已覆盖 64 B 记录，但 fake 中的 yudi 值不是 board 真值。 | **否（若走 AGX/tunnel 或核心测试）**；若 stage31+ 探针设计为直接对 `NativeAdrenoGpuService` 发 selector 15，则必须先补表或改走核心/AGX。 | **是，阻塞 Turnip 初始化，从而阻塞真实提交/呈现**。`dw_open_connection` 把 Query 或 GetDeviceInfo 失败都视为 `VK_ERROR_INITIALIZATION_FAILED`；没有 chip/GMEM/UBWC/VA 事实，Turnip 不能完成 `tu_physical_device_init`。在 yudi 上还必须由 board 提供真值；“方法可达”不等于“值正确”。 |
 | `BoImport`（16） | AGX `runTimed` 特判并调用 `core_->importBo(request,current_task(),reply)`：校验地址/页对齐/大小，pin 调用任务页面，成功后 handle 可再 `BoMap`；导入 BO 不允许 `BoCpuMap`。**但 `NativeAdrenoUserClient::dispatch` 的 case 16 显式返回 `kIOReturnUnsupported`**，且 size 表虽有 16，mailbox/直连 `NativeAdrenoGpuClient` 仍在 dispatch 处失败。Query 当前总是声明 `NativeAdrenoParamsHostImport`，与核心 dispatch 的能力不一致。 | ABI 16；AGX publish 第 16 项；tunnel `{NTNL,16}`；Turnip `darwin_bo_init_host`（`VK_EXT_external_memory_host` / IOSurface 外部内存导入）。直连 `NativeAdrenoGpuClient`、mailbox 不可用。 | **否**。 | **否（普通自有 BO 的 CP/fence 探针）**；若 stage31+ 要验证外部内存/IOSurface 导入，则阻塞该子项。 | **不阻塞纯内部 BO 的最小提交/离屏 pipeline；阻塞依赖外部内存导入的呈现/IOSurface 路径**。`has_host_import` 由 Query flag 宣称，应用请求 external host memory 时会走到 16；若实际连接路径不支持，会得到 `VK_ERROR_INVALID_EXTERNAL_HANDLE`。正常 Metal drawable/IOSurface 互操作是否一定经过该路径，需用真实前端日志确认，不能推断为所有呈现的硬前置。 |
 
-### 3.5.2 建议顺序
+### 3.5.2 Query `NativeAdrenoParamsHostImport` 专项复核（2026-12-13，未修复）
+
+**结论：未修改 Query，也未修改 `AdrenoMetal` 组件。** 固定源码能证明“当前标志是无条件的、与核心 dispatch 的 16 不一致”，但不能唯一确定它应当表示“核心具备导入实现”“当前连接可导入”还是“当前进程/任务允许导入”。因此不能安全地把它改成某个路径相关布尔值。
+
+证据固定如下：
+
+| 项 | 源码位置（共享 `Adreno740` @ `2962e289c9690aeb668072c170679e6fb28bf8de`；`components.toml` 同 pin） | 实测/阅读结论 |
+| --- | --- | --- |
+| 标志语义 | `NativeAdrenoABI.h:40,44`；SHA-256 `d1c8a27d…` | `NativeAdrenoParamsHostImport=1`，注释为“BoImport pins the caller's own pages (an IOSurface's) as a BO”。即它承诺的是 **BoImport 行为**，不是泛化的“系统有 IOMMU”。 |
+| Query 实现 | `NativeAdrenoUserClient.cpp:204-213`；SHA-256 `5369e5ed…` | 每次 `query()` 都直接 `params->flags=NativeAdrenoParamsHostImport|…`，没有连接类型、`current_task()`、`vm_` 或 wrapper 能力判断。 |
+| 核心 16 | `NativeAdrenoUserClient.cpp:570-571,595-597` | `inputSize/outputSize` 认识 16，记录大小检查可通过；随后 `case BoImport: status=kIOReturnUnsupported`。所以“size 已声明”不能推出“dispatch 可用”。 |
+| 真正的导入实现 | `NativeAdrenoUserClient.cpp:276-305` | `importBo(request, task, reply)` 会校验、调用 `NativeAdrenoMemory::importTask` 并发布 handle；它是独立公有方法，**不经过 `dispatch(16)`**。`tests/test_userclient.cpp:242-265` 同时证明：直接调 `importBo` 成功，而 `dispatch(16)` 返回 `kIOReturnUnsupported`。 |
+| AGX/tunnel | `NativeAdrenoPublish.cpp:1089-1106,1144-1158`；SHA-256 `03067df6…` | AGX `runTimed` 在 `runCore` 前特判 16，使用 `current_task()` 调 `core_->importBo`；`NativeAdrenoGpuPublished` 的 type `0x4147` 客户端可经直接 selector 或 `{NTNL,16}` tunnel 到达。**这条路径支持 BoImport**，但仍受 `live_`、参数、pin 页面和资源限制。 |
+| mailbox | `NativeAdrenoPublish.cpp:514-521` | mailbox 直接调用 `runCore`，绕过 AGX `runTimed` 的 16 特判，因此落到核心 `dispatch(16)` 的 unsupported。**mailbox 路径不支持**。 |
+| 独立 `NativeAdrenoGpuClient` | `NativeAdrenoService.cpp:598-608,615-630`；SHA-256 `7eae4570…` | 只有 1..14 的 dispatch 表；selector 16 在 `externalMethod` 的范围检查处即 `kIOReturnUnsupported`，不会进入 action，也没有 tunnel 解析。**该路径不支持 16；其 Query 也调用同一个 `NativeAdrenoUserClient::query()` 实现**（不是与 AGX 共用同一个 client 对象）。 |
+| host simulation | `tests/hostsim/host_gpu_service.cpp:141-151` | 与 AGX wrapper 类似，在 `client.dispatch` 之前特判 16 并调 `importBo`；这不是 `NativeAdrenoGpuClient` 直连路径的证据。 |
+| Turnip 消费方 | `UniXNU/patches/mesa/turnip-darwin-kmd.patch:494-504,1166-1187,1869`；SHA-256 `300a6be0…` | Query 后读取 flags，`device->has_host_import` 直接来自该位，并决定 `EXT_external_memory_host` 与 `darwin_bo_init_host`。若误报 1，设备会宣称支持扩展，实际导入失败；若误报 0，即使 AGX 可导入也会关闭该扩展。 |
+| `AdrenoMetal` 固定组件 | `components/AdrenoMetal` @ `2b49dd4`（本轮开始时）；`git grep HostImport/BoImport HEAD` | 只有 `tests/fake_transport_test.cpp` 的 fake kernel 引用 16；**没有 Query 实现、没有连接路径选择逻辑**。真正的 Query 在共享 `Adreno740`，Turnip 消费逻辑在 `UniXNU/patches/mesa`。 |
+
+由此得到两个可确定的结论：
+
+1. **当前无条件置位过宽**：对 mailbox 和 `NativeAdrenoGpuClient`，Query 会承诺一个该入口实际不能执行的方法。
+2. **不能只在 `NativeAdrenoUserClient::query()` 里写 `false`**：AGX/tunnel 与 hostsim 明明在 `dispatch` 外实现了 16；统一清零会让可用的 AGX/Turnip 路径错误关闭 `EXT_external_memory_host`。也不能写 `true` 后让所有入口继续报 unsupported。
+
+待 `Adreno740`/集成 owner 明确的问题：
+
+- `NativeAdrenoParamsHostImport` 的契约究竟是“核心 `dispatch(16)` 可用”“当前外部方法入口可用”，还是“该 client 已绑定调用任务且底层 `importTask` 可用”？
+- `query()` 是否允许知道入口类别（AGX wrapper / mailbox / 独立 service / hostsim）？若不允许，应由各 wrapper 在 Query 回复上覆盖能力位，还是把 16 的实现下沉到核心 `dispatch` 后再统一置位？
+- 独立 `NativeAdrenoGpuService` 是否仍是受支持的生产入口？若是，它还缺 15/16/17/18 的表项与 tunnel；若不是，应明确标注为旧/诊断入口，避免拿它的 Query 能力做产品判断。
+- `current_task()` 与 `owningTask` 的生命周期/权限是否等价；导入是否还需按进程、VM 或 IOMMU 能力进一步门控。
+- Query 是否应区分“编译期支持”和“本次调用可导入”（例如 pin 失败、内存压力、地址空间未建立）。当前标志显然不是逐次资源结果。
+
+在这些问题确定前，本轮不增加“支持/不支持 BoImport”的 fake 标志测试来冒充真实路径契约：fake 可以验证任意假设，但不能证明上述哪一种语义是正确的。
+
+#### Owner 决策单（OPEN）：Query 上下文与 A/B 语义
+
+**有界调查结论**：`NativeAdrenoUserClient::query()` 本身**不能**获得当前入口路径。它只接收输出指针；类中没有 task、connection、wrapper 回指或入口类型字段。`dispatch()` 也只有 method/input/output/clock。`NativeAdrenoUserClient.h:131-133` 明确写着：`importBo` 只能由 IOKit wrapper 携带 calling task 调用，`dispatch()` 因没有 task 而拒绝，kernel mailbox 不能导入。
+
+但**外层调用者有上下文**，所以不是“整个驱动都无法区分”：
+
+| 层 | 可获得的上下文 | 位置 |
+| --- | --- | --- |
+| 核心 `query()/dispatch()` | 无 task、无入口类别；只有核心对象状态 | `NativeAdrenoUserClient.cpp:204-213,570-607`；`NativeAdrenoUserClient.h:55-83,116,149-150` |
+| AGX `AGXDeviceUserClient` | `this`、`live_`、`handoffOnly_`、`kernel_`、`core_`；`runTimed` 能区分自己与直接调用 `runCore` 的 mailbox；direct selector 和 tunnel 在进入 `runTimed` 后不再区分，但二者对 16 的支持相同 | `NativeAdrenoPublish.cpp:455-481,981-996,1016,1089-1107,1144-1158` |
+| mailbox | 持有 owner 并直接调用 `runCore`，无 `runTimed` 的 16 特判 | `NativeAdrenoPublish.cpp:514-521` |
+| `NativeAdrenoGpuClient` | `task_`（由 `initWithTask` 保存）、`core_`、selector；但 `task_` 当前没有用于 import，且外部表只有 1..14 | `NativeAdrenoService.cpp:557-581,598-630` |
+| hostsim | 在 `client.dispatch` 外特判 16 并调用 `importBo` | `tests/hostsim/host_gpu_service.cpp:141-151` |
+
+因此，若要求**只修改共享 `NativeAdrenoUserClient::query()` 就让它知道入口**，答案是否定的；必须给核心增加入口/task 状态或修改调用签名。若允许在各 wrapper 覆盖 Query 回复，则可以在不实现完整 BoImport 的前提下做到如实报告。
+
+**语义 A：`HostImport` = “核心 `dispatch(16)` 能力”**
+
+- 则当前所有经核心 `query()` 的回答都错误地置位，因为 `dispatch(16)` 对所有调用都显式 `kIOReturnUnsupported`；AGX wrapper 在 `runTimed` 中的额外实现不能算作核心 dispatch 能力。
+- 最小修正：在核心实现真正的 `dispatch(16)` 前，由 `query()` 清除该位。若 AGX/Turnip 仍需外部内存，则必须同时让 `dispatch(16)` 可用：在 mount/open 时向核心绑定一个 opaque calling-task（或扩展 dispatch 参数），case 16 复用现有 `importBo`；无 task 的 mailbox 仍拒绝。这个方案会把 task 策略带入原本设计为 host-only 的核心，改动面较大。
+- 影响：Query（1）的 flags、BoImport（16）、Turnip `has_host_import` / `EXT_external_memory_host` / `darwin_bo_init_host`；不涉及 IOGPU 原生 selector。
+- 测试：核心 `query` 与 `dispatch(16)`；有/无 task 绑定；AGX direct/tunnel；mailbox；独立 `NativeAdrenoGpuClient`；fake transport 的 supported/unsupported 两种 profile。
+
+**语义 B：`HostImport` = “当前外部方法连接可为其 calling task 执行 BoImport”（推荐）**
+
+- 该位描述**当前入口能力**，不是核心 `dispatch` 能力，也不是所有进程/资源都必然成功的保证。这与 `NativeAdrenoUserClient.h:131-133` 的现有注释一致：task-bearing IOKit wrapper 与 taskless mailbox 本来就是不同能力路径。
+- 最小修正（需 owner 批准后实施，本轮未改）：
+  1. 核心 `query()` 不再无条件置 `HostImport`，默认回答核心可独立保证的 flags；
+  2. AGX `runTimed` 在成功的 Query 回复上按 `live_`/连接类型显式置位；direct selector 与 `{NTNL,1}` tunnel 都经过这里，无需区分二者；handoff-only/未 mount 连接不会走到成功 Query；kernel client 是否允许导入需 owner 单独确认，不能默认放行；
+  3. `NativeAdrenoGpuClient` 保持清零，直到它的 wrapper 增加 selector 16 + `importBo(..., task_, ...)`；或者由 owner 决定限制/停用该旧入口，避免继续发布误导能力；
+  4. mailbox 直接 `runCore`，因此保持清零；hostsim 若要模拟 AGX 的导入包装层，应在自己的 Query 包装中显式置位。
+- 影响：同样是 Query（1）flags 与 16；Turnip 在 AGX/tunnel 上继续声明 `EXT_external_memory_host`，在 direct/mailbox 上正确关闭；Metal 前端没有新增 selector。若 owner 还想同时表达“核心 dispatch 能力”，应新增独立 flag 或升级 ABI version，不要复用同一位。
+- 测试：`NativeAdreno740` host 测试分别覆盖 AGX wrapper、mailbox `runCore`、`NativeAdrenoGpuClient`、hostsim；核心 Query 默认不置位；AGX Query 置位且随后 16 可导入；direct/mailbox Query 不置位且 16 被拒。`AdrenoMetal` fake/前端测试增加“支持入口/不支持入口”两组 Query profile，只验证能力位与拒绝路径，不伪造完整 IOSurface 导入。
+
+**推荐：采用 B。** 它改动最小、保留 AGX/Turnip 已有导入能力，并把 task 边界留在 wrapper；不建议为了一个布尔位把 calling-task 策略塞进 host-only 核心。若 owner 选择 A，则应先实现核心 dispatch 的 task 绑定，再恢复该位，不能只改 Query 让测试变绿。
+
+**状态：OPEN，等待 `Adreno740`/集成 owner 在 A/B 之间裁决。** 本轮未修改 Query、未修改 `Adreno740`、未修改 `AdrenoMetal` 组件或其 pin/patch。
+
+### 3.5.3 建议顺序
 
 1. **先补事实，不先扩功能**：在真实目标/board 上确认 `attachDeviceInfo` 已提供 yudi 的 `chip_id/gmem_base/uche_trap_base/va_start/va_size/highest_bank_bit/ubwc_*`，并验证 AGX/tunnel 的 15 可达。这是 Turnip 初始化的硬前置。
 2. **统一能力声明与路径**：决定 `NativeAdrenoParamsHostImport` 是否按连接路径/核心实现回答；若保留 mailbox/直连 16 的“不支持”，Query 不应无条件宣称 host import。随后再决定是否把 17/18/16 的 wrapper 逻辑下沉到 `NativeAdrenoUserClient::dispatch`（新增统一核心 case + size），或明确文档化为 AGX-only。

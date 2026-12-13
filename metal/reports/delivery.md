@@ -2,7 +2,7 @@
 
 - 日期：2026-12-13
 - 设备工作树：`/home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal`
-- 设备基线：`gpu-metal` 从 `896d1d33` 起步；本轮已 `git merge --ff-only route30-baseline` 到 `b36cfb15`（未 rebase、未合并其他分支）
+- 设备基线：`gpu-metal` 从 `896d1d33` 起步；METAL-5 轮次 ff-only 到 `b36cfb15`；HostImport 复核轮次已 ff-only 到 `e46dd21ad989fb88e3739d69eaa45a714c9b1a03`（未 rebase、未合并其他分支）
 - 组件基线：`AdrenoMetal` @ `b25e48e51dfdf4b3889ede6e701ab7dd59929a03`（tree `d3c891f0a056ddad9fe6ba4a27cc62a66dad7ca6`）
 - 组件分支/实际 HEAD：`yudi/a730-metal-transport` @ `2b49dd4ffc129786895416a426a147bfd9624cd7`（tree `0d8176f014562a2bb876667a8fccc99a9b7edb67`；`fe40dda` 仅为中间提交，不是最终 pin）
 - 组件 patch：[adreno-metal-yudi-a730.patch](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/patches/adreno-metal-yudi-a730.patch)
@@ -87,6 +87,7 @@ cd /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal
 - 邮箱路径（`Gpu::mailboxMethod`）未在 host 模拟；本轮覆盖 tunnel 路径。
 - 四个 GAP 的完整阻塞矩阵见 [METAL-5](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/reports/missing-selectors-structures.md#35-adreno-user-client-wire-契约缺口metal-5)：均不阻塞当前 E1/E2；17/18/16 只阻塞各自对应的优先级、诊断、外部内存子项；15 的 yudi 真值是 Turnip 初始化的硬前置。
 - 未修改共享 `Adreno740`；本轮对它的结论是静态阅读，不是内核路径执行证明。
+- **Query `NativeAdrenoParamsHostImport` 一致性：未修复，owner 决策 OPEN（2026-12-13 复核）**。核心 `query()/dispatch()` 无 task/入口上下文；AGX、mailbox、`NativeAdrenoGpuClient` 外层各自有连接上下文。决策单 A（核心 dispatch 能力）/B（当前连接 task 级能力，推荐 B）、最小改动位置和测试计划见 [专项复核与 owner 决策单](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/reports/missing-selectors-structures.md#352-query-nativeadrenoparamshostimport-专项复核2026-12-13未修复)。本轮未改 Query、未改 `AdrenoMetal`、未新增 fake 假设测试；组件仍为 `2b49dd4`，patch 与 SHA-256 不变。
 
 ## 6. 需要集成会话合并的公共改动
 
