@@ -9,8 +9,14 @@
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 #define GMU_WORDS 0x30000
 #define PDC_WORDS 0x2000
+#define WRITE_TRACE_CAP 128u
 
 enum { W_GMU, W_RSCC, W_PDC, W_GPU, W_CX_MISC, W_COUNT };
+typedef struct {
+    unsigned window;
+    uint32_t reg, value;
+} WriteTrace;
+
 typedef struct {
     uint32_t regs[W_COUNT][GMU_WORDS];
     size_t bytes[W_COUNT];
@@ -23,6 +29,10 @@ typedef struct {
     unsigned ddr_commit_calls;
     uint32_t ddr_commit_ib_kbps;
     uint32_t last_write_reg, last_write_value;
+    uint32_t log_wptr_retention;
+    unsigned prepare_writes;
+    WriteTrace trace[WRITE_TRACE_CAP];
+    unsigned trace_dropped;
     struct { unsigned region; uint32_t address; size_t bytes; } loaded[32];
     struct { unsigned region, persistent; uint32_t address, bytes; } prealloc[32];
 } Fake;
@@ -37,6 +47,13 @@ static int fake_write(void *cookie, unsigned window, uint32_t reg, uint32_t valu
         return -2;
     f->regs[window][reg] = value;
     f->writes++;
+    if (f->writes <= WRITE_TRACE_CAP) {
+        f->trace[f->writes - 1].window = window;
+        f->trace[f->writes - 1].reg = reg;
+        f->trace[f->writes - 1].value = value;
+    } else {
+        f->trace_dropped++;
+    }
     f->last_write_reg = reg;
     f->last_write_value = value;
     if (window == W_GMU && reg == YUDI_GMU_CM3_SYSRESET && value == 0) {
@@ -111,7 +128,9 @@ static void init(Fake *f)
     for (unsigned i = 0; i < W_COUNT; ++i) f->bytes[i] = sizeof(f->regs[i]);
     f->bytes[W_PDC] = PDC_WORDS * 4;
     f->fw_ready = f->hfi_ready = 1;
+    f->log_wptr_retention = 0x12340;
     f->regs[W_GMU][YUDI_GMU_CM3_SYSRESET] = 1;
+    f->regs[W_GMU][YUDI_GMU_GENERAL_9] = f->log_wptr_retention;
 }
 
 static YudiGmuOps ops(Fake *f)
@@ -143,6 +162,79 @@ static YudiGmuConfig config(const uint8_t *fw, size_t bytes)
     return c;
 }
 
+typedef struct {
+    unsigned window;
+    uint32_t reg, value;
+    unsigned check_value;
+} PrepareStep;
+
+/* Ordered prepare contract. The count comes from this table, not a hardcoded
+ * total: every actual write must match the next step, so an extra or missing
+ * write is detected at its position. GENERAL_9 is the retained log write
+ * pointer and is checked by test_yudi_gmu_prepare.c with a nonzero sentinel. */
+static const PrepareStep kPrepareSteps[] = {
+    {W_GMU, YUDI_GMU_CM3_FALNEXT_INTF, 1, 1},
+    {W_GMU, YUDI_GMU_CM3_FAL_INTF, 1, 1},
+    {W_CX_MISC, YUDI_GPU_CX_MISC_TCM_RET_CNTL, 1, 1},
+    {W_GMU, YUDI_GMU_CM3_FW_INIT_RESULT, 0, 1},
+    {W_GMU, YUDI_GMU_CM3_BOOT_CONFIG, 0x2, 1},
+    {W_GMU, YUDI_GMU_HFI_QTBL_ADDR, 0, 0},
+    {W_GMU, YUDI_GMU_HFI_QTBL_INFO, 1, 1},
+    {W_GMU, YUDI_GMU_AHB_FENCE_RANGE_0, 0x80c808a0u, 1},
+    {W_GMU, YUDI_GMU_CM3_CFG, 0x4052, 1},
+    {W_GPU, YUDI_GPU_GBIF_HALT, 0, 1},
+    {W_GMU, YUDI_GMU_GENERAL_9, 0, 0},
+    {W_GMU, YUDI_GMU_GENERAL_10, 0, 0},
+    {W_GMU, YUDI_GMU_GENERAL_8, 0, 0},
+    {W_GMU, YUDI_GMU_SYS_BUS_CONFIG, 0x1, 1},
+    {W_GMU, YUDI_GMU_ICACHE_CONFIG, 0x1, 1},
+    {W_GMU, YUDI_GMU_DCACHE_CONFIG, 0x1, 1},
+};
+
+static void check_prepare_trace(const Fake *f, const YudiGmuConfig *c)
+{
+    const unsigned count = sizeof(kPrepareSteps) / sizeof(kPrepareSteps[0]);
+    CHECK(f->trace_dropped == 0);
+    CHECK(f->writes == count);
+    for (unsigned i = 0; i < count; ++i) {
+        const PrepareStep *expected = &kPrepareSteps[i];
+        const WriteTrace *actual = &f->trace[i];
+        CHECK(actual->window == expected->window);
+        CHECK(actual->reg == expected->reg);
+        if (expected->check_value)
+            CHECK(actual->value == expected->value);
+    }
+    CHECK(f->trace[5].value == (uint32_t)c->hfi_table_iova);
+    CHECK(f->trace[11].value ==
+          yudi_gmu_prepare_chipid(c->chipid, c->gen7_6_0));
+    CHECK(f->trace[12].value == yudi_gmu_prepare_log_value(c->log_iova));
+    CHECK(f->trace[10].value == f->log_wptr_retention);
+}
+
+static void prepare_checked(Fake *f, YudiGmuDevice *d,
+                            const YudiGmuConfig *c, YudiGmuResult *r)
+{
+    YudiGmuOps o = ops(f);
+    CHECK(yudi_gmu_prepare(d, &o, c, r) == YUDI_GMU_OK);
+    check_prepare_trace(f, c);
+    f->prepare_writes = f->writes;
+}
+
+static void check_no_write_since(const Fake *f, unsigned since)
+{
+    CHECK(f->trace_dropped == 0);
+    CHECK(f->writes == since);
+}
+
+static void check_only_cm3_release_since(const Fake *f, unsigned since)
+{
+    CHECK(f->trace_dropped == 0);
+    CHECK(f->writes == since + 1);
+    CHECK(f->trace[since].window == W_GMU);
+    CHECK(f->trace[since].reg == YUDI_GMU_CM3_SYSRESET);
+    CHECK(f->trace[since].value == 0);
+}
+
 static void test_success(void)
 {
     Fake f; init(&f);
@@ -151,9 +243,15 @@ static void test_success(void)
     YudiGmuConfig c = config((const uint8_t *)"not-used", 8);
     yudi_gmu_init(&d);
     d.firmware_loaded = 1; /* real payload loading is tested below */
-    CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_OK);
+    prepare_checked(&f, &d, &c, &r);
     CHECK(yudi_gmu_start(&d, &o, 781250, 100, &r) == YUDI_GMU_OK);
+    check_only_cm3_release_since(&f, f.prepare_writes);
+    unsigned after_release = f.writes;
     CHECK(yudi_gmu_start_hfi(&d, &o, 100, &r) == YUDI_GMU_OK);
+    CHECK(f.writes == after_release + 1);
+    CHECK(f.trace[after_release].window == W_GMU);
+    CHECK(f.trace[after_release].reg == YUDI_GMU_HFI_CTRL_INIT);
+    CHECK(f.trace[after_release].value == 1);
     CHECK(f.regs[W_GMU][YUDI_GMU_CM3_BOOT_CONFIG] == 2);
     CHECK(f.regs[W_GMU][YUDI_GMU_HFI_QTBL_ADDR] == c.hfi_table_iova);
     CHECK(f.regs[W_GMU][YUDI_GMU_HFI_QTBL_INFO] == 1);
@@ -204,8 +302,9 @@ static void test_timeouts_and_poison(void)
     YudiGmuOps o = ops(&f); YudiGmuDevice d; YudiGmuResult r;
     YudiGmuConfig c = config(NULL, 0);
     yudi_gmu_init(&d); d.firmware_loaded = 1;
-    CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_OK);
+    prepare_checked(&f, &d, &c, &r);
     CHECK(yudi_gmu_start(&d, &o, 781250, 3, &r) == YUDI_GMU_TIMEOUT);
+    check_only_cm3_release_since(&f, f.prepare_writes);
     CHECK(d.poisoned == 1 && r.stage == YUDI_GMU_STAGE_FW_INIT);
     CHECK(r.last_register == YUDI_GMU_CM3_FW_INIT_RESULT && r.polls == 3);
     CHECK(yudi_gmu_start_hfi(&d, &o, 1, &r) == YUDI_GMU_POISONED);
@@ -216,9 +315,15 @@ static void test_timeouts_and_poison(void)
     init(&f); f.hfi_ready = 0;
     o = ops(&f); yudi_gmu_init(&d); memset(&r, 0, sizeof(r));
     d.firmware_loaded = 1;
-    CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_OK);
+    prepare_checked(&f, &d, &c, &r);
     CHECK(yudi_gmu_start(&d, &o, 781250, 2, &r) == YUDI_GMU_OK);
+    check_only_cm3_release_since(&f, f.prepare_writes);
+    unsigned after_release = f.writes;
     CHECK(yudi_gmu_start_hfi(&d, &o, 4, &r) == YUDI_GMU_TIMEOUT);
+    CHECK(f.writes == after_release + 1);
+    CHECK(f.trace[after_release].window == W_GMU);
+    CHECK(f.trace[after_release].reg == YUDI_GMU_HFI_CTRL_INIT);
+    CHECK(f.trace[after_release].value == 1);
     CHECK(d.poisoned == 1 && r.stage == YUDI_GMU_STAGE_HFI_STATUS && r.polls == 4);
 }
 
@@ -385,7 +490,7 @@ static void test_prealloc_table_preserved(const char *path)
     CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_PREREQUISITE);
     CHECK(d.prealloc_count == 6 && d.firmware_loaded == 1 && d.poisoned == 0);
     c.prerequisites_ready = 1;
-    CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_OK);
+    prepare_checked(&f, &d, &c, &r);
     CHECK(d.prealloc_count == 6);
     free(data);
 }
@@ -409,11 +514,12 @@ static void test_zero_poll_and_active_reload(const char *path)
     CHECK(f.writes == writes_before && d.poisoned == 0 && d.fw_ready == 0);
     d.firmware_loaded = 1;
     YudiGmuConfig c = config(NULL, 0);
-    CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_OK);
+    prepare_checked(&f, &d, &c, &r);
     unsigned loads_before = f.loads;
     CHECK(yudi_gmu_load_firmware(&d, &o, data, (size_t)size, &r) == YUDI_GMU_INVALID);
     CHECK(f.loads == loads_before && d.poisoned == 0 && d.prepared == 1);
     CHECK(yudi_gmu_start(&d, &o, 781250, 1, &r) == YUDI_GMU_OK);
+    check_only_cm3_release_since(&f, f.prepare_writes);
     CHECK(yudi_gmu_start_hfi(&d, &o, 0, &r) == YUDI_GMU_INVALID);
     CHECK(d.poisoned == 0 && d.hfi_ready == 0);
     free(data);
@@ -478,33 +584,38 @@ static void test_start_requires_ddr_commit_and_fresh_reset_state(void)
     YudiGmuConfig c = config(NULL, 0);
 
     init(&f); o = ops(&f); yudi_gmu_init(&d); d.firmware_loaded = 1;
-    CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_OK);
+    prepare_checked(&f, &d, &c, &r);
     CHECK(yudi_gmu_start(&d, &o, 0, 1, &r) == YUDI_GMU_INVALID);
-    CHECK(f.ddr_commit_calls == 0 && f.writes == 16 && d.fw_ready == 0);
+    CHECK(f.ddr_commit_calls == 0 && d.fw_ready == 0);
+    check_no_write_since(&f, f.prepare_writes);
 
     init(&f); f.ddr_commit_rc = -1; o = ops(&f);
     yudi_gmu_init(&d); d.firmware_loaded = 1;
-    CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_OK);
+    prepare_checked(&f, &d, &c, &r);
     CHECK(yudi_gmu_start(&d, &o, 781250, 1, &r) == YUDI_GMU_IO);
-    CHECK(f.ddr_commit_calls == 1 && f.writes == 16 && d.poisoned == 1);
+    CHECK(f.ddr_commit_calls == 1 && d.poisoned == 1);
+    check_no_write_since(&f, f.prepare_writes);
 
     init(&f); o = ops(&f); yudi_gmu_init(&d); d.firmware_loaded = 1;
-    CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_OK);
+    prepare_checked(&f, &d, &c, &r);
     f.regs[W_GMU][YUDI_GMU_CM3_FW_INIT_RESULT] = 0x100;
     CHECK(yudi_gmu_start(&d, &o, 781250, 1, &r) == YUDI_GMU_PREREQUISITE);
-    CHECK(f.ddr_commit_calls == 0 && f.writes == 16 && d.fw_ready == 0);
+    CHECK(f.ddr_commit_calls == 0 && d.fw_ready == 0);
+    check_no_write_since(&f, f.prepare_writes);
 
     init(&f); o = ops(&f); yudi_gmu_init(&d); d.firmware_loaded = 1;
-    CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_OK);
+    prepare_checked(&f, &d, &c, &r);
     f.regs[W_GMU][YUDI_GMU_HFI_CTRL_INIT] = 1;
     CHECK(yudi_gmu_start(&d, &o, 781250, 1, &r) == YUDI_GMU_PREREQUISITE);
-    CHECK(f.ddr_commit_calls == 0 && f.writes == 16);
+    CHECK(f.ddr_commit_calls == 0);
+    check_no_write_since(&f, f.prepare_writes);
 
     init(&f); o = ops(&f); yudi_gmu_init(&d); d.firmware_loaded = 1;
-    CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_OK);
+    prepare_checked(&f, &d, &c, &r);
     f.regs[W_GMU][YUDI_GMU_CM3_SYSRESET] = 0;
     CHECK(yudi_gmu_start(&d, &o, 781250, 1, &r) == YUDI_GMU_PREREQUISITE);
-    CHECK(f.ddr_commit_calls == 0 && f.writes == 16 && d.fw_ready == 0);
+    CHECK(f.ddr_commit_calls == 0 && d.fw_ready == 0);
+    check_no_write_since(&f, f.prepare_writes);
 }
 
 static void test_start_uses_100us_poll_and_never_reasserts_reset(void)
@@ -517,21 +628,20 @@ static void test_start_uses_100us_poll_and_never_reasserts_reset(void)
 
     init(&f); f.fw_ready = 0; o = ops(&f);
     yudi_gmu_init(&d); d.firmware_loaded = 1;
-    CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_OK);
-    unsigned writes_before = f.writes;
+    prepare_checked(&f, &d, &c, &r);
     CHECK(yudi_gmu_start(&d, &o, 781250, 1000, &r) == YUDI_GMU_TIMEOUT);
     CHECK(f.ddr_commit_calls == 1 && f.ddr_commit_ib_kbps == 781250);
     CHECK(f.release_after_ddr_commit == 1);
-    CHECK(f.writes == writes_before + 1 && f.last_write_reg == YUDI_GMU_CM3_SYSRESET &&
-          f.last_write_value == 0);
+    check_only_cm3_release_since(&f, f.prepare_writes);
     CHECK(r.polls == 1000 && f.waits == 1000 && f.bad_wait_us == 0);
     CHECK(d.poisoned == 1 && d.fw_ready == 0 && d.hfi_ready == 0);
     CHECK(f.regs[W_GMU][YUDI_GMU_HFI_CTRL_INIT] == 0);
 
     init(&f); o = ops(&f); yudi_gmu_init(&d); d.firmware_loaded = 1;
-    CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_OK);
+    prepare_checked(&f, &d, &c, &r);
     CHECK(yudi_gmu_start(&d, &o, 781250, 1001, &r) == YUDI_GMU_INVALID);
-    CHECK(f.ddr_commit_calls == 0 && f.writes == 16);
+    CHECK(f.ddr_commit_calls == 0);
+    check_no_write_since(&f, f.prepare_writes);
 }
 
 static void test_start_fault_attribution_and_no_partial_release(void)
@@ -548,39 +658,43 @@ static void test_start_fault_attribution_and_no_partial_release(void)
 
     for (unsigned i = 0; i < sizeof(pread_regs) / sizeof(pread_regs[0]); ++i) {
         init(&f); o = ops(&f); yudi_gmu_init(&d); d.firmware_loaded = 1;
-        CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_OK);
+        prepare_checked(&f, &d, &c, &r);
         f.fail_io = 1; f.fail_window = W_GMU; f.fail_reg = pread_regs[i];
         CHECK(yudi_gmu_start(&d, &o, 781250, 1, &r) == YUDI_GMU_IO);
         CHECK(r.last_register == pread_regs[i] && r.last_value == 0 &&
               r.stage == YUDI_GMU_STAGE_PREREQUISITE);
-        CHECK(f.ddr_commit_calls == 0 && f.writes == 16 && d.poisoned == 1);
+        CHECK(f.ddr_commit_calls == 0 && d.poisoned == 1);
+        check_no_write_since(&f, f.prepare_writes);
     }
 
     init(&f); o = ops(&f); yudi_gmu_init(&d); d.firmware_loaded = 1;
-    CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_OK);
+    prepare_checked(&f, &d, &c, &r);
     o.ddr_commit = NULL;
     CHECK(yudi_gmu_start(&d, &o, 781250, 1, &r) == YUDI_GMU_INVALID);
-    CHECK(f.writes == 16 && d.poisoned == 0);
+    CHECK(d.poisoned == 0);
+    check_no_write_since(&f, f.prepare_writes);
 
     init(&f); o = ops(&f); yudi_gmu_init(&d); d.firmware_loaded = 1;
-    CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_OK);
+    prepare_checked(&f, &d, &c, &r);
     CHECK(yudi_gmu_start(&d, &o, 123456, 1, &r) == YUDI_GMU_OK);
     CHECK(f.ddr_commit_calls == 1 && f.ddr_commit_ib_kbps == 123456);
 
     init(&f); o = ops(&f); yudi_gmu_init(&d); d.firmware_loaded = 1;
-    CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_OK);
+    prepare_checked(&f, &d, &c, &r);
     f.fail_io = 1; f.fail_write_only = 1;
     f.fail_window = W_GMU; f.fail_reg = YUDI_GMU_CM3_SYSRESET;
     CHECK(yudi_gmu_start(&d, &o, 781250, 1, &r) == YUDI_GMU_IO);
-    CHECK(f.ddr_commit_calls == 1 && f.writes == 16 && d.poisoned == 1);
+    CHECK(f.ddr_commit_calls == 1 && d.poisoned == 1);
+    /* The injected write fails before the fake commits the register/trace. */
+    check_no_write_since(&f, f.prepare_writes);
     CHECK(f.regs[W_GMU][YUDI_GMU_CM3_SYSRESET] == 1);
 
     init(&f); o = ops(&f); yudi_gmu_init(&d); d.firmware_loaded = 1;
-    CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_OK);
+    prepare_checked(&f, &d, &c, &r);
     f.barrier_rc = -7;
     CHECK(yudi_gmu_start(&d, &o, 781250, 1, &r) == YUDI_GMU_IO);
-    CHECK(f.ddr_commit_calls == 1 && f.writes == 17 && d.poisoned == 1);
-    CHECK(f.last_write_reg == YUDI_GMU_CM3_SYSRESET && f.last_write_value == 0);
+    CHECK(f.ddr_commit_calls == 1 && d.poisoned == 1);
+    check_only_cm3_release_since(&f, f.prepare_writes);
 }
 
 static void test_ddr_commit_result_paths(void)
@@ -593,7 +707,7 @@ static void test_ddr_commit_result_paths(void)
         {-1, YUDI_GMU_IO},
         {YUDI_GMU_DDR_PENDING, YUDI_GMU_TIMEOUT},
         {YUDI_GMU_DDR_TIMEOUT, YUDI_GMU_TIMEOUT},
-        {3, YUDI_GMU_IO},
+        {7, YUDI_GMU_IO},
     };
     YudiGmuConfig c = config(NULL, 0);
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
@@ -601,25 +715,61 @@ static void test_ddr_commit_result_paths(void)
         YudiGmuOps o = ops(&f);
         YudiGmuDevice d; YudiGmuResult r;
         yudi_gmu_init(&d); d.firmware_loaded = 1;
-        CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_OK);
+        prepare_checked(&f, &d, &c, &r);
         f.ddr_commit_rc = cases[i].rc;
         CHECK(yudi_gmu_start(&d, &o, 781250, 1, &r) == cases[i].expected);
         CHECK(r.ddr_commit_called == 1 && r.ddr_commit_result == cases[i].rc);
         if (cases[i].rc == YUDI_GMU_DDR_COMMITTED) {
             CHECK(d.poisoned == 0 && d.fw_ready == 1);
             CHECK(f.release_after_ddr_commit == 1);
+            check_only_cm3_release_since(&f, f.prepare_writes);
             continue;
         }
-        /* Every unproven commit keeps CM3 in reset, poisons the session and
-         * never writes HFI_CTRL_INIT. */
+        /* Unproven commits keep CM3 in reset, poison the session and never
+         * write HFI_CTRL_INIT. */
         CHECK(d.poisoned == 1 && d.fw_ready == 0);
-        CHECK(f.release_after_ddr_commit == 0 && f.writes == 16);
+        CHECK(f.release_after_ddr_commit == 0);
+        check_no_write_since(&f, f.prepare_writes);
         CHECK(f.regs[W_GMU][YUDI_GMU_CM3_SYSRESET] == 1);
         CHECK(f.regs[W_GMU][YUDI_GMU_HFI_CTRL_INIT] == 0);
         CHECK(r.stage == YUDI_GMU_STAGE_PREREQUISITE);
         CHECK(r.last_value == (uint32_t)cases[i].rc);
         CHECK(yudi_gmu_start_hfi(&d, &o, 1, &r) == YUDI_GMU_POISONED);
     }
+}
+
+static void test_ddr_commit_rejected_is_retryable(void)
+{
+    Fake f; init(&f);
+    YudiGmuOps o = ops(&f);
+    YudiGmuDevice d; YudiGmuResult r;
+    YudiGmuConfig c = config(NULL, 0);
+    yudi_gmu_init(&d); d.firmware_loaded = 1;
+    prepare_checked(&f, &d, &c, &r);
+
+    f.ddr_commit_rc = YUDI_GMU_DDR_REJECTED;
+    CHECK(yudi_gmu_start(&d, &o, 781250, 1, &r) == YUDI_GMU_PREREQUISITE);
+    CHECK(r.ddr_commit_called == 1 &&
+          r.ddr_commit_result == YUDI_GMU_DDR_REJECTED);
+    CHECK(r.stage == YUDI_GMU_STAGE_PREREQUISITE &&
+          r.last_value == YUDI_GMU_DDR_REJECTED);
+    CHECK(d.poisoned == 0 && d.fw_ready == 0 && d.prepared == 1);
+    CHECK(f.ddr_commit_calls == 1 && f.release_after_ddr_commit == 0);
+    check_no_write_since(&f, f.prepare_writes);
+    CHECK(f.regs[W_GMU][YUDI_GMU_CM3_SYSRESET] == 1);
+    CHECK(f.regs[W_GMU][YUDI_GMU_CM3_FW_INIT_RESULT] == 0);
+    CHECK(f.regs[W_GMU][YUDI_GMU_HFI_CTRL_INIT] == 0);
+
+    /* The caller fixes the ICC prerequisite and retries the same session. */
+    f.ddr_commit_rc = YUDI_GMU_DDR_COMMITTED;
+    CHECK(yudi_gmu_start(&d, &o, 781250, 1, &r) == YUDI_GMU_OK);
+    CHECK(r.ddr_commit_called == 1 &&
+          r.ddr_commit_result == YUDI_GMU_DDR_COMMITTED);
+    CHECK(f.ddr_commit_calls == 2 && f.ddr_commit_ib_kbps == 781250);
+    CHECK(d.poisoned == 0 && d.fw_ready == 1);
+    CHECK(f.release_after_ddr_commit == 1);
+    check_only_cm3_release_since(&f, f.prepare_writes);
+    CHECK(r.fw_init_result == 0x100);
 }
 
 static void test_firmware(const char *path)
@@ -659,6 +809,7 @@ int main(int argc, char **argv)
     test_start_uses_100us_poll_and_never_reasserts_reset();
     test_start_fault_attribution_and_no_partial_release();
     test_ddr_commit_result_paths();
+    test_ddr_commit_rejected_is_retryable();
     test_io_failure_and_bounds();
     test_firmware(argc == 2 ? argv[1] : NULL);
     test_firmware_load_callbacks(argc == 2 ? argv[1] : NULL);
