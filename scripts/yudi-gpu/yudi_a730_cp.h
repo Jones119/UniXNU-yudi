@@ -1,16 +1,21 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
-/* One-shot A730 command-processor start over the abstract ring.
+/* A730 command-processor start over the abstract ring.
  *
- * This is not a GPU power, reset or firmware driver.  The caller must already
- * have completed the yudi GMU/HFI path, powered GX/core clocks, released the
- * CP reset, loaded and verified a730_sqe.fw at the real IOVA and hold
- * exclusive MMIO.  The module only writes CP_SQE_INSTR_BASE (or checks it),
- * optionally writes CP_SQE_CNTL and submits CP_THREAD_CONTROL plus CP_ME_INIT
- * through the ring.  The default returns a timestamp fence that proves the CP
- * consumed the words; it does not prove the microcode is healthy.  Setting
- * config.fenced to zero submits the same words without a fence, for first
- * bring-up where event writes are not yet trusted; the caller then proves
- * consumption with yudi_gpu_ring_idle.
+ * Each call resets *cp before doing anything, so done/poisoned/fence/writes
+ * never leak from a previous attempt.  This module is not a GPU power, reset
+ * or firmware driver.  The caller must already have completed the yudi
+ * GMU/HFI path, powered GX/core clocks, released the CP reset, loaded and
+ * verified a730_sqe.fw at the real IOVA and hold exclusive MMIO.  The module
+ * only writes CP_SQE_INSTR_BASE (or checks it), optionally writes CP_SQE_CNTL
+ * and submits CP_THREAD_CONTROL plus CP_ME_INIT through the ring.  The default
+ * returns a timestamp fence that proves the CP consumed the words; it does not
+ * prove the microcode is healthy.  Setting config.fenced to zero submits the
+ * same words without a fence, for first bring-up where event writes are not
+ * yet trusted; the caller then proves consumption with yudi_gpu_ring_idle.
+ *
+ * Because the reset clears poison, retrying after a failed attempt is only
+ * safe once the caller has restored the ring and MMIO preconditions; the
+ * module cannot verify that on its own.
  *
  * Defaults below are A7XX-family reference values from the pinned Adreno740
  * sources, not yudi hardware evidence.  They are configuration inputs and
@@ -94,8 +99,8 @@ typedef struct {
 void yudi_a730_cp_config_init(YudiA730CpConfig *config, uint64_t sqe_iova,
                               uint64_t pwrup_iova);
 
-/* Program/verify SQE base, submit CP init and return the timestamp fence.
- * The ring must already be programmed and the CP must be idle/reset. */
+/* Reset *cp, program/verify SQE base, submit CP init and return the timestamp
+ * fence.  The ring must already be programmed and the CP must be idle/reset. */
 int yudi_a730_cp_init(YudiA730Cp *cp, const YudiGpuRegOps *regs,
                       YudiGpuRing *ring, const YudiA730CpConfig *config,
                       uint32_t *fence);

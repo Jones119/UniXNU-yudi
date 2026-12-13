@@ -78,6 +78,22 @@ static int config_valid(const YudiGpuRingConfig *config, const YudiGpuBo *ring,
     return 1;
 }
 
+/* Reject ring/fence combinations that share memory.  Both IOVAs are bounded
+ * below 2^48 by yudi_gpu_bo_map, so the range ends cannot overflow. */
+static int bo_memory_alias(const YudiGpuBo *a, const YudiGpuBo *b)
+{
+    if (a == b || a->allocation.cpu == b->allocation.cpu)
+        return 1;
+    if (a->allocation.physical && a->allocation.physical ==
+        b->allocation.physical)
+        return 1;
+    if (a->allocation.device_address && a->allocation.device_address ==
+        b->allocation.device_address)
+        return 1;
+    return a->iova < b->iova + b->mapped_bytes &&
+           b->iova < a->iova + a->mapped_bytes;
+}
+
 static int ring_write_wptr_raw(YudiGpuRing *ring, uint32_t wptr)
 {
     if (!ring->regs->write_reg) return YUDI_GPU_RING_STATE;
@@ -142,6 +158,8 @@ int yudi_gpu_ring_program(YudiGpuRing *ring, const YudiGpuRegOps *regs,
         return YUDI_GPU_RING_INVALID;
     if (!config_valid(config, ring_bo, fence_bo))
         return YUDI_GPU_RING_INVALID;
+    if (bo_memory_alias(ring_bo, fence_bo))
+        return YUDI_GPU_RING_ALIAS;
 
     ring->regs = regs;
     ring->ring_bo = ring_bo;

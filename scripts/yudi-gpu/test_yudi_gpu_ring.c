@@ -243,6 +243,47 @@ static void test_invalid_program(void)
     CHECK(regs.writes > 0);
 }
 
+static void test_alias_rejection(void)
+{
+    YudiGpuBo ring_bo, fence_bo, alias_bo;
+    YudiGpuRing ring;
+    YudiGpuRingConfig config;
+    const YudiGpuRegOps *rops;
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
+          YUDI_GPU_RING_OK);
+    rops = ring.regs;
+    *fake_bo_word(&ring_bo, 0) = 0xdeadbeefu;
+
+    /* Same BO must be rejected before the fence page is zeroed. */
+    CHECK(yudi_gpu_ring_program(&ring, rops, &ring_bo, &ring_bo, &config) ==
+          YUDI_GPU_RING_ALIAS);
+    CHECK(*fake_bo_word(&ring_bo, 0) == 0xdeadbeefu);
+
+    /* A distinct BO mapped at the ring IOVA aliases the same memory. */
+    CHECK(yudi_gpu_bo_alloc(&alias_bo, ring_bo.ops, 4096, 0,
+                            YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) ==
+          YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_map(&alias_bo, ring_bo.iova) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_ring_program(&ring, rops, &ring_bo, &alias_bo, &config) ==
+          YUDI_GPU_RING_ALIAS);
+    CHECK(*fake_bo_word(&ring_bo, 0) == 0xdeadbeefu);
+    CHECK(yudi_gpu_bo_unmap(&alias_bo) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_release(&alias_bo) == YUDI_GPU_BO_OK);
+
+    /* A partially overlapping fence range is also an alias. */
+    CHECK(yudi_gpu_bo_alloc(&alias_bo, ring_bo.ops, 4096, 0,
+                            YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) ==
+          YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_map(&alias_bo, ring_bo.iova + 0x1000u) ==
+          YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_ring_program(&ring, rops, &ring_bo, &alias_bo, &config) ==
+          YUDI_GPU_RING_ALIAS);
+    CHECK(*fake_bo_word(&ring_bo, 0) == 0xdeadbeefu);
+    CHECK(yudi_gpu_bo_unmap(&alias_bo) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_release(&alias_bo) == YUDI_GPU_BO_OK);
+}
+
 static void test_pm4_vectors(void)
 {
     CHECK(yudi_gpu_pm4_type7(0x26, 0) == 0x70268000u);
@@ -330,6 +371,7 @@ int main(void)
     test_rptr_sources_and_errors();
     test_idle_and_irq();
     test_invalid_program();
+    test_alias_rejection();
     test_pm4_vectors();
     test_unfenced_submit();
     test_known_ib_chain();

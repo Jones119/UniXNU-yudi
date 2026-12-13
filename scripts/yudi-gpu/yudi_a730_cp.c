@@ -146,7 +146,9 @@ int yudi_a730_cp_init(YudiA730Cp *cp, const YudiGpuRegOps *regs,
 
     if (fence) *fence = 0;
     if (!cp) return YUDI_A730_CP_INVALID;
-    if (cp->done || cp->poisoned) return YUDI_A730_CP_STATE;
+    /* Clean reset: no previous done/poisoned/fence state may influence this
+     * attempt.  This clears a prior poison, so a retry is only safe after the
+     * caller has restored the ring and MMIO preconditions. */
     zero_bytes(cp, sizeof(*cp));
     if (!regs || !regs->read_reg || !regs->write_reg || !ring || !config ||
         !fence || !config_valid(config))
