@@ -1,0 +1,227 @@
+/* SPDX-License-Identifier: BSD-2-Clause-Patent */
+#include "yudi_a730_cp.h"
+
+#define YUDI_A730_CP_INIT_WORDS 10u
+
+static void zero_bytes(void *p, size_t n)
+{
+    uint8_t *b = (uint8_t *)p;
+    for (size_t i = 0; i < n; ++i) b[i] = 0;
+}
+
+static const YudiA730A740Diff diff_table[] = {
+    {
+        "GPU identity",
+        "A730v3 chip 0x07030002, gen7-4-0, from yudi stock FDT",
+        "A740 A7XX catalog entry",
+        YUDI_A730_DIFF_MUST_NOT_SUBSTITUTE
+    },
+    {
+        "SQE microcode",
+        "a730_sqe.fw, 74676 B, SHA-256 e67d1829f57fc8326d806234b932dc3b78e28a9940df34c70752f17d5f38b7aa",
+        "SQE image shipped with the Adreno740 component",
+        YUDI_A730_DIFF_MUST_NOT_SUBSTITUTE
+    },
+    {
+        "CP register offsets",
+        "yudi gen7_reg.h dword offsets; CP_RB_* family expected A7XX-shared",
+        "NativeAdrenoA740HwInit.h generated from the A7XX XML variants",
+        YUDI_A730_DIFF_UNVERIFIED
+    },
+    {
+        "Ring control word",
+        "BUFSZ/BLKSZ computed from the chosen ring and block sizes",
+        "A740 ring uses 32-byte blocks and 8 KiB..1 MiB rings",
+        YUDI_A730_DIFF_CONFIGURABLE
+    },
+    {
+        "CP_ME_INIT payload",
+        "A7XX reference mask 0x14b, 3 contexts, 0x20000000, mode 2",
+        "a7xx_cp_init values used by Adreno740",
+        YUDI_A730_DIFF_UNVERIFIED
+    },
+    {
+        "CP preemption and BV thread",
+        "A730 path disables concurrent binning and never programs a BV ring",
+        "A740 programs CP_BV_RB_RPTR_ADDR and preemption records",
+        YUDI_A730_DIFF_MUST_NOT_SUBSTITUTE
+    },
+    {
+        "Fence packet",
+        "CP_EVENT_WRITE[7] opcode and event taken from yudi gen7 PM4",
+        "A740 uses opcode 0x46 with CACHE_CLEAN event 0x31",
+        YUDI_A730_DIFF_UNVERIFIED
+    },
+    {
+        "Power-up register list",
+        "caller supplies the A730 list IOVA; nothing is embedded here",
+        "A740 embeds a 16-entry A7XX power-up list",
+        YUDI_A730_DIFF_MUST_NOT_SUBSTITUTE
+    },
+    {
+        "HWCG table",
+        "not used by CP init; any A730 table must be derived from yudi data",
+        "A740 uses a 54-entry a740_hwcg table",
+        YUDI_A730_DIFF_MUST_NOT_SUBSTITUTE
+    },
+    {
+        "CP protect and APRIV",
+        "not written in this package; yudi gen7 values are still required",
+        "A740 uses the catalog a730_protect table and APRIV registers",
+        YUDI_A730_DIFF_UNVERIFIED
+    },
+    {
+        "GMU/HFI precondition",
+        "CP init only after the yudi CM3/HFI path and SQE load succeed",
+        "A740 GMU service and board-specific bring-up order",
+        YUDI_A730_DIFF_MUST_NOT_SUBSTITUTE
+    },
+    {
+        "GPU IRQ",
+        "platform passes irq_wait; yudi GPU IRQ 300 is not installed here",
+        "A740 board-specific interrupt policy",
+        YUDI_A730_DIFF_CONFIGURABLE
+    },
+    {
+        "SMMU geometry",
+        "22 hardware context banks, 21 FDT-eligible, caller-owned IOVA",
+        "A740 context-bank and ASID geometry",
+        YUDI_A730_DIFF_CONFIGURABLE
+    },
+    {
+        "Cache coherency",
+        "BO cache_sync is explicit; yudi coherent walk is declared but unproven",
+        "A740 write-combined pool and physical-page maintenance policy",
+        YUDI_A730_DIFF_CONFIGURABLE
+    }
+};
+
+void yudi_a730_cp_config_init(YudiA730CpConfig *config, uint64_t sqe_iova,
+                              uint64_t pwrup_iova)
+{
+    if (!config) return;
+    zero_bytes(config, sizeof(*config));
+    config->sqe_instr_base = YUDI_A730_CP_REF_SQE_INSTR_BASE;
+    config->sqe_cntl = 0;
+    config->sqe_cntl_value = 0;
+    config->thread_control_opcode = YUDI_A730_CP_REF_THREAD_CONTROL_OPCODE;
+    config->me_init_opcode = YUDI_A730_CP_REF_ME_INIT_OPCODE;
+    config->me_init_mask = YUDI_A730_CP_REF_ME_INIT_MASK;
+    config->hardware_contexts = YUDI_A730_CP_REF_HW_CONTEXTS;
+    config->error_detection = YUDI_A730_CP_REF_ERROR_DETECTION;
+    config->operation_mode = YUDI_A730_CP_REF_OPERATION_MODE;
+    config->concurrent_bin_disable = YUDI_A730_CP_REF_CONCURRENT_BIN_DISABLE;
+    config->sqe_iova = sqe_iova;
+    config->pwrup_reglist_iova = pwrup_iova;
+    config->sqe_base_programmed = 0;
+    config->fenced = 1;
+}
+
+static int config_valid(const YudiA730CpConfig *config)
+{
+    if (!config->sqe_instr_base || config->sqe_instr_base > 0xffffu ||
+        config->thread_control_opcode > 0x7f || config->me_init_opcode > 0x7f)
+        return 0;
+    if (config->sqe_cntl > 0xffffu)
+        return 0;
+    if (config->sqe_iova == 0 || (config->sqe_iova & 4095u) ||
+        config->sqe_iova >= (UINT64_C(1) << 48))
+        return 0;
+    if (!config->me_init_mask || config->hardware_contexts == 0 ||
+        config->hardware_contexts > 0xffffu)
+        return 0;
+    if (config->pwrup_reglist_iova == 0 ||
+        (config->pwrup_reglist_iova & 3u) ||
+        config->pwrup_reglist_iova >= (UINT64_C(1) << 48))
+        return 0;
+    return 1;
+}
+
+int yudi_a730_cp_init(YudiA730Cp *cp, const YudiGpuRegOps *regs,
+                      YudiGpuRing *ring, const YudiA730CpConfig *config,
+                      uint32_t *fence)
+{
+    uint32_t words[YUDI_A730_CP_INIT_WORDS];
+    uint32_t value = 0;
+
+    if (fence) *fence = 0;
+    if (!cp) return YUDI_A730_CP_INVALID;
+    if (cp->done || cp->poisoned) return YUDI_A730_CP_STATE;
+    zero_bytes(cp, sizeof(*cp));
+    if (!regs || !regs->read_reg || !regs->write_reg || !ring || !config ||
+        !fence || !config_valid(config))
+        return YUDI_A730_CP_INVALID;
+    if (!ring->programmed || ring->poisoned) return YUDI_A730_CP_STATE;
+
+    if (config->sqe_base_programmed) {
+        uint32_t lo = 0, hi = 0;
+        uint64_t installed;
+        if (regs->read_reg(regs->cookie, config->sqe_instr_base, &lo) ||
+            regs->read_reg(regs->cookie, config->sqe_instr_base + 1u, &hi)) {
+            cp->poisoned = 1;
+            return YUDI_A730_CP_IO;
+        }
+        installed = (uint64_t)hi << 32 | lo;
+        if (installed != config->sqe_iova) {
+            cp->poisoned = 1;
+            return YUDI_A730_CP_STATE;
+        }
+    } else {
+        if (regs->write_reg(regs->cookie, config->sqe_instr_base,
+                            (uint32_t)config->sqe_iova) ||
+            regs->write_reg(regs->cookie, config->sqe_instr_base + 1u,
+                            (uint32_t)(config->sqe_iova >> 32))) {
+            cp->poisoned = 1;
+            return YUDI_A730_CP_IO;
+        }
+        cp->writes += 2;
+    }
+
+    if (config->sqe_cntl && config->sqe_cntl_value) {
+        if (regs->write_reg(regs->cookie, config->sqe_cntl,
+                            config->sqe_cntl_value)) {
+            cp->poisoned = 1;
+            return YUDI_A730_CP_IO;
+        }
+        ++cp->writes;
+    }
+
+    words[0] = yudi_gpu_pm4_type7(config->thread_control_opcode, 1);
+    words[1] = config->concurrent_bin_disable;
+    words[2] = yudi_gpu_pm4_type7(config->me_init_opcode, 7);
+    words[3] = config->me_init_mask;
+    words[4] = config->hardware_contexts;
+    words[5] = config->error_detection;
+    words[6] = config->operation_mode;
+    words[7] = (uint32_t)config->pwrup_reglist_iova;
+    words[8] = (uint32_t)(config->pwrup_reglist_iova >> 32);
+    words[9] = UINT32_C(1) << 31;
+
+    if (config->fenced) {
+        if (yudi_gpu_ring_submit_words(ring, words, YUDI_A730_CP_INIT_WORDS,
+                                       &value) != YUDI_GPU_RING_OK) {
+            cp->poisoned = 1;
+            return YUDI_A730_CP_IO;
+        }
+    } else {
+        if (yudi_gpu_ring_submit_words_unfenced(
+                ring, words, YUDI_A730_CP_INIT_WORDS,
+                &value) != YUDI_GPU_RING_OK) {
+            cp->poisoned = 1;
+            return YUDI_A730_CP_IO;
+        }
+    }
+    /* Every ring word is a CP register write from the device's view. */
+    cp->writes += YUDI_A730_CP_INIT_WORDS;
+    cp->done = 1;
+    cp->fence = value;
+    cp->me_init_mask = config->me_init_mask;
+    *fence = value;
+    return YUDI_A730_CP_OK;
+}
+
+const YudiA730A740Diff *yudi_a730_a740_diff(unsigned *count)
+{
+    if (count) *count = (unsigned)(sizeof(diff_table) / sizeof(diff_table[0]));
+    return diff_table;
+}
