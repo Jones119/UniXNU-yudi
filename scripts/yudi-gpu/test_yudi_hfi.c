@@ -422,7 +422,9 @@ static void test_get_value_reply_parse(void)
     assert(yudi_hfi_cmd_get_value(request, 3, 109, 0) == 0);
     request[0] = (request[0] & ~(0xfffu << 20)) | (0x321u << 20);
 
-    for (unsigned n = 0; n <= 16; n += (n == 0 ? 1 : n == 1 ? 3 : 4)) {
+    static const unsigned valid_payloads[] = {1, 3, 4, 16};
+    for (unsigned s = 0; s < sizeof(valid_payloads) / sizeof(valid_payloads[0]); ++s) {
+        const unsigned n = valid_payloads[s];
         memset(ack, 0, sizeof(ack));
         ack[1] = request[0];
         for (unsigned i = 0; i < n; ++i) ack[2 + i] = 0xa5000000u + i;
@@ -441,16 +443,26 @@ static void test_get_value_reply_parse(void)
         for (unsigned i = 0; i < n; ++i) assert(payload[i] == ack[2 + i]);
     }
 
-    /* The real property accessor needs one data word; zero data is only a
-     * structurally valid header boundary and is reported as has_value=0. */
+    /* The fixed accessor reads pending_ack.results[2], i.e. data[0], so a
+     * reply without that word is a short/invalid property response even
+     * though the generic ACK copy itself would accept its declared size. */
     memset(ack, 0, sizeof(ack));
     ack[1] = request[0];
     assert(yudi_hfi_msg_header(YUDI_HFI_MSG_ACK, 8,
                                YUDI_HFI_MSG_TYPE_ACK, 0x321, &ack[0]) == 0);
+    memset(&reply, 0xa5, sizeof(reply));
     assert(yudi_hfi_get_value_reply_parse(ack, 2, request[0],
-                                          NULL, 0, &reply) ==
+                                          payload, 16, &reply) ==
+           YUDI_HFI_GET_VALUE_BAD_HEADER);
+    assert(reply.payload_dwords == 0xa5a5a5a5u);
+
+    /* One data word is the minimum property reply. */
+    ack[2] = 109;
+    ack[0] = (ack[0] & ~(0xffu << 8)) | (3u << 8);
+    assert(yudi_hfi_get_value_reply_parse(ack, 3, request[0],
+                                          payload, 16, &reply) ==
            YUDI_HFI_GET_VALUE_OK);
-    assert(reply.payload_dwords == 0 && !reply.has_value);
+    assert(reply.has_value && reply.value == 109 && reply.payload_dwords == 1);
 
     /* Stock treats UINT_MAX in results[2] as an unsupported property and
      * returns zero; the parser still succeeds because this is reply data, not

@@ -104,11 +104,17 @@ int yudi_hfi_gen7_ack_parse(const uint32_t *ack, unsigned dwords,
 /* GET_VALUE reply layout from yudi-t-oss 202c7eaa drivers/gpu/msm/
  * adreno_hfi.h:553-570: hfi_get_value_cmd is hdr/type/subtype and the F2H
  * reply is hdr/req_hdr/data[16]. There is no separate result or GMU status:
- * data[0] is the property value (gen7_hwsched_hfi_get_value() returns
- * pending_ack.results[2], or 0 when it is UINT_MAX). The request's type and
- * subtype are not echoed, so property identity is established by the caller
- * keeping one outstanding request; req_hdr matches the complete request
- * header and sequence exactly. Maximum payload is 16 dwords. */
+ * data[0] is the property value (gen7_hwsched_hfi_get_value(), lines
+ * 1299-1302, returns pending_ack.results[2], or 0 when it is UINT_MAX).
+ *
+ * Length: gen7_receive_ack_cmd() (adreno_gen7_hfi.c:233-235) copies exactly
+ * the outer header's size and enforces no fixed 18-dword or per-property
+ * length. Thus 1..16 data dwords are accepted by this parser; zero data is
+ * rejected because results[2] would be outside the received property value.
+ * The fixed structure's data[16] is the maximum, not a required wire length.
+ * The request's type/subtype are not echoed, so property identity is
+ * established by the caller keeping one outstanding request; req_hdr must
+ * match the complete request header exactly. */
 enum {
     YUDI_HFI_GET_VALUE_MAX_DWORDS = 16,
     YUDI_HFI_GET_VALUE_OK = 0,
@@ -131,13 +137,14 @@ typedef struct {
     unsigned has_value;
 } YudiHfiGetValueReply;
 
-/* Validate one already-read GET_VALUE reply and copy only its data words.
+/* Validate one already-read GET_VALUE reply and copy its 1..16 data words.
  * dwords is the number of valid words at reply; the outer size field must
- * describe exactly 2 + payload_dwords. Zero payload is structurally valid and
- * reports has_value=0. Malformed framing, truncation, mismatch, unsupported
- * size and caller-capacity errors are distinct from GMU execution results.
- * payload may be NULL only when capacity_dwords is zero. On any error neither
- * payload nor out is modified. Performs no queue access, MMIO or polling. */
+ * describe exactly 2 + payload_dwords. Zero payload is BAD_HEADER. Malformed
+ * framing, truncation, mismatch, unsupported size and caller-capacity errors
+ * are distinct from GMU execution results. payload must have capacity_dwords
+ * and capacity must be at least the declared payload length. On any error
+ * neither payload nor out is modified. Performs no queue access, MMIO or
+ * polling. */
 int yudi_hfi_get_value_reply_parse(const uint32_t *reply, unsigned dwords,
                                    uint32_t request, uint32_t *payload,
                                    unsigned capacity_dwords,

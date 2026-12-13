@@ -123,9 +123,7 @@ int yudi_hfi_get_value_reply_parse(const uint32_t *reply, unsigned dwords,
     YudiHfiMessage response, request_message;
     unsigned expected, payload_dwords;
 
-    if (!reply || !out || !request ||
-        (!payload && capacity_dwords != 0) ||
-        (payload && capacity_dwords == 0))
+    if (!reply || !out || !request || !payload || !capacity_dwords)
         return YUDI_HFI_GET_VALUE_INVALID;
     if (yudi_hfi_msg_parse(request, &request_message) ||
         request_message.id != YUDI_HFI_MSG_GET_VALUE ||
@@ -137,7 +135,7 @@ int yudi_hfi_get_value_reply_parse(const uint32_t *reply, unsigned dwords,
         return YUDI_HFI_GET_VALUE_BAD_HEADER;
     if (response.type != YUDI_HFI_MSG_TYPE_ACK)
         return YUDI_HFI_GET_VALUE_NOT_ACK;
-    if (response.size_bytes < 8)
+    if (response.size_bytes < 12)
         return YUDI_HFI_GET_VALUE_BAD_HEADER;
 
     payload_dwords = response.size_bytes / 4 - 2;
