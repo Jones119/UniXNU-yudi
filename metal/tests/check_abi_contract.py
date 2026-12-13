@@ -6,8 +6,11 @@ Verifies, without a kernel build or GPU:
   * the 18-entry publish dispatch table matches the ABI record sizes;
   * the 14-entry service dispatch table is the expected direct-subset;
   * inputSize()/outputSize() agree with the publish table for methods 1..16;
-  * methods 17/18 are advertised by the publish table but have no dispatch
-    implementation (reported as a known gap, not silently accepted);
+  * methods 17/18 are handled by the AGX publish wrapper before the core
+    dispatcher, while the mailbox and NativeAdrenoUserClient core paths do not
+    implement them;
+  * method 16 likewise has an AGX-wrapper import path but an unsupported core
+    case, and method 15 is absent from the 14-entry service direct table;
   * the tunnel magic is present in both the driver and the frontend/test mirror;
   * the mirror source hash in fake_transport_test.cpp matches the real header.
 
@@ -100,7 +103,9 @@ def main():
     print(f"PASS abi-enum: methods 1..18 = {', '.join(NAMES[v] for v in sorted(NAMES))}")
 
     service_tables = parse_tables(DRIVER / "NativeAdrenoService.cpp")
-    publish_tables = parse_tables(DRIVER / "NativeAdrenoPublish.cpp")
+    publish_path = DRIVER / "NativeAdrenoPublish.cpp"
+    publish_text = publish_path.read_text()
+    publish_tables = parse_tables(publish_path)
     if len(service_tables) != 1 or len(publish_tables) != 1:
         failures.append(f"expected one table each, got service={len(service_tables)} publish={len(publish_tables)}")
         print("\n".join(failures), file=sys.stderr)
@@ -118,7 +123,9 @@ def main():
             failures.append(f"service slot {i} ({NAMES[i]}) = ({si},{so}), expected {EXPECTED[i]}")
     print(f"PASS dispatch: service=14 entries, publish=18 entries, all wire sizes match ABI")
 
-    sizes = parse_sizes(DRIVER / "NativeAdrenoUserClient.cpp")
+    sizes_path = DRIVER / "NativeAdrenoUserClient.cpp"
+    sizes_text = sizes_path.read_text()
+    sizes = parse_sizes(sizes_path)
     if set(sizes) != {"inputSize", "outputSize"}:
         failures.append(f"missing size switches: {sorted(sizes)}")
     for i in range(1, 17):
@@ -128,10 +135,13 @@ def main():
         if (got_in, got_out) != (exp_in, exp_out):
             failures.append(f"{name}: inputSize/outputSize = ({got_in},{got_out}), expected ({exp_in},{exp_out})")
     for i in (17, 18):
+        name = NAMES[i]
         if NAMES[i] in sizes["inputSize"] or NAMES[i] in sizes["outputSize"]:
-            gaps.append(f"{NAMES[i]} (method {i}) has size entries but no old dispatch case")
-        else:
-            gaps.append(f"{NAMES[i]} (method {i}) is advertised by the publish table but has no inputSize/outputSize or dispatch implementation")
+            failures.append(f"{name}: size switch changed; re-review METAL-5 instead of assuming wrapper-only handling")
+        if f"if(method==NativeAdrenoMethod{name})" not in publish_text:
+            failures.append(f"{name}: AGX publish wrapper entry disappeared; update METAL-5")
+        gaps.append(f"{name} (method {i}): implemented only in AGXDeviceUserClient::runTimed before runCore; "
+                    f"no size switch/core case, so mailbox and NativeAdrenoGpuClient paths reject it")
     print("PASS sizes: inputSize/outputSize match the publish table for methods 1..16")
 
     driver_tunnel = "NativeAdrenoTunnelMagic=0x4e544e4c" in (DRIVER / "NativeAdrenoPublish.cpp").read_text()
@@ -178,8 +188,14 @@ def main():
             failures.append(f"chip profile JSON {key}={actual!r}, header/profile expects {value!r}")
     print("PASS profile-source: header and chip-profile JSON agree (A730v3/gen7-4-0, 13 levels, level 11)")
 
-    gaps.append("NativeAdrenoService.cpp direct table has no GetDeviceInfo (method 15); that method is tunnel-only")
-    gaps.append("NativeAdrenoPublish.cpp advertises BoImport (16), but NativeAdrenoUserClient::dispatch returns kIOReturnUnsupported")
+    if "case NativeAdrenoMethodGetDeviceInfo:" not in sizes_text:
+        failures.append("GetDeviceInfo: core dispatch implementation disappeared; update METAL-5")
+    if "case NativeAdrenoMethodBoImport:\n        status=kIOReturnUnsupported;" not in sizes_text.replace("\r", ""):
+        failures.append("BoImport: expected explicit unsupported core case; update METAL-5")
+    if "if(method==NativeAdrenoMethodBoImport)" not in publish_text:
+        failures.append("BoImport: AGX wrapper import path disappeared; update METAL-5")
+    gaps.append("GetDeviceInfo (method 15): core + AGX/tunnel implemented; absent from NativeAdrenoService's 14-entry direct table, so that service rejects selector 15")
+    gaps.append("BoImport (method 16): AGX wrapper calls core_->importBo; NativeAdrenoUserClient::dispatch has an explicit unsupported case, so mailbox/direct NativeAdrenoGpuClient paths cannot import")
     for gap in gaps:
         print(f"GAP  {gap}")
 

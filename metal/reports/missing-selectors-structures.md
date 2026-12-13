@@ -71,18 +71,34 @@
 | provider 构造/start | 未执行、未验证 |
 | 系统授权/sandbox/entitlements | 未验证 |
 
-## 3.5 Adreno user-client wire 契约缺口（本轮静态检查实测）
+## 3.5 Adreno user-client wire 契约缺口（METAL-5）
 
-`metal/tests/check_abi_contract.py` 直接解析 `NativeAdrenoABI.h`、`NativeAdrenoService.cpp`、`NativeAdrenoPublish.cpp`、`NativeAdrenoUserClient.cpp`，发现：
+`metal/tests/check_abi_contract.py` 直接解析 `NativeAdrenoABI.h`、`NativeAdrenoService.cpp`、`NativeAdrenoPublish.cpp`、`NativeAdrenoUserClient.cpp`，并核对实际调用链。**“Publish 表有条目”只证明 selector 的输入/输出记录大小被声明，不等于该路径有实现。** 截至本轮读取的共享 `Adreno740` HEAD `2962e28`（这四个文件无工作树修改），实际行为如下。
 
-| 缺口 | 事实 | 影响 |
-| --- | --- | --- |
-| `SetPriority`（方法 17） | Publish 的 18 项 `table` 声明 `sizeof(NativeAdrenoAbiPriority)`，但 `inputSize`/`outputSize` 无该 case，`dispatch` 也无实现 | 前端若按 ABI 发优先级记录会被拒绝；当前 Metal 前端未使用 |
-| `Note`（方法 18） | 同上，声明了 `sizeof(NativeAdrenoAbiNote)`，但没有 size case / dispatch | 诊断记录不可达；`report()` 也不会走该路径 |
-| `GetDeviceInfo`（方法 15） | `NativeAdrenoService.cpp` 的直连 `table` 只有 14 项；方法 15 仅在 `NativeAdrenoPublish.cpp`/tunnel 路径可达 | 直连 selector 15 会返回 `kIOReturnUnsupported`；前端必须走 tunnel |
-| `BoImport`（方法 16） | Publish 表声明输入 `NativeAdrenoAbiBoImport`、输出 `BoAllocReply`；`dispatch` 直接返回 `kIOReturnUnsupported` | 导入外部 BO 的能力是“已声明未实现”，不能计入完成度 |
+### 3.5.1 逐项行为、影响与阻塞结论
 
-检查器同时确认：方法 1..16 的 `inputSize`/`outputSize` 与 Publish 表逐项一致；14 项直连表与 ABI 的 1..14 一致；tunnel magic `0x4e544e4c` 在驱动与 fake transport 中一致。上述 4 项以 `GAP` 输出，不阻断 ABI 报告，但必须在真机前决定“实现/删除/继续标注”。
+阻塞口径：
+
+- **E1/E2 离线**：ABI 报告、静态断言、fake transport、chip profile、arm64 probe。
+- **stage31+ 执行探针**：计划中的 GMU/HFI/ZAP/CP/fence 与提交执行验证；目前没有 stage31+ 真机日志。
+- **真实提交/呈现**：Turnip 初始化与 BO/IB 提交、fence 完成、IOSurface/外部内存、Metal drawable 与显示交接。
+
+| GAP | 实际行为与可达路径 | 方法/选择器 | 阻塞当前 E1/E2？ | 阻塞 stage31+ 执行探针？ | 阻塞未来真实提交/呈现？ |
+| --- | --- | --- | --- | --- | --- |
+| `SetPriority`（17） | AGX `runTimed` 在 `runCore` 之前拦截：校验 `foreground/background<=5`，调用 `core_->setPriority`；后者额外拒绝 `foreground==3`，保存两值并记录 `native_adreno_prio_log`，`submitPriority()` 据此选 ring。**仅 AGX/tunnel 路径**。`NativeAdrenoUserClient::inputSize/outputSize/dispatch` 无 17；mailbox 直接调 `runCore`，`NativeAdrenoGpuClient` 走 `core_->dispatch`，二者会得到 `kIOReturnUnsupported`。 | ABI 17；AGX publish 表第 17 项；tunnel `{NTNL,17}`；Turnip `tu_darwin_set_priority` → `dw_call(17)`；Metal 前端 `-[NBCommandQueue setGPUPriority:]` / `setBackgroundGPUPriority:`。不是 IOGPU 原生产 provider selector。 | **否**。离线报告不依赖优先级，静态检查只要求如实标注。 | **通常否**。单连接/单 ring 的 CP/fence 探针可用默认优先级；若 stage31+ 明确验证优先级切换/前后台 ring 选择，则该项成为该子项的阻塞。 | **否（基本提交/呈现），但阻塞优先级/多 ring 验收**。普通 submit 不等待 17；但前端在 `nbForwardPriority` 失败时返回 `NO` 并回滚本次优先级，不能把 setter 失败当成“已设置”。没有它，前台/后台 ring 选择保持默认，也不能声称 Metal 队列优先级生效。 |
+| `Note`（18） | AGX `runTimed` 在 `runCore` 前处理：只接受 kind 1（pass）/2（pipeline）、`count<=30`、无输出；首次调用分配 512 行/类的日志，写入 count/pid/words，供 board export 的 G/L 行读取。**仅 AGX/tunnel 路径**；核心 size/dispatch 无 18，mailbox/直连 `NativeAdrenoGpuClient` 不可达。 | ABI 18；AGX publish 表第 18 项；tunnel `{NTNL,18}`；Turnip `tu_darwin_note` → `dw_call(18)`；`turnip-frame-diagnostics.patch` / `turnip-gmem-mutable-swap.patch` 的 pass/pipeline 记录。 | **否**。 | **否**。只影响诊断内容，不影响 CP/fence 执行；但会削弱 stage31+ 的 pass/pipeline 证据。 | **否（功能本身），阻塞“前端 pass/pipeline 诊断齐全”这一验收项**。Note 失败被诊断路径忽略，不阻塞 submit；没有它仍可提交/呈现，但无法从 board export 取得这些细粒度记录。 |
+| `GetDeviceInfo`（15） | 核心 `inputSize/outputSize/dispatch/deviceInfo` 已实现：要求已 open 且 board 已 `attachDeviceInfo`，返回 64 B；若 client window 存在，用 `window_start_/window_bytes_` 覆盖 `va_start/va_size`。AGX publish 表第 15 项和 tunnel 可达。**`NativeAdrenoService.cpp` 的独立 `NativeAdrenoGpuClient` 表只有 14 项**，selector 15 在进入 action 前即被拒。 | ABI 15；AGX publish 第 15 项；tunnel `{NTNL,15}`；Turnip `dw_open_connection` 在 Query 后立即调用。直连 service `NativeAdrenoGpuService` 的 selector 15 不可用。 | **否**；fake transport 已覆盖 64 B 记录，但 fake 中的 yudi 值不是 board 真值。 | **否（若走 AGX/tunnel 或核心测试）**；若 stage31+ 探针设计为直接对 `NativeAdrenoGpuService` 发 selector 15，则必须先补表或改走核心/AGX。 | **是，阻塞 Turnip 初始化，从而阻塞真实提交/呈现**。`dw_open_connection` 把 Query 或 GetDeviceInfo 失败都视为 `VK_ERROR_INITIALIZATION_FAILED`；没有 chip/GMEM/UBWC/VA 事实，Turnip 不能完成 `tu_physical_device_init`。在 yudi 上还必须由 board 提供真值；“方法可达”不等于“值正确”。 |
+| `BoImport`（16） | AGX `runTimed` 特判并调用 `core_->importBo(request,current_task(),reply)`：校验地址/页对齐/大小，pin 调用任务页面，成功后 handle 可再 `BoMap`；导入 BO 不允许 `BoCpuMap`。**但 `NativeAdrenoUserClient::dispatch` 的 case 16 显式返回 `kIOReturnUnsupported`**，且 size 表虽有 16，mailbox/直连 `NativeAdrenoGpuClient` 仍在 dispatch 处失败。Query 当前总是声明 `NativeAdrenoParamsHostImport`，与核心 dispatch 的能力不一致。 | ABI 16；AGX publish 第 16 项；tunnel `{NTNL,16}`；Turnip `darwin_bo_init_host`（`VK_EXT_external_memory_host` / IOSurface 外部内存导入）。直连 `NativeAdrenoGpuClient`、mailbox 不可用。 | **否**。 | **否（普通自有 BO 的 CP/fence 探针）**；若 stage31+ 要验证外部内存/IOSurface 导入，则阻塞该子项。 | **不阻塞纯内部 BO 的最小提交/离屏 pipeline；阻塞依赖外部内存导入的呈现/IOSurface 路径**。`has_host_import` 由 Query flag 宣称，应用请求 external host memory 时会走到 16；若实际连接路径不支持，会得到 `VK_ERROR_INVALID_EXTERNAL_HANDLE`。正常 Metal drawable/IOSurface 互操作是否一定经过该路径，需用真实前端日志确认，不能推断为所有呈现的硬前置。 |
+
+### 3.5.2 建议顺序
+
+1. **先补事实，不先扩功能**：在真实目标/board 上确认 `attachDeviceInfo` 已提供 yudi 的 `chip_id/gmem_base/uche_trap_base/va_start/va_size/highest_bank_bit/ubwc_*`，并验证 AGX/tunnel 的 15 可达。这是 Turnip 初始化的硬前置。
+2. **统一能力声明与路径**：决定 `NativeAdrenoParamsHostImport` 是否按连接路径/核心实现回答；若保留 mailbox/直连 16 的“不支持”，Query 不应无条件宣称 host import。随后再决定是否把 17/18/16 的 wrapper 逻辑下沉到 `NativeAdrenoUserClient::dispatch`（新增统一核心 case + size），或明确文档化为 AGX-only。
+3. **补主机回归**：在 `NativeAdreno740` 自己的测试中分别覆盖 AGX wrapper、mailbox `runCore`、`NativeAdrenoGpuClient` 三条路径；当前 fake transport 只验证“fake 支持的 ABI 记录”，不能证明这三条真实内核路径。
+4. **优先级最后做硬件验证**：在 CP/fence 已稳定后，用 17 验证前后台 role → ring 选择；不要在首个执行探针里同时引入优先级变量。
+5. **Note 随诊断一起验证**：在 stage31+ 日志验收中增加 G/L 行存在性与 kind/count 检查；它是可观测性增强，不是执行前置。
+
+检查器同时确认：方法 1..16 的 `inputSize/outputSize` 与 Publish 表逐项一致；14 项直连表与 ABI 的 1..14 一致；tunnel magic `0x4e544e4c` 在驱动与 fake transport 中一致。上述 4 项以 `GAP` 输出；它们不是“四个都未实现”，也不是“四个都已可用”。
 
 ## 4. Metal 前端缺失 selector（macOS 兼容层已有 stub 的部分）
 

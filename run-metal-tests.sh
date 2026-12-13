@@ -9,7 +9,6 @@ UNIXNU=$(CDPATH= cd -- "$UNIXNU" && pwd)
 B=${YUDI_GPU_BUILD:-"$ROOT/build/yudi-gpu-host"}
 METAL_BUILD="$B/adreno-metal"
 COMPONENT="$ROOT/components/AdrenoMetal"
-PATCH="$ROOT/metal/patches/adreno-metal-yudi-a730.patch"
 RECORD=0
 
 case "${1:-}" in
@@ -49,11 +48,8 @@ echo "component: $COMPONENT_BRANCH @ $COMPONENT_HEAD (patch target b25e48e..$COM
 echo "date:     $(date -Is)"
 echo
 
-if git -C "$UNIXNU/drivers/AdrenoMetal" apply --check "$PATCH" 2>/dev/null; then
-    echo "PASS component-patch: $PATCH applies cleanly to AdrenoMetal @ b25e48e"
-else
-    echo "SKIP component-patch: AdrenoMetal target already modified; patch is pinned to b25e48e..$COMPONENT_HEAD"
-fi
+echo "-- 0. component patch reproduces its declared HEAD tree --"
+"$ROOT/metal/tests/verify_patch_tree.sh"
 echo
 
 echo "-- 1. static ABI contract --"
