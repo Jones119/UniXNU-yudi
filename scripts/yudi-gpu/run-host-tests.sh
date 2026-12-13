@@ -118,6 +118,9 @@ clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 # from the shared suite so integration cannot silently skip it.
 UNIXNU="$UNIXNU" YUDI_GMU_FW="$FW" YUDI_GPU_BUILD="$OUT" \
   bash "$HERE/run-gmu-tests.sh"
+# S2 exec slice: BO lease, fence timeline, ring submission and A730 CP
+# diff/policy.  Own script, always run here so integration cannot skip it.
+YUDI_GPU_BUILD="$OUT" bash "$HERE/run-exec-tests.sh"
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -I "$HERE" "$HERE/test_yudi_gpu_measure.c" "$HERE/yudi_gpu_measure.c" \
   -o "$OUT/test-yudi-gpu-measure-san"
@@ -336,8 +339,14 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
       -I "$HERE" -I "$UNIXNU/kits/ArmSmmu4K" \
       -c "$UNIXNU/kits/ArmSmmu4K/$src.c" -o "$OUT/arm64/$src.o"
   done
+  for src in yudi_gpu_bo yudi_fence yudi_gpu_ring yudi_a730_cp; do
+    xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra \
+      -Werror -Wno-incompatible-sysroot -ffreestanding \
+      -I "$HERE" -c "$HERE/$src.c" -o "$OUT/arm64/$src.o"
+  done
   file "$OUT/arm64/yudi_gmu.o" "$OUT/arm64/yudi_gpu_profile.o" "$OUT/arm64/yudi_cmd_db.o" "$OUT/arm64/yudi_cx_power.o" "$OUT/arm64/yudi_gpu_access.o" "$OUT/arm64/yudi_gpu_clock.o" "$OUT/arm64/yudi_gpu_rcg.o" "$OUT/arm64/yudi_gpu_a1.o" "$OUT/arm64/yudi_gx.o" "$OUT/arm64/yudi_hfi.o" "$OUT/arm64/yudi_icc_txn.o" "$OUT/arm64/yudi_gpu_measure.o" "$OUT/arm64/yudi_gpu_hub_ahb.o" "$OUT/arm64/yudi_gpu_hub_audit.o" "$OUT/arm64/yudi_gpu_branch_probe.o" "$OUT/arm64/yudi_gpu_rcg_probe.o" "$OUT/arm64/yudi_gpu_ahb_variant.o" "$OUT/arm64/yudi_gmu_platform.o" "$OUT/arm64/yudi_gmu_prereq.o" "$OUT/arm64/yudi_gmu_audit.o" "$OUT/arm64/yudi_gmu_memory.o" "$OUT/arm64/yudi_gmu_load.o" "$OUT/arm64/ArmSmmu4K.o" "$OUT/arm64/ArmSmmu4KContext.o" "$OUT/arm64/ArmSmmu4KProgram.o" "$OUT/arm64/ArmSmmu4KAudit.o" "$OUT/arm64/ArmSmmu4KStreams.o" "$OUT/arm64/yudi_smmu_audit.o" "$OUT/arm64/yudi_smmu_context.o"
   file "$OUT/arm64/yudi_provider_ledger.o" "$OUT/arm64/yudi_voter_model.o" "$OUT/arm64/yudi_icc_evidence.o" "$OUT/arm64/yudi_session_id.o" "$OUT/arm64/yudi_icc_sampler.o" "$OUT/arm64/yudi_icc_commit.o"
+  file "$OUT/arm64/yudi_gpu_bo.o" "$OUT/arm64/yudi_fence.o" "$OUT/arm64/yudi_gpu_ring.o" "$OUT/arm64/yudi_a730_cp.o"
   for symbol in $(xcrun llvm-nm -u "$OUT/arm64/yudi_session_id.o"); do
     case "$symbol" in
       U) ;;
@@ -378,6 +387,30 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
     case "$symbol" in
       U) ;;
       *) printf 'Unexpected HFI undefined symbol: %s\n' "$symbol" >&2; exit 1 ;;
+    esac
+  done
+  for symbol in $(xcrun llvm-nm -u "$OUT/arm64/yudi_gpu_bo.o"); do
+    case "$symbol" in
+      U) ;;
+      *) printf 'Unexpected BO undefined symbol: %s\n' "$symbol" >&2; exit 1 ;;
+    esac
+  done
+  for symbol in $(xcrun llvm-nm -u "$OUT/arm64/yudi_fence.o"); do
+    case "$symbol" in
+      U|_yudi_gpu_bo_cache_sync|_yudi_gpu_bo_range_valid) ;;
+      *) printf 'Unexpected fence undefined symbol: %s\n' "$symbol" >&2; exit 1 ;;
+    esac
+  done
+  for symbol in $(xcrun llvm-nm -u "$OUT/arm64/yudi_gpu_ring.o"); do
+    case "$symbol" in
+      U|_yudi_gpu_bo_cache_sync|___stack_chk_fail|___stack_chk_guard) ;;
+      *) printf 'Unexpected ring undefined symbol: %s\n' "$symbol" >&2; exit 1 ;;
+    esac
+  done
+  for symbol in $(xcrun llvm-nm -u "$OUT/arm64/yudi_a730_cp.o"); do
+    case "$symbol" in
+      U|_yudi_gpu_pm4_type7|_yudi_gpu_ring_submit_words|_yudi_gpu_ring_submit_words_unfenced|___stack_chk_fail|___stack_chk_guard) ;;
+      *) printf 'Unexpected A730 CP undefined symbol: %s\n' "$symbol" >&2; exit 1 ;;
     esac
   done
 fi
