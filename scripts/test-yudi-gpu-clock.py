@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 import json
 import re
+import subprocess
+import sys
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -1065,6 +1068,43 @@ class ClockProbeTests(unittest.TestCase):
         self.assertIn('yudi_smmu_context.c', host)
         self.assertIn('arm64/yudi_smmu_context.o', host)
         self.assertIn('arm64/ArmSmmu4KStreams.o', host)
+        for name in ('yudi_icc_commit.c', 'yudi_icc_commit_gmu.c', 'yudi_icc_txn.c',
+                     'yudi_provider_ledger.c', 'yudi_voter_model.c',
+                     'yudi_icc_evidence.c'):
+            self.assertIn(f"ROOT / 'scripts/yudi-gpu/{name}'", builder)
+        self.assertNotIn("ROOT / 'scripts/yudi-gpu/yudi_session_id.c'",
+                          builder[builder.index('yudi_icc_commit.c'):])
+
+    def test_icc_link_anchor_toggle_is_exact_and_restorable(self):
+        builder = ROOT / 'scripts/build-yudi-gpu-clock-probe.py'
+        original = ('CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/'
+                    'libExisting.a"\n')
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary) / '.config'
+            config.write_text(original)
+            common = [sys.executable, str(builder), '--config', str(config)]
+            enabled = subprocess.run(common + ['--enable-icc-link-anchors'],
+                                     capture_output=True, text=True)
+            self.assertEqual(enabled.returncode, 0, enabled.stderr)
+            enabled_text = config.read_text()
+            self.assertIn('-Wl,-u,_yudi_icc_commit_run', enabled_text)
+            self.assertIn('-Wl,-u,_yudi_icc_commit_ddr', enabled_text)
+            self.assertIn('-Wl,-u,_yudi_pl_observe_commit', enabled_text)
+            self.assertIn('-Wl,-u,_yudi_vm_batch', enabled_text)
+            self.assertIn('no runtime ICC transport', enabled.stdout)
+            disabled = subprocess.run(common + ['--disable-icc-link-anchors'],
+                                       capture_output=True, text=True)
+            self.assertEqual(disabled.returncode, 0, disabled.stderr)
+            self.assertEqual(config.read_text(), original)
+            repeated = subprocess.run(common + ['--disable-icc-link-anchors'],
+                                      capture_output=True, text=True)
+            self.assertEqual(repeated.returncode, 0, repeated.stderr)
+            self.assertEqual(config.read_text(), original)
+            exclusive = subprocess.run(common + ['--enable-icc-link-anchors',
+                                                 '--disable-icc-link-anchors'],
+                                       capture_output=True, text=True)
+            self.assertNotEqual(exclusive.returncode, 0)
+            self.assertEqual(config.read_text(), original)
 
     def test_default_off_and_weak_hook(self):
         board = tomllib.loads(BOARD.read_text())

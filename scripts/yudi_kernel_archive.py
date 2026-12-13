@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 from pathlib import Path
@@ -30,17 +31,20 @@ def set_linked(path: Path, flag: str, enabled: bool, temporary_suffix: str) -> s
     if len(keys) != 1 or len(matches) != 1:
         raise SystemExit(f'expected one active quoted archive key, got {len(keys)}/{len(matches)}')
     value = matches[0].group(1)
-    present = flag in value.split()
+    pattern = re.compile(r'(?<!\S)' + re.escape(flag) + r'(?!\S)')
+    present = pattern.search(value) is not None
     if enabled == present:
         return 'unchanged'
     if enabled:
-        updated_value = value + ' ' + flag
-    elif value.endswith(' ' + flag):
-        updated_value = value[:-(len(flag) + 1)]
-    elif value == flag:
-        updated_value = ''
+        updated_value = value + ' ' + flag if value else flag
     else:
-        raise SystemExit('archive flag is not at the end; inspect active config manually')
+        match = pattern.search(value)
+        start, end = match.span()
+        if start > 0 and value[start - 1].isspace():
+            start -= 1
+        elif end < len(value) and value[end].isspace():
+            end += 1
+        updated_value = value[:start] + value[end:]
     start, end = matches[0].span(1)
     updated = text[:start] + updated_value + text[end:]
     temporary = path.with_suffix(temporary_suffix)
@@ -109,6 +113,35 @@ def build_sources(tree: Path, out: Path, sources: list[Path],
     return objects
 
 
+def archive_tool() -> str:
+    """Return an ar that emits the Darwin __.SYMDEF SORTED index.
+
+    GNU ar on this Linux host creates a GNU symbol table that ld64 may ignore,
+    producing misleading "file built for iOS-arm64" warnings. Prefer the XNU
+    toolchain's BSD ar and keep an explicit YUDI_AR escape hatch.
+    """
+    override = os.environ.get('YUDI_AR')
+    if override:
+        return override
+    for directory in os.environ.get('XNU_TOOLCHAIN_BIN', '').split():
+        candidate = Path(directory) / 'ar'
+        if candidate.is_file():
+            return str(candidate)
+    for candidate in (Path('/opt/unixnu-linux/CommandLineTools/usr/bin/ar'),
+                      Path('/opt/unixnu-linux/XcodeDefault.xctoolchain/usr/bin/ar')):
+        if candidate.is_file():
+            return str(candidate)
+    found = shutil.which('xcrun')
+    if found:
+        return 'xcrun'
+    return 'ar'
+
+
 def archive_objects(archive: Path, objects: list[Path]) -> None:
     archive.unlink(missing_ok=True)
-    subprocess.run(['xcrun', 'ar', 'rcs', str(archive), *map(str, objects)], check=True)
+    tool = archive_tool()
+    command = [tool]
+    if Path(tool).name == 'xcrun':
+        command.append('ar')
+    command += ['rcs', str(archive), *map(str, objects)]
+    subprocess.run(command, check=True)
