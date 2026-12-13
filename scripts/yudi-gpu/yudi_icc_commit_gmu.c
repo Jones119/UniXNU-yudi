@@ -21,7 +21,7 @@ static const YudiPlRequestRecord *binding_request(
             r->path.node_id == node_id)
             return r;
     }
-    return (void *)0;
+    return (const YudiPlRequestRecord *)0;
 }
 
 static int ddr_reject(YudiIccCommitBinding *binding, int detailed)

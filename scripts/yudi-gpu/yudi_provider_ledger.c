@@ -3,7 +3,7 @@
 
 static void pl_zero(void *destination, unsigned bytes)
 {
-    unsigned char *p = destination;
+    unsigned char *p = (unsigned char *)destination;
     for (unsigned i = 0; i < bytes; ++i) p[i] = 0;
 }
 
@@ -290,7 +290,8 @@ static YudiPlRequestRecord *request_record(YudiProviderLedger *l,
             return r;
         if (!r->occupied && free_slot < 0) free_slot = (int)i;
     }
-    return free_slot >= 0 ? &l->requests[free_slot] : (void *)0;
+    return free_slot >= 0 ? &l->requests[free_slot]
+                          : (YudiPlRequestRecord *)0;
 }
 
 int yudi_pl_request(YudiProviderLedger *l, uint32_t client_id,

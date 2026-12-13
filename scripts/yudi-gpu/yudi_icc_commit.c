@@ -152,7 +152,7 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
         local.baseline_count = config->baseline_count;
     } else {
         local.timeout_us = 0;
-        local.baseline = (void *)0;
+        local.baseline = (const YudiVmCmd *)0;
         local.baseline_count = 0;
     }
     timeout_us = local.timeout_us ? local.timeout_us
