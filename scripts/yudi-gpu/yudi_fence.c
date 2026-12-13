@@ -73,7 +73,7 @@ YudiFenceStatus yudi_fence_observe(YudiFence *fence, uint32_t target,
     if (fence->poisoned) return YUDI_FENCE_POISONED;
     if (target == 0) return YUDI_FENCE_INVALID;
     if (clock && !clock->now_us) return YUDI_FENCE_INVALID;
-    if (clock) start = clock->now_us(clock->cookie);
+    if (clock && timeout_us > 0) start = clock->now_us(clock->cookie);
 
     for (unsigned spin = 0; spin < YUDI_FENCE_SPIN_LIMIT; ++spin) {
         if (fence_word(fence, &value) != YUDI_GPU_BO_OK)
@@ -81,7 +81,9 @@ YudiFenceStatus yudi_fence_observe(YudiFence *fence, uint32_t target,
         if (observed) *observed = value;
         fence->observed = value;
         if (fence_reached(value, target)) return YUDI_FENCE_COMPLETE;
-        if (!clock) return YUDI_FENCE_TIMEOUT;
+        /* NULL clock and zero timeout are explicitly single-observation
+         * modes.  Do not query the clock merely to prove that zero elapsed. */
+        if (!clock || timeout_us == 0) return YUDI_FENCE_TIMEOUT;
         if (clock->now_us(clock->cookie) - start >= timeout_us)
             return YUDI_FENCE_TIMEOUT;
     }
