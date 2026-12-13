@@ -3,6 +3,7 @@
 
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 _Static_assert(sizeof(YudiHfiQueueHeader) == 48, "queue header layout");
@@ -229,6 +230,107 @@ static void test_ring_corrupt_state(void)
     assert(hdr.read_index == 4);
 }
 
+static void test_ring_dword_geometries(void)
+{
+    static const unsigned sizes[] = {1, 2, 3, 5, 7};
+    static const unsigned capacities[] = {6, 12, 16, 1024};
+
+    for (unsigned c = 0; c < sizeof(capacities) / sizeof(capacities[0]); ++c) {
+        const unsigned capacity = capacities[c];
+        uint32_t *queue = calloc(capacity, sizeof(*queue));
+        assert(queue);
+        for (unsigned s = 0; s < sizeof(sizes) / sizeof(sizes[0]); ++s) {
+            const unsigned dwords = sizes[s];
+            const unsigned padded = (dwords + 3u) & ~3u;
+            const unsigned rounds = capacity * 8u;
+
+            YudiHfiQueueHeader hdr;
+            memset(&hdr, 0, sizeof(hdr));
+            hdr.status = 1;
+            hdr.queue_size = capacity;
+
+            uint32_t msg[8];
+            uint32_t out[8];
+            memset(msg, 0, sizeof(msg));
+            assert(yudi_hfi_msg_header(0x40 + dwords, dwords * 4, 0,
+                                       s + 1, &msg[0]) == 0);
+            for (unsigned i = 1; i < dwords; ++i)
+                msg[i] = 0x1000u * dwords + i;
+
+            /* Empty queue, then repeatedly cross the end and wrap. Keeping a
+             * single outstanding message avoids full/empty policy here while
+             * exercising every modular index for each dword count. */
+            for (unsigned round = 0; round < rounds; ++round) {
+                unsigned before_write = hdr.write_index;
+                unsigned before_read = hdr.read_index;
+                unsigned out_dwords = 0;
+                if (padded >= capacity) {
+                    /* Ring policy always leaves one slot free, so a message
+                     * whose padded size reaches capacity cannot fit. */
+                    assert(yudi_hfi_ring_write(&hdr, queue, msg, dwords) ==
+                           YUDI_HFI_RING_FULL);
+                    assert(hdr.write_index == before_write);
+                    assert(hdr.read_index == before_read);
+                    break;
+                }
+                assert(yudi_hfi_ring_write(&hdr, queue, msg, dwords) ==
+                       YUDI_HFI_RING_OK);
+                assert(hdr.write_index ==
+                       (before_write + padded) % capacity);
+                assert(hdr.read_index == before_read);
+
+                assert(yudi_hfi_ring_read(&hdr, queue, out, 8,
+                                           &out_dwords) == YUDI_HFI_RING_OK);
+                assert(out_dwords == dwords);
+                assert(memcmp(out, msg, dwords * sizeof(*out)) == 0);
+                assert(hdr.read_index == hdr.write_index);
+                assert(hdr.read_index ==
+                       (before_read + padded) % capacity);
+                assert(yudi_hfi_ring_read(&hdr, queue, out, 8,
+                                          &out_dwords) ==
+                       YUDI_HFI_RING_EMPTY);
+            }
+        }
+        free(queue);
+    }
+}
+
+static void test_ring_non_power_of_two_wrap_batch(void)
+{
+    enum { CAPACITY = 6, BATCH = 2 };
+    uint32_t queue[CAPACITY] = {0};
+    YudiHfiQueueHeader hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.status = 1;
+    hdr.queue_size = CAPACITY;
+
+    uint32_t msg3[3] = {0, 0xa1, 0xa2};
+    uint32_t msg1[1] = {0};
+    uint32_t out[BATCH][3];
+    unsigned dwords = 0;
+    assert(yudi_hfi_msg_header(3, 12, 0, 1, &msg3[0]) == 0);
+    assert(yudi_hfi_msg_header(4, 4, 0, 2, &msg1[0]) == 0);
+
+    /* 3 dwords pad to 4, so after one write/read both indices are 4 on a
+     * 6-slot ring. The next 3-dword packet occupies 4,5,0 plus pad 1 and
+     * exposes the difference between absolute alignment and start-relative
+     * advancement. */
+    for (unsigned round = 0; round < 12; ++round) {
+        assert(yudi_hfi_ring_write(&hdr, queue, msg3, 3) ==
+               YUDI_HFI_RING_OK);
+        assert(yudi_hfi_ring_read(&hdr, queue, out[0], 3, &dwords) ==
+               YUDI_HFI_RING_OK);
+        assert(dwords == 3 && out[0][1] == 0xa1 && out[0][2] == 0xa2);
+
+        assert(yudi_hfi_ring_write(&hdr, queue, msg1, 1) ==
+               YUDI_HFI_RING_OK);
+        assert(yudi_hfi_ring_read(&hdr, queue, out[1], 3, &dwords) ==
+               YUDI_HFI_RING_OK);
+        assert(dwords == 1 && out[1][0] == msg1[0]);
+    }
+    assert(hdr.read_index == hdr.write_index);
+}
+
 static void test_gen7_ack_transaction(void)
 {
     uint32_t request = 0;
@@ -375,6 +477,8 @@ int main(void)
     test_boot_commands();
     test_ring_write_read_wrap_and_full();
     test_ring_corrupt_state();
+    test_ring_dword_geometries();
+    test_ring_non_power_of_two_wrap_batch();
     puts("PASS: yudi HFI queue table, ring, headers, gen7 ACK and GET_VALUE");
     return 0;
 }

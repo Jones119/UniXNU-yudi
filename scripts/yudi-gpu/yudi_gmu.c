@@ -437,6 +437,16 @@ YudiGmuStatus yudi_gmu_start(YudiGmuDevice *d, const YudiGmuOps *ops,
         r->ddr_commit_result = ddr_rc;
     }
     if (ddr_rc) {
+        /* A deterministic pre-submit rejection leaves no outstanding vote and
+         * no active CM3, so preserve the session for a prerequisite fix. */
+        if (ddr_rc == YUDI_GMU_DDR_REJECTED) {
+            if (r) {
+                r->stage = YUDI_GMU_STAGE_PREREQUISITE;
+                r->last_register = 0;
+                r->last_value = (uint32_t)ddr_rc;
+            }
+            return YUDI_GMU_PREREQUISITE;
+        }
         YudiGmuStatus commit_status =
             (ddr_rc == YUDI_GMU_DDR_PENDING || ddr_rc == YUDI_GMU_DDR_TIMEOUT)
                 ? YUDI_GMU_TIMEOUT : YUDI_GMU_IO;

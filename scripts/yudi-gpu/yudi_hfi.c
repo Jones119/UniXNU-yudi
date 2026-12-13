@@ -239,7 +239,10 @@ int yudi_hfi_ring_read(YudiHfiQueueHeader *hdr, const uint32_t *queue,
     /* Reject a corrupted header that claims more dwords than the producer has
      * published; otherwise the read would consume stale ring contents. */
     aligned = (size + 3u) & ~3u;
-    available = (hdr->write_index + hdr->queue_size - read) % hdr->queue_size;
+    /* Modular distance from read to write, without write+queue_size overflow. */
+    available = hdr->write_index >= read
+                    ? hdr->write_index - read
+                    : hdr->queue_size - (read - hdr->write_index);
     if (aligned > available)
         return YUDI_HFI_RING_INVALID;
 
@@ -248,7 +251,11 @@ int yudi_hfi_ring_read(YudiHfiQueueHeader *hdr, const uint32_t *queue,
         out[i] = queue[index];
         index = (index + 1) % hdr->queue_size;
     }
-    index = ((index + 3u) & ~3u) % hdr->queue_size;
+    /* Advance by the same padded dword count as the writer, relative to the
+     * message start. Rounding an absolute index is wrong for queue sizes that
+     * are not multiples of four (for example 6): after a wrap the start may
+     * no longer be 4-dword aligned. */
+    index = (read + aligned) % hdr->queue_size;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     hdr->read_index = index;
     *out_dwords = size;
