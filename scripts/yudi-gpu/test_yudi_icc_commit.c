@@ -1109,6 +1109,49 @@ static void test_preflight_missing_inputs_have_reject_attribution(void)
     free(l);
 }
 
+static void assert_zero_write_preflight_reject(YudiIccCommitBinding *binding,
+                                               const Fake *fake,
+                                               int expected_error)
+{
+    assert(yudi_icc_commit_ddr(binding, 781250) == YUDI_GMU_DDR_REJECTED);
+    assert(binding->last_error == expected_error);
+    assert(binding->last_status == YUDI_ICC_COMMIT_STATUS_REJECTED);
+    assert(binding->last_result.status == YUDI_ICC_COMMIT_STATUS_REJECTED);
+    assert(binding->last_result.safe_reject == 1);
+    assert(binding->last_result.transport_calls == 0);
+    assert(binding->last_result.partial_send == 0);
+    assert(binding->last_result.retained == 0);
+    assert(binding->last_result.hardware_retained == 0);
+    assert(binding->last_result.ledger_unsynced == 1);
+    assert(fake->calls == 0);
+}
+
+static void test_zero_write_preflight_failures_have_rejected_status(void)
+{
+    YudiProviderLedger *l = calloc(1, sizeof(*l));
+    YudiIccCommitBinding binding;
+    Fake fake;
+
+    assert(l != NULL);
+    fixture(l);
+    fake = make_fake(l);
+    binding_defaults(&binding, l, &fake);
+    binding.timeout_us = YUDI_ICC_COMMIT_MAX_TIMEOUT_US + 1;
+    assert_zero_write_preflight_reject(&binding, &fake,
+                                       YUDI_ICC_COMMIT_ERR_INPUT);
+
+    binding_defaults(&binding, l, &fake);
+    binding.evidence.observed_generation = 0;
+    assert_zero_write_preflight_reject(&binding, &fake,
+                                       YUDI_ICC_COMMIT_ERR_EVIDENCE);
+
+    binding_defaults(&binding, l, &fake);
+    binding.bucket = YUDI_VM_BUCKETS;
+    assert_zero_write_preflight_reject(&binding, &fake,
+                                       YUDI_ICC_COMMIT_ERR_INPUT);
+    free(l);
+}
+
 static void run_rejected_with_submission(unsigned submission)
 {
     YudiProviderLedger *l = calloc(1, sizeof(*l));
@@ -1314,6 +1357,7 @@ int main(void)
     test_pretransport_evidence_rejection_is_retryable();
     test_first_not_submitted_rejection_is_safe();
     test_preflight_missing_inputs_have_reject_attribution();
+    test_zero_write_preflight_failures_have_rejected_status();
     test_rejected_with_submitted_is_protocol_violation();
     test_rejected_with_unknown_is_protocol_violation();
     test_multisegment_second_failures_are_partial_and_retained();

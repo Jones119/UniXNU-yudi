@@ -92,6 +92,20 @@ static void commit_update_safe_reject(YudiIccCommitResult *out,
         out->safe_reject = 1;
 }
 
+static void commit_finalize_preflight(YudiIccCommitResult *out,
+                                      uint8_t failure_status)
+{
+    out->status = failure_status;
+    commit_update_safe_reject(out, 0);
+    if (out->safe_reject && out->transport_calls == 0 &&
+        !commit_payload_started(out)) {
+        out->status = YUDI_ICC_COMMIT_STATUS_REJECTED;
+        out->retained = 0;
+        out->hardware_retained = 0;
+        out->partial_send = 0;
+    }
+}
+
 static void commit_finalize_failure(YudiIccCommitResult *out,
                                      int internal_error)
 {
@@ -144,27 +158,25 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
     timeout_us = local.timeout_us ? local.timeout_us
                                   : YUDI_ICC_COMMIT_DEFAULT_TIMEOUT_US;
     if (timeout_us > YUDI_ICC_COMMIT_MAX_TIMEOUT_US) {
-        commit_update_safe_reject(out, 0);
+        commit_finalize_preflight(out, YUDI_ICC_COMMIT_STATUS_FAILED);
         return YUDI_ICC_COMMIT_ERR_INPUT;
     }
 
     if (evidence->ledger_generation == 0 ||
         evidence->observed_generation != evidence->ledger_generation) {
-        commit_update_safe_reject(out, 0);
+        commit_finalize_preflight(out, YUDI_ICC_COMMIT_STATUS_REJECTED);
         return YUDI_ICC_COMMIT_ERR_EVIDENCE;
     }
     if (!commit_ledger_current(l, evidence->ledger_generation,
                                evidence->voter_index)) {
-        out->status = YUDI_ICC_COMMIT_STATUS_REJECTED;
-        commit_update_safe_reject(out, 0);
+        commit_finalize_preflight(out, YUDI_ICC_COMMIT_STATUS_REJECTED);
         return YUDI_ICC_COMMIT_ERR_EVIDENCE;
     }
 
     rc = yudi_icc_commit_build(l, bucket, tcs_wait_mask, commands,
                                YUDI_ICC_COMMIT_MAX_COMMANDS, &count);
     if (rc != YUDI_ICC_COMMIT_OK) {
-        out->status = YUDI_ICC_COMMIT_STATUS_FAILED;
-        commit_update_safe_reject(out, 0);
+        commit_finalize_preflight(out, YUDI_ICC_COMMIT_STATUS_FAILED);
         return rc;
     }
 
@@ -175,8 +187,7 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
         rc = yudi_icc_txn_no_change(commands, count, local.baseline,
                                     local.baseline_count, evidence, &decision);
         if (rc != YUDI_ICC_TXN_OK) {
-            out->status = YUDI_ICC_COMMIT_STATUS_FAILED;
-            commit_update_safe_reject(out, 0);
+            commit_finalize_preflight(out, YUDI_ICC_COMMIT_STATUS_FAILED);
             return commit_plan_error(rc);
         }
         if (decision) {
@@ -190,8 +201,7 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
 
     rc = yudi_icc_txn_plan(commands, count, evidence, &plan);
     if (rc != YUDI_ICC_TXN_OK) {
-        out->status = YUDI_ICC_COMMIT_STATUS_FAILED;
-        commit_update_safe_reject(out, 0);
+        commit_finalize_preflight(out, YUDI_ICC_COMMIT_STATUS_FAILED);
         return commit_plan_error(rc);
     }
     out->segment_count = plan.segment_count;
