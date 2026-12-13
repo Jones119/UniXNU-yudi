@@ -61,6 +61,8 @@
 #include "yudi-gpu/yudi_gmu_platform.h"
 #include "yudi-gpu/yudi_gmu_prereq.h"
 #include "yudi-gpu/yudi_icc.h"
+#include "yudi-gpu/yudi_icc_sampler_xnu.h"
+#include "yudi-gpu/yudi_rsc_evidence.h"
 #include "yudi-gpu/yudi_cmd_db.h"
 #include "yudi-gpu/yudi_hfi.h"
 #include "yudi-gpu/yudi_smmu_audit.h"
@@ -1323,6 +1325,119 @@ kern_return_t runStage28AuxAndTcsSeries()
         ? KERN_SUCCESS : KERN_FAILURE;
 }
 
+kern_return_t runStage29FullIccEvidence()
+{
+    static const char *const kAuxNames[] = {
+        "ACV", "CE0", "CN0", "CO0", "MC0", "MM0", "MM1",
+        "QUP0", "QUP1", "QUP2", "SH0", "SH1", "SN0", "SN1",
+        "SN2", "SN3", "SN4", "SN7"
+    };
+    Mapping db_map, rsc_map;
+    if (!db_map.mapWindow(YUDI_ICC_CMD_DB_BASE, YUDI_ICC_CMD_DB_SIZE, true) ||
+        !rsc_map.mapWindow(YUDI_ICC_APPS_RSC_BASE, YUDI_ICC_APPS_RSC_SIZE, true)) {
+        IOLog("yudi-gpuclk: rsc29 map failed db=%d rsc=%d\n",
+              db_map.map != nullptr, rsc_map.map != nullptr);
+        if (db_map.map) db_map.map->release();
+        if (rsc_map.map) rsc_map.map->release();
+        return KERN_FAILURE;
+    }
+
+    YudiCmdDb db = {};
+    const void *db_bytes = reinterpret_cast<const void *>(
+        const_cast<uint32_t *>(db_map.words));
+    const int db_rc = yudi_cmd_db_init(&db, db_bytes, YUDI_ICC_CMD_DB_SIZE);
+    unsigned aux_ok_count = 0;
+    for (unsigned i = 0; i < sizeof(kAuxNames) / sizeof(kAuxNames[0]); ++i) {
+        YudiCmdDbEntry entry = {};
+        YudiIccBcmAux aux = {};
+        int lookup_rc = -1, decode_rc = -1;
+        if (!db_rc) {
+            lookup_rc = yudi_cmd_db_lookup(&db, kAuxNames[i], &entry);
+            if (!lookup_rc)
+                decode_rc = yudi_icc_bcm_aux_decode(entry.aux, entry.aux_bytes, &aux);
+        }
+        if (!decode_rc) ++aux_ok_count;
+        IOLog("yudi-gpuclk: rsc29 aux[%u] %s db_rc=%d lookup_rc=%d "
+              "decode_rc=%d slave=%u addr=%05x len=%u unit=%u width=%u "
+              "vcd=%u reserved=%u raw=",
+              i, kAuxNames[i], db_rc, lookup_rc, decode_rc,
+              entry.slave, entry.address, entry.aux_bytes, aux.unit, aux.width,
+              aux.vcd, aux.reserved);
+        if (entry.aux && entry.aux_bytes == 8) {
+            const uint8_t *a = entry.aux;
+            IOLog("%02x%02x%02x%02x%02x%02x%02x%02x\n",
+                  a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+        } else {
+            IOLog("unavailable\n");
+        }
+    }
+
+    YudiMmio io = {};
+    io.read = readMmio;
+    io.udelay = delayMmio;
+    io.ctx = &rsc_map;
+    const uint32_t cells[10] = {2,3, 0,2, 1,2, 3,0, 4,1};
+    const uint32_t hw_config = rsc_map.read(0x0c);
+    YudiIccRscConfig cfg = {};
+    const int cfg_rc = yudi_icc_rsc_config_parse(cells, 10, 2, hw_config, &cfg);
+    IOLog("yudi-gpuclk: rsc29 config hw=%08x rc=%d max_tcs=%u ncpt=%u "
+          "total=%u active=%u@%u sleep=%u@%u wake=%u@%u control=%u@%u "
+          "fast=%u@%u; read-only no clear/trigger/write\n",
+          hw_config, cfg_rc, cfg.max_tcs, cfg.ncpt, cfg.total_tcs,
+          cfg.group[YUDI_ICC_TCS_ACTIVE].count,
+          cfg.group[YUDI_ICC_TCS_ACTIVE].offset,
+          cfg.group[YUDI_ICC_TCS_SLEEP].count,
+          cfg.group[YUDI_ICC_TCS_SLEEP].offset,
+          cfg.group[YUDI_ICC_TCS_WAKE].count,
+          cfg.group[YUDI_ICC_TCS_WAKE].offset,
+          cfg.group[YUDI_ICC_TCS_CONTROL].count,
+          cfg.group[YUDI_ICC_TCS_CONTROL].offset,
+          cfg.group[YUDI_ICC_TCS_FAST_PATH].count,
+          cfg.group[YUDI_ICC_TCS_FAST_PATH].offset);
+
+    unsigned read_failures = 0, records = 0;
+    const uint32_t read_sequence = 1;
+    const unsigned limit = cfg_rc ? 0 : cfg.total_tcs;
+    for (unsigned tcs = 0; tcs < limit && tcs < 16; ++tcs) {
+        YudiIccTcsSnapshot s = {};
+        if (yudi_icc_read_tcs_snapshot_n(&io, tcs, &s)) {
+            ++read_failures;
+            continue;
+        }
+        uint32_t complete_mask = 0;
+        for (unsigned slot = 0; slot < YUDI_ICC_MAX_CMDS; ++slot) {
+            if ((s.cmd_status[slot] >> 16) & 1u)
+                complete_mask |= 1u << slot;
+            const bool nonzero = s.cmd_msgid[slot] || s.cmd_addr[slot] ||
+                                 s.cmd_data[slot] || s.cmd_status[slot] ||
+                                 (s.enabled & (1u << slot));
+            if (!nonzero) continue;
+            ++records;
+            IOLog("yudi-gpuclk: rsc29 cmd seq=%u tcs=%u slot=%u msgid=%08x "
+                  "addr=%08x data=%08x status=%08x enabled=%u\n",
+                  read_sequence, tcs, slot, s.cmd_msgid[slot], s.cmd_addr[slot],
+                  s.cmd_data[slot], s.cmd_status[slot], (s.enabled >> slot) & 1u);
+        }
+        YudiRscEvidence evidence = {};
+        yudi_rsc_evidence_classify(s.control, s.status, s.enabled, s.wait_mask,
+                                   complete_mask, read_sequence, &evidence);
+        IOLog("yudi-gpuclk: rsc29 state seq=%u tcs=%u control=%08x status=%08x "
+              "enabled=%08x wait=%08x irq=%08x complete_mask=%04x activity=%u "
+              "completion=%u ownership=unknown freshness=read_snapshot_only\n",
+              read_sequence, tcs, s.control, s.status, s.enabled, s.wait_mask,
+              s.irq_status, complete_mask, evidence.activity, evidence.completion);
+    }
+    IOLog("yudi-gpuclk: rsc29 summary aux_ok=%u/18 db_rc=%d cfg_rc=%d "
+          "tcs_limit=%u records=%u read_failures=%u ownership=unknown "
+          "generation=unknown lock_unified=0 aggregate_from_history=0 "
+          "client_requests=not_available_in_xnu_provider_model rpmh_writes=0\n",
+          aux_ok_count, db_rc, cfg_rc, limit, records, read_failures);
+    db_map.map->release();
+    rsc_map.map->release();
+    return (!db_rc && !cfg_rc && aux_ok_count == 18 && !read_failures)
+        ? KERN_SUCCESS : KERN_FAILURE;
+}
+
 kern_return_t runStage26RscHistoryAudit()
 {
     Mapping rsc_map;
@@ -1469,11 +1584,22 @@ extern "C" kern_return_t yudi_gpuclk_probe(void)
     unsigned stage = 0, delay = 120;
     if (!PE_parse_boot_argn("yudi-gpuclk", &stage, sizeof(stage)) || !stage)
         return KERN_SUCCESS;
-    if (stage > 28 || stage == 27) {
-        IOLog("yudi-gpuclk: stage=%u unsupported; 1=GPUCC read, 2=AHB/SMMU gates, 3=GCC/GPLL0 read, 4=A1 transaction, 5=AHB trace, 6=CLK_DIS_WAIT=8 + AHB trace, 7=read-only GMU/GBIF access, 8=read-only GBIF time series, 9=read-only GPUCC/GCC route table, 10=GPUCC measurement v1, 11=measurement v2 (GCC debug CBCR/postdiv), 12=HUB RCG 150 MHz + AHB branch readback, 13=read-only hub BCR/CBCR/RCG audit, 14=stage12 sequence + failure-point hub audit, 15=branch write probe (freq_measure control, memnoc/ahb), 16=GMU/XO RCG rows + 0x911c access-width probe, 17=read-only GMU/HFI preflight, 18=offline memory/SMMU dry-run (no MMIO), 19=read-only GPU SMMU ownership audit, 20=real contiguous page allocation + declared table audit (no SMMU MMIO), 21=reviewed SID5 context+attach (one-shot, retained on failure; no CM3/HFI), 22=stage21 + prealloc/payload load and TCM readback (no prepare/CM3 release/HFI), 23=stage22 + HFI/log init and prepare register readback (CM3 stays reset; no HFI INIT), 24=read-only PDC/RSC/AO prerequisite audit (no firmware/SMMU/prepare/CM3/HFI/ICC/AOP), 25=read-only ICC command-db/topology/BCM/QoS/RSC audit (no RPMh/CX/CM3/HFI), 26=read-only full DRV2 TCS history/shared-voter audit (no RPMh writes/echo/CM3/HFI), 28=read-only missing BCM aux and ACTIVE TCS0-2 time series (no writes/echo)\n", stage);
+    if (stage > 30 || stage == 27) {
+        IOLog("yudi-gpuclk: stage=%u unsupported; 1=GPUCC read, 2=AHB/SMMU gates, 3=GCC/GPLL0 read, 4=A1 transaction, 5=AHB trace, 6=CLK_DIS_WAIT=8 + AHB trace, 7=read-only GMU/GBIF access, 8=read-only GBIF time series, 9=read-only GPUCC/GCC route table, 10=GPUCC measurement v1, 11=measurement v2 (GCC debug CBCR/postdiv), 12=HUB RCG 150 MHz + AHB branch readback, 13=read-only hub BCR/CBCR/RCG audit, 14=stage12 sequence + failure-point hub audit, 15=branch write probe (freq_measure control, memnoc/ahb), 16=GMU/XO RCG rows + 0x911c access-width probe, 17=read-only GMU/HFI preflight, 18=offline memory/SMMU dry-run (no MMIO), 19=read-only GPU SMMU ownership audit, 20=real contiguous page allocation + declared table audit (no SMMU MMIO), 21=reviewed SID5 context+attach (one-shot, retained on failure; no CM3/HFI), 22=stage21 + prealloc/payload load and TCM readback (no prepare/CM3 release/HFI), 23=stage22 + HFI/log init and prepare register readback (CM3 stays reset; no HFI INIT), 24=read-only PDC/RSC/AO prerequisite audit (no firmware/SMMU/prepare/CM3/HFI/ICC/AOP), 25=read-only ICC command-db/topology/BCM/QoS/RSC audit (no RPMh/CX/CM3/HFI), 26=read-only full DRV2 TCS history/shared-voter audit (no RPMh writes/echo/CM3/HFI), 28=read-only missing BCM aux and ACTIVE TCS0-2 time series (no writes/echo), 29=read-only all18 apps BCM aux plus full configured DRV2 TCS snapshot (no writes/echo/owner claim), 30=sessionized read-only apps plus yudi-icc-display=1 optional display RSC sampling (no writes/echo/commit)\n", stage);
         return KERN_INVALID_ARGUMENT;
     }
     PE_parse_boot_argn("yudi-gpuclk-delay", &delay, sizeof(delay));
+    if (stage == 30) {
+        unsigned include_display = 0;
+        PE_parse_boot_argn("yudi-icc-display", &include_display,
+                            sizeof(include_display));
+        if (include_display > 1)
+            return KERN_INVALID_ARGUMENT;
+        const int sample_rc = yudi_icc_sampling_run(include_display);
+        return sample_rc == 0 ? KERN_SUCCESS : KERN_FAILURE;
+    }
+    if (stage == 29)
+        return runStage29FullIccEvidence();
     if (stage == 28)
         return runStage28AuxAndTcsSeries();
     if (stage == 26)

@@ -1,0 +1,1746 @@
+{
+  "schema": 1,
+  "voter_index": 0,
+  "floor_policy": "explicit_zero",
+  "node_count": 150,
+  "bcm_count": 18,
+  "nodes": [
+    {
+      "variable": "qhm_qspi",
+      "node_id": 8,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhm_qup1",
+      "node_id": 10,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_a1noc_cfg",
+      "node_id": 12,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "xm_sdc4",
+      "node_id": 56,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "xm_ufs_mem",
+      "node_id": 57,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "xm_usb3_0",
+      "node_id": 58,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhm_qdss_bam",
+      "node_id": 7,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhm_qup0",
+      "node_id": 9,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhm_qup2",
+      "node_id": 11,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_a2noc_cfg",
+      "node_id": 13,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qxm_crypto",
+      "node_id": 43,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qxm_ipa",
+      "node_id": 44,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qxm_sensorss_q6",
+      "node_id": 48,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qxm_sp",
+      "node_id": 49,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "xm_qdss_etr_0",
+      "node_id": 53,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "xm_qdss_etr_1",
+      "node_id": 54,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "xm_sdc2",
+      "node_id": 55,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qup0_core_master",
+      "node_id": 40,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qup1_core_master",
+      "node_id": 41,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qup2_core_master",
+      "node_id": 42,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_gemnoc_cnoc",
+      "node_id": 19,
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_gemnoc_pcie",
+      "node_id": 20,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "alm_gpu_tcu",
+      "node_id": 0,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "alm_sys_tcu",
+      "node_id": 1,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "chm_apps",
+      "node_id": 2,
+      "channels": 3,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_gpu",
+      "node_id": 21,
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_mdsp",
+      "node_id": 24,
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_mnoc_hf",
+      "node_id": 26,
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_mnoc_sf",
+      "node_id": 27,
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_nsp_gemnoc",
+      "node_id": 28,
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_pcie",
+      "node_id": 29,
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_snoc_gc",
+      "node_id": 33,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_snoc_sf",
+      "node_id": 34,
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhm_config_noc",
+      "node_id": 4,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qxm_lpass_dsp",
+      "node_id": 45,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "llcc_mc",
+      "node_id": 3,
+      "channels": 4,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_camnoc_hf",
+      "node_id": 16,
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_camnoc_icp",
+      "node_id": 17,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_camnoc_sf",
+      "node_id": 18,
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_mdp",
+      "node_id": 23,
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_mnoc_cfg",
+      "node_id": 25,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_rot",
+      "node_id": 31,
+      "channels": 1,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_vapss_hcp",
+      "node_id": 35,
+      "channels": 1,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_video",
+      "node_id": 36,
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_video_cv_cpu",
+      "node_id": 37,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_video_cvp",
+      "node_id": 38,
+      "channels": 1,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_video_v_cpu",
+      "node_id": 39,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhm_nsp_noc_config",
+      "node_id": 6,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qxm_nsp",
+      "node_id": 46,
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_pcie_anoc_cfg",
+      "node_id": 30,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "xm_pcie3_0",
+      "node_id": 51,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "xm_pcie3_1",
+      "node_id": 52,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhm_gic",
+      "node_id": 5,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_aggre1_noc",
+      "node_id": 14,
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_aggre2_noc",
+      "node_id": 15,
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_lpass_noc",
+      "node_id": 22,
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_snoc_cfg",
+      "node_id": 32,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qxm_pimem",
+      "node_id": 47,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "xm_gic",
+      "node_id": 50,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_mnoc_hf_disp",
+      "node_id": 1002,
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_mnoc_sf_disp",
+      "node_id": 1003,
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_pcie_disp",
+      "node_id": 1004,
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "llcc_mc_disp",
+      "node_id": 1000,
+      "channels": 4,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_mdp_disp",
+      "node_id": 1001,
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qnm_rot_disp",
+      "node_id": 1005,
+      "channels": 1,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_a1noc_snoc",
+      "node_id": 558,
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "srvc_aggre1_noc",
+      "node_id": 581,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_a2noc_snoc",
+      "node_id": 560,
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "srvc_aggre2_noc",
+      "node_id": 582,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qup0_core_slave",
+      "node_id": 575,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qup1_core_slave",
+      "node_id": 576,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qup2_core_slave",
+      "node_id": 577,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_ahb2phy0",
+      "node_id": 513,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_ahb2phy1",
+      "node_id": 514,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_aoss",
+      "node_id": 515,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_camera_cfg",
+      "node_id": 516,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_clk_ctl",
+      "node_id": 517,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_compute_cfg",
+      "node_id": 518,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_cpr_cx",
+      "node_id": 519,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_cpr_mmcx",
+      "node_id": 520,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_cpr_mxa",
+      "node_id": 521,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_cpr_mxc",
+      "node_id": 522,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_crypto0_cfg",
+      "node_id": 523,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_cx_rdpm",
+      "node_id": 524,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_display_cfg",
+      "node_id": 525,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_gpuss_cfg",
+      "node_id": 526,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_imem_cfg",
+      "node_id": 527,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_ipa",
+      "node_id": 528,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_ipc_router",
+      "node_id": 529,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_lpass_cfg",
+      "node_id": 530,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_mss_cfg",
+      "node_id": 535,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_mx_rdpm",
+      "node_id": 536,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_pcie0_cfg",
+      "node_id": 537,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_pcie1_cfg",
+      "node_id": 538,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_pdm",
+      "node_id": 539,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_pimem_cfg",
+      "node_id": 540,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_prng",
+      "node_id": 541,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_qdss_cfg",
+      "node_id": 542,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_qspi",
+      "node_id": 543,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_qup0",
+      "node_id": 544,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_qup1",
+      "node_id": 545,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_qup2",
+      "node_id": 546,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_sdc2",
+      "node_id": 547,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_sdc4",
+      "node_id": 548,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_spss_cfg",
+      "node_id": 549,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_tcsr",
+      "node_id": 550,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_tlmm",
+      "node_id": 551,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_tme_cfg",
+      "node_id": 552,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_ufs_mem_cfg",
+      "node_id": 553,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_usb3_0",
+      "node_id": 554,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_venus_cfg",
+      "node_id": 555,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_vsense_ctrl_cfg",
+      "node_id": 556,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_a1_noc_cfg",
+      "node_id": 557,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_a2_noc_cfg",
+      "node_id": 559,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_ddrss_cfg",
+      "node_id": 561,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_mnoc_cfg",
+      "node_id": 568,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_pcie_anoc_cfg",
+      "node_id": 571,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_snoc_cfg",
+      "node_id": 573,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qxs_imem",
+      "node_id": 578,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qxs_pimem",
+      "node_id": 579,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "srvc_cnoc",
+      "node_id": 583,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "xs_pcie_0",
+      "node_id": 589,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "xs_pcie_1",
+      "node_id": 590,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "xs_qdss_stm",
+      "node_id": 591,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "xs_sys_tcu_cfg",
+      "node_id": 592,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_gem_noc_cnoc",
+      "node_id": 562,
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_llcc",
+      "node_id": 565,
+      "channels": 4,
+      "buswidth": 16,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_pcie",
+      "node_id": 570,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_lpass_core",
+      "node_id": 531,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_lpass_lpi",
+      "node_id": 532,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_lpass_mpu",
+      "node_id": 533,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qhs_lpass_top",
+      "node_id": 534,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_sysnoc",
+      "node_id": 574,
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "srvc_niu_aml_noc",
+      "node_id": 585,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "srvc_niu_lpass_agnoc",
+      "node_id": 586,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "ebi",
+      "node_id": 512,
+      "channels": 4,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_mem_noc_hf",
+      "node_id": 566,
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_mem_noc_sf",
+      "node_id": 567,
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "srvc_mnoc",
+      "node_id": 584,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_nsp_gemnoc",
+      "node_id": 569,
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "service_nsp_noc",
+      "node_id": 580,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_pcie_mem_noc",
+      "node_id": 572,
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "srvc_pcie_aggre_noc",
+      "node_id": 587,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_gemnoc_gc",
+      "node_id": 563,
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_gemnoc_sf",
+      "node_id": 564,
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "srvc_snoc",
+      "node_id": 588,
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_llcc_disp",
+      "node_id": 1513,
+      "channels": 4,
+      "buswidth": 16,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "ebi_disp",
+      "node_id": 1512,
+      "channels": 4,
+      "buswidth": 4,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_mem_noc_hf_disp",
+      "node_id": 1514,
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    },
+    {
+      "variable": "qns_mem_noc_sf_disp",
+      "node_id": 1515,
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": 0,
+      "init_peak": 0,
+      "init_floor_provenance": "explicit_zero_assumption_not_xnu_fact"
+    }
+  ],
+  "bcms": [
+    {
+      "name": "ACV",
+      "variable": "bcm_acv",
+      "address": 327768,
+      "unit": 1,
+      "width": 1,
+      "vcd": 11,
+      "vote_scale": 1000,
+      "enable_mask": 8,
+      "perf_mode_mask": 2,
+      "keepalive": 0,
+      "keepalive_early": 0,
+      "node_ids": [
+        512
+      ],
+      "aux_hex": "0100000000000b00"
+    },
+    {
+      "name": "CE0",
+      "variable": "bcm_ce0",
+      "address": 327740,
+      "unit": 7935,
+      "width": 8,
+      "vcd": 6,
+      "vote_scale": 1000,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "keepalive": 0,
+      "keepalive_early": 0,
+      "node_ids": [
+        43
+      ],
+      "aux_hex": "ff1e000008000600"
+    },
+    {
+      "name": "CN0",
+      "variable": "bcm_cn0",
+      "address": 327736,
+      "unit": 140000,
+      "width": 4,
+      "vcd": 5,
+      "vote_scale": 1000,
+      "enable_mask": 1,
+      "perf_mode_mask": 0,
+      "keepalive": 1,
+      "keepalive_early": 0,
+      "node_ids": [
+        19,
+        20,
+        513,
+        514,
+        515,
+        516,
+        517,
+        518,
+        519,
+        520,
+        521,
+        522,
+        523,
+        524,
+        525,
+        526,
+        527,
+        528,
+        529,
+        530,
+        535,
+        536,
+        537,
+        538,
+        539,
+        540,
+        541,
+        542,
+        543,
+        544,
+        545,
+        546,
+        547,
+        548,
+        549,
+        550,
+        551,
+        552,
+        553,
+        554,
+        555,
+        556,
+        557,
+        559,
+        561,
+        568,
+        571,
+        573,
+        578,
+        579,
+        583,
+        589,
+        590,
+        591,
+        592
+      ],
+      "aux_hex": "e022020004000500"
+    },
+    {
+      "name": "CO0",
+      "variable": "bcm_co0",
+      "address": 327760,
+      "unit": 2740000,
+      "width": 64,
+      "vcd": 9,
+      "vote_scale": 1000,
+      "enable_mask": 1,
+      "perf_mode_mask": 0,
+      "keepalive": 0,
+      "keepalive_early": 0,
+      "node_ids": [
+        46,
+        569
+      ],
+      "aux_hex": "20cf290040000900"
+    },
+    {
+      "name": "MC0",
+      "variable": "bcm_mc0",
+      "address": 327680,
+      "unit": 3200000,
+      "width": 16,
+      "vcd": 0,
+      "vote_scale": 1000,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "keepalive": 1,
+      "keepalive_early": 0,
+      "node_ids": [
+        512
+      ],
+      "aux_hex": "00d4300010000000"
+    },
+    {
+      "name": "MM0",
+      "variable": "bcm_mm0",
+      "address": 327728,
+      "unit": 2350000,
+      "width": 64,
+      "vcd": 4,
+      "vote_scale": 1000,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "keepalive": 0,
+      "keepalive_early": 1,
+      "node_ids": [
+        566
+      ],
+      "aux_hex": "b0db230040000400"
+    },
+    {
+      "name": "MM1",
+      "variable": "bcm_mm1",
+      "address": 327732,
+      "unit": 2350000,
+      "width": 64,
+      "vcd": 4,
+      "vote_scale": 1000,
+      "enable_mask": 1,
+      "perf_mode_mask": 0,
+      "keepalive": 0,
+      "keepalive_early": 0,
+      "node_ids": [
+        16,
+        17,
+        18,
+        23,
+        25,
+        31,
+        35,
+        36,
+        37,
+        38,
+        39,
+        567
+      ],
+      "aux_hex": "b0db230040000400"
+    },
+    {
+      "name": "QUP0",
+      "variable": "bcm_qup0",
+      "address": 327780,
+      "unit": 20,
+      "width": 4,
+      "vcd": 8,
+      "vote_scale": 1,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "keepalive": 0,
+      "keepalive_early": 1,
+      "node_ids": [
+        575
+      ],
+      "aux_hex": "1400000004000800"
+    },
+    {
+      "name": "QUP1",
+      "variable": "bcm_qup1",
+      "address": 327752,
+      "unit": 20,
+      "width": 4,
+      "vcd": 8,
+      "vote_scale": 1,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "keepalive": 0,
+      "keepalive_early": 1,
+      "node_ids": [
+        576
+      ],
+      "aux_hex": "1400000004000800"
+    },
+    {
+      "name": "QUP2",
+      "variable": "bcm_qup2",
+      "address": 327756,
+      "unit": 20,
+      "width": 4,
+      "vcd": 8,
+      "vote_scale": 1,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "keepalive": 0,
+      "keepalive_early": 1,
+      "node_ids": [
+        577
+      ],
+      "aux_hex": "1400000004000800"
+    },
+    {
+      "name": "SH0",
+      "variable": "bcm_sh0",
+      "address": 327684,
+      "unit": 4200000,
+      "width": 64,
+      "vcd": 1,
+      "vote_scale": 1000,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "keepalive": 1,
+      "keepalive_early": 0,
+      "node_ids": [
+        565
+      ],
+      "aux_hex": "4016400040000100"
+    },
+    {
+      "name": "SH1",
+      "variable": "bcm_sh1",
+      "address": 327688,
+      "unit": 4200000,
+      "width": 64,
+      "vcd": 1,
+      "vote_scale": 1000,
+      "enable_mask": 1,
+      "perf_mode_mask": 0,
+      "keepalive": 0,
+      "keepalive_early": 0,
+      "node_ids": [
+        0,
+        1,
+        28,
+        29,
+        33,
+        562,
+        570
+      ],
+      "aux_hex": "4016400040000100"
+    },
+    {
+      "name": "SN0",
+      "variable": "bcm_sn0",
+      "address": 327696,
+      "unit": 530000,
+      "width": 16,
+      "vcd": 3,
+      "vote_scale": 1000,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "keepalive": 1,
+      "keepalive_early": 0,
+      "node_ids": [
+        564
+      ],
+      "aux_hex": "5016080010000300"
+    },
+    {
+      "name": "SN1",
+      "variable": "bcm_sn1",
+      "address": 327700,
+      "unit": 530000,
+      "width": 16,
+      "vcd": 3,
+      "vote_scale": 1000,
+      "enable_mask": 1,
+      "perf_mode_mask": 0,
+      "keepalive": 0,
+      "keepalive_early": 0,
+      "node_ids": [
+        5,
+        47,
+        50,
+        563
+      ],
+      "aux_hex": "5016080010000300"
+    },
+    {
+      "name": "SN2",
+      "variable": "bcm_sn2",
+      "address": 327704,
+      "unit": 530000,
+      "width": 16,
+      "vcd": 3,
+      "vote_scale": 1000,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "keepalive": 0,
+      "keepalive_early": 0,
+      "node_ids": [
+        14
+      ],
+      "aux_hex": "5016080010000300"
+    },
+    {
+      "name": "SN3",
+      "variable": "bcm_sn3",
+      "address": 327708,
+      "unit": 530000,
+      "width": 16,
+      "vcd": 3,
+      "vote_scale": 1000,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "keepalive": 0,
+      "keepalive_early": 0,
+      "node_ids": [
+        15
+      ],
+      "aux_hex": "5016080010000300"
+    },
+    {
+      "name": "SN4",
+      "variable": "bcm_sn4",
+      "address": 327712,
+      "unit": 530000,
+      "width": 16,
+      "vcd": 3,
+      "vote_scale": 1000,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "keepalive": 0,
+      "keepalive_early": 0,
+      "node_ids": [
+        22
+      ],
+      "aux_hex": "5016080010000300"
+    },
+    {
+      "name": "SN7",
+      "variable": "bcm_sn7",
+      "address": 327724,
+      "unit": 530000,
+      "width": 16,
+      "vcd": 3,
+      "vote_scale": 1000,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "keepalive": 0,
+      "keepalive_early": 0,
+      "node_ids": [
+        572
+      ],
+      "aux_hex": "5016080010000300"
+    }
+  ],
+  "source_sha256": "b6e4c6af78812a0999bef4f33a8a94ea29aceb46648943944b6cd21c08affa6b",
+  "topology_scope": "static selected node/BCM association; not full routing graph",
+  "runtime_clients_included": false,
+  "send_allowed": false
+}

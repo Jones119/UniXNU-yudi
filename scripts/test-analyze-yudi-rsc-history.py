@@ -381,6 +381,73 @@ class HistoryClassifierTests(unittest.TestCase):
             self.assertIn('sample0', report)
             self.assertIn('本轮无缺失 aux 读取建议', report)
 
+    def test_cli_route29_snapshot_and_comparison_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            route29 = tmp_path / 'route29.log'
+            route29.write_text(
+                'rsc29 aux[0] TST0 db_rc=0 lookup_rc=0 decode_rc=0 slave=5 '
+                'addr=50000 len=8 unit=1 width=1 vcd=0 reserved=0 '
+                'raw=0100000001000000\n'
+                'rsc29 cmd seq=1 tcs=0 slot=0 msgid=00010108 addr=00050000 '
+                'data=60000001 status=00000000 enabled=0\n'
+                'rsc29 state seq=1 tcs=0 control=00000000 status=00000001 '
+                'enabled=00000000 wait=00000000 irq=00000000 complete_mask=0000 '
+                'activity=0 completion=0 ownership=unknown freshness=read_snapshot_only\n'
+                'rsc29 summary aux_ok=1/1 db_rc=0 cfg_rc=0 tcs_limit=8 records=1 '
+                'read_failures=0 ownership=unknown generation=unknown lock_unified=0 '
+                'aggregate_from_history=0 client_requests=unavailable rpmh_writes=0\n')
+            old = tmp_path / 'old.log'
+            old.write_text(
+                'rsc26 cmd tcs=0 slot=0 msgid=00010108 addr=00050000 '
+                'data=60000002 status=00000000 enabled=0\n')
+            directory = tmp_path / 'directory.json'
+            directory.write_text(json.dumps({'entries': [
+                {'name': 'TST0', 'slave': 5, 'address': 0x50000},
+            ]}))
+            values = tmp_path / 'values.json'
+            values.write_text(json.dumps({'resources': {}}))
+            output = tmp_path / 'out'
+            proc = subprocess.run([
+                sys.executable, str(SCRIPT), '--log', str(route29),
+                '--route29-log', str(route29), '--compare-log', str(old),
+                '--directory', str(directory), '--values', str(values),
+                '--output-dir', str(output),
+            ], text=True, capture_output=True, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            result = json.loads((output / 'history-analysis.json').read_text())
+            self.assertEqual(result['route29']['summary']['aux_ok'], 1)
+            self.assertEqual(result['slot_comparison']['same_key_changed'], 1)
+            self.assertFalse(result['echo_eligible'])
+            self.assertIn('route29 完整只读快照', (output / 'report.md').read_text())
+
+    def test_cli_rejects_mixed_stage_or_sequence_snapshots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log = root / 'mixed.log'
+            log.write_text(
+                'rsc26 cmd tcs=0 slot=0 msgid=1 addr=00050000 data=60000001 '
+                'status=0 enabled=0\n'
+                'rsc29 cmd seq=1 tcs=0 slot=1 msgid=1 addr=00050004 '
+                'data=60000001 status=0 enabled=0\n'
+                'rsc29 cmd seq=2 tcs=0 slot=2 msgid=1 addr=00050008 '
+                'data=60000001 status=0 enabled=0\n')
+            directory = root / 'directory.json'
+            directory.write_text(json.dumps({'entries': [
+                {'name': 'TST0', 'slave': 5, 'address': 0x50000},
+                {'name': 'TST1', 'slave': 5, 'address': 0x50004},
+                {'name': 'TST2', 'slave': 5, 'address': 0x50008},
+            ]}))
+            values = root / 'values.json'
+            values.write_text(json.dumps({'resources': {}}))
+            proc = subprocess.run([
+                sys.executable, str(SCRIPT), '--log', str(log),
+                '--route29-log', str(log), '--directory', str(directory),
+                '--values', str(values), '--output-dir', str(root / 'out'),
+            ], text=True, capture_output=True, check=False)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn('exactly one snapshot stage', proc.stderr)
+
     def test_next_step_does_not_repeat_completed_aux_collection(self):
         result = {
             'record_count': 1, 'tcs_ids': [0], 'slot_range': [0],
@@ -401,6 +468,83 @@ class HistoryClassifierTests(unittest.TestCase):
         result['aux_unknown'] = ['SN1']
         report = analyzer.render_markdown(result, 'synthetic')
         self.assertIn('优先读取上表缺 aux 资源', report)
+
+    def test_route29_cmd_aux_state_and_summary_parse(self):
+        text = (
+            '[ 207.169712]: yudi-gpuclk: rsc29 aux[3] CO0 db_rc=0 lookup_rc=0 '
+            'decode_rc=0 slave=5 addr=50050 len=8 unit=2740000 width=64 vcd=9 '
+            'reserved=0 raw=20cf290040000900\n'
+            '[ 207.936399]: yudi-gpuclk: rsc29 cmd seq=1 tcs=0 slot=0 '
+            'msgid=00010108 addr=00050000 data=61ec66d0 status=00000000 enabled=0\n'
+            '[ 208.603330]: yudi-gpuclk: rsc29 state seq=1 tcs=0 control=00000000 '
+            'status=00000001 enabled=00000000 wait=00000000 irq=00000000 '
+            'complete_mask=0000 activity=0 completion=0 ownership=unknown '
+            'freshness=read_snapshot_only\n'
+            '[ 209.485226]: yudi-gpuclk: rsc29 summary aux_ok=18/18 db_rc=0 '
+            'cfg_rc=0 tcs_limit=8 records=16 read_failures=0 ownership=unknown '
+            'generation=unknown lock_unified=0 aggregate_from_history=0 '
+            'client_requests=not_available_in_xnu_provider_model rpmh_writes=0\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'route29.log'
+            path.write_text(text)
+            commands = analyzer.parse_log(path)
+            snapshot = analyzer.parse_stage29(path)
+            aux = analyzer.parse_aux(path)
+        self.assertEqual(commands[0]['stage'], 29)
+        self.assertEqual(commands[0]['seq'], 1)
+        self.assertEqual(commands[0]['tcs'], 0)
+        self.assertEqual(aux[0]['name'], 'CO0')
+        self.assertEqual(aux[0]['aux_hex'], '20cf290040000900')
+        self.assertEqual(snapshot['states'][0]['complete_mask'], 0)
+        self.assertEqual(snapshot['states'][0]['freshness'], 'read_snapshot_only')
+        self.assertEqual(snapshot['summary']['aux_ok'], 18)
+        self.assertEqual(snapshot['summary']['client_requests'],
+                         'not_available_in_xnu_provider_model')
+
+    def test_real_route29_snapshot_has_complete_mapping_but_not_one_batch(self):
+        path = ROOT / 'logs/yudi-log-22743C62/kmsg-stream.txt'
+        if not path.is_file():
+            self.skipTest('route28d runtime log unavailable')
+        directory = analyzer.load_directory(
+            ROOT / 'logs/yudi-log-7EDD8F5B/cmd-db-directory.json')
+        snapshot = analyzer.parse_stage29(path)
+        rows = analyzer.parse_aux(path)
+        self.assertEqual(len(rows), 18)
+        self.assertTrue(all(row['ok'] for row in rows))
+        self.assertEqual(len(snapshot['states']), 8)
+        self.assertEqual(snapshot['summary']['read_failures'], 0)
+        values = analyzer.merge_aux_values({}, rows, source=str(path))
+        records = analyzer.parse_log(path)
+        result = analyzer.classify(records, directory, values)
+        self.assertEqual(result['record_count'], 16)
+        self.assertEqual(result['aux_unknown'], [])
+        self.assertEqual(result['unknown_addresses'], [])
+        self.assertIn('SN0', result['duplicate_resources'])
+        self.assertIn('CN0', result['duplicate_resources'])
+        self.assertEqual(result['vcd_check'], 'fail')
+        self.assertEqual(result['single_batch_hypothesis'], 'rejected')
+        self.assertFalse(result['echo_eligible'])
+        self.assertFalse(result['aggregate_from_history'])
+
+    def test_route29_comparison_reports_changed_retained_words_not_ownership(self):
+        current = [
+            {'tcs': 0, 'slot': 0, 'msgid': 1, 'address': 0x50000,
+             'data': 2, 'status': 0, 'enabled': 0},
+            {'tcs': 0, 'slot': 1, 'msgid': 1, 'address': 0x50004,
+             'data': 3, 'status': 0, 'enabled': 0},
+        ]
+        previous = [
+            {'tcs': 0, 'slot': 0, 'msgid': 1, 'address': 0x50000,
+             'data': 1, 'status': 0, 'enabled': 0},
+            {'tcs': 0, 'slot': 2, 'msgid': 1, 'address': 0x50008,
+             'data': 3, 'status': 0, 'enabled': 0},
+        ]
+        compare = analyzer.compare_retained_records(current, previous)
+        self.assertEqual(compare['same_key_changed'], 1)
+        self.assertEqual(compare['same_key_unchanged'], 0)
+        self.assertEqual(compare['current_only_slots'], 1)
+        self.assertEqual(compare['previous_only_slots'], 1)
+        self.assertFalse(compare['proves_common_generation'])
 
     def test_real_route26b_history(self):
         directory = analyzer.load_directory(

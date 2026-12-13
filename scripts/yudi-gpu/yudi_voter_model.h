@@ -23,9 +23,9 @@ enum {
                          YUDI_VM_TAG_SLEEP,
     YUDI_VM_TAG_PERF_MODE = 1u << 3,
     YUDI_VM_MAX_CLIENTS = 16,
-    YUDI_VM_MAX_NODES = 32,
-    YUDI_VM_MAX_BCMS = 16,
-    YUDI_VM_MAX_NODES_PER_BCM = 4,
+    YUDI_VM_MAX_NODES = 160,
+    YUDI_VM_MAX_BCMS = 24,
+    YUDI_VM_MAX_NODES_PER_BCM = 55,
     YUDI_VM_MAX_REQUESTS = YUDI_VM_MAX_CLIENTS * YUDI_VM_MAX_NODES,
     YUDI_VM_VOTE_MASK = 0x3fffu,
     /* This model deliberately has no send permission or transport. */
@@ -74,8 +74,10 @@ typedef struct {
     unsigned num_nodes, num_bcms;
     uint8_t touched[YUDI_VM_MAX_NODES];
     uint8_t ws_queued[YUDI_VM_MAX_BCMS];
+    uint8_t synced_state;
     uint64_t recompute_count, overflow_count;
     uint32_t failed_generation;
+    uint32_t client_generation[YUDI_VM_MAX_CLIENTS];
     /* Private scratch storage; no file-global state between instances. */
     uint64_t scratch_sum[YUDI_VM_MAX_NODES][YUDI_VM_BUCKETS];
     uint64_t scratch_peak[YUDI_VM_MAX_NODES][YUDI_VM_BUCKETS];
@@ -87,6 +89,7 @@ typedef struct {
 typedef struct {
     uint32_t address, x, y, data;
     uint8_t commit, wait, valid, vcd;
+    uint8_t voter_index;
 } YudiVmCmd;
 
 int yudi_vm_init(YudiVmModel *);
@@ -104,9 +107,10 @@ int yudi_vm_add_bcm(YudiVmModel *, const char *name, uint32_t address,
                     int keepalive, int keepalive_early,
                     const uint32_t *node_ids, unsigned num_nodes);
 
-/* Upsert one client/node request. Generation is per client, not global.
- * Repeating the current generation replaces the request; an older one fails.
- * A zero tag means YUDI_VM_TAG_ALWAYS, matching stock qcom_icc_aggregate. */
+/* Upsert one client/node request. Generation is a client-wide epoch shared by
+ * all of that client's nodes, not an independent value per node. Repeating the
+ * current generation replaces a request; an older one fails. A zero tag means
+ * YUDI_VM_TAG_ALWAYS, matching stock qcom_icc_aggregate. */
 int yudi_vm_request(YudiVmModel *, uint32_t client_id, uint32_t node_id,
                     uint32_t generation, uint32_t tag,
                     uint32_t avg_kbps, uint32_t peak_kbps);
@@ -114,6 +118,10 @@ int yudi_vm_request(YudiVmModel *, uint32_t client_id, uint32_t node_id,
 /* Recompute all nodes from the request ledger and atomically publish BCM
  * votes. On arithmetic overflow the previous published votes are retained. */
 int yudi_vm_recompute(YudiVmModel *, int init);
+
+/* Model the core icc_sync_state() floor release for this voter only. It clears
+ * init_avg/init_peak once and performs no p->set(), MMIO or RPMh operation. */
+int yudi_vm_sync_state(YudiVmModel *);
 
 /* Mark/clear nodes whose BCMs enter this commit_list, corresponding to
  * qcom_icc_pre_aggregate() before a path update. */

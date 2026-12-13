@@ -178,6 +178,104 @@ static void test_ring_write_read_wrap_and_full(void)
            YUDI_HFI_RING_INVALID);
 }
 
+static void test_gen7_ack_transaction(void)
+{
+    uint32_t request = 0;
+    uint32_t ack[4] = {0};
+    YudiHfiGen7Ack parsed;
+
+    assert(yudi_hfi_msg_header(YUDI_HFI_MSG_CORE_FW_START, 8,
+                               YUDI_HFI_MSG_TYPE_CMD, 0x123, &request) == 0);
+    ack[1] = request;
+    ack[2] = 0;
+    ack[3] = 0;
+    assert(yudi_hfi_msg_header(YUDI_HFI_MSG_ACK, 16,
+                               YUDI_HFI_MSG_TYPE_ACK, 0x123, &ack[0]) == 0);
+    memset(&parsed, 0xa5, sizeof(parsed));
+    assert(yudi_hfi_gen7_ack_parse(ack, 4, request, &parsed) == 0);
+    assert(parsed.response_header == ack[0]);
+    assert(parsed.request_header == request);
+    assert(parsed.result == 0);
+    assert(parsed.gmu_status == 0);
+    assert(parsed.has_gmu_status == 1);
+    assert(parsed.response_dwords == 4);
+
+    /* The outer ACK ID is not the request ID in every firmware message. */
+    ack[0] = (ack[0] & 0xffffff00u) | YUDI_HFI_MSG_CORE_FW_START;
+    assert(yudi_hfi_gen7_ack_parse(ack, 4, request, &parsed) == 0);
+
+    /* HFI API <= 4 uses the three-dword generic ACK result layout. */
+    assert(yudi_hfi_msg_header(YUDI_HFI_MSG_ACK, 12,
+                               YUDI_HFI_MSG_TYPE_ACK, 0x123, &ack[0]) == 0);
+    assert(yudi_hfi_gen7_ack_parse(ack, 3, request, &parsed) == 0);
+    assert(parsed.has_gmu_status == 0);
+    assert(parsed.gmu_status == 0);
+
+    /* Nonzero request and GMU results are returned, not mistaken for a
+     * malformed envelope. The caller applies the API-version semantics. */
+    ack[2] = 0x22;
+    ack[3] = YUDI_HFI_GMU_ERROR_NO_ENTRY;
+    assert(yudi_hfi_msg_header(YUDI_HFI_MSG_ACK, 16,
+                               YUDI_HFI_MSG_TYPE_ACK, 0x123, &ack[0]) == 0);
+    assert(yudi_hfi_gen7_ack_parse(ack, 4, request, &parsed) == 0);
+    assert(parsed.result == 0x22);
+    assert(parsed.gmu_status == YUDI_HFI_GMU_ERROR_NO_ENTRY);
+
+    uint32_t bad[4];
+    memcpy(bad, ack, sizeof(bad));
+    assert(yudi_hfi_gen7_ack_parse(bad, 2, request, &parsed) ==
+           YUDI_HFI_GEN7_ACK_TRUNCATED);
+    assert(yudi_hfi_gen7_ack_parse(NULL, 4, request, &parsed) ==
+           YUDI_HFI_GEN7_ACK_INVALID);
+    assert(yudi_hfi_gen7_ack_parse(ack, 4, request, NULL) ==
+           YUDI_HFI_GEN7_ACK_INVALID);
+    assert(yudi_hfi_gen7_ack_parse(ack, 4, 0, &parsed) ==
+           YUDI_HFI_GEN7_ACK_INVALID);
+
+    memcpy(bad, ack, sizeof(bad));
+    bad[0] = (bad[0] & ~0x000f0000u) | (YUDI_HFI_MSG_TYPE_CMD << 16);
+    assert(yudi_hfi_gen7_ack_parse(bad, 4, request, &parsed) ==
+           YUDI_HFI_GEN7_ACK_NOT_ACK);
+
+    memcpy(bad, ack, sizeof(bad));
+    assert(yudi_hfi_msg_header(YUDI_HFI_MSG_ACK, 12,
+                               YUDI_HFI_MSG_TYPE_ACK, 0x123, &bad[0]) == 0);
+    assert(yudi_hfi_gen7_ack_parse(bad, 4, request, &parsed) ==
+           YUDI_HFI_GEN7_ACK_BAD_HEADER);
+
+    memcpy(bad, ack, sizeof(bad));
+    bad[1] ^= 1u << 20;
+    assert(yudi_hfi_gen7_ack_parse(bad, 4, request, &parsed) ==
+           YUDI_HFI_GEN7_ACK_SEQ_MISMATCH);
+
+    memcpy(bad, ack, sizeof(bad));
+    bad[1] ^= 1u;
+    assert(yudi_hfi_gen7_ack_parse(bad, 4, request, &parsed) ==
+           YUDI_HFI_GEN7_ACK_REQUEST_MISMATCH);
+
+    memcpy(bad, ack, sizeof(bad));
+    bad[1] ^= 1u << 8;
+    assert(yudi_hfi_gen7_ack_parse(bad, 4, request, &parsed) ==
+           YUDI_HFI_GEN7_ACK_REQUEST_MISMATCH);
+}
+
+static void test_get_value_command(void)
+{
+    uint32_t msg[3] = {0};
+    YudiHfiMessage parsed;
+
+    assert(yudi_hfi_cmd_get_value(msg, 3, 109, 0) == 0);
+    assert(msg[0] == 0x0000030cu);
+    assert(msg[1] == 109 && msg[2] == 0);
+    assert(yudi_hfi_msg_parse(msg[0], &parsed) == 0);
+    assert(parsed.id == YUDI_HFI_MSG_GET_VALUE);
+    assert(parsed.size_bytes == 12 && parsed.type == YUDI_HFI_MSG_TYPE_CMD);
+
+    assert(yudi_hfi_cmd_get_value(NULL, 3, 109, 0) == -1);
+    assert(yudi_hfi_cmd_get_value(msg, 2, 109, 0) == -1);
+    assert(yudi_hfi_cmd_get_value(msg, 4, 109, 0) == -1);
+}
+
 static void test_boot_commands(void)
 {
     uint32_t msg[4] = {0};
@@ -221,8 +319,10 @@ int main(void)
     test_table_init_and_validate();
     test_message_header_roundtrip();
     test_ack_matching();
+    test_gen7_ack_transaction();
+    test_get_value_command();
     test_boot_commands();
     test_ring_write_read_wrap_and_full();
-    puts("PASS: yudi HFI queue table, ring, message header and ACK matching");
+    puts("PASS: yudi HFI queue table, ring, headers, gen7 ACK and GET_VALUE");
     return 0;
 }

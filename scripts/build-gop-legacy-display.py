@@ -313,7 +313,8 @@ def main():
         fail('the late staging changed the owned instructions')
 
     probe = compile_with_record(ROOT / 'scripts/YudiDisplayProbe.cpp', OUT / 'YudiDisplayProbe.o',
-                                ['-I', OUT, '-I', ROOT / 'drivers/GopFramebuffer'], 'YudiDisplayProbe')
+                                ['-I', OUT, '-I', ROOT / 'scripts', '-I', ROOT / 'drivers/GopFramebuffer'],
+                                'YudiDisplayProbe')
     check_object(probe.read_bytes(), 'YudiDisplayProbe.o')
 
     presenter = compile_with_record(ROOT / 'drivers/GopFramebuffer/NativeGOPPresenter.cpp', OUT / 'NativeGOPPresenter.o',
@@ -328,7 +329,8 @@ def main():
 
     sources = ['drivers/GopFramebuffer/NativeLegacyDisplay.cpp', 'drivers/GopFramebuffer/NativeLegacyRequest.h',
                'drivers/GopFramebuffer/NativeGOPPresenter.cpp', 'drivers/GopFramebuffer/NativeGOPWire.h',
-               'scripts/YudiDisplayProbe.cpp', 'scripts/build-gop-legacy-display.py',
+               'scripts/YudiDisplayProbe.cpp', 'scripts/YudiDisplayStartup.h',
+               'scripts/build-gop-legacy-display.py',
                'scripts/audit-yudi-legacy-display.py']
     (OUT / 'build-report.json').write_text(json.dumps(dict(
         source_sha256={name: digest(ROOT / name) for name in sources},

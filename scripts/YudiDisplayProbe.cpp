@@ -42,6 +42,8 @@
 #include <pexpert/pexpert.h>
 #include <sys/proc.h>
 
+#include "YudiDisplayStartup.h"
+
 extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" void native_legacy_display_static_init(void) __asm__("__GLOBAL__sub_I_NativeLegacyDisplay.cpp");
 extern "C" IOService *native_legacy_display_allocate(void);
@@ -59,6 +61,7 @@ extern "C" void native_gop_presenter_static_init(void) __asm__("__GLOBAL__sub_I_
 extern "C" void yudi_bb_sample(void);
 // 6.13.6: the crash-report exporter (scripts/YudiCrashLog.cpp).
 extern "C" int yudi_crash_log_scan(void);
+extern "C" void yudi_graphics_registry_snapshot(const char *phase);
 // 6.14: the synthetic digitizer (scripts/YudiTouch.cpp) is published after the
 // display has a userland client, so backboardd is already running when the HID
 // device appears.
@@ -185,6 +188,9 @@ volatile uint32_t gpuDiagThreadStarted;
 volatile uint32_t cmdDbThreadStarted;
 volatile uint32_t gpuPowerThreadStarted;
 volatile uint32_t gpuClockThreadStarted;
+volatile uint32_t crashLogThreadStarted;
+volatile uint32_t surfaceWaitMs = yudi_display::kDefaultSurfaceWaitMs;
+volatile uint32_t surfaceWaitAttempts;
 
 IOService *pendingDisplay;
 
@@ -539,13 +545,39 @@ static void yudi_crash_thread(void *, wait_result_t)
 	bootArgUnsigned("yudi-crash-log-delay", &delay);
 	bootArgUnsigned("yudi-crash-log-rounds", &rounds);
 	bootArgUnsigned("yudi-crash-log-gap", &gap);
+	// Capture the early provider state before the long report delay. The
+	// surface install/CADisplay failure window is otherwise missed.
+	yudi_graphics_registry_snapshot("early");
 	IOSleep((uint32_t)delay * 1000);
 	IOLog("yudi-crash: sampling delay=%u rounds=%u gap=%u\n", delay, rounds, gap);
+	yudi_graphics_registry_snapshot("start");
+	// The report scanner intentionally starts even when display publication
+	// fails. SpringBoard and contextstored can then be diagnosed from Data.
 	for (unsigned round = 1; round <= rounds; ++round) {
 		IOLog("yudi-crash: round=%u scan=%d\n", round, yudi_crash_log_scan());
 		IOSleep((uint32_t)gap * 1000);
 	}
+	yudi_graphics_registry_snapshot("end");
 	IOLog("yudi-crash: sampling done rounds=%u\n", rounds);
+}
+
+static void yudiCrashLogStart(void)
+{
+	unsigned enabled = 0;
+	if (!bootArgUnsigned("yudi-crash-log", &enabled) || !enabled) {
+		return;
+	}
+	yudi_log_start();
+	yudi_display::start_once(crashLogThreadStarted, []() {
+		thread_t thread = THREAD_NULL;
+		const kern_return_t result = kernel_thread_start(yudi_crash_thread, nullptr, &thread);
+		IOLog("yudi-display: crash thread start=0x%x\n", result);
+		if (result == KERN_SUCCESS) {
+			thread_deallocate(thread);
+			return true;
+		}
+		return false;
+	});
 }
 
 // 6.14: Phase 1 of the touch port. The delay lets launchd/backboardd settle;
@@ -1125,14 +1157,27 @@ extern "C" void native_legacy_display_late_probe(void)
 	yudiCmdDbStart();
 	yudiGpuPowerStart();
 	yudiGpuClockStart();
+	yudiCrashLogStart();
 	IOService *display = pendingDisplay;
 	if (!display) {
 		return;
 	}
 	pendingDisplay = nullptr;
 	surfaceLoadStatus = (uint32_t)OSKextLoadKextWithIdentifier("com.apple.iokit.IOSurface");
+	unsigned waitMs = yudi_display::kDefaultSurfaceWaitMs;
+	bootArgUnsigned("yudi-surface-wait-ms", &waitMs);
+	waitMs = yudi_display::clamp_surface_wait_ms(waitMs);
+	surfaceWaitMs = waitMs;
 	OSDictionary *matching = IOService::nameMatching("IOCoreSurfaceRoot");
-	IOService *surface = matching ? IOService::waitForMatchingService(matching, 5000000000ULL) : nullptr;
+	IOService *surface = nullptr;
+	if (matching) {
+		surface = yudi_display::wait_for_surface(
+		    [matching](uint64_t timeoutNs) {
+			    ++surfaceWaitAttempts;
+			    return IOService::waitForMatchingService(matching, timeoutNs);
+		    },
+		    waitMs, yudi_display::kSurfaceSliceNs);
+	}
 	surfaceFound = surface != nullptr;
 	surfaceRootService = (uintptr_t)surface;
 	// C78: a surface can only be created through this service's class (the family never
@@ -1141,7 +1186,8 @@ extern "C" void native_legacy_display_late_probe(void)
 	// record; any such dump belongs behind a boot-arg after the log window opens.
 	OSSafeReleaseNULL(surface);
 	OSSafeReleaseNULL(matching);
-	IOLog("yudi-display: surface load=%d found=%u\n", (int)surfaceLoadStatus, surfaceFound);
+	IOLog("yudi-display: surface load=%d found=%u wait_ms=%u attempts=%u\n",
+	      (int)surfaceLoadStatus, surfaceFound, surfaceWaitMs, surfaceWaitAttempts);
 
 	if (!surfaceFound) {
 		displayStage = 7;
@@ -1247,15 +1293,8 @@ extern "C" void native_legacy_display_late_probe(void)
 					thread_deallocate(thread);
 				}
 			}
-			unsigned crash = 0;
-			if (bootArgUnsigned("yudi-crash-log", &crash) && crash) {
-				thread_t thread = THREAD_NULL;
-				const kern_return_t result = kernel_thread_start(yudi_crash_thread, nullptr, &thread);
-				IOLog("yudi-display: crash thread start=0x%x\n", result);
-				if (result == KERN_SUCCESS) {
-					thread_deallocate(thread);
-				}
-			}
+			// Crash export starts before the surface gate, so a display
+			// publication failure cannot hide SpringBoard's report.
 			// The periodic writer retries UFS open after late root-layout
 			// readiness and checkpoints immediately, not after the first 5 s.
 			yudi_log_start();

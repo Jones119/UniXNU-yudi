@@ -19,7 +19,7 @@ REAL_ROUTE26_AUX_MISSING = (
     'SH1', 'SN0', 'SN1', 'SN2',
 )
 AUX_RE = re.compile(
-    r'rsc28 aux\[(?P<index>\d+)\] (?P<name>\S+) '
+    r'rsc(?:28|29) aux\[(?P<index>\d+)\] (?P<name>\S+) '
     r'db_rc=(?P<db_rc>-?\d+) lookup_rc=(?P<lookup_rc>-?\d+) '
     r'decode_rc=(?P<decode_rc>-?\d+) slave=(?P<slave>\d+) '
     r'addr=(?P<address>[0-9a-fA-F]+) len=(?P<aux_bytes>\d+) '
@@ -43,7 +43,8 @@ STATE_RE = re.compile(
     r'enabled=(?P<enabled>[0-9a-fA-F]+) wait=(?P<wait>[0-9a-fA-F]+) '
     r'irq=(?P<irq>[0-9a-fA-F]+) changed=(?P<changed>\d+)')
 LOG_RE = re.compile(
-    r'rsc(?P<stage>26|28) cmd (?:sample=(?P<sample>\d+) )?'
+    r'rsc(?P<stage>26|28|29) cmd '
+    r'(?:(?:sample=(?P<sample>\d+)|seq=(?P<seq>\d+)) )?'
     r'tcs=(?P<tcs>\d+) slot=(?P<slot>\d+) '
     r'msgid=(?P<msgid>[0-9a-fA-F]+) addr=(?P<address>[0-9a-fA-F]+) '
     r'data=(?P<data>[0-9a-fA-F]+) status=(?P<status>[0-9a-fA-F]+) '
@@ -81,7 +82,8 @@ def parse_log(path: Path) -> list[dict]:
             continue
         item = match.groupdict()
         record = {'line': line_number, 'stage': int(item['stage']),
-                  'sample': int(item['sample']) if item['sample'] else 0}
+                  'sample': int(item['sample']) if item['sample'] else 0,
+                  'seq': int(item['seq']) if item.get('seq') else None}
         for key in ('tcs', 'slot', 'enabled'):
             record[key] = int(item[key])
         for key in ('bcm', 'commit', 'valid', 'x', 'y'):
@@ -293,10 +295,117 @@ def parse_series(path: Path) -> dict:
     }
 
 
+STATE29_RE = re.compile(
+    r'rsc29 state seq=(?P<seq>\d+) tcs=(?P<tcs>\d+) '
+    r'control=(?P<control>[0-9a-fA-F]+) status=(?P<status>[0-9a-fA-F]+) '
+    r'enabled=(?P<enabled>[0-9a-fA-F]+) wait=(?P<wait>[0-9a-fA-F]+) '
+    r'irq=(?P<irq>[0-9a-fA-F]+) complete_mask=(?P<complete_mask>[0-9a-fA-F]+) '
+    r'activity=(?P<activity>\d+) completion=(?P<completion>\d+) '
+    r'ownership=(?P<ownership>\S+) freshness=(?P<freshness>\S+)')
+CONFIG29_RE = re.compile(
+    r'rsc29 config hw=(?P<hw>[0-9a-fA-F]+) rc=(?P<rc>-?\d+) '
+    r'max_tcs=(?P<max_tcs>\d+) ncpt=(?P<ncpt>\d+) total=(?P<total>\d+) '
+    r'active=(?P<active>\d+)@(?P<active_start>\d+) '
+    r'sleep=(?P<sleep>\d+)@(?P<sleep_start>\d+) '
+    r'wake=(?P<wake>\d+)@(?P<wake_start>\d+) '
+    r'control=(?P<control>\d+)@(?P<control_start>\d+) '
+    r'fast=(?P<fast>\d+)@(?P<fast_start>\d+)')
+SUMMARY29_RE = re.compile(
+    r'rsc29 summary aux_ok=(?P<aux_ok>\d+)/(?P<aux_total>\d+) '
+    r'db_rc=(?P<db_rc>-?\d+) cfg_rc=(?P<cfg_rc>-?\d+) '
+    r'tcs_limit=(?P<tcs_limit>\d+) records=(?P<records>\d+) '
+    r'read_failures=(?P<read_failures>\d+) ownership=(?P<ownership>\S+) '
+    r'generation=(?P<generation>\S+) lock_unified=(?P<lock_unified>\d+) '
+    r'aggregate_from_history=(?P<aggregate_from_history>\d+) '
+    r'client_requests=(?P<client_requests>\S+) rpmh_writes=(?P<rpmh_writes>\d+)')
+
+
+def parse_stage29(path: Path) -> dict:
+    config = None
+    states = []
+    summary = None
+    for line_number, line in enumerate(
+            path.read_text(errors='replace').splitlines(), 1):
+        match = CONFIG29_RE.search(line)
+        if match:
+            item = match.groupdict()
+            config = {'line': line_number}
+            for key, value in item.items():
+                config[key] = int(value, 16) if key == 'hw' else int(value)
+            continue
+        match = STATE29_RE.search(line)
+        if match:
+            item = match.groupdict()
+            state = {'line': line_number}
+            for key, value in item.items():
+                if key in ('ownership', 'freshness'):
+                    state[key] = value
+                elif key in ('control', 'status', 'enabled', 'wait', 'irq',
+                             'complete_mask'):
+                    state[key] = int(value, 16)
+                else:
+                    state[key] = int(value)
+            states.append(state)
+            continue
+        match = SUMMARY29_RE.search(line)
+        if match:
+            item = match.groupdict()
+            summary = {'line': line_number}
+            for key, value in item.items():
+                if key in ('ownership', 'generation', 'client_requests'):
+                    summary[key] = value
+                else:
+                    summary[key] = int(value)
+    sequences = sorted({state['seq'] for state in states})
+    return {
+        'config': config,
+        'states': states,
+        'summary': summary,
+        'sequences': sequences,
+        'observation_mode': 'one_complete_nonzero_cmd_snapshot_per_sequence',
+        'ownership': 'unknown',
+        'freshness': 'read_snapshot_only',
+        'aggregate_from_history': False,
+        'echo_eligible': False,
+    }
+
+
+def compare_retained_records(current: list[dict], previous: list[dict]) -> dict:
+    def keyed(records):
+        return {(r['tcs'], r['slot']): r for r in records}
+
+    now, old = keyed(current), keyed(previous)
+    changed = []
+    for key in sorted(now.keys() & old.keys()):
+        fields = {}
+        for name in ('msgid', 'address', 'data', 'status', 'enabled'):
+            if now[key].get(name) != old[key].get(name):
+                fields[name] = {'current': now[key].get(name),
+                                'previous': old[key].get(name)}
+        if fields:
+            changed.append({'tcs': key[0], 'slot': key[1], 'changes': fields})
+    return {
+        'same_keys': len(now.keys() & old.keys()),
+        'same_key_changed': len(changed),
+        'same_key_unchanged': len(now.keys() & old.keys()) - len(changed),
+        'current_only_slots': len(now.keys() - old.keys()),
+        'previous_only_slots': len(old.keys() - now.keys()),
+        'changed': changed,
+        'proves_common_generation': False,
+        'proves_ownership': False,
+        'proves_quiescence': False,
+        'interpretation': (
+            'Slot-key differences describe retained words only. Missing slots '
+            'and changed words do not identify writer, generation or quiescence.'
+        ),
+    }
+
+
 def parse_log_line(match: re.Match, line_number: int) -> dict:
     item = match.groupdict()
     record = {'line': line_number, 'stage': int(item['stage']),
-              'sample': int(item['sample']) if item['sample'] else 0}
+              'sample': int(item['sample']) if item['sample'] else 0,
+              'seq': int(item['seq']) if item.get('seq') else None}
     for key in ('tcs', 'slot', 'enabled'):
         record[key] = int(item[key])
     for key in ('bcm', 'commit', 'valid', 'x', 'y'):
@@ -523,6 +632,40 @@ def render_markdown(result: dict, source: str) -> str:
     for name, slots in result['resource_slots'].items():
         vcd = result['aux_known'].get(name, {}).get('vcd', 'unknown')
         lines.append(f'| {name} | {slots} | {vcd} |')
+    if result.get('route29'):
+        route29 = result['route29']
+        summary = route29.get('summary') or {}
+        config = route29.get('config') or {}
+        lines += [
+            '',
+            '## route29 完整只读快照',
+            '',
+            f'- aux：{summary.get("aux_ok")}/{summary.get("aux_total")}；'
+            f'db_rc={summary.get("db_rc")}，cfg_rc={summary.get("cfg_rc")}。',
+            f'- TCS：states={len(route29.get("states") or [])}，'
+            f'limit={summary.get("tcs_limit")}，records={summary.get("records")}，'
+            f'read_failures={summary.get("read_failures")}。',
+            f'- config：hw={config.get("hw", "unknown")}，'
+            f'max_tcs={config.get("max_tcs", "unknown")}。',
+            '- 每个 TCS 的 complete_mask 只来自实际 COMPLETE 位；'
+            'enabled=0/activity=0 仅表示未使能，不证明 owner、安静或完成。',
+            f'- 客户端请求：`{summary.get("client_requests")}`；'
+            f'lock_unified={summary.get("lock_unified")}，'
+            f'aggregate_from_history={summary.get("aggregate_from_history")}。',
+        ]
+    if result.get('slot_comparison'):
+        comparison = result['slot_comparison']
+        lines += [
+            '',
+            '## 与上一保留快照的槽位比较',
+            '',
+            f'- 共同键={comparison["same_keys"]}，变化={comparison["same_key_changed"]}，'
+            f'未变={comparison["same_key_unchanged"]}；'
+            f'仅本次={comparison["current_only_slots"]}，'
+            f'仅上次={comparison["previous_only_slots"]}。',
+            '- 这些差异只描述 `(tcs,slot)` 保留字，不证明共同代次、owner、'
+            '当前有效请求或两次读取之间的完整变化集合。',
+        ]
     if result.get('route28'):
         route28 = result['route28']
         series = route28.get('series') or {}
@@ -577,17 +720,30 @@ def main() -> int:
     parser.add_argument('--route28-log', type=Path,
                         help='optional route28 log; aux is merged and series is reported '
                              'separately, never classified as a complete historical batch')
+    parser.add_argument('--route29-log', type=Path,
+                        help='optional route29 complete snapshot; its aux/state is saved '
+                             'separately and never treated as ownership proof')
+    parser.add_argument('--compare-log', type=Path,
+                        help='optional earlier CMD log for (tcs,slot) retained-word comparison')
     parser.add_argument('--output-dir', type=Path,
                         default=ROOT / 'logs/yudi-rsc-history-route27')
     args = parser.parse_args()
     records = parse_log(args.log)
     if not records:
         raise SystemExit('no rsc26 CMD records found; use --route28-log for route28 series')
-    if any(r['stage'] != 26 for r in records):
-        raise SystemExit('this classifier accepts route26b retained history only; '
-                         'route28 increments must be analyzed through --route28-log')
-    if any(r.get('sample', 0) != 0 for r in records):
-        raise SystemExit('route26 history unexpectedly contains sampled increments')
+    if args.route29_log:
+        if ({r['stage'] for r in records} != {29} or
+                {r.get('seq') for r in records} != {1}):
+            raise SystemExit(
+                'route29 main --log must contain exactly one snapshot stage=29 '
+                'and seq=1; use --compare-log for an earlier separate log')
+    else:
+        if any(r['stage'] != 26 for r in records):
+            raise SystemExit('main --log accepts route26b retained history unless '
+                             '--route29-log is supplied; route28 increments use '
+                             '--route28-log')
+        if any(r.get('sample', 0) != 0 for r in records):
+            raise SystemExit('route26 history unexpectedly contains sampled increments')
     values = load_values(args.values)
     route28 = None
     aux_rows = []
@@ -619,16 +775,45 @@ def main() -> int:
             'same_session_as_history': same_boot_session(
                 args.route28_log.parent, history_session) if history_session else None,
         }
+    route29 = None
+    if args.route29_log:
+        route29_rows = parse_aux(args.route29_log)
+        directory_errors = validate_aux_against_directory(route29_rows, directory)
+        if directory_errors:
+            raise ValueError('route29 aux directory mismatch: ' +
+                             ', '.join(directory_errors))
+        if not all(row['ok'] for row in route29_rows):
+            failed = [row['name'] for row in route29_rows if not row['ok']]
+            raise ValueError('route29 aux invalid: ' + ', '.join(failed))
+        values = merge_aux_values(values, route29_rows, source=str(args.route29_log))
+        route29 = parse_stage29(args.route29_log)
+        route29.update({
+            'log': str(args.route29_log),
+            'aux': route29_rows,
+            'aux_total': len(route29_rows),
+            'aux_ok': sum(row['ok'] for row in route29_rows),
+            'directory_errors': directory_errors,
+        })
+    slot_comparison = None
+    if args.compare_log:
+        previous = [r for r in parse_log(args.compare_log) if r['stage'] in (26, 29)]
+        if not previous:
+            raise SystemExit('--compare-log contains no compatible CMD records')
+        slot_comparison = compare_retained_records(records, previous)
     result = classify(records, directory, values)
     result['source_samples'] = [0]
     if route28 is not None:
         result['same_session_aux'] = route28['same_session_as_history']
     result['route28'] = route28
+    result['route29'] = route29
+    result['slot_comparison'] = slot_comparison
     result['sources'] = {
         'log': str(args.log),
         'directory': str(args.directory),
         'values': str(args.values),
         'route28_log': str(args.route28_log) if args.route28_log else None,
+        'route29_log': str(args.route29_log) if args.route29_log else None,
+        'compare_log': str(args.compare_log) if args.compare_log else None,
     }
     args.output_dir.mkdir(parents=True, exist_ok=True)
     json_path = args.output_dir / 'history-analysis.json'

@@ -46,9 +46,39 @@ clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -o "$OUT/test-yudi-icc-aggregate-san"
 "$OUT/test-yudi-icc-aggregate-san"
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+  -I "$HERE" "$HERE/test_yudi_rsc_evidence.c" "$HERE/yudi_rsc_evidence.c" \
+  -o "$OUT/test-yudi-rsc-evidence-san"
+"$OUT/test-yudi-rsc-evidence-san"
+clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -I "$HERE" "$HERE/test_yudi_voter_model.c" "$HERE/yudi_voter_model.c" \
   -o "$OUT/test-yudi-voter-model-san"
 "$OUT/test-yudi-voter-model-san"
+clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+  -I "$HERE" "$HERE/test_yudi_icc_txn.c" "$HERE/yudi_icc_txn.c" \
+  -o "$OUT/test-yudi-icc-txn-san"
+"$OUT/test-yudi-icc-txn-san"
+clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+  -I "$HERE" "$HERE/test_yudi_provider_ledger.c" \
+  "$HERE/yudi_provider_ledger.c" "$HERE/yudi_voter_model.c" \
+  -o "$OUT/test-yudi-provider-ledger-san"
+"$OUT/test-yudi-provider-ledger-san"
+clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+  -I "$HERE" "$HERE/test_yudi_icc_evidence.c" "$HERE/yudi_icc_evidence.c" \
+  "$HERE/yudi_session_id.c" \
+  "$HERE/yudi_provider_ledger.c" "$HERE/yudi_voter_model.c" \
+  -o "$OUT/test-yudi-icc-evidence-san"
+"$OUT/test-yudi-icc-evidence-san"
+clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+  -fno-omit-frame-pointer -I "$HERE" \
+  "$HERE/test_yudi_session_id.c" "$HERE/yudi_session_id.c" \
+  -o "$OUT/test-yudi-session-id-san"
+"$OUT/test-yudi-session-id-san"
+clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+  -fno-omit-frame-pointer -I "$HERE" \
+  "$HERE/test_yudi_icc_sampler.c" "$HERE/yudi_icc_sampler.c" \
+  "$HERE/yudi_icc.c" "$HERE/yudi_cmd_db.c" "$HERE/yudi_cx_power.c" \
+  -o "$OUT/test-yudi-icc-sampler-san"
+"$OUT/test-yudi-icc-sampler-san"
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -I "$HERE" "$HERE/test_yudi_gpu_access.c" "$HERE/yudi_gpu_access.c" \
   "$HERE/yudi_gpu_profile.c" \
@@ -169,7 +199,31 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
   xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra -Werror \
     -Wno-incompatible-sysroot -ffreestanding \
     -I "$HERE" \
+    -c "$HERE/yudi_session_id.c" -o "$OUT/arm64/yudi_session_id.o"
+  xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra -Werror \
+    -Wno-incompatible-sysroot -ffreestanding \
+    -I "$HERE" \
+    -c "$HERE/yudi_icc_sampler.c" -o "$OUT/arm64/yudi_icc_sampler.o"
+  xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra -Werror \
+    -Wno-incompatible-sysroot -ffreestanding \
+    -I "$HERE" \
+    -c "$HERE/yudi_rsc_evidence.c" -o "$OUT/arm64/yudi_rsc_evidence.o"
+  xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra -Werror \
+    -Wno-incompatible-sysroot -ffreestanding \
+    -I "$HERE" \
     -c "$HERE/yudi_voter_model.c" -o "$OUT/arm64/yudi_voter_model.o"
+  xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra -Werror \
+    -Wno-incompatible-sysroot -ffreestanding \
+    -I "$HERE" \
+    -c "$HERE/yudi_icc_txn.c" -o "$OUT/arm64/yudi_icc_txn.o"
+  xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra -Werror \
+    -Wno-incompatible-sysroot -ffreestanding \
+    -I "$HERE" \
+    -c "$HERE/yudi_provider_ledger.c" -o "$OUT/arm64/yudi_provider_ledger.o"
+  xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra -Werror \
+    -Wno-incompatible-sysroot -ffreestanding \
+    -I "$HERE" \
+    -c "$HERE/yudi_icc_evidence.c" -o "$OUT/arm64/yudi_icc_evidence.o"
   xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra -Werror \
     -Wno-incompatible-sysroot -ffreestanding \
     -I "$HERE" \
@@ -265,7 +319,36 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
       -I "$HERE" -I "$UNIXNU/kits/ArmSmmu4K" \
       -c "$UNIXNU/kits/ArmSmmu4K/$src.c" -o "$OUT/arm64/$src.o"
   done
-  file "$OUT/arm64/yudi_gmu.o" "$OUT/arm64/yudi_gpu_profile.o" "$OUT/arm64/yudi_cmd_db.o" "$OUT/arm64/yudi_cx_power.o" "$OUT/arm64/yudi_gpu_access.o" "$OUT/arm64/yudi_gpu_clock.o" "$OUT/arm64/yudi_gpu_rcg.o" "$OUT/arm64/yudi_gpu_a1.o" "$OUT/arm64/yudi_gx.o" "$OUT/arm64/yudi_hfi.o" "$OUT/arm64/yudi_gpu_measure.o" "$OUT/arm64/yudi_gpu_hub_ahb.o" "$OUT/arm64/yudi_gpu_hub_audit.o" "$OUT/arm64/yudi_gpu_branch_probe.o" "$OUT/arm64/yudi_gpu_rcg_probe.o" "$OUT/arm64/yudi_gpu_ahb_variant.o" "$OUT/arm64/yudi_gmu_platform.o" "$OUT/arm64/yudi_gmu_prereq.o" "$OUT/arm64/yudi_gmu_audit.o" "$OUT/arm64/yudi_gmu_memory.o" "$OUT/arm64/yudi_gmu_load.o" "$OUT/arm64/ArmSmmu4K.o" "$OUT/arm64/ArmSmmu4KContext.o" "$OUT/arm64/ArmSmmu4KProgram.o" "$OUT/arm64/ArmSmmu4KAudit.o" "$OUT/arm64/ArmSmmu4KStreams.o" "$OUT/arm64/yudi_smmu_audit.o" "$OUT/arm64/yudi_smmu_context.o"
+  file "$OUT/arm64/yudi_gmu.o" "$OUT/arm64/yudi_gpu_profile.o" "$OUT/arm64/yudi_cmd_db.o" "$OUT/arm64/yudi_cx_power.o" "$OUT/arm64/yudi_gpu_access.o" "$OUT/arm64/yudi_gpu_clock.o" "$OUT/arm64/yudi_gpu_rcg.o" "$OUT/arm64/yudi_gpu_a1.o" "$OUT/arm64/yudi_gx.o" "$OUT/arm64/yudi_hfi.o" "$OUT/arm64/yudi_icc_txn.o" "$OUT/arm64/yudi_gpu_measure.o" "$OUT/arm64/yudi_gpu_hub_ahb.o" "$OUT/arm64/yudi_gpu_hub_audit.o" "$OUT/arm64/yudi_gpu_branch_probe.o" "$OUT/arm64/yudi_gpu_rcg_probe.o" "$OUT/arm64/yudi_gpu_ahb_variant.o" "$OUT/arm64/yudi_gmu_platform.o" "$OUT/arm64/yudi_gmu_prereq.o" "$OUT/arm64/yudi_gmu_audit.o" "$OUT/arm64/yudi_gmu_memory.o" "$OUT/arm64/yudi_gmu_load.o" "$OUT/arm64/ArmSmmu4K.o" "$OUT/arm64/ArmSmmu4KContext.o" "$OUT/arm64/ArmSmmu4KProgram.o" "$OUT/arm64/ArmSmmu4KAudit.o" "$OUT/arm64/ArmSmmu4KStreams.o" "$OUT/arm64/yudi_smmu_audit.o" "$OUT/arm64/yudi_smmu_context.o"
+  file "$OUT/arm64/yudi_provider_ledger.o" "$OUT/arm64/yudi_voter_model.o" "$OUT/arm64/yudi_icc_evidence.o" "$OUT/arm64/yudi_session_id.o" "$OUT/arm64/yudi_icc_sampler.o"
+  for symbol in $(xcrun llvm-nm -u "$OUT/arm64/yudi_session_id.o"); do
+    case "$symbol" in
+      U) ;;
+      *) printf 'Unexpected session id undefined symbol: %s\n' "$symbol" >&2; exit 1 ;;
+    esac
+  done
+  for symbol in $(xcrun llvm-nm -u "$OUT/arm64/yudi_icc_sampler.o"); do
+    case "$symbol" in
+      U|_yudi_icc_rsc_config_parse|_yudi_icc_rsc_reg_offset|___stack_chk_fail|___stack_chk_guard) ;;
+      *) printf 'Unexpected ICC sampler undefined symbol: %s\n' "$symbol" >&2; exit 1 ;;
+    esac
+  done
+  for symbol in $(xcrun llvm-nm -u "$OUT/arm64/yudi_provider_ledger.o"); do
+    case "$symbol" in
+      U|_yudi_vm_*) ;;
+      *) printf 'Unexpected provider ledger undefined symbol: %s\n' "$symbol" >&2; exit 1 ;;
+    esac
+  done
+  for symbol in $(xcrun llvm-nm -u "$OUT/arm64/yudi_icc_evidence.o"); do
+    case "$symbol" in
+      U|_yudi_pl_*|_yudi_session_id_parse|___stack_chk_fail|___stack_chk_guard) ;;
+      *) printf 'Unexpected ICC evidence undefined symbol: %s\n' "$symbol" >&2; exit 1 ;;
+    esac
+  done
 fi
 python3 "$ROOT/scripts/test-yudi-gpu-clock.py"
 python3 "$ROOT/scripts/test-analyze-yudi-rsc-history.py"
+python3 "$ROOT/scripts/test-yudi-gpu-icc-topology.py"
+python3 "$ROOT/scripts/test-yudi-vm-diff.py"
+python3 "$ROOT/scripts/test-yudi-icc-client-audit.py"
+python3 "$ROOT/scripts/test-yudi-icc-sampler-log.py"

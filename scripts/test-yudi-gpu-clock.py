@@ -31,7 +31,7 @@ class ClockProbeTests(unittest.TestCase):
         self.assertNotIn('rsc.write(', text)
         self.assertNotIn('words[r.offset', text)
         self.assertNotIn('r.offset] =', text)
-        self.assertIn('stage > 28 || stage == 27', text)
+        self.assertIn('stage > 30 || stage == 27', text)
         for forbidden in ('0x9104', '0x9314', '0x9058', '0x9288', '0x929c',
                           '0x03da0000', 'gen7_gmu_load_fw', 'clk_set_rate'):
             self.assertNotIn(forbidden, text)
@@ -943,13 +943,65 @@ class ClockProbeTests(unittest.TestCase):
         dispatch = text[text.index('if (stage == 28)'):
                         text.index('if (stage == 26)', text.index('if (stage == 28)'))]
         self.assertIn('return runStage28AuxAndTcsSeries();', dispatch)
-        self.assertIn('stage > 28', text)
+        self.assertIn('if (stage == 29)', text)
+        self.assertIn('stage > 30', text)
+
+    def test_stage29_reads_all_apps_aux_and_full_drv2_without_writes(self):
+        text = SOURCE.read_text()
+        start = text.index('kern_return_t runStage29FullIccEvidence')
+        end = text.index('kern_return_t runStage26RscHistoryAudit', start)
+        body = text[start:end]
+        expected = ['ACV', 'CE0', 'CN0', 'CO0', 'MC0', 'MM0', 'MM1',
+                    'QUP0', 'QUP1', 'QUP2', 'SH0', 'SH1', 'SN0', 'SN1',
+                    'SN2', 'SN3', 'SN4', 'SN7']
+        self.assertEqual(re.findall(r'"([A-Z0-9]+)"',
+                                     body[body.index('kAuxNames'):
+                                          body.index('};', body.index('kAuxNames'))]),
+                         expected)
+        self.assertIn('yudi_icc_rsc_config_parse(cells, 10, 2, hw_config, &cfg)', body)
+        self.assertIn('limit = cfg_rc ? 0 : cfg.total_tcs', body)
+        self.assertIn('tcs < limit && tcs < 16', body)
+        self.assertIn('read_sequence', body)
+        self.assertIn('ownership=unknown', body)
+        self.assertIn('client_requests=not_available_in_xnu_provider_model', body)
+        for forbidden in ('writeMmio', '->write', 'IRQ_CLEAR',
+                          'yudi_rsc_send', 'yudi_icc_send_batch',
+                          'CM3_SYSRESET', 'HFI_CTRL_INIT'):
+            self.assertNotIn(forbidden, body)
+        self.assertIn('if (stage == 29)\n        return runStage29FullIccEvidence();', text)
+        self.assertIn('stage > 30', text)
+
+    def test_stage30_is_readonly_session_sampler(self):
+        text = SOURCE.read_text()
+        adapter = (ROOT / 'scripts/yudi-gpu/yudi_icc_sampler_xnu.cpp').read_text()
+        self.assertIn('bootsessionuuid_string', adapter)
+        self.assertIn('yudi_session_id_parse', adapter)
+        self.assertIn('kIOMapReadOnly', adapter)
+        self.assertIn('mach_absolute_time', adapter)
+        self.assertIn('absolutetime_to_nanoseconds', adapter)
+        self.assertIn('yudi_icc_sampler_round', adapter)
+        self.assertIn('"kind":"run"', adapter)
+        self.assertIn('"kind":"summary"', adapter)
+        self.assertIn('"commit_eligible":0', adapter)
+        self.assertIn('"send_allowed":0', adapter)
+        self.assertNotIn('->write', adapter)
+        self.assertNotIn('writeMmio', adapter)
+        self.assertNotIn('yudi_icc_send_batch', adapter)
+        self.assertNotIn('yudi_rsc_send', adapter)
+        self.assertNotIn('IRQ_CLEAR', adapter)
+        self.assertNotIn('yudi_pl_', adapter)
+        self.assertNotIn('yudi_provider_ledger', adapter)
+        self.assertIn('if (stage == 30)', text)
+        self.assertIn('const int sample_rc = yudi_icc_sampling_run(include_display);', text)
+        self.assertIn('return sample_rc == 0 ? KERN_SUCCESS : KERN_FAILURE;', text)
+        self.assertLess(text.index('if (stage == 30)'),
+                        text.index('if (stage == 29)'))
 
     def test_builder_and_host_tests_include_gate_module(self):
         builder = (ROOT / 'scripts/build-yudi-gpu-clock-probe.py').read_text()
         host = (ROOT / 'scripts/yudi-gpu/run-host-tests.sh').read_text()
         self.assertIn("ROOT / 'scripts/yudi-gpu/yudi_gpu_clock.c'", builder)
-        self.assertIn("'boot_arg': 'yudi-gpuclk=1..26 or 28; 27 is offline-only'", builder)
+        self.assertIn("'boot_arg': 'yudi-gpuclk=1..26,28,29,30; 27 is offline-only; 30 is apps-only unless yudi-icc-display=1'", builder)
         self.assertIn("ROOT / 'scripts/yudi-gpu/yudi_gmu_prereq.c'", builder)
         self.assertIn('test_yudi_gmu_prereq.c', host)
         self.assertIn('arm64/yudi_gmu_prereq.o', host)

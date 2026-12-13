@@ -1,0 +1,266 @@
+{
+  "schema": 1,
+  "scope": "offline source and linked-symbol inventory, not runtime enumeration",
+  "stock_voter_fdt": {
+    "apps": {
+      "label": "rsc@17a00000",
+      "base": 396361728,
+      "reg_cells": [
+        396361728,
+        65536,
+        396427264,
+        65536,
+        396492800,
+        65536,
+        396558336,
+        65536
+      ],
+      "drv_id": 2,
+      "tcs_offset": 3328,
+      "tcs_config": [
+        2,
+        3,
+        0,
+        2,
+        1,
+        2,
+        3,
+        0,
+        4,
+        1
+      ],
+      "tcs_config_format": "five {type,count} pairs; offsets assigned in FDT order",
+      "tcs_groups": {
+        "sleep": {
+          "type": 0,
+          "count": 2,
+          "offset": 3
+        },
+        "wake": {
+          "type": 1,
+          "count": 2,
+          "offset": 5
+        },
+        "active": {
+          "type": 2,
+          "count": 3,
+          "offset": 0
+        },
+        "control": {
+          "type": 3,
+          "count": 0,
+          "offset": 7
+        },
+        "fast": {
+          "type": 4,
+          "count": 1,
+          "offset": 7
+        }
+      },
+      "tcs_total": 8,
+      "tcs_wait_raw": null,
+      "tcs_wait_mask": 3,
+      "tcs_wait_semantics": "bit mask of buckets requiring completion; bit0 AMC, bit1 WAKE, bit2 SLEEP",
+      "phandle": "0xa8",
+      "source": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/logs/yudi-dram-20261203/runtime.dts",
+      "stock_fdt_observed": true,
+      "xnu_runtime_verified": false
+    },
+    "display": {
+      "label": "rsc@af20000",
+      "base": 183631872,
+      "reg_cells": [
+        183631872,
+        65536
+      ],
+      "drv_id": 0,
+      "tcs_offset": 7168,
+      "tcs_config": [
+        2,
+        0,
+        0,
+        1,
+        1,
+        1,
+        3,
+        0,
+        4,
+        0
+      ],
+      "tcs_config_format": "five {type,count} pairs; offsets assigned in FDT order",
+      "tcs_groups": {
+        "sleep": {
+          "type": 0,
+          "count": 1,
+          "offset": 0
+        },
+        "wake": {
+          "type": 1,
+          "count": 1,
+          "offset": 1
+        },
+        "active": {
+          "type": 2,
+          "count": 0,
+          "offset": 0
+        },
+        "control": {
+          "type": 3,
+          "count": 0,
+          "offset": 2
+        },
+        "fast": {
+          "type": 4,
+          "count": 0,
+          "offset": 2
+        }
+      },
+      "tcs_total": 2,
+      "tcs_wait_raw": "0x01",
+      "tcs_wait_mask": 1,
+      "tcs_wait_semantics": "bit mask of buckets requiring completion; bit0 AMC, bit1 WAKE, bit2 SLEEP",
+      "phandle": "0xa9",
+      "source": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/logs/yudi-dram-20261203/runtime.dts",
+      "stock_fdt_observed": true,
+      "xnu_runtime_verified": false
+    }
+  },
+  "source_roots": [
+    "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/scripts",
+    "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/drivers",
+    "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/src"
+  ],
+  "source_search": {
+    "files_scanned": 113,
+    "findings": {
+      "icc_set_bw": [],
+      "icc_get_put": [],
+      "provider_registration": [],
+      "qcom_provider": []
+    },
+    "test_mentions": {
+      "icc_set_bw": [],
+      "icc_get_put": [],
+      "provider_registration": [],
+      "qcom_provider": []
+    }
+  },
+  "linked_route28d": {
+    "kernel_symbols": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/build/yudi-gpu-clock-probe/candidate-route28d/kernel-symbols.txt",
+    "yudi_icc_send_batch_symbol_present": true,
+    "yudi_voter_model_symbols_present": false,
+    "yudi_icc_txn_symbols_present": false,
+    "qcom_icc_provider_symbols_present": false
+  },
+  "clients": [
+    {
+      "id": "gpu-command-db-and-rsc-diagnostic",
+      "category": "controlled_gpu_diagnostic",
+      "path": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/scripts/YudiGpuClockProbe.cpp",
+      "evidence": "stage25/28/29 bind command-db, calculate single-path contributions and read RSC; no icc_set_bw",
+      "real_icc_aggregation_client": false,
+      "runtime_client_complete": false
+    },
+    {
+      "id": "keyboard-ldo12-ldo13-regulator",
+      "category": "input_keyboard_regulator",
+      "path": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/scripts/YudiKeyboardProbe.cpp",
+      "evidence": "powerKeyboardSupplies probes TCS0-2 for control/enabled idle then rpmhRegulatorWrite sets wait/msgid/addr/data/enable/trigger, polls COMPLETE and clears enable/wait/IRQ/control for LDO12/LDO13. It is not limited to TCS0.",
+      "real_icc_aggregation_client": false,
+      "shared_rsc_writer": true,
+      "write_semantics": "direct single-command regulator RPMh writes and cleanup; no shared ICC vote aggregation or cross-client lock visible in this file",
+      "runtime_invocation_in_route28d": "not established by this audit; stage gating and actual boot path must be checked in session log"
+    },
+    {
+      "id": "offline-voter-model-and-txn",
+      "category": "pure_model",
+      "path": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/scripts/yudi-gpu",
+      "evidence": "request ledger, aggregation and transaction state machine have no MMIO/transport/send integration",
+      "real_icc_aggregation_client": false,
+      "runtime_client_complete": false
+    }
+  ],
+  "keyboard_runtime_route28d": {
+    "session": "22743C62-496D-4957-84F7-9F51A1D5B200",
+    "acknowledged_addresses": {
+      "0x42e00": true,
+      "0x42e04": true,
+      "0x42e08": true,
+      "0x41500": true,
+      "0x41504": true,
+      "0x41508": true
+    },
+    "six_ldo_writes_acknowledged_with_status_00010101": true,
+    "timing": "six writes at about238.914s, after stage29 TCS snapshot at207-209s",
+    "scope": "Proves keyboard regulator writer ran in this session; does not prove ICC ownership, unified locking or later TCS state."
+  },
+  "lock_domain": {
+    "unified_lock_observed_in_xnu": false,
+    "must_cover": [
+      "keyboard LDO12/LDO13 direct RSC TCS0-2 selection, trigger, completion and cleanup",
+      "future apps ICC BCM voter0 request/recompute/commit/wait/cleanup",
+      "display voter1 independent RSC and cross-voter ordering",
+      "any other direct RPMh/regulator/DCVS writer found outside the scanned roots"
+    ],
+    "not_proven": [
+      "that the keyboard and GPU currently share a mutex",
+      "ownership of retained TCS words before or after the keyboard writes",
+      "that six status=00010101 reads prove a global generation or DDR commit"
+    ]
+  },
+  "gpu_send_batch_calls": [],
+  "keyboard_regulator_write_sites": [
+    {
+      "path": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/scripts/YudiKeyboardProbe.cpp",
+      "line": 193
+    },
+    {
+      "path": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/scripts/YudiKeyboardProbe.cpp",
+      "line": 236
+    },
+    {
+      "path": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/scripts/YudiKeyboardProbe.cpp",
+      "line": 237
+    },
+    {
+      "path": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/scripts/YudiKeyboardProbe.cpp",
+      "line": 238
+    },
+    {
+      "path": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/scripts/YudiKeyboardProbe.cpp",
+      "line": 239
+    },
+    {
+      "path": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/scripts/YudiKeyboardProbe.cpp",
+      "line": 240
+    },
+    {
+      "path": "/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/scripts/YudiKeyboardProbe.cpp",
+      "line": 241
+    }
+  ],
+  "absence_interpretation": "No matches for Linux ICC provider/client APIs in the searched device sources means no such implementation was found there. It does not prove that no other component or runtime client exists outside these roots, and TCS history cannot reconstruct per-client AB/IB.",
+  "all_runtime_clients_complete": false,
+  "provider_model_found_in_device_sources": false,
+  "xnu_runtime_provider_enumeration_complete": false,
+  "floor_runtime_observed": false,
+  "required_future_fields": [
+    "client_id",
+    "device/dev_name",
+    "tag",
+    "node/path",
+    "avg_kbps",
+    "peak_kbps",
+    "generation",
+    "voter_index",
+    "active/synced state",
+    "ownership and lock domain",
+    "source session and observation time"
+  ],
+  "forbidden_inference": [
+    "linked send primitive is not a client request",
+    "TCS words are not a current per-client ledger",
+    "Android icc_summary/bugreport is not XNU runtime evidence",
+    "stock qcom get_bw=0 is not XNU floor observation"
+  ]
+}

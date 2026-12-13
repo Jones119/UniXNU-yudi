@@ -156,7 +156,7 @@ static uint32_t snapshot_read(void *ctx, uint32_t offset)
     SnapshotFake *f = ctx;
     f->last_offset = offset;
     ++f->reads;
-    return 0;
+    return offset;
 }
 
 static void test_snapshot_bounds(void)
@@ -171,6 +171,44 @@ static void test_snapshot_bounds(void)
     assert(yudi_icc_read_tcs_snapshot(&io, 3, &s) == -1);
 }
 
+static void test_explicit_tcs_base_and_overflow(void)
+{
+    SnapshotFake f = {0, 0};
+    YudiMmio io = {snapshot_read, NULL, NULL, &f};
+    YudiIccTcsSnapshot s;
+    uint32_t off = 0;
+
+    assert(yudi_icc_rsc_reg_offset(0x1c00, 1, 15,
+                                   YUDI_RSC_CMD_STATUS, &off) == 0);
+    assert(off == 0x1c00 + 672 + 15 * 20 + YUDI_RSC_CMD_STATUS);
+    assert(yudi_icc_rsc_reg_offset(0xd00, 7, 15,
+                                   YUDI_RSC_CMD_STATUS, &off) == 0);
+    assert(off == yudi_rsc_cmd_reg(7, 15, YUDI_RSC_CMD_STATUS));
+    assert(yudi_icc_rsc_reg_offset(0xfffffff0u, 1, 0,
+                                   YUDI_RSC_CONTROL, &off) == -1);
+    assert(yudi_icc_rsc_reg_offset(0xd00, 16, 0,
+                                   YUDI_RSC_CONTROL, &off) == -1);
+    assert(yudi_icc_rsc_reg_offset(0xd00, 0, 16,
+                                   YUDI_RSC_CONTROL, &off) == 0);
+    assert(yudi_icc_rsc_reg_offset(0xd00, 0, 17,
+                                   YUDI_RSC_CMD_DATA, &off) == -1);
+
+    memset(&s, 0, sizeof(s));
+    assert(yudi_icc_read_tcs_snapshot_at(&io, 0x1c00, 1, &s) == 0);
+    assert(f.reads == 5 + 4 * YUDI_ICC_MAX_CMDS);
+    assert(f.last_offset ==
+           (0x1c00 + 672 + 15 * 20 + YUDI_RSC_CMD_STATUS));
+    assert(s.irq_status == 0x1c04);
+    f.reads = 0;
+    assert(yudi_icc_read_tcs_snapshot_at(&io, 0xfffffff0u, 1, &s) == -1);
+    assert(f.reads == 0);
+    assert(yudi_icc_read_tcs_snapshot_at(&io, 0x1c00, 16, &s) == -1);
+    assert(f.reads == 0);
+    assert(yudi_icc_read_tcs_snapshot_at(NULL, 0x1c00, 1, &s) == -1);
+    assert(yudi_icc_read_tcs_snapshot_at(&io, 0x1c00, 1, NULL) == -1);
+    assert(f.reads == 0);
+}
+
 int main(void)
 {
     test_multi_client_sum_and_peak();
@@ -180,6 +218,7 @@ int main(void)
     test_bcm_aux_decode();
     test_tcs_command_change_detection();
     test_snapshot_bounds();
+    test_explicit_tcs_base_and_overflow();
     puts("PASS: ICC multi-client geometry model and apps RSC TCS topology");
     return 0;
 }

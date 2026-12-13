@@ -76,6 +76,44 @@ int yudi_hfi_msg_parse(uint32_t header, YudiHfiMessage *out);
 int yudi_hfi_ack_matches(uint32_t request, uint32_t response, unsigned ack_type);
 
 enum {
+    YUDI_HFI_GEN7_ACK_OK = 0,
+    YUDI_HFI_GEN7_ACK_INVALID = -1,
+    YUDI_HFI_GEN7_ACK_TRUNCATED = -2,
+    YUDI_HFI_GEN7_ACK_NOT_ACK = -3,
+    YUDI_HFI_GEN7_ACK_BAD_HEADER = -4,
+    YUDI_HFI_GEN7_ACK_SEQ_MISMATCH = -5,
+    YUDI_HFI_GEN7_ACK_REQUEST_MISMATCH = -6
+};
+
+typedef struct {
+    uint32_t response_header;
+    uint32_t request_header;
+    uint32_t result;
+    uint32_t gmu_status;
+    unsigned response_dwords;
+    unsigned has_gmu_status;
+} YudiHfiGen7Ack;
+
+/* gen7 generic ACK: ack[0] is the outer ACK, ack[1] echoes the complete
+ * request header and ack[2] is the request result. HFI API > 4 appends a
+ * GMU status in ack[3]. This validates one already-read message; it performs
+ * no queue access, MMIO, polling or command submission. */
+int yudi_hfi_gen7_ack_parse(const uint32_t *ack, unsigned dwords,
+                            uint32_t request, YudiHfiGen7Ack *out);
+
+enum {
+    YUDI_HFI_GMU_SUCCESS = 0,
+    YUDI_HFI_GMU_ERROR_FATAL = 1,
+    YUDI_HFI_GMU_ERROR_MEM_FAIL = 2,
+    YUDI_HFI_GMU_ERROR_INVAL_PARAM = 3,
+    YUDI_HFI_GMU_ERROR_NULL_PTR = 4,
+    YUDI_HFI_GMU_ERROR_OUT_OF_BOUNDS = 5,
+    YUDI_HFI_GMU_ERROR_TIMEOUT = 6,
+    YUDI_HFI_GMU_ERROR_NOT_SUPPORTED = 7,
+    YUDI_HFI_GMU_ERROR_NO_ENTRY = 8
+};
+
+enum {
     YUDI_HFI_RING_OK = 0,
     YUDI_HFI_RING_INVALID = -1,
     YUDI_HFI_RING_EMPTY = -2,
@@ -149,6 +187,8 @@ int yudi_hfi_cmd_feature_ctrl(uint32_t *msg, unsigned dwords,
 int yudi_hfi_cmd_core_fw_start(uint32_t *msg, unsigned dwords);
 int yudi_hfi_cmd_set_value(uint32_t *msg, unsigned dwords, unsigned type,
                            unsigned subtype, unsigned data);
+int yudi_hfi_cmd_get_value(uint32_t *msg, unsigned dwords, unsigned type,
+                           unsigned subtype);
 
 
 #define YUDI_HFI_RING_PAD 0xfafafafau

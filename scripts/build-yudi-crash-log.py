@@ -63,13 +63,14 @@ def compile_source():
         elif not value.startswith('-W'):
             command.append(value)
         index += 1
+    command += ['-I', str(ROOT / 'scripts')]
     command += ['-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
                 '-Wno-c99-designator', '-Wno-reorder-init-list',
                 '-Wno-deprecated-enum-enum-conversion',
                 '-Wno-missing-designated-field-initializers',
-                # <sys/vnode_internal.h> pulls osfmk/kern/smr.h, whose volatile
-                # assignments trip this C++20 warning in the kernel's own headers.
-                '-Wno-deprecated-volatile']
+                # Kernel containers and SMR headers trigger C++ warnings in
+                # final classes and volatile assignments under this compiler.
+                '-Wno-deprecated-volatile', '-Wno-unnecessary-virtual-specifier']
     result = subprocess.run(command, cwd=record['directory'], capture_output=True, text=True)
     (OUT / 'compile.log').write_text(result.stdout + result.stderr)
     if result.returncode != 0:
@@ -93,10 +94,14 @@ def main():
     archive.unlink(missing_ok=True)
     run(['xcrun', 'ar', 'rcs', archive, obj])
     (OUT / 'build-report.json').write_text(json.dumps({
-        'source_sha256': digest(ROOT / 'scripts/YudiCrashLog.cpp'),
+        'source_sha256': {
+            'YudiCrashLog.cpp': digest(ROOT / 'scripts/YudiCrashLog.cpp'),
+            'YudiCrashSelection.h': digest(ROOT / 'scripts/YudiCrashSelection.h'),
+            'YudiGraphicsRegistry.h': digest(ROOT / 'scripts/YudiGraphicsRegistry.h'),
+        },
         'archive_sha256': digest(archive),
-        'symbols': ['yudi_crash_log_scan'],
-        'reads': 'CrashReporter/*/SpringBoard*.ips (first 1 MiB), key windows into msgbuf',
+        'symbols': ['yudi_crash_log_scan', 'yudi_graphics_registry_snapshot'],
+        'reads': 'SpringBoard, newest iconservicesagent and newest other .ips (first 1 MiB); triggered-thread/register and usedImages windows; read-only IOService-plane graphics snapshot',
         'runtime_qualified': False,
     }, indent=2) + '\n')
     print(f'PASS: {archive} ({archive.stat().st_size} B)')

@@ -84,6 +84,37 @@ int yudi_hfi_msg_header(unsigned id, unsigned size_bytes, unsigned type,
     return 0;
 }
 
+int yudi_hfi_gen7_ack_parse(const uint32_t *ack, unsigned dwords,
+                            uint32_t request, YudiHfiGen7Ack *out)
+{
+    YudiHfiMessage response;
+    unsigned expected_dwords;
+
+    if (!ack || !out || !request) return YUDI_HFI_GEN7_ACK_INVALID;
+    if (dwords < 3) return YUDI_HFI_GEN7_ACK_TRUNCATED;
+    if (yudi_hfi_msg_parse(ack[0], &response))
+        return YUDI_HFI_GEN7_ACK_BAD_HEADER;
+    if (response.type != YUDI_HFI_MSG_TYPE_ACK)
+        return YUDI_HFI_GEN7_ACK_NOT_ACK;
+    if (response.size_bytes != 12 && response.size_bytes != 16)
+        return YUDI_HFI_GEN7_ACK_BAD_HEADER;
+    expected_dwords = response.size_bytes / 4;
+    if (dwords != expected_dwords)
+        return YUDI_HFI_GEN7_ACK_BAD_HEADER;
+    if (((ack[1] ^ request) >> 20) & 0xfff)
+        return YUDI_HFI_GEN7_ACK_SEQ_MISMATCH;
+    if (ack[1] != request)
+        return YUDI_HFI_GEN7_ACK_REQUEST_MISMATCH;
+
+    out->response_header = ack[0];
+    out->request_header = ack[1];
+    out->result = ack[2];
+    out->response_dwords = dwords;
+    out->has_gmu_status = expected_dwords == 4;
+    out->gmu_status = out->has_gmu_status ? ack[3] : 0;
+    return YUDI_HFI_GEN7_ACK_OK;
+}
+
 int yudi_hfi_msg_parse(uint32_t header, YudiHfiMessage *out)
 {
     if (!out) return -1;
@@ -136,6 +167,18 @@ int yudi_hfi_cmd_set_value(uint32_t *msg, unsigned dwords, unsigned type,
     msg[1] = type;
     msg[2] = subtype;
     msg[3] = data;
+    return 0;
+}
+
+int yudi_hfi_cmd_get_value(uint32_t *msg, unsigned dwords, unsigned type,
+                           unsigned subtype)
+{
+    if (!msg || dwords != 3) return -1;
+    if (yudi_hfi_msg_header(YUDI_HFI_MSG_GET_VALUE, 12,
+                            YUDI_HFI_MSG_TYPE_CMD, 0, &msg[0]))
+        return -1;
+    msg[1] = type;
+    msg[2] = subtype;
     return 0;
 }
 

@@ -126,6 +126,13 @@ typedef struct {
     uint32_t cmd_data[YUDI_ICC_MAX_CMDS];
     uint32_t cmd_status[YUDI_ICC_MAX_CMDS];
 } YudiIccTcsSnapshot;
+
+/* command==YUDI_ICC_MAX_CMDS means a TCS-level register. Otherwise command
+ * selects one of the 16 command slots. All arithmetic is range-checked. */
+int yudi_icc_rsc_reg_offset(uint32_t tcs_base, unsigned tcs,
+                            unsigned command, uint32_t reg, uint32_t *out);
+int yudi_icc_read_tcs_snapshot_at(const YudiMmio *io, uint32_t tcs_base,
+                                  unsigned tcs, YudiIccTcsSnapshot *s);
 int yudi_icc_read_tcs_snapshot(const YudiMmio *, unsigned tcs,
                                YudiIccTcsSnapshot *);
 /* Up to 16 TCS groups in one DRV; rejects out-of-range slots. */

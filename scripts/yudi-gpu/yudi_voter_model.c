@@ -131,6 +131,10 @@ int yudi_vm_request(YudiVmModel *m, uint32_t client_id, uint32_t node_id,
     for (node = 0; node < m->num_nodes; ++node)
         if (m->nodes[node].node_id == node_id) break;
     if (node == m->num_nodes) return YUDI_VM_ERR_INPUT;
+    if (m->client_generation[client_id] &&
+        (generation < m->client_generation[client_id] ||
+         (m->client_generation[client_id] == UINT32_MAX && generation == 0)))
+        return YUDI_VM_ERR_STALE;
     slot = request_slot(m, client_id, node);
     if (slot < 0) return YUDI_VM_ERR_FULL;
     r = &m->requests[slot];
@@ -143,6 +147,7 @@ int yudi_vm_request(YudiVmModel *m, uint32_t client_id, uint32_t node_id,
     r->tag = tag ? tag : YUDI_VM_TAG_ALWAYS;
     r->avg_kbps = avg_kbps;
     r->peak_kbps = peak_kbps;
+    m->client_generation[client_id] = generation;
     return YUDI_VM_OK;
 }
 
@@ -190,11 +195,13 @@ static int aggregate_nodes(YudiVmModel *m, uint64_t sum_avg[YUDI_VM_MAX_NODES][3
                 perf[r->node_index][b] = 1;
         }
     }
-    for (i = 0; i < m->num_nodes; ++i) {
-        const YudiVmNode *n = &m->nodes[i];
-        for (b = 0; b < YUDI_VM_BUCKETS; ++b) {
-            if (n->init_avg > sum_avg[i][b]) sum_avg[i][b] = n->init_avg;
-            if (n->init_peak > max_peak[i][b]) max_peak[i][b] = n->init_peak;
+    if (!m->synced_state) {
+        for (i = 0; i < m->num_nodes; ++i) {
+            const YudiVmNode *n = &m->nodes[i];
+            for (b = 0; b < YUDI_VM_BUCKETS; ++b) {
+                if (n->init_avg > sum_avg[i][b]) sum_avg[i][b] = n->init_avg;
+                if (n->init_peak > max_peak[i][b]) max_peak[i][b] = n->init_peak;
+            }
         }
     }
     return YUDI_VM_OK;
@@ -320,6 +327,18 @@ int yudi_vm_recompute(YudiVmModel *m, int init)
     return YUDI_VM_OK;
 }
 
+int yudi_vm_sync_state(YudiVmModel *m)
+{
+    unsigned i;
+    if (!m) return YUDI_VM_ERR_INPUT;
+    m->synced_state = 1;
+    for (i = 0; i < m->num_nodes; ++i) {
+        m->nodes[i].init_avg = 0;
+        m->nodes[i].init_peak = 0;
+    }
+    return YUDI_VM_OK;
+}
+
 int yudi_vm_batch(const YudiVmModel *m, unsigned bucket, uint32_t tcs_wait_mask,
                   YudiVmCmd *cmds, unsigned capacity, unsigned *count)
 {
@@ -341,7 +360,8 @@ int yudi_vm_batch(const YudiVmModel *m, unsigned bucket, uint32_t tcs_wait_mask,
         }
         if (selected[i]) ++needed;
     }
-    if (capacity < needed || needed > 16) return YUDI_VM_ERR_FULL;
+    if (capacity < needed || needed > YUDI_VM_MAX_BCMS)
+        return YUDI_VM_ERR_FULL;
     /* Insertion sort by VCD preserves registration order for equal VCDs. */
     for (i = 0; i < m->num_bcms; ++i) {
         if (!selected[i]) continue;
@@ -361,6 +381,8 @@ int yudi_vm_batch(const YudiVmModel *m, unsigned bucket, uint32_t tcs_wait_mask,
         vm_zero(c, sizeof(*c));
         c->address = b->address;
         c->vcd = (uint8_t)b->vcd;
+        /* The current reduced ledger models voter 0 (apps) only. */
+        c->voter_index = 0;
         c->x = x;
         c->y = y;
         c->valid = (x || y);

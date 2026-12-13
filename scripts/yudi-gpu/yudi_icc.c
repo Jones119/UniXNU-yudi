@@ -197,26 +197,84 @@ int yudi_icc_rsc_config_parse(const uint32_t *cells, unsigned count,
     return 0;
 }
 
+int yudi_icc_rsc_reg_offset(uint32_t tcs_base, unsigned tcs,
+                            unsigned command, uint32_t reg, uint32_t *out)
+{
+    uint64_t value;
+    if (!out || tcs >= 16 || command > YUDI_ICC_MAX_CMDS) return -1;
+    value = (uint64_t)tcs_base + (uint64_t)tcs * YUDI_RSC_TCS_STRIDE + reg;
+    if (command < YUDI_ICC_MAX_CMDS)
+        value += (uint64_t)command * YUDI_RSC_CMD_STRIDE;
+    if (value > UINT32_MAX) return -1;
+    *out = (uint32_t)value;
+    return 0;
+}
+
+int yudi_icc_read_tcs_snapshot_at(const YudiMmio *io, uint32_t tcs_base,
+                                  unsigned tcs, YudiIccTcsSnapshot *s)
+{
+    uint32_t off, irq_off;
+    uint64_t irq_offset;
+
+    if (!io || !io->read || !s || tcs >= 16) return -1;
+
+    /* Preflight every fixed register range before the first MMIO read. */
+    if (yudi_icc_rsc_reg_offset(tcs_base, tcs, YUDI_ICC_MAX_CMDS,
+                                YUDI_RSC_CONTROL, &off) ||
+        yudi_icc_rsc_reg_offset(tcs_base, tcs, YUDI_ICC_MAX_CMDS,
+                                YUDI_RSC_STATUS, &off) ||
+        yudi_icc_rsc_reg_offset(tcs_base, tcs, YUDI_ICC_MAX_CMDS,
+                                YUDI_RSC_CMD_ENABLE, &off) ||
+        yudi_icc_rsc_reg_offset(tcs_base, tcs, YUDI_ICC_MAX_CMDS,
+                                YUDI_RSC_WAIT_COMPLETE, &off))
+        return -1;
+    irq_offset = (uint64_t)tcs_base + 0x04u;
+    if (irq_offset > UINT32_MAX) return -1;
+    irq_off = (uint32_t)irq_offset;
+    /* Slot 15 CMD_STATUS is the highest command offset, so this final check
+     * proves that all command MSGID/ADDR/DATA/STATUS offsets are in range. */
+    if (yudi_icc_rsc_reg_offset(tcs_base, tcs, YUDI_ICC_MAX_CMDS - 1,
+                                YUDI_RSC_CMD_STATUS, &off))
+        return -1;
+
+    if (yudi_icc_rsc_reg_offset(tcs_base, tcs, YUDI_ICC_MAX_CMDS,
+                                YUDI_RSC_CONTROL, &off)) return -1;
+    s->control = io->read(io->ctx, off);
+    if (yudi_icc_rsc_reg_offset(tcs_base, tcs, YUDI_ICC_MAX_CMDS,
+                                YUDI_RSC_STATUS, &off)) return -1;
+    s->status = io->read(io->ctx, off);
+    if (yudi_icc_rsc_reg_offset(tcs_base, tcs, YUDI_ICC_MAX_CMDS,
+                                YUDI_RSC_CMD_ENABLE, &off)) return -1;
+    s->enabled = io->read(io->ctx, off);
+    if (yudi_icc_rsc_reg_offset(tcs_base, tcs, YUDI_ICC_MAX_CMDS,
+                                YUDI_RSC_WAIT_COMPLETE, &off)) return -1;
+    s->wait_mask = io->read(io->ctx, off);
+    /* Compatibility only: this is DRV IRQ_STATUS, not a per-TCS register. */
+    s->irq_status = io->read(io->ctx, irq_off);
+    for (unsigned i = 0; i < YUDI_ICC_MAX_CMDS; ++i) {
+        uint32_t msgid_off, addr_off, data_off, status_off;
+
+        if (yudi_icc_rsc_reg_offset(tcs_base, tcs, i,
+                                    YUDI_RSC_CMD_MSGID, &msgid_off) ||
+            yudi_icc_rsc_reg_offset(tcs_base, tcs, i,
+                                    YUDI_RSC_CMD_ADDR, &addr_off) ||
+            yudi_icc_rsc_reg_offset(tcs_base, tcs, i,
+                                    YUDI_RSC_CMD_DATA, &data_off) ||
+            yudi_icc_rsc_reg_offset(tcs_base, tcs, i,
+                                    YUDI_RSC_CMD_STATUS, &status_off))
+            return -1;
+        s->cmd_msgid[i] = io->read(io->ctx, msgid_off);
+        s->cmd_addr[i] = io->read(io->ctx, addr_off);
+        s->cmd_data[i] = io->read(io->ctx, data_off);
+        s->cmd_status[i] = io->read(io->ctx, status_off);
+    }
+    return 0;
+}
+
 int yudi_icc_read_tcs_snapshot_n(const YudiMmio *io, unsigned tcs,
                                  YudiIccTcsSnapshot *s)
 {
-    if (!io || !io->read || !s || tcs >= 16) return -1;
-    s->control = io->read(io->ctx, yudi_rsc_tcs_reg(tcs, YUDI_RSC_CONTROL));
-    s->status = io->read(io->ctx, yudi_rsc_tcs_reg(tcs, YUDI_RSC_STATUS));
-    s->enabled = io->read(io->ctx, yudi_rsc_tcs_reg(tcs, YUDI_RSC_CMD_ENABLE));
-    s->wait_mask = io->read(io->ctx, yudi_rsc_tcs_reg(tcs, YUDI_RSC_WAIT_COMPLETE));
-    s->irq_status = io->read(io->ctx, YUDI_RSC_TCS_OFFSET + 0x04);
-    for (unsigned i = 0; i < YUDI_ICC_MAX_CMDS; ++i) {
-        s->cmd_msgid[i] = io->read(io->ctx,
-            yudi_rsc_cmd_reg(tcs, i, YUDI_RSC_CMD_MSGID));
-        s->cmd_addr[i] = io->read(io->ctx,
-            yudi_rsc_cmd_reg(tcs, i, YUDI_RSC_CMD_ADDR));
-        s->cmd_data[i] = io->read(io->ctx,
-            yudi_rsc_cmd_reg(tcs, i, YUDI_RSC_CMD_DATA));
-        s->cmd_status[i] = io->read(io->ctx,
-            yudi_rsc_cmd_reg(tcs, i, YUDI_RSC_CMD_STATUS));
-    }
-    return 0;
+    return yudi_icc_read_tcs_snapshot_at(io, YUDI_RSC_TCS_OFFSET, tcs, s);
 }
 
 int yudi_icc_read_tcs_snapshot(const YudiMmio *io, unsigned tcs,

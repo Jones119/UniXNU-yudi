@@ -1,0 +1,3955 @@
+{
+  "source": {
+    "project": "MiCode/Xiaomi_Kernel_OpenSource",
+    "branch": "yudi-t-oss",
+    "commit": "202c7eaa479bdee197467e5e9c044a0d07234bf6",
+    "path": "drivers/interconnect/qcom/waipio.c",
+    "sha256": "b6e4c6af78812a0999bef4f33a8a94ea29aceb46648943944b6cd21c08affa6b",
+    "id_header_path": "include/dt-bindings/interconnect/qcom,waipio.h",
+    "license": "GPL-2.0-only; hardware facts only, no code copied to XNU"
+  },
+  "scope": {
+    "all_named_node_bcm_and_link_fields_extracted": true,
+    "complete_routing_graph": false,
+    "uninitialized_link_slots_retained": true,
+    "runtime_all_client_requests": false,
+    "init_avg_peak_values": "only_explicit_waipio_c_assignments",
+    "init_values_proven_zero": false,
+    "command_db_aux": "18/18 apps BCMs have saved aux; all expected apps BCM names are covered. Same-name display voter1 BCMs reuse command-db geometry; this does not prove voter1 TCS ownership, requests or completion.",
+    "rsc_ownership_freshness": false,
+    "sendable_commands": false,
+    "note": "Static Linux node/BCM graph, not a proven XNU provider or the current shared voter aggregate. Zero BCM references do not mean a NoC link is absent; only that this file does not associate that node with a BCM."
+  },
+  "counts": {
+    "nodes": 150,
+    "bcms": 24
+  },
+  "gpu_path": {
+    "selected_aggregation_nodes": [
+      "qnm_gpu",
+      "qns_llcc",
+      "llcc_mc",
+      "ebi"
+    ],
+    "note": "This is a selected node/BCM association view, not a claim that qnm_gpu has only one route. qnm_gpu also links to SLAVE_GEM_NOC_CNOC; qns_llcc links to MASTER_LLCC (the llcc_mc node), and llcc_mc links to SLAVE_EBI1. qnm_gpu has no direct SH0/MC0/ACV association; SH0/MC0/ACV belong to later nodes."
+  },
+  "nodes": {
+    "qhm_qspi": {
+      "name": "qhm_qspi",
+      "id": "MASTER_QSPI_0",
+      "numeric_id": 8,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_A1NOC_SNOC"
+      ],
+      "bcms": []
+    },
+    "qhm_qup1": {
+      "name": "qhm_qup1",
+      "id": "MASTER_QUP_1",
+      "numeric_id": 10,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_A1NOC_SNOC"
+      ],
+      "bcms": []
+    },
+    "qnm_a1noc_cfg": {
+      "name": "qnm_a1noc_cfg",
+      "id": "MASTER_A1NOC_CFG",
+      "numeric_id": 12,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_SERVICE_A1NOC"
+      ],
+      "bcms": []
+    },
+    "xm_sdc4": {
+      "name": "xm_sdc4",
+      "id": "MASTER_SDCC_4",
+      "numeric_id": 56,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_A1NOC_SNOC"
+      ],
+      "bcms": []
+    },
+    "xm_ufs_mem": {
+      "name": "xm_ufs_mem",
+      "id": "MASTER_UFS_MEM",
+      "numeric_id": 57,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_A1NOC_SNOC"
+      ],
+      "bcms": []
+    },
+    "xm_usb3_0": {
+      "name": "xm_usb3_0",
+      "id": "MASTER_USB3_0",
+      "numeric_id": 58,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_A1NOC_SNOC"
+      ],
+      "bcms": []
+    },
+    "qhm_qdss_bam": {
+      "name": "qhm_qdss_bam",
+      "id": "MASTER_QDSS_BAM",
+      "numeric_id": 7,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_A2NOC_SNOC"
+      ],
+      "bcms": []
+    },
+    "qhm_qup0": {
+      "name": "qhm_qup0",
+      "id": "MASTER_QUP_0",
+      "numeric_id": 9,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_A2NOC_SNOC"
+      ],
+      "bcms": []
+    },
+    "qhm_qup2": {
+      "name": "qhm_qup2",
+      "id": "MASTER_QUP_2",
+      "numeric_id": 11,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_A2NOC_SNOC"
+      ],
+      "bcms": []
+    },
+    "qnm_a2noc_cfg": {
+      "name": "qnm_a2noc_cfg",
+      "id": "MASTER_A2NOC_CFG",
+      "numeric_id": 13,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_SERVICE_A2NOC"
+      ],
+      "bcms": []
+    },
+    "qxm_crypto": {
+      "name": "qxm_crypto",
+      "id": "MASTER_CRYPTO",
+      "numeric_id": 43,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_A2NOC_SNOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_ce0",
+          "name": "CE0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qxm_ipa": {
+      "name": "qxm_ipa",
+      "id": "MASTER_IPA",
+      "numeric_id": 44,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_A2NOC_SNOC"
+      ],
+      "bcms": []
+    },
+    "qxm_sensorss_q6": {
+      "name": "qxm_sensorss_q6",
+      "id": "MASTER_SENSORS_PROC",
+      "numeric_id": 48,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_A2NOC_SNOC"
+      ],
+      "bcms": []
+    },
+    "qxm_sp": {
+      "name": "qxm_sp",
+      "id": "MASTER_SP",
+      "numeric_id": 49,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_A2NOC_SNOC"
+      ],
+      "bcms": []
+    },
+    "xm_qdss_etr_0": {
+      "name": "xm_qdss_etr_0",
+      "id": "MASTER_QDSS_ETR",
+      "numeric_id": 53,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_A2NOC_SNOC"
+      ],
+      "bcms": []
+    },
+    "xm_qdss_etr_1": {
+      "name": "xm_qdss_etr_1",
+      "id": "MASTER_QDSS_ETR_1",
+      "numeric_id": 54,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_A2NOC_SNOC"
+      ],
+      "bcms": []
+    },
+    "xm_sdc2": {
+      "name": "xm_sdc2",
+      "id": "MASTER_SDCC_2",
+      "numeric_id": 55,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_A2NOC_SNOC"
+      ],
+      "bcms": []
+    },
+    "qup0_core_master": {
+      "name": "qup0_core_master",
+      "id": "MASTER_QUP_CORE_0",
+      "numeric_id": 40,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_QUP_CORE_0"
+      ],
+      "bcms": []
+    },
+    "qup1_core_master": {
+      "name": "qup1_core_master",
+      "id": "MASTER_QUP_CORE_1",
+      "numeric_id": 41,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_QUP_CORE_1"
+      ],
+      "bcms": []
+    },
+    "qup2_core_master": {
+      "name": "qup2_core_master",
+      "id": "MASTER_QUP_CORE_2",
+      "numeric_id": 42,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_QUP_CORE_2"
+      ],
+      "bcms": []
+    },
+    "qnm_gemnoc_cnoc": {
+      "name": "qnm_gemnoc_cnoc",
+      "id": "MASTER_GEM_NOC_CNOC",
+      "numeric_id": 19,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 51,
+      "link_initializer_count": 51,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_AHB2PHY_SOUTH",
+        "SLAVE_AHB2PHY_NORTH",
+        "SLAVE_AOSS",
+        "SLAVE_CAMERA_CFG",
+        "SLAVE_CLK_CTL",
+        "SLAVE_CDSP_CFG",
+        "SLAVE_RBCPR_CX_CFG",
+        "SLAVE_RBCPR_MMCX_CFG",
+        "SLAVE_RBCPR_MXA_CFG",
+        "SLAVE_RBCPR_MXC_CFG",
+        "SLAVE_CRYPTO_0_CFG",
+        "SLAVE_CX_RDPM",
+        "SLAVE_DISPLAY_CFG",
+        "SLAVE_GFX3D_CFG",
+        "SLAVE_IMEM_CFG",
+        "SLAVE_IPA_CFG",
+        "SLAVE_IPC_ROUTER_CFG",
+        "SLAVE_LPASS",
+        "SLAVE_CNOC_MSS",
+        "SLAVE_MX_RDPM",
+        "SLAVE_PCIE_0_CFG",
+        "SLAVE_PCIE_1_CFG",
+        "SLAVE_PDM",
+        "SLAVE_PIMEM_CFG",
+        "SLAVE_PRNG",
+        "SLAVE_QDSS_CFG",
+        "SLAVE_QSPI_0",
+        "SLAVE_QUP_0",
+        "SLAVE_QUP_1",
+        "SLAVE_QUP_2",
+        "SLAVE_SDCC_2",
+        "SLAVE_SDCC_4",
+        "SLAVE_SPSS_CFG",
+        "SLAVE_TCSR",
+        "SLAVE_TLMM",
+        "SLAVE_TME_CFG",
+        "SLAVE_UFS_MEM_CFG",
+        "SLAVE_USB3_0",
+        "SLAVE_VENUS_CFG",
+        "SLAVE_VSENSE_CTRL_CFG",
+        "SLAVE_A1NOC_CFG",
+        "SLAVE_A2NOC_CFG",
+        "SLAVE_DDRSS_CFG",
+        "SLAVE_CNOC_MNOC_CFG",
+        "SLAVE_PCIE_ANOC_CFG",
+        "SLAVE_SNOC_CFG",
+        "SLAVE_IMEM",
+        "SLAVE_PIMEM",
+        "SLAVE_SERVICE_CNOC",
+        "SLAVE_QDSS_STM",
+        "SLAVE_TCU"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_gemnoc_pcie": {
+      "name": "qnm_gemnoc_pcie",
+      "id": "MASTER_GEM_NOC_PCIE_SNOC",
+      "numeric_id": 20,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 2,
+      "link_initializer_count": 2,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_PCIE_0",
+        "SLAVE_PCIE_1"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "alm_gpu_tcu": {
+      "name": "alm_gpu_tcu",
+      "id": "MASTER_GPU_TCU",
+      "numeric_id": 0,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 2,
+      "link_initializer_count": 2,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_GEM_NOC_CNOC",
+        "SLAVE_LLCC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_sh1",
+          "name": "SH1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "alm_sys_tcu": {
+      "name": "alm_sys_tcu",
+      "id": "MASTER_SYS_TCU",
+      "numeric_id": 1,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 2,
+      "link_initializer_count": 2,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_GEM_NOC_CNOC",
+        "SLAVE_LLCC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_sh1",
+          "name": "SH1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "chm_apps": {
+      "name": "chm_apps",
+      "id": "MASTER_APPSS_PROC",
+      "numeric_id": 2,
+      "id_status": "resolved",
+      "channels": 3,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 3,
+      "link_initializer_count": 3,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_GEM_NOC_CNOC",
+        "SLAVE_LLCC",
+        "SLAVE_MEM_NOC_PCIE_SNOC"
+      ],
+      "bcms": []
+    },
+    "qnm_gpu": {
+      "name": "qnm_gpu",
+      "id": "MASTER_GFX3D",
+      "numeric_id": 21,
+      "id_status": "resolved",
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 2,
+      "link_initializer_count": 2,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_GEM_NOC_CNOC",
+        "SLAVE_LLCC"
+      ],
+      "bcms": []
+    },
+    "qnm_mdsp": {
+      "name": "qnm_mdsp",
+      "id": "MASTER_MSS_PROC",
+      "numeric_id": 24,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 3,
+      "link_initializer_count": 3,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_GEM_NOC_CNOC",
+        "SLAVE_LLCC",
+        "SLAVE_MEM_NOC_PCIE_SNOC"
+      ],
+      "bcms": []
+    },
+    "qnm_mnoc_hf": {
+      "name": "qnm_mnoc_hf",
+      "id": "MASTER_MNOC_HF_MEM_NOC",
+      "numeric_id": 26,
+      "id_status": "resolved",
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_LLCC"
+      ],
+      "bcms": []
+    },
+    "qnm_mnoc_sf": {
+      "name": "qnm_mnoc_sf",
+      "id": "MASTER_MNOC_SF_MEM_NOC",
+      "numeric_id": 27,
+      "id_status": "resolved",
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 2,
+      "link_initializer_count": 2,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_GEM_NOC_CNOC",
+        "SLAVE_LLCC"
+      ],
+      "bcms": []
+    },
+    "qnm_nsp_gemnoc": {
+      "name": "qnm_nsp_gemnoc",
+      "id": "MASTER_COMPUTE_NOC",
+      "numeric_id": 28,
+      "id_status": "resolved",
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 2,
+      "link_initializer_count": 2,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_GEM_NOC_CNOC",
+        "SLAVE_LLCC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_sh1",
+          "name": "SH1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_pcie": {
+      "name": "qnm_pcie",
+      "id": "MASTER_ANOC_PCIE_GEM_NOC",
+      "numeric_id": 29,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 2,
+      "link_initializer_count": 2,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_GEM_NOC_CNOC",
+        "SLAVE_LLCC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_sh1",
+          "name": "SH1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_snoc_gc": {
+      "name": "qnm_snoc_gc",
+      "id": "MASTER_SNOC_GC_MEM_NOC",
+      "numeric_id": 33,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_LLCC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_sh1",
+          "name": "SH1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_snoc_sf": {
+      "name": "qnm_snoc_sf",
+      "id": "MASTER_SNOC_SF_MEM_NOC",
+      "numeric_id": 34,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 3,
+      "link_initializer_count": 3,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_GEM_NOC_CNOC",
+        "SLAVE_LLCC",
+        "SLAVE_MEM_NOC_PCIE_SNOC"
+      ],
+      "bcms": []
+    },
+    "qhm_config_noc": {
+      "name": "qhm_config_noc",
+      "id": "MASTER_CNOC_LPASS_AG_NOC",
+      "numeric_id": 4,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 6,
+      "link_initializer_count": 6,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_LPASS_CORE_CFG",
+        "SLAVE_LPASS_LPI_CFG",
+        "SLAVE_LPASS_MPU_CFG",
+        "SLAVE_LPASS_TOP_CFG",
+        "SLAVE_SERVICES_LPASS_AML_NOC",
+        "SLAVE_SERVICE_LPASS_AG_NOC"
+      ],
+      "bcms": []
+    },
+    "qxm_lpass_dsp": {
+      "name": "qxm_lpass_dsp",
+      "id": "MASTER_LPASS_PROC",
+      "numeric_id": 45,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 4,
+      "link_initializer_count": 4,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_LPASS_TOP_CFG",
+        "SLAVE_LPASS_SNOC",
+        "SLAVE_SERVICES_LPASS_AML_NOC",
+        "SLAVE_SERVICE_LPASS_AG_NOC"
+      ],
+      "bcms": []
+    },
+    "llcc_mc": {
+      "name": "llcc_mc",
+      "id": "MASTER_LLCC",
+      "numeric_id": 3,
+      "id_status": "resolved",
+      "channels": 4,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_EBI1"
+      ],
+      "bcms": []
+    },
+    "qnm_camnoc_hf": {
+      "name": "qnm_camnoc_hf",
+      "id": "MASTER_CAMNOC_HF",
+      "numeric_id": 16,
+      "id_status": "resolved",
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_MNOC_HF_MEM_NOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_mm1",
+          "name": "MM1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_camnoc_icp": {
+      "name": "qnm_camnoc_icp",
+      "id": "MASTER_CAMNOC_ICP",
+      "numeric_id": 17,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_MNOC_SF_MEM_NOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_mm1",
+          "name": "MM1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_camnoc_sf": {
+      "name": "qnm_camnoc_sf",
+      "id": "MASTER_CAMNOC_SF",
+      "numeric_id": 18,
+      "id_status": "resolved",
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_MNOC_SF_MEM_NOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_mm1",
+          "name": "MM1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_mdp": {
+      "name": "qnm_mdp",
+      "id": "MASTER_MDP",
+      "numeric_id": 23,
+      "id_status": "resolved",
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_MNOC_HF_MEM_NOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_mm1",
+          "name": "MM1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_mnoc_cfg": {
+      "name": "qnm_mnoc_cfg",
+      "id": "MASTER_CNOC_MNOC_CFG",
+      "numeric_id": 25,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_SERVICE_MNOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_mm1",
+          "name": "MM1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_rot": {
+      "name": "qnm_rot",
+      "id": "MASTER_ROTATOR",
+      "numeric_id": 31,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_MNOC_SF_MEM_NOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_mm1",
+          "name": "MM1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_vapss_hcp": {
+      "name": "qnm_vapss_hcp",
+      "id": "MASTER_CDSP_HCP",
+      "numeric_id": 35,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_MNOC_SF_MEM_NOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_mm1",
+          "name": "MM1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_video": {
+      "name": "qnm_video",
+      "id": "MASTER_VIDEO",
+      "numeric_id": 36,
+      "id_status": "resolved",
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_MNOC_SF_MEM_NOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_mm1",
+          "name": "MM1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_video_cv_cpu": {
+      "name": "qnm_video_cv_cpu",
+      "id": "MASTER_VIDEO_CV_PROC",
+      "numeric_id": 37,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_MNOC_SF_MEM_NOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_mm1",
+          "name": "MM1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_video_cvp": {
+      "name": "qnm_video_cvp",
+      "id": "MASTER_VIDEO_PROC",
+      "numeric_id": 38,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_MNOC_SF_MEM_NOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_mm1",
+          "name": "MM1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_video_v_cpu": {
+      "name": "qnm_video_v_cpu",
+      "id": "MASTER_VIDEO_V_PROC",
+      "numeric_id": 39,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_MNOC_SF_MEM_NOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_mm1",
+          "name": "MM1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhm_nsp_noc_config": {
+      "name": "qhm_nsp_noc_config",
+      "id": "MASTER_CDSP_NOC_CFG",
+      "numeric_id": 6,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_SERVICE_NSP_NOC"
+      ],
+      "bcms": []
+    },
+    "qxm_nsp": {
+      "name": "qxm_nsp",
+      "id": "MASTER_CDSP_PROC",
+      "numeric_id": 46,
+      "id_status": "resolved",
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_CDSP_MEM_NOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_co0",
+          "name": "CO0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_pcie_anoc_cfg": {
+      "name": "qnm_pcie_anoc_cfg",
+      "id": "MASTER_PCIE_ANOC_CFG",
+      "numeric_id": 30,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_SERVICE_PCIE_ANOC"
+      ],
+      "bcms": []
+    },
+    "xm_pcie3_0": {
+      "name": "xm_pcie3_0",
+      "id": "MASTER_PCIE_0",
+      "numeric_id": 51,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_ANOC_PCIE_GEM_NOC"
+      ],
+      "bcms": []
+    },
+    "xm_pcie3_1": {
+      "name": "xm_pcie3_1",
+      "id": "MASTER_PCIE_1",
+      "numeric_id": 52,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_ANOC_PCIE_GEM_NOC"
+      ],
+      "bcms": []
+    },
+    "qhm_gic": {
+      "name": "qhm_gic",
+      "id": "MASTER_GIC_AHB",
+      "numeric_id": 5,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_SNOC_GEM_NOC_SF"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_sn1",
+          "name": "SN1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_aggre1_noc": {
+      "name": "qnm_aggre1_noc",
+      "id": "MASTER_A1NOC_SNOC",
+      "numeric_id": 14,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_SNOC_GEM_NOC_SF"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_sn2",
+          "name": "SN2",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_aggre2_noc": {
+      "name": "qnm_aggre2_noc",
+      "id": "MASTER_A2NOC_SNOC",
+      "numeric_id": 15,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_SNOC_GEM_NOC_SF"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_sn3",
+          "name": "SN3",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_lpass_noc": {
+      "name": "qnm_lpass_noc",
+      "id": "MASTER_LPASS_ANOC",
+      "numeric_id": 22,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_SNOC_GEM_NOC_SF"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_sn4",
+          "name": "SN4",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_snoc_cfg": {
+      "name": "qnm_snoc_cfg",
+      "id": "MASTER_SNOC_CFG",
+      "numeric_id": 32,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_SERVICE_SNOC"
+      ],
+      "bcms": []
+    },
+    "qxm_pimem": {
+      "name": "qxm_pimem",
+      "id": "MASTER_PIMEM",
+      "numeric_id": 47,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_SNOC_GEM_NOC_GC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_sn1",
+          "name": "SN1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "xm_gic": {
+      "name": "xm_gic",
+      "id": "MASTER_GIC",
+      "numeric_id": 50,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_SNOC_GEM_NOC_GC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_sn1",
+          "name": "SN1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qnm_mnoc_hf_disp": {
+      "name": "qnm_mnoc_hf_disp",
+      "id": "MASTER_MNOC_HF_MEM_NOC_DISP",
+      "numeric_id": 1002,
+      "id_status": "resolved",
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_LLCC_DISP"
+      ],
+      "bcms": []
+    },
+    "qnm_mnoc_sf_disp": {
+      "name": "qnm_mnoc_sf_disp",
+      "id": "MASTER_MNOC_SF_MEM_NOC_DISP",
+      "numeric_id": 1003,
+      "id_status": "resolved",
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_LLCC_DISP"
+      ],
+      "bcms": []
+    },
+    "qnm_pcie_disp": {
+      "name": "qnm_pcie_disp",
+      "id": "MASTER_ANOC_PCIE_GEM_NOC_DISP",
+      "numeric_id": 1004,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_LLCC_DISP"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_sh1_disp",
+          "name": "SH1",
+          "voter_index": 1
+        }
+      ]
+    },
+    "llcc_mc_disp": {
+      "name": "llcc_mc_disp",
+      "id": "MASTER_LLCC_DISP",
+      "numeric_id": 1000,
+      "id_status": "resolved",
+      "channels": 4,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_EBI1_DISP"
+      ],
+      "bcms": []
+    },
+    "qnm_mdp_disp": {
+      "name": "qnm_mdp_disp",
+      "id": "MASTER_MDP_DISP",
+      "numeric_id": 1001,
+      "id_status": "resolved",
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_MNOC_HF_MEM_NOC_DISP"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_mm1_disp",
+          "name": "MM1",
+          "voter_index": 1
+        }
+      ]
+    },
+    "qnm_rot_disp": {
+      "name": "qnm_rot_disp",
+      "id": "MASTER_ROTATOR_DISP",
+      "numeric_id": 1005,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "SLAVE_MNOC_SF_MEM_NOC_DISP"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_mm1_disp",
+          "name": "MM1",
+          "voter_index": 1
+        }
+      ]
+    },
+    "qns_a1noc_snoc": {
+      "name": "qns_a1noc_snoc",
+      "id": "SLAVE_A1NOC_SNOC",
+      "numeric_id": 558,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_A1NOC_SNOC"
+      ],
+      "bcms": []
+    },
+    "srvc_aggre1_noc": {
+      "name": "srvc_aggre1_noc",
+      "id": "SLAVE_SERVICE_A1NOC",
+      "numeric_id": 581,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": []
+    },
+    "qns_a2noc_snoc": {
+      "name": "qns_a2noc_snoc",
+      "id": "SLAVE_A2NOC_SNOC",
+      "numeric_id": 560,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_A2NOC_SNOC"
+      ],
+      "bcms": []
+    },
+    "srvc_aggre2_noc": {
+      "name": "srvc_aggre2_noc",
+      "id": "SLAVE_SERVICE_A2NOC",
+      "numeric_id": 582,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": []
+    },
+    "qup0_core_slave": {
+      "name": "qup0_core_slave",
+      "id": "SLAVE_QUP_CORE_0",
+      "numeric_id": 575,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_qup0",
+          "name": "QUP0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qup1_core_slave": {
+      "name": "qup1_core_slave",
+      "id": "SLAVE_QUP_CORE_1",
+      "numeric_id": 576,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_qup1",
+          "name": "QUP1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qup2_core_slave": {
+      "name": "qup2_core_slave",
+      "id": "SLAVE_QUP_CORE_2",
+      "numeric_id": 577,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_qup2",
+          "name": "QUP2",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_ahb2phy0": {
+      "name": "qhs_ahb2phy0",
+      "id": "SLAVE_AHB2PHY_SOUTH",
+      "numeric_id": 513,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_ahb2phy1": {
+      "name": "qhs_ahb2phy1",
+      "id": "SLAVE_AHB2PHY_NORTH",
+      "numeric_id": 514,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_aoss": {
+      "name": "qhs_aoss",
+      "id": "SLAVE_AOSS",
+      "numeric_id": 515,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_camera_cfg": {
+      "name": "qhs_camera_cfg",
+      "id": "SLAVE_CAMERA_CFG",
+      "numeric_id": 516,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_clk_ctl": {
+      "name": "qhs_clk_ctl",
+      "id": "SLAVE_CLK_CTL",
+      "numeric_id": 517,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_compute_cfg": {
+      "name": "qhs_compute_cfg",
+      "id": "SLAVE_CDSP_CFG",
+      "numeric_id": 518,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_CDSP_NOC_CFG"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_cpr_cx": {
+      "name": "qhs_cpr_cx",
+      "id": "SLAVE_RBCPR_CX_CFG",
+      "numeric_id": 519,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_cpr_mmcx": {
+      "name": "qhs_cpr_mmcx",
+      "id": "SLAVE_RBCPR_MMCX_CFG",
+      "numeric_id": 520,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_cpr_mxa": {
+      "name": "qhs_cpr_mxa",
+      "id": "SLAVE_RBCPR_MXA_CFG",
+      "numeric_id": 521,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_cpr_mxc": {
+      "name": "qhs_cpr_mxc",
+      "id": "SLAVE_RBCPR_MXC_CFG",
+      "numeric_id": 522,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_crypto0_cfg": {
+      "name": "qhs_crypto0_cfg",
+      "id": "SLAVE_CRYPTO_0_CFG",
+      "numeric_id": 523,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_cx_rdpm": {
+      "name": "qhs_cx_rdpm",
+      "id": "SLAVE_CX_RDPM",
+      "numeric_id": 524,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_display_cfg": {
+      "name": "qhs_display_cfg",
+      "id": "SLAVE_DISPLAY_CFG",
+      "numeric_id": 525,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_gpuss_cfg": {
+      "name": "qhs_gpuss_cfg",
+      "id": "SLAVE_GFX3D_CFG",
+      "numeric_id": 526,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_imem_cfg": {
+      "name": "qhs_imem_cfg",
+      "id": "SLAVE_IMEM_CFG",
+      "numeric_id": 527,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_ipa": {
+      "name": "qhs_ipa",
+      "id": "SLAVE_IPA_CFG",
+      "numeric_id": 528,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_ipc_router": {
+      "name": "qhs_ipc_router",
+      "id": "SLAVE_IPC_ROUTER_CFG",
+      "numeric_id": 529,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_lpass_cfg": {
+      "name": "qhs_lpass_cfg",
+      "id": "SLAVE_LPASS",
+      "numeric_id": 530,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_CNOC_LPASS_AG_NOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_mss_cfg": {
+      "name": "qhs_mss_cfg",
+      "id": "SLAVE_CNOC_MSS",
+      "numeric_id": 535,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_mx_rdpm": {
+      "name": "qhs_mx_rdpm",
+      "id": "SLAVE_MX_RDPM",
+      "numeric_id": 536,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_pcie0_cfg": {
+      "name": "qhs_pcie0_cfg",
+      "id": "SLAVE_PCIE_0_CFG",
+      "numeric_id": 537,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_pcie1_cfg": {
+      "name": "qhs_pcie1_cfg",
+      "id": "SLAVE_PCIE_1_CFG",
+      "numeric_id": 538,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_pdm": {
+      "name": "qhs_pdm",
+      "id": "SLAVE_PDM",
+      "numeric_id": 539,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_pimem_cfg": {
+      "name": "qhs_pimem_cfg",
+      "id": "SLAVE_PIMEM_CFG",
+      "numeric_id": 540,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_prng": {
+      "name": "qhs_prng",
+      "id": "SLAVE_PRNG",
+      "numeric_id": 541,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_qdss_cfg": {
+      "name": "qhs_qdss_cfg",
+      "id": "SLAVE_QDSS_CFG",
+      "numeric_id": 542,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_qspi": {
+      "name": "qhs_qspi",
+      "id": "SLAVE_QSPI_0",
+      "numeric_id": 543,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_qup0": {
+      "name": "qhs_qup0",
+      "id": "SLAVE_QUP_0",
+      "numeric_id": 544,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_qup1": {
+      "name": "qhs_qup1",
+      "id": "SLAVE_QUP_1",
+      "numeric_id": 545,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_qup2": {
+      "name": "qhs_qup2",
+      "id": "SLAVE_QUP_2",
+      "numeric_id": 546,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_sdc2": {
+      "name": "qhs_sdc2",
+      "id": "SLAVE_SDCC_2",
+      "numeric_id": 547,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_sdc4": {
+      "name": "qhs_sdc4",
+      "id": "SLAVE_SDCC_4",
+      "numeric_id": 548,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_spss_cfg": {
+      "name": "qhs_spss_cfg",
+      "id": "SLAVE_SPSS_CFG",
+      "numeric_id": 549,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_tcsr": {
+      "name": "qhs_tcsr",
+      "id": "SLAVE_TCSR",
+      "numeric_id": 550,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_tlmm": {
+      "name": "qhs_tlmm",
+      "id": "SLAVE_TLMM",
+      "numeric_id": 551,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_tme_cfg": {
+      "name": "qhs_tme_cfg",
+      "id": "SLAVE_TME_CFG",
+      "numeric_id": 552,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_ufs_mem_cfg": {
+      "name": "qhs_ufs_mem_cfg",
+      "id": "SLAVE_UFS_MEM_CFG",
+      "numeric_id": 553,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_usb3_0": {
+      "name": "qhs_usb3_0",
+      "id": "SLAVE_USB3_0",
+      "numeric_id": 554,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_venus_cfg": {
+      "name": "qhs_venus_cfg",
+      "id": "SLAVE_VENUS_CFG",
+      "numeric_id": 555,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_vsense_ctrl_cfg": {
+      "name": "qhs_vsense_ctrl_cfg",
+      "id": "SLAVE_VSENSE_CTRL_CFG",
+      "numeric_id": 556,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qns_a1_noc_cfg": {
+      "name": "qns_a1_noc_cfg",
+      "id": "SLAVE_A1NOC_CFG",
+      "numeric_id": 557,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_A1NOC_CFG"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qns_a2_noc_cfg": {
+      "name": "qns_a2_noc_cfg",
+      "id": "SLAVE_A2NOC_CFG",
+      "numeric_id": 559,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_A2NOC_CFG"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qns_ddrss_cfg": {
+      "name": "qns_ddrss_cfg",
+      "id": "SLAVE_DDRSS_CFG",
+      "numeric_id": 561,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 1,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qns_mnoc_cfg": {
+      "name": "qns_mnoc_cfg",
+      "id": "SLAVE_CNOC_MNOC_CFG",
+      "numeric_id": 568,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_CNOC_MNOC_CFG"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qns_pcie_anoc_cfg": {
+      "name": "qns_pcie_anoc_cfg",
+      "id": "SLAVE_PCIE_ANOC_CFG",
+      "numeric_id": 571,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_PCIE_ANOC_CFG"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qns_snoc_cfg": {
+      "name": "qns_snoc_cfg",
+      "id": "SLAVE_SNOC_CFG",
+      "numeric_id": 573,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_SNOC_CFG"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qxs_imem": {
+      "name": "qxs_imem",
+      "id": "SLAVE_IMEM",
+      "numeric_id": 578,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qxs_pimem": {
+      "name": "qxs_pimem",
+      "id": "SLAVE_PIMEM",
+      "numeric_id": 579,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "srvc_cnoc": {
+      "name": "srvc_cnoc",
+      "id": "SLAVE_SERVICE_CNOC",
+      "numeric_id": 583,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "xs_pcie_0": {
+      "name": "xs_pcie_0",
+      "id": "SLAVE_PCIE_0",
+      "numeric_id": 589,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "xs_pcie_1": {
+      "name": "xs_pcie_1",
+      "id": "SLAVE_PCIE_1",
+      "numeric_id": 590,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "xs_qdss_stm": {
+      "name": "xs_qdss_stm",
+      "id": "SLAVE_QDSS_STM",
+      "numeric_id": 591,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "xs_sys_tcu_cfg": {
+      "name": "xs_sys_tcu_cfg",
+      "id": "SLAVE_TCU",
+      "numeric_id": 592,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_cn0",
+          "name": "CN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qns_gem_noc_cnoc": {
+      "name": "qns_gem_noc_cnoc",
+      "id": "SLAVE_GEM_NOC_CNOC",
+      "numeric_id": 562,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_GEM_NOC_CNOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_sh1",
+          "name": "SH1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qns_llcc": {
+      "name": "qns_llcc",
+      "id": "SLAVE_LLCC",
+      "numeric_id": 565,
+      "id_status": "resolved",
+      "channels": 4,
+      "buswidth": 16,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_LLCC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_sh0",
+          "name": "SH0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qns_pcie": {
+      "name": "qns_pcie",
+      "id": "SLAVE_MEM_NOC_PCIE_SNOC",
+      "numeric_id": 570,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_GEM_NOC_PCIE_SNOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_sh1",
+          "name": "SH1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qhs_lpass_core": {
+      "name": "qhs_lpass_core",
+      "id": "SLAVE_LPASS_CORE_CFG",
+      "numeric_id": 531,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": []
+    },
+    "qhs_lpass_lpi": {
+      "name": "qhs_lpass_lpi",
+      "id": "SLAVE_LPASS_LPI_CFG",
+      "numeric_id": 532,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": []
+    },
+    "qhs_lpass_mpu": {
+      "name": "qhs_lpass_mpu",
+      "id": "SLAVE_LPASS_MPU_CFG",
+      "numeric_id": 533,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": []
+    },
+    "qhs_lpass_top": {
+      "name": "qhs_lpass_top",
+      "id": "SLAVE_LPASS_TOP_CFG",
+      "numeric_id": 534,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": []
+    },
+    "qns_sysnoc": {
+      "name": "qns_sysnoc",
+      "id": "SLAVE_LPASS_SNOC",
+      "numeric_id": 574,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_LPASS_ANOC"
+      ],
+      "bcms": []
+    },
+    "srvc_niu_aml_noc": {
+      "name": "srvc_niu_aml_noc",
+      "id": "SLAVE_SERVICES_LPASS_AML_NOC",
+      "numeric_id": 585,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": []
+    },
+    "srvc_niu_lpass_agnoc": {
+      "name": "srvc_niu_lpass_agnoc",
+      "id": "SLAVE_SERVICE_LPASS_AG_NOC",
+      "numeric_id": 586,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": []
+    },
+    "ebi": {
+      "name": "ebi",
+      "id": "SLAVE_EBI1",
+      "numeric_id": 512,
+      "id_status": "resolved",
+      "channels": 4,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_acv",
+          "name": "ACV",
+          "voter_index": 0
+        },
+        {
+          "variable": "bcm_mc0",
+          "name": "MC0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qns_mem_noc_hf": {
+      "name": "qns_mem_noc_hf",
+      "id": "SLAVE_MNOC_HF_MEM_NOC",
+      "numeric_id": 566,
+      "id_status": "resolved",
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_MNOC_HF_MEM_NOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_mm0",
+          "name": "MM0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qns_mem_noc_sf": {
+      "name": "qns_mem_noc_sf",
+      "id": "SLAVE_MNOC_SF_MEM_NOC",
+      "numeric_id": 567,
+      "id_status": "resolved",
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_MNOC_SF_MEM_NOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_mm1",
+          "name": "MM1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "srvc_mnoc": {
+      "name": "srvc_mnoc",
+      "id": "SLAVE_SERVICE_MNOC",
+      "numeric_id": 584,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": []
+    },
+    "qns_nsp_gemnoc": {
+      "name": "qns_nsp_gemnoc",
+      "id": "SLAVE_CDSP_MEM_NOC",
+      "numeric_id": 569,
+      "id_status": "resolved",
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_COMPUTE_NOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_co0",
+          "name": "CO0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "service_nsp_noc": {
+      "name": "service_nsp_noc",
+      "id": "SLAVE_SERVICE_NSP_NOC",
+      "numeric_id": 580,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": []
+    },
+    "qns_pcie_mem_noc": {
+      "name": "qns_pcie_mem_noc",
+      "id": "SLAVE_ANOC_PCIE_GEM_NOC",
+      "numeric_id": 572,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_ANOC_PCIE_GEM_NOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_sn7",
+          "name": "SN7",
+          "voter_index": 0
+        }
+      ]
+    },
+    "srvc_pcie_aggre_noc": {
+      "name": "srvc_pcie_aggre_noc",
+      "id": "SLAVE_SERVICE_PCIE_ANOC",
+      "numeric_id": 587,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": []
+    },
+    "qns_gemnoc_gc": {
+      "name": "qns_gemnoc_gc",
+      "id": "SLAVE_SNOC_GEM_NOC_GC",
+      "numeric_id": 563,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 8,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_SNOC_GC_MEM_NOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_sn1",
+          "name": "SN1",
+          "voter_index": 0
+        }
+      ]
+    },
+    "qns_gemnoc_sf": {
+      "name": "qns_gemnoc_sf",
+      "id": "SLAVE_SNOC_GEM_NOC_SF",
+      "numeric_id": 564,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 16,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_SNOC_SF_MEM_NOC"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_sn0",
+          "name": "SN0",
+          "voter_index": 0
+        }
+      ]
+    },
+    "srvc_snoc": {
+      "name": "srvc_snoc",
+      "id": "SLAVE_SERVICE_SNOC",
+      "numeric_id": 588,
+      "id_status": "resolved",
+      "channels": 1,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": []
+    },
+    "qns_llcc_disp": {
+      "name": "qns_llcc_disp",
+      "id": "SLAVE_LLCC_DISP",
+      "numeric_id": 1513,
+      "id_status": "resolved",
+      "channels": 4,
+      "buswidth": 16,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_LLCC_DISP"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_sh0_disp",
+          "name": "SH0",
+          "voter_index": 1
+        }
+      ]
+    },
+    "ebi_disp": {
+      "name": "ebi_disp",
+      "id": "SLAVE_EBI1_DISP",
+      "numeric_id": 1512,
+      "id_status": "resolved",
+      "channels": 4,
+      "buswidth": 4,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 0,
+      "link_initializer_count": 0,
+      "uninitialized_link_slots": 0,
+      "links": [],
+      "bcms": [
+        {
+          "variable": "bcm_acv_disp",
+          "name": "ACV",
+          "voter_index": 1
+        },
+        {
+          "variable": "bcm_mc0_disp",
+          "name": "MC0",
+          "voter_index": 1
+        }
+      ]
+    },
+    "qns_mem_noc_hf_disp": {
+      "name": "qns_mem_noc_hf_disp",
+      "id": "SLAVE_MNOC_HF_MEM_NOC_DISP",
+      "numeric_id": 1514,
+      "id_status": "resolved",
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_MNOC_HF_MEM_NOC_DISP"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_mm0_disp",
+          "name": "MM0",
+          "voter_index": 1
+        }
+      ]
+    },
+    "qns_mem_noc_sf_disp": {
+      "name": "qns_mem_noc_sf_disp",
+      "id": "SLAVE_MNOC_SF_MEM_NOC_DISP",
+      "numeric_id": 1515,
+      "id_status": "resolved",
+      "channels": 2,
+      "buswidth": 32,
+      "init_avg": null,
+      "init_peak": null,
+      "init_floor_status": "not_assigned_in_waipio_c",
+      "num_links": 1,
+      "link_initializer_count": 1,
+      "uninitialized_link_slots": 0,
+      "links": [
+        "MASTER_MNOC_SF_MEM_NOC_DISP"
+      ],
+      "bcms": [
+        {
+          "variable": "bcm_mm1_disp",
+          "name": "MM1",
+          "voter_index": 1
+        }
+      ]
+    }
+  },
+  "bcms": [
+    {
+      "variable": "bcm_acv",
+      "name": "ACV",
+      "voter_index": 0,
+      "enable_mask": 8,
+      "perf_mode_mask": 2,
+      "vote_scale": 1000,
+      "keepalive": false,
+      "keepalive_early": false,
+      "nodes": [
+        "ebi"
+      ],
+      "command_db": {
+        "address": 327768,
+        "unit": 1,
+        "width": 0,
+        "vcd": 11,
+        "aux_hex": "0100000000000b00",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "verified_in_saved_aux"
+      }
+    },
+    {
+      "variable": "bcm_ce0",
+      "name": "CE0",
+      "voter_index": 0,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "vote_scale": 1000,
+      "keepalive": false,
+      "keepalive_early": false,
+      "nodes": [
+        "qxm_crypto"
+      ],
+      "command_db": {
+        "address": 327740,
+        "unit": 7935,
+        "width": 8,
+        "vcd": 6,
+        "aux_hex": "ff1e000008000600",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "verified_in_saved_aux"
+      }
+    },
+    {
+      "variable": "bcm_cn0",
+      "name": "CN0",
+      "voter_index": 0,
+      "enable_mask": 1,
+      "perf_mode_mask": 0,
+      "vote_scale": 1000,
+      "keepalive": true,
+      "keepalive_early": false,
+      "nodes": [
+        "qnm_gemnoc_cnoc",
+        "qnm_gemnoc_pcie",
+        "qhs_ahb2phy0",
+        "qhs_ahb2phy1",
+        "qhs_aoss",
+        "qhs_camera_cfg",
+        "qhs_clk_ctl",
+        "qhs_compute_cfg",
+        "qhs_cpr_cx",
+        "qhs_cpr_mmcx",
+        "qhs_cpr_mxa",
+        "qhs_cpr_mxc",
+        "qhs_crypto0_cfg",
+        "qhs_cx_rdpm",
+        "qhs_display_cfg",
+        "qhs_gpuss_cfg",
+        "qhs_imem_cfg",
+        "qhs_ipa",
+        "qhs_ipc_router",
+        "qhs_lpass_cfg",
+        "qhs_mss_cfg",
+        "qhs_mx_rdpm",
+        "qhs_pcie0_cfg",
+        "qhs_pcie1_cfg",
+        "qhs_pdm",
+        "qhs_pimem_cfg",
+        "qhs_prng",
+        "qhs_qdss_cfg",
+        "qhs_qspi",
+        "qhs_qup0",
+        "qhs_qup1",
+        "qhs_qup2",
+        "qhs_sdc2",
+        "qhs_sdc4",
+        "qhs_spss_cfg",
+        "qhs_tcsr",
+        "qhs_tlmm",
+        "qhs_tme_cfg",
+        "qhs_ufs_mem_cfg",
+        "qhs_usb3_0",
+        "qhs_venus_cfg",
+        "qhs_vsense_ctrl_cfg",
+        "qns_a1_noc_cfg",
+        "qns_a2_noc_cfg",
+        "qns_ddrss_cfg",
+        "qns_mnoc_cfg",
+        "qns_pcie_anoc_cfg",
+        "qns_snoc_cfg",
+        "qxs_imem",
+        "qxs_pimem",
+        "srvc_cnoc",
+        "xs_pcie_0",
+        "xs_pcie_1",
+        "xs_qdss_stm",
+        "xs_sys_tcu_cfg"
+      ],
+      "command_db": {
+        "address": 327736,
+        "unit": 140000,
+        "width": 4,
+        "vcd": 5,
+        "aux_hex": "e022020004000500",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "verified_in_saved_aux"
+      }
+    },
+    {
+      "variable": "bcm_co0",
+      "name": "CO0",
+      "voter_index": 0,
+      "enable_mask": 1,
+      "perf_mode_mask": 0,
+      "vote_scale": 1000,
+      "keepalive": false,
+      "keepalive_early": false,
+      "nodes": [
+        "qxm_nsp",
+        "qns_nsp_gemnoc"
+      ],
+      "command_db": {
+        "address": 327760,
+        "unit": 2740000,
+        "width": 64,
+        "vcd": 9,
+        "aux_hex": "20cf290040000900",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "verified_in_saved_aux"
+      }
+    },
+    {
+      "variable": "bcm_mc0",
+      "name": "MC0",
+      "voter_index": 0,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "vote_scale": 1000,
+      "keepalive": true,
+      "keepalive_early": false,
+      "nodes": [
+        "ebi"
+      ],
+      "command_db": {
+        "address": 327680,
+        "unit": 3200000,
+        "width": 16,
+        "vcd": 0,
+        "aux_hex": "00d4300010000000",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "verified_in_saved_aux"
+      }
+    },
+    {
+      "variable": "bcm_mm0",
+      "name": "MM0",
+      "voter_index": 0,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "vote_scale": 1000,
+      "keepalive": false,
+      "keepalive_early": true,
+      "nodes": [
+        "qns_mem_noc_hf"
+      ],
+      "command_db": {
+        "address": 327728,
+        "unit": 2350000,
+        "width": 64,
+        "vcd": 4,
+        "aux_hex": "b0db230040000400",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "verified_in_saved_aux"
+      }
+    },
+    {
+      "variable": "bcm_mm1",
+      "name": "MM1",
+      "voter_index": 0,
+      "enable_mask": 1,
+      "perf_mode_mask": 0,
+      "vote_scale": 1000,
+      "keepalive": false,
+      "keepalive_early": false,
+      "nodes": [
+        "qnm_camnoc_hf",
+        "qnm_camnoc_icp",
+        "qnm_camnoc_sf",
+        "qnm_mdp",
+        "qnm_mnoc_cfg",
+        "qnm_rot",
+        "qnm_vapss_hcp",
+        "qnm_video",
+        "qnm_video_cv_cpu",
+        "qnm_video_cvp",
+        "qnm_video_v_cpu",
+        "qns_mem_noc_sf"
+      ],
+      "command_db": {
+        "address": 327732,
+        "unit": 2350000,
+        "width": 64,
+        "vcd": 4,
+        "aux_hex": "b0db230040000400",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "verified_in_saved_aux"
+      }
+    },
+    {
+      "variable": "bcm_qup0",
+      "name": "QUP0",
+      "voter_index": 0,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "vote_scale": 1,
+      "keepalive": false,
+      "keepalive_early": true,
+      "nodes": [
+        "qup0_core_slave"
+      ],
+      "command_db": {
+        "address": 327780,
+        "unit": 20,
+        "width": 4,
+        "vcd": 8,
+        "aux_hex": "1400000004000800",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "verified_in_saved_aux"
+      }
+    },
+    {
+      "variable": "bcm_qup1",
+      "name": "QUP1",
+      "voter_index": 0,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "vote_scale": 1,
+      "keepalive": false,
+      "keepalive_early": true,
+      "nodes": [
+        "qup1_core_slave"
+      ],
+      "command_db": {
+        "address": 327752,
+        "unit": 20,
+        "width": 4,
+        "vcd": 8,
+        "aux_hex": "1400000004000800",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "verified_in_saved_aux"
+      }
+    },
+    {
+      "variable": "bcm_qup2",
+      "name": "QUP2",
+      "voter_index": 0,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "vote_scale": 1,
+      "keepalive": false,
+      "keepalive_early": true,
+      "nodes": [
+        "qup2_core_slave"
+      ],
+      "command_db": {
+        "address": 327756,
+        "unit": 20,
+        "width": 4,
+        "vcd": 8,
+        "aux_hex": "1400000004000800",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "verified_in_saved_aux"
+      }
+    },
+    {
+      "variable": "bcm_sh0",
+      "name": "SH0",
+      "voter_index": 0,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "vote_scale": 1000,
+      "keepalive": true,
+      "keepalive_early": false,
+      "nodes": [
+        "qns_llcc"
+      ],
+      "command_db": {
+        "address": 327684,
+        "unit": 4200000,
+        "width": 64,
+        "vcd": 1,
+        "aux_hex": "4016400040000100",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "verified_in_saved_aux"
+      }
+    },
+    {
+      "variable": "bcm_sh1",
+      "name": "SH1",
+      "voter_index": 0,
+      "enable_mask": 1,
+      "perf_mode_mask": 0,
+      "vote_scale": 1000,
+      "keepalive": false,
+      "keepalive_early": false,
+      "nodes": [
+        "alm_gpu_tcu",
+        "alm_sys_tcu",
+        "qnm_nsp_gemnoc",
+        "qnm_pcie",
+        "qnm_snoc_gc",
+        "qns_gem_noc_cnoc",
+        "qns_pcie"
+      ],
+      "command_db": {
+        "address": 327688,
+        "unit": 4200000,
+        "width": 64,
+        "vcd": 1,
+        "aux_hex": "4016400040000100",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "verified_in_saved_aux"
+      }
+    },
+    {
+      "variable": "bcm_sn0",
+      "name": "SN0",
+      "voter_index": 0,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "vote_scale": 1000,
+      "keepalive": true,
+      "keepalive_early": false,
+      "nodes": [
+        "qns_gemnoc_sf"
+      ],
+      "command_db": {
+        "address": 327696,
+        "unit": 530000,
+        "width": 16,
+        "vcd": 3,
+        "aux_hex": "5016080010000300",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "verified_in_saved_aux"
+      }
+    },
+    {
+      "variable": "bcm_sn1",
+      "name": "SN1",
+      "voter_index": 0,
+      "enable_mask": 1,
+      "perf_mode_mask": 0,
+      "vote_scale": 1000,
+      "keepalive": false,
+      "keepalive_early": false,
+      "nodes": [
+        "qhm_gic",
+        "qxm_pimem",
+        "xm_gic",
+        "qns_gemnoc_gc"
+      ],
+      "command_db": {
+        "address": 327700,
+        "unit": 530000,
+        "width": 16,
+        "vcd": 3,
+        "aux_hex": "5016080010000300",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "verified_in_saved_aux"
+      }
+    },
+    {
+      "variable": "bcm_sn2",
+      "name": "SN2",
+      "voter_index": 0,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "vote_scale": 1000,
+      "keepalive": false,
+      "keepalive_early": false,
+      "nodes": [
+        "qnm_aggre1_noc"
+      ],
+      "command_db": {
+        "address": 327704,
+        "unit": 530000,
+        "width": 16,
+        "vcd": 3,
+        "aux_hex": "5016080010000300",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "verified_in_saved_aux"
+      }
+    },
+    {
+      "variable": "bcm_sn3",
+      "name": "SN3",
+      "voter_index": 0,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "vote_scale": 1000,
+      "keepalive": false,
+      "keepalive_early": false,
+      "nodes": [
+        "qnm_aggre2_noc"
+      ],
+      "command_db": {
+        "address": 327708,
+        "unit": 530000,
+        "width": 16,
+        "vcd": 3,
+        "aux_hex": "5016080010000300",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "verified_in_saved_aux"
+      }
+    },
+    {
+      "variable": "bcm_sn4",
+      "name": "SN4",
+      "voter_index": 0,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "vote_scale": 1000,
+      "keepalive": false,
+      "keepalive_early": false,
+      "nodes": [
+        "qnm_lpass_noc"
+      ],
+      "command_db": {
+        "address": 327712,
+        "unit": 530000,
+        "width": 16,
+        "vcd": 3,
+        "aux_hex": "5016080010000300",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "verified_in_saved_aux"
+      }
+    },
+    {
+      "variable": "bcm_sn7",
+      "name": "SN7",
+      "voter_index": 0,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "vote_scale": 1000,
+      "keepalive": false,
+      "keepalive_early": false,
+      "nodes": [
+        "qns_pcie_mem_noc"
+      ],
+      "command_db": {
+        "address": 327724,
+        "unit": 530000,
+        "width": 16,
+        "vcd": 3,
+        "aux_hex": "5016080010000300",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "verified_in_saved_aux"
+      }
+    },
+    {
+      "variable": "bcm_acv_disp",
+      "name": "ACV",
+      "voter_index": 1,
+      "enable_mask": 1,
+      "perf_mode_mask": 2,
+      "vote_scale": 1000,
+      "keepalive": false,
+      "keepalive_early": false,
+      "nodes": [
+        "ebi_disp"
+      ],
+      "command_db": {
+        "address": 327768,
+        "unit": 1,
+        "width": 0,
+        "vcd": 11,
+        "aux_hex": "0100000000000b00",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "shared_name_geometry_verified_not_voter_runtime"
+      }
+    },
+    {
+      "variable": "bcm_mc0_disp",
+      "name": "MC0",
+      "voter_index": 1,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "vote_scale": 1000,
+      "keepalive": false,
+      "keepalive_early": false,
+      "nodes": [
+        "ebi_disp"
+      ],
+      "command_db": {
+        "address": 327680,
+        "unit": 3200000,
+        "width": 16,
+        "vcd": 0,
+        "aux_hex": "00d4300010000000",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "shared_name_geometry_verified_not_voter_runtime"
+      }
+    },
+    {
+      "variable": "bcm_mm0_disp",
+      "name": "MM0",
+      "voter_index": 1,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "vote_scale": 1000,
+      "keepalive": false,
+      "keepalive_early": false,
+      "nodes": [
+        "qns_mem_noc_hf_disp"
+      ],
+      "command_db": {
+        "address": 327728,
+        "unit": 2350000,
+        "width": 64,
+        "vcd": 4,
+        "aux_hex": "b0db230040000400",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "shared_name_geometry_verified_not_voter_runtime"
+      }
+    },
+    {
+      "variable": "bcm_mm1_disp",
+      "name": "MM1",
+      "voter_index": 1,
+      "enable_mask": 1,
+      "perf_mode_mask": 0,
+      "vote_scale": 1000,
+      "keepalive": false,
+      "keepalive_early": false,
+      "nodes": [
+        "qnm_mdp_disp",
+        "qnm_rot_disp",
+        "qns_mem_noc_sf_disp"
+      ],
+      "command_db": {
+        "address": 327732,
+        "unit": 2350000,
+        "width": 64,
+        "vcd": 4,
+        "aux_hex": "b0db230040000400",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "shared_name_geometry_verified_not_voter_runtime"
+      }
+    },
+    {
+      "variable": "bcm_sh0_disp",
+      "name": "SH0",
+      "voter_index": 1,
+      "enable_mask": 0,
+      "perf_mode_mask": 0,
+      "vote_scale": 1000,
+      "keepalive": false,
+      "keepalive_early": false,
+      "nodes": [
+        "qns_llcc_disp"
+      ],
+      "command_db": {
+        "address": 327684,
+        "unit": 4200000,
+        "width": 64,
+        "vcd": 1,
+        "aux_hex": "4016400040000100",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "shared_name_geometry_verified_not_voter_runtime"
+      }
+    },
+    {
+      "variable": "bcm_sh1_disp",
+      "name": "SH1",
+      "voter_index": 1,
+      "enable_mask": 1,
+      "perf_mode_mask": 0,
+      "vote_scale": 1000,
+      "keepalive": false,
+      "keepalive_early": false,
+      "nodes": [
+        "qnm_pcie_disp"
+      ],
+      "command_db": {
+        "address": 327688,
+        "unit": 4200000,
+        "width": 64,
+        "vcd": 1,
+        "aux_hex": "4016400040000100",
+        "source": "logs/yudi-log-22743C62/kmsg-stream.txt",
+        "status": "shared_name_geometry_verified_not_voter_runtime"
+      }
+    }
+  ],
+  "floor_semantics": {
+    "source_commit": "202c7eaa479bdee197467e5e9c044a0d07234bf6",
+    "sources": [
+      "drivers/interconnect/core.c:icc_node_add/aggregate_requests/icc_sync_state",
+      "drivers/interconnect/qcom/icc-rpmh.c:qcom_icc_get_bw_stub/probe"
+    ],
+    "stock_qcom_get_bw": "qcom_icc_get_bw_stub sets *avg=0 and *peak=0",
+    "before_sync": "aggregate_requests maxes each result with init_avg/init_peak",
+    "at_sync": "icc_sync_state clears nonzero init_avg/init_peak and recomputes",
+    "waipio_c_explicit_assignments": 0,
+    "xnu_runtime_observed": false,
+    "warning": "Zero is source-proven for the stock Linux qcom get_bw stub, not an observation of the XNU port or all provider implementations."
+  },
+  "aux_coverage": {
+    "apps_total": 18,
+    "apps_verified": 18,
+    "apps_missing": 0,
+    "display_total": 6,
+    "display_shared_aux": 6,
+    "display_missing_aux": 0,
+    "missing_names": [],
+    "source_scope": "merged read-only command-db aux; not a current vote",
+    "voter_semantics": "Linux qcom_icc_bcm_init reads command-db by BCM name before selecting qp->voters[voter_idx]; voter1 reuses same-name geometry. Its TCS, requests and completion remain separate."
+  },
+  "model_import": {
+    "voter_index": 0,
+    "nodes": 150,
+    "bcms_total": 18,
+    "bcms_importable": 18,
+    "bcms_blocked": 0,
+    "blocked_names": [],
+    "importable_variables": [
+      "bcm_acv",
+      "bcm_ce0",
+      "bcm_cn0",
+      "bcm_co0",
+      "bcm_mc0",
+      "bcm_mm0",
+      "bcm_mm1",
+      "bcm_qup0",
+      "bcm_qup1",
+      "bcm_qup2",
+      "bcm_sh0",
+      "bcm_sh1",
+      "bcm_sn0",
+      "bcm_sn1",
+      "bcm_sn2",
+      "bcm_sn3",
+      "bcm_sn4",
+      "bcm_sn7"
+    ],
+    "floor_policy": "explicit_zero",
+    "init_floor_provenance": "explicit_zero_assumption_not_source_fact",
+    "all_client_requests_complete": false,
+    "missing_client_requests": [
+      "all_runtime_clients_not_enumerated"
+    ],
+    "recomputed_aggregate_ready": false,
+    "send_allowed": false,
+    "note": "Importable means geometry plus saved aux is sufficient to construct an offline model object. It does not mean current shared votes, complete clients, ownership or a valid DDR commit."
+  }
+}
