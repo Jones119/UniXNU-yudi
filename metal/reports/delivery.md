@@ -87,7 +87,7 @@ cd /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal
 - 邮箱路径（`Gpu::mailboxMethod`）未在 host 模拟；本轮覆盖 tunnel 路径。
 - 四个 GAP 的完整阻塞矩阵见 [METAL-5](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/reports/missing-selectors-structures.md#35-adreno-user-client-wire-契约缺口metal-5)：均不阻塞当前 E1/E2；17/18/16 只阻塞各自对应的优先级、诊断、外部内存子项；15 的 yudi 真值是 Turnip 初始化的硬前置。
 - 未修改共享 `Adreno740`；本轮对它的结论是静态阅读，不是内核路径执行证明。
-- **Query `NativeAdrenoParamsHostImport` 一致性：未修复（2026-12-13 复核）**。固定证据确认该位在 `NativeAdrenoUserClient::query()` 无条件置位，但 AGX/tunnel 的 16 由 wrapper 实现、mailbox/独立 `NativeAdrenoGpuClient` 不支持，且尚不能确定该位应表示核心能力、入口能力还是任务能力。本轮未改 Query、未改 `AdrenoMetal`、未新增 fake 假设测试；详见 [专项复核](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/reports/missing-selectors-structures.md#352-query-nativeadrenoparamshostimport-专项复核2026-12-13未修复)。组件仍为 `2b49dd4`，patch 与 SHA-256 不变。
+- **Query `NativeAdrenoParamsHostImport` 一致性：未修复，owner 决策 OPEN（2026-12-13 复核）**。核心 `query()/dispatch()` 无 task/入口上下文；AGX、mailbox、`NativeAdrenoGpuClient` 外层各自有连接上下文。决策单 A（核心 dispatch 能力）/B（当前连接 task 级能力，推荐 B）、最小改动位置和测试计划见 [专项复核与 owner 决策单](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/reports/missing-selectors-structures.md#352-query-nativeadrenoparamshostimport-专项复核2026-12-13未修复)。本轮未改 Query、未改 `AdrenoMetal`、未新增 fake 假设测试；组件仍为 `2b49dd4`，patch 与 SHA-256 不变。
 
 ## 6. 需要集成会话合并的公共改动
 
