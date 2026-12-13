@@ -1046,6 +1046,8 @@ static void test_generation_changes_are_never_safe_reject(void)
     assert(fake.calls == 1);
     assert(binding.last_result.generation_changed_after_send == 1);
     assert(binding.last_result.partial_send == 1);
+    assert(binding.last_result.succeeded_segments == 1);
+    assert(binding.last_result.segments_done == 0);
     assert(binding.last_result.retained == 1);
     assert(binding.last_result.hardware_retained == 1);
     assert(binding.last_result.safe_reject == 0);
@@ -1065,6 +1067,7 @@ static void test_generation_changes_are_never_safe_reject(void)
     assert(binding.last_result.partial_send == 1);
     assert(binding.last_result.safe_reject == 0);
     assert(binding.last_result.segments_done == 1);
+    assert(binding.last_result.succeeded_segments == 2);
     free(l);
 }
 

@@ -53,7 +53,8 @@ static int commit_plan_error(int rc)
 
 static void commit_mark_partial(YudiIccCommitResult *out)
 {
-    out->segments_done = out->succeeded_segments;
+    /* segments_done is the transaction's confirmed next_segment; the number
+     * of individually completed payloads is tracked separately. */
     out->partial_send = out->transport_calls > 0 && !out->complete;
     out->ledger_unsynced = 1;
 }
@@ -264,6 +265,10 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
             exec.completion_seen = complete;
             break;
         }
+        /* The payload itself completed even if the generation changed just
+         * after return. Count it as succeeded, but let exec_done withhold the
+         * transaction advance when generation is stale. */
+        ++out->succeeded_segments;
         rc = yudi_icc_txn_exec_done(&exec, segment, after_generation,
                                     transport_rc, complete, cleanup_rc);
         if (rc != YUDI_ICC_TXN_OK) {
@@ -276,14 +281,11 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
             return YUDI_ICC_COMMIT_ERR_STATE;
         }
         if (exec.state == YUDI_ICC_TXN_EXEC_COMPLETE) {
-            ++out->succeeded_segments;
             out->segments_done = exec.next_segment;
             break;
         }
         if (exec.state == YUDI_ICC_TXN_EXEC_RETAINED) break;
-        /* A segment only reaches READY when transport, completion, cleanup
-         * and generation all succeeded. */
-        ++out->succeeded_segments;
+        /* The transaction advanced only when generation was still current. */
         out->segments_done = exec.next_segment;
     }
 
