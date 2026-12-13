@@ -1,21 +1,15 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /* Gated ICC/RSC aggregate commit orchestration.
  *
- * This module connects the provider ledger and the transaction planner to a
- * platform-owned transport. It performs no MMIO, RPMh or DDR access itself and
- * never grants permission: the transport is the only writer and must prove
- * real hardware completion. A commit is reported successful only when every
- * planned payload completed, the ledger generation and census stayed current
- * and the platform commit evidence was accepted by the ledger.
- *
- * The GMU-facing contract remains int ddr_commit(void *cookie, uint32_t
- * ib_kbps); yudi_icc_commit_ddr() has exactly that signature and returns 0 only
- * after the checks above pass. It does not invent completion. */
+ * This module has no GMU, MMIO, RPMh or DDR dependency. The platform
+ * transport is the only writer and must report explicitly whether each
+ * payload was not submitted, submitted, or whether that fact is unknown.
+ * A successful commit requires every planned payload to complete and the
+ * platform proof to be accepted by the ledger. */
 #ifndef YUDI_ICC_COMMIT_H
 #define YUDI_ICC_COMMIT_H
 
 #include <stdint.h>
-#include "yudi_gmu.h"
 #include "yudi_icc_txn.h"
 #include "yudi_provider_ledger.h"
 #include "yudi_voter_model.h"
@@ -26,9 +20,6 @@ extern "C" {
 
 enum {
     YUDI_ICC_COMMIT_MAX_COMMANDS = YUDI_ICC_TXN_MAX_COMMANDS,
-    /* Stock RPMh uses a 10 s timeout. Durations outside this bound are
-     * rejected instead of being clamped, so a caller cannot silently extend
-     * a hardware wait. */
     YUDI_ICC_COMMIT_MAX_TIMEOUT_US = 10000000u,
     YUDI_ICC_COMMIT_DEFAULT_TIMEOUT_US = 1000000u,
 };
@@ -43,104 +34,102 @@ enum {
     YUDI_ICC_COMMIT_ERR_COMMIT = -75,
 };
 
-/* Classification of the last transport segment. The detailed ICC error code
- * stays in YudiIccCommitResult.transport_rc / the caller's binding; this enum
- * only tells ddr_commit which S1 result to return. */
+/* Neutral transport results. The numeric pending/timeout/rejected values
+ * intentionally match the board DDR convention, but this core never includes
+ * or depends on the GMU header. */
+enum {
+    YUDI_ICC_XFER_OK = 0,
+    YUDI_ICC_XFER_PENDING = 1,
+    YUDI_ICC_XFER_TIMEOUT = 2,
+    YUDI_ICC_XFER_REJECTED = 3,
+};
+
+/* Explicit per-call submission evidence. UNKNOWN is zero so a zero-initialized
+ * output can never be mistaken for a deterministic non-submission. */
+typedef enum {
+    YUDI_ICC_SUBMISSION_UNKNOWN = 0,
+    YUDI_ICC_SUBMISSION_NOT_SUBMITTED = 1,
+    YUDI_ICC_SUBMISSION_SUBMITTED = 2,
+} YudiIccSubmission;
+
 typedef enum {
     YUDI_ICC_COMMIT_STATUS_NONE = 0,
     YUDI_ICC_COMMIT_STATUS_COMMITTED = 1,
-    YUDI_ICC_COMMIT_STATUS_PENDING = 2,
-    YUDI_ICC_COMMIT_STATUS_TIMEOUT = 3,
-    YUDI_ICC_COMMIT_STATUS_FAILED = 4,
+    YUDI_ICC_COMMIT_STATUS_NO_CHANGE = 2,
+    YUDI_ICC_COMMIT_STATUS_REJECTED = 3,
+    YUDI_ICC_COMMIT_STATUS_PENDING = 4,
+    YUDI_ICC_COMMIT_STATUS_TIMEOUT = 5,
+    YUDI_ICC_COMMIT_STATUS_FAILED = 6,
+    YUDI_ICC_COMMIT_STATUS_PROTOCOL = 7,
 } YudiIccCommitStatus;
 
 typedef struct {
     uint32_t timeout_us;
-    /* Optional exact baseline from an earlier confirmed batch. A no-change
-     * decision additionally requires baseline_confirmed and
-     * rsc_freshness_confirmed in the transaction evidence. */
     const YudiVmCmd *baseline;
     unsigned baseline_count;
 } YudiIccCommitConfig;
 
 typedef struct {
-    /* Send one planned payload through the platform transport. Return 0 only
-     * after the hardware finished. Report YUDI_GMU_DDR_PENDING or
-     * YUDI_GMU_DDR_TIMEOUT when the request was submitted but completion was
-     * not proven; these values are forwarded unchanged by ddr_commit(). Any
-     * other nonzero value is a hard failure. *complete must be 1 only for
-     * proven completion; an unknown value (for example 2) is not success.
-     * *cleanup_rc reports the release step and must be 0 before another
-     * payload may run. proof is platform-owned: the transport may update
-     * rsc_generation, ownership/lock/order and freshness. This module only
-     * fills completion, ledger generation, observed generation and voter. */
+    /* Send one planned payload. Return 0 only after proven completion.
+     * PENDING/TIMEOUT/REJECTED use the neutral XFER values. Every call must
+     * set *submission to NOT_SUBMITTED or SUBMITTED; leaving it zero means
+     * UNKNOWN and is treated as "may have been written".
+     *
+     * NOT_SUBMITTED is valid only with XFER_REJECTED, complete==0,
+     * cleanup_rc==0 and an unchanged generation. complete==1, cleanup
+     * failure, XFER_OK or PENDING/TIMEOUT together with NOT_SUBMITTED are
+     * protocol violations. proof is platform-owned. */
     int (*send_segment)(void *cookie, unsigned tcs,
                         const YudiVmCmd *commands,
                         const YudiIccTxnSegment *segment,
                         uint32_t timeout_us, uint32_t observed_generation,
                         YudiPlPlatformEvidence *proof,
-                        unsigned *complete, int *cleanup_rc);
+                        unsigned *submission, unsigned *complete,
+                        int *cleanup_rc);
     void *cookie;
 } YudiIccCommitTransport;
 
 typedef struct {
-    uint32_t command_count, segment_count, segments_done;
+    uint32_t command_count, segment_count;
     uint32_t ledger_generation;
+    uint32_t transport_calls, submitted_segments, succeeded_segments;
+    uint32_t segments_done;
+    /* active/last segment index, or -1 before planning/no-change. */
+    int active_segment, last_segment;
     int transport_rc, cleanup_rc;
-    uint8_t status; /* YudiIccCommitStatus of the last segment */
-    uint8_t sent, no_change, complete, retained;
+    unsigned last_complete;      /* complete output of the last transport call */
+    uint8_t status;               /* YudiIccCommitStatus */
+    uint8_t submission;           /* last call's YudiIccSubmission */
+    uint8_t sent;                 /* at least one SUBMITTED or UNKNOWN call */
+    uint8_t no_change, complete;
+    /* retained: transaction/TCS state must not be released or blindly retried.
+     * hardware_retained: a possibly active/half-written payload also needs
+     * physical resource retention. ledger_unsynced: no successful
+     * yudi_pl_observe_commit publication; independent of hardware retention. */
+    uint8_t retained, hardware_retained, ledger_unsynced;
+    uint8_t partial_send;         /* non-complete batch with a succeeded, SUBMITTED or UNKNOWN payload */
+    uint8_t generation_changed_after_send;
+    uint8_t protocol_error;
+    /* True only for deterministic pre-write rejection (or explicit
+     * NOT_SUBMITTED with no prior success, clean cleanup and no generation
+     * change after a call). The GMU adapter may map this to retryable 3. */
+    uint8_t safe_reject;
 } YudiIccCommitResult;
 
-/* Build one voter's sorted aggregate command template from a recomputed
- * ledger. Only nodes referenced by an occupied request are marked for the AMC
- * commit list, matching qcom_icc_pre_aggregate() semantics. capacity must be
- * at least YUDI_VM_MAX_BCMS. No transport or ledger publication occurs. */
 int yudi_icc_commit_build(YudiProviderLedger *, unsigned bucket,
                           uint32_t tcs_wait_mask, YudiVmCmd *commands,
                           unsigned capacity, unsigned *count);
 
-/* Plan and execute one fully gated commit. The transaction evidence must be
- * internally consistent and match the live ledger generation, census and
- * voter. On success the platform proof is handed to
- * yudi_pl_observe_commit(); on any failure the ledger is not advanced and the
- * caller must retain RSC resources. This function never programs RSC. */
+/* Plan and execute one gated commit. OK + no_change means the exact baseline
+ * is already fresh and no transport call was made. OK without no_change means
+ * all payloads completed and the ledger accepted the platform proof. On every
+ * return, inspect retained/hardware_retained/ledger_unsynced independently. */
 int yudi_icc_commit_run(YudiProviderLedger *, const YudiIccTxnEvidence *,
                         const YudiIccCommitTransport *,
                         YudiPlPlatformEvidence *proof,
                         unsigned bucket, uint32_t tcs_wait_mask,
                         unsigned tcs, const YudiIccCommitConfig *,
                         YudiIccCommitResult *);
-
-/* Bound adapter for YudiGmuOps.ddr_commit. The ledger must already contain an
- * active request for (client_id, node_id) whose peak_kbps equals ib_kbps, and
- * the platform proof must be initialized before the call. A no-change skip is
- * not accepted here: the GMU release requires a proven commit.
- *
- * Return values use the S1 convention without changing its meaning:
- * YUDI_GMU_DDR_COMMITTED (0) only after a proven write, YUDI_GMU_DDR_TIMEOUT
- * (2) for a transport timeout, YUDI_GMU_DDR_PENDING (1) for submitted but
- * unproven completion (including a no-change skip), and the fine-grained
- * negative YUDI_ICC_COMMIT_ERR_* value for every other failure. The detailed
- * cause is also stored in the binding's last_* fields for logging. */
-typedef struct {
-    YudiProviderLedger *ledger;
-    YudiIccTxnEvidence evidence;
-    YudiIccCommitTransport transport;
-    YudiPlPlatformEvidence proof;
-    uint32_t client_id, node_id;
-    unsigned bucket, tcs;
-    uint32_t tcs_wait_mask, timeout_us;
-    const YudiVmCmd *baseline;
-    unsigned baseline_count;
-    /* Last-call attribution for logs. ddr_commit() may return 1/2 instead of
-     * the detailed ICC error; this keeps the original code and transport
-     * status available without changing the GMU signature. */
-    int last_error, last_transport_rc, last_cleanup_rc;
-    uint8_t last_status; /* YudiIccCommitStatus */
-} YudiIccCommitBinding;
-
-void yudi_icc_commit_binding_init(YudiIccCommitBinding *);
-int yudi_icc_commit_ddr(void *cookie, uint32_t ib_kbps);
 
 #ifdef __cplusplus
 }
