@@ -24,7 +24,7 @@ static void default_config(YudiGpuRingConfig *config)
     config->rb_rptr_addr = 0x804;
     config->rb_rptr = 0x806;
     config->rb_wptr = 0x807;
-    config->rb_scratch = 0x885;
+    config->rb_scratch = 0;
     config->ring_bytes = 8192;
     config->block_bytes = 32;
     config->fence_word_offset = 4;
@@ -75,7 +75,7 @@ static void test_program_and_submit(void)
     CHECK(regs.words[0x804] == 0x20000000u);
     CHECK(regs.words[0x805] == 0);
     CHECK(regs.words[0x807] == 0);
-    CHECK(regs.words[0x885] == 0);
+    CHECK(regs.words[0x885] == 0); /* rb_scratch disabled: no unverified write */
     CHECK(*fake_bo_word(&fence_bo, 0) == 0);
     CHECK(mem.cache_clean == 1);
     CHECK(regs.words[0x806] == 0);

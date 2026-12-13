@@ -32,16 +32,72 @@
 extern "C" {
 #endif
 
-/* Reference dword offsets, A7XX family.  See the header comment above. */
+/* Reference dword offsets, A7XX family.  See the header comment above.
+ * yudi-t-oss 202c7eaa479bdee197467e5e9c044a0d07234bf6:
+ * drivers/gpu/msm/gen7_reg.h (SHA-256
+ * 8cb4a0164428c7b63f6017d7d51a1f493bc9699d7a80cfd868f62ef0286bfa2d). */
 #define YUDI_A730_CP_REF_SQE_INSTR_BASE 0x0830u
 #define YUDI_A730_CP_REF_SQE_CNTL 0x0808u
 #define YUDI_A730_CP_REF_THREAD_CONTROL_OPCODE 0x17u
 #define YUDI_A730_CP_REF_ME_INIT_OPCODE 0x48u
-#define YUDI_A730_CP_REF_ME_INIT_MASK 0x0000014bu
+/* yudi-t-oss 202c7eaa adreno_gen7.c:108-133.  gen7_4_0 has no ADRENO_DMS
+ * feature in adreno-gpulist.h:2118-2121, so the stock path sets BIT(11). */
+#define YUDI_A730_CP_REF_ME_INIT_MASK 0x0000094bu
 #define YUDI_A730_CP_REF_HW_CONTEXTS 3u
 #define YUDI_A730_CP_REF_ERROR_DETECTION 0x20000000u
 #define YUDI_A730_CP_REF_OPERATION_MODE 2u
 #define YUDI_A730_CP_REF_CONCURRENT_BIN_DISABLE (UINT32_C(1) << 27)
+
+/* Fixed yudi evidence index (all paths under yudi-t-oss 202c7eaa479bdee
+ * 197467e5e9c044a0d07234bf6).  Line numbers are from that tree:
+ *   drivers/gpu/msm/gen7_reg.h:38-52,127
+ *     CP_RB_BASE/BASE_HI/CNTL/RPTR_ADDR_LO/HI/RPTR/WPTR = 0x800..0x807;
+ *     CP_SQE_CNTL=0x808; SQE_INSTR_BASE_LO/HI=0x830/0x831; BV_RPTR=0xa98.
+ *   drivers/gpu/msm/adreno_gen7.c:100-147,634-657,714-768,827-833
+ *     THREAD_CONTROL 0x17 payload BIT(27); ME_INIT 0x48 count 7;
+ *     mask bits 0,1,3,6,8 and bit 11 only when !dms_enabled;
+ *     contexts=3, error=0x20000000, mode=2, pwrup address + BIT(31);
+ *     RB_CNTL, BASE, SQE base, then SQE_CNTL=1; CP init idle 2000 ms.
+ *   drivers/gpu/msm/adreno_gen7.h:188-193
+ *     RB_CNTL BUFSZ [7:0]=ilog2(KGSL_RB_DWORDS>>1),
+ *     BLKSZ [12:8]=ilog2(4); CP_INIT_DWORDS=10.
+ *   drivers/gpu/msm/adreno_pm4types.h:30,33,39,81,152,167-179,222-228
+ *     ME_INIT 0x48, NOP 0x10, WAIT_FOR_IDLE 0x26, EVENT_WRITE 0x46,
+ *     INDIRECT_BUFFER_PFE 0x3f, CACHE_CLEAN 0x31, THREAD_CONTROL 0x17,
+ *     type7 has 7-bit opcode and payload count with odd parity bits.
+ *   drivers/gpu/msm/adreno_gen7_ringbuffer.c:179-181,346-390,449-452
+ *     WPTR write is fenced; EVENT_WRITE count 4 writes event/address/ts;
+ *     IB PFE count 3 has address lo/hi and dwords.
+ *   drivers/gpu/msm/adreno.c:68-98,147-159,2516-2547
+ *     SQE file payload skips 4-byte firmware header and is GPU-readonly;
+ *     gen7 reads RPTR from scratch, not CP_RB_RPTR; spin_idle checks fault
+ *     and adreno_isidle until timeout.
+ *   drivers/gpu/msm/adreno.h:1514-1516 and kgsl.h:73-91
+ *     ring empty means rptr == wptr; adreno_rb_shadow has rptr/bv_rptr/bv_ts.
+ *   drivers/gpu/msm/adreno_gen7.c:599-624
+ *     timeout diagnostic reads CP_RB_RPTR, CP_RB_WPTR, RBBM_STATUS(0x210),
+ *     RBBM_STATUS3(0x213), RBBM_INT_0_STATUS(0x201), CP_HW_FAULT(0x821).
+ *   drivers/gpu/msm/adreno-gpulist.h:2113-2143
+ *     gen7_4_0 lacks ADRENO_DMS and names a730_sqe.fw.
+ *   drivers/gpu/msm/adreno_gen7.c:298-350
+ *     pwrup list is a CPU/GPU lock followed by static pairs and one dynamic
+ *     triplet; passing a bare register array is NOT equivalent.
+ * UNKNOWN: CP_SCRATCH 0x885 has no pinned gen7 definition; the per-BO CP
+ *   domain SID/CB/ASID/IOVA permissions; actual yudi SQE gpuaddr; whether the
+ *   caller's power-up list matches the locked/triplet layout; CP-specific
+ *   IRQ/fault ownership.  Do not fill these from A740.
+ *
+ * Stock evidence outside that git tree:
+ *   a730_sqe.fw size 74676, SHA-256
+ *     e67d1829f57fc8326d806234b932dc3b78e28a9940df34c70752f17d5f38b7aa;
+ *     first 4 bytes skipped -> 74672 payload bytes / 18668 dwords.
+ *   runtime.dts SHA-256
+ *     f8a1f2e8f5ec9306fa8f4b61943e6ad2ecf42339d59d62661d97f6fc4b9226df,
+ *     GPU compatible at decoded line ~19200, qcom,chipid=0x7030002 and
+ *     qcom,gpu-model=Adreno730v3; SMMU override 21 CB/24 SMR.
+ *   gen7_reg.h blob SHA-256
+ *     8cb4a0164428c7b63f6017d7d51a1f493bc9699d7a80cfd868f62ef0286bfa2d.
+ */
 
 enum {
     YUDI_A730_CP_OK = 0,
@@ -54,6 +110,10 @@ typedef struct {
     uint32_t sqe_instr_base;   /* 64-bit register dword offset */
     uint32_t sqe_cntl;         /* zero disables the optional write */
     uint32_t sqe_cntl_value;
+    /* Explicit DMS capability.  Must be false for yudi gen7_4_0 unless a
+     * later fixed source/runtime observation proves otherwise; when false
+     * the stock ME_INIT ordinal sets BIT(11). */
+    unsigned dms_enabled;
     uint32_t thread_control_opcode;
     uint32_t me_init_opcode;
     uint32_t me_init_mask;
