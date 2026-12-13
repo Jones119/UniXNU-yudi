@@ -222,18 +222,26 @@ int yudi_hfi_ring_read(YudiHfiQueueHeader *hdr, const uint32_t *queue,
                        unsigned *out_dwords)
 {
     YudiHfiMessage message;
-    unsigned read;
+    unsigned read, available, aligned;
 
     if (!hdr || !queue || !out || !max_dwords || !out_dwords ||
         !hdr->queue_size || hdr->status == 0)
         return YUDI_HFI_RING_INVALID;
     read = hdr->read_index;
-    if (read >= hdr->queue_size || read == hdr->write_index)
+    if (read >= hdr->queue_size || hdr->write_index >= hdr->queue_size)
+        return YUDI_HFI_RING_INVALID;
+    if (read == hdr->write_index)
         return YUDI_HFI_RING_EMPTY;
     if (yudi_hfi_msg_parse(queue[read], &message))
         return YUDI_HFI_RING_INVALID;
     unsigned size = message.size_bytes / 4;
     if (size > max_dwords) return YUDI_HFI_RING_TOO_BIG;
+    /* Reject a corrupted header that claims more dwords than the producer has
+     * published; otherwise the read would consume stale ring contents. */
+    aligned = (size + 3u) & ~3u;
+    available = (hdr->write_index + hdr->queue_size - read) % hdr->queue_size;
+    if (aligned > available)
+        return YUDI_HFI_RING_INVALID;
 
     unsigned index = read;
     for (unsigned i = 0; i < size; ++i) {
