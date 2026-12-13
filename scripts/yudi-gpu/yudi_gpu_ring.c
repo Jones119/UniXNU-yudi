@@ -173,8 +173,9 @@ int yudi_gpu_ring_program(YudiGpuRing *ring, const YudiGpuRegOps *regs,
                                YUDI_GPU_CACHE_CLEAN) != YUDI_GPU_BO_OK)
         return YUDI_GPU_RING_IO;
 
-    control = (ilog2_u32(config->ring_bytes / 8u) & 0x3fu) |
-              ((ilog2_u32(config->block_bytes / 8u) & 0x3fu) << 8);
+    /* GEN7_CP_RB_CNTL_DEFAULT: BUFSZ GENMASK(7,0), BLKSZ GENMASK(12,8). */
+    control = (ilog2_u32(config->ring_bytes / 8u) & 0xffu) |
+              ((ilog2_u32(config->block_bytes / 8u) & 0x1fu) << 8);
     writes[0] = config->rb_base;
     writes[1] = (uint32_t)ring_bo->iova;
     writes[2] = config->rb_base + 1u;

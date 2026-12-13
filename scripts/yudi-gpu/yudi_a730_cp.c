@@ -24,20 +24,32 @@ static const YudiA730A740Diff diff_table[] = {
     },
     {
         "CP register offsets",
-        "yudi gen7_reg.h dword offsets; CP_RB_* family expected A7XX-shared",
+        "verified yudi gen7_reg.h: RB 0x800-0x807, SQE_CNTL 0x808, SQE_INSTR_BASE 0x830-0x831",
         "NativeAdrenoA740HwInit.h generated from the A7XX XML variants",
-        YUDI_A730_DIFF_UNVERIFIED
+        YUDI_A730_DIFF_CONFIGURABLE
     },
     {
         "Ring control word",
-        "BUFSZ/BLKSZ computed from the chosen ring and block sizes",
+        "stock KGSL_RB_SIZE=32 KiB; BUFSZ=ilog2(RB_DWORDS/2), BLKSZ=ilog2(4), fields [7:0]/[12:8]",
         "A740 ring uses 32-byte blocks and 8 KiB..1 MiB rings",
         YUDI_A730_DIFF_CONFIGURABLE
     },
     {
         "CP_ME_INIT payload",
-        "A7XX reference mask 0x14b, 3 contexts, 0x20000000, mode 2",
+        "A730 fixed gen7 path: mask 0x94b without DMS BIT(11), 3 contexts, 0x20000000, mode 2",
         "a7xx_cp_init values used by Adreno740",
+        YUDI_A730_DIFF_MUST_NOT_SUBSTITUTE
+    },
+    {
+        "SQE start",
+        "write SQE instruction base then GEN7_CP_SQE_CNTL=1 to clear SQE_HALT before CP init",
+        "A740 component has its own service/start sequencing",
+        YUDI_A730_DIFF_MUST_NOT_SUBSTITUTE
+    },
+    {
+        "CP scratch and RPTR shadow",
+        "RPTR_ADDR targets struct adreno_rb_shadow.rptr in the scratch allocation; pinned gen7 has no CP_SCRATCH 0x885 definition",
+        "Adreno740 model clears CP_SCRATCH(2) at dword 0x885",
         YUDI_A730_DIFF_UNVERIFIED
     },
     {
@@ -48,9 +60,9 @@ static const YudiA730A740Diff diff_table[] = {
     },
     {
         "Fence packet",
-        "CP_EVENT_WRITE[7] opcode and event taken from yudi gen7 PM4",
-        "A740 uses opcode 0x46 with CACHE_CLEAN event 0x31",
-        YUDI_A730_DIFF_UNVERIFIED
+        "yudi gen7: CP_EVENT_WRITE 0x46 count 4, CACHE_CLEAN 0x31 | BIT(27) | optional BIT(31), 64-bit address + timestamp",
+        "A740 uses the same A7XX encoding; IRQ policy may differ",
+        YUDI_A730_DIFF_CONFIGURABLE
     },
     {
         "Power-up register list",
@@ -104,6 +116,7 @@ void yudi_a730_cp_config_init(YudiA730CpConfig *config, uint64_t sqe_iova,
     config->sqe_instr_base = YUDI_A730_CP_REF_SQE_INSTR_BASE;
     config->sqe_cntl = 0;
     config->sqe_cntl_value = 0;
+    config->dms_enabled = 0;
     config->thread_control_opcode = YUDI_A730_CP_REF_THREAD_CONTROL_OPCODE;
     config->me_init_opcode = YUDI_A730_CP_REF_ME_INIT_OPCODE;
     config->me_init_mask = YUDI_A730_CP_REF_ME_INIT_MASK;
@@ -191,7 +204,12 @@ int yudi_a730_cp_init(YudiA730Cp *cp, const YudiGpuRegOps *regs,
     words[0] = yudi_gpu_pm4_type7(config->thread_control_opcode, 1);
     words[1] = config->concurrent_bin_disable;
     words[2] = yudi_gpu_pm4_type7(config->me_init_opcode, 7);
+    /* adreno_gen7.c:123-125: BIT(11) is cleared only when DMS is enabled. */
     words[3] = config->me_init_mask;
+    if (config->dms_enabled)
+        words[3] &= ~(UINT32_C(1) << 11);
+    else
+        words[3] |= UINT32_C(1) << 11;
     words[4] = config->hardware_contexts;
     words[5] = config->error_detection;
     words[6] = config->operation_mode;
@@ -217,7 +235,7 @@ int yudi_a730_cp_init(YudiA730Cp *cp, const YudiGpuRegOps *regs,
     cp->writes += YUDI_A730_CP_INIT_WORDS;
     cp->done = 1;
     cp->fence = value;
-    cp->me_init_mask = config->me_init_mask;
+    cp->me_init_mask = words[3];
     *fence = value;
     return YUDI_A730_CP_OK;
 }

@@ -3,11 +3,14 @@
  *
  * The ring does not own a device or an address space.  It consumes an already
  * programmed register backend plus two mapped BOs: the ring itself and a
- * fence page whose first dword is the CP read-pointer shadow and whose
- * configured dword receives the timestamp sequence.  Submission publishes
- * ring memory before advancing CP_RB_WPTR, and every failure after the first
- * ring store poisons the ring because the device may already have observed a
- * partial command stream.
+ * synthetic fence page whose first dword may be the CP read-pointer shadow and
+ * whose configured dword receives the timestamp sequence.  The layout is a
+ * host model, not the yudi scratch ABI: pinned gen7 struct adreno_rb_shadow has
+ * rptr/bv_rptr/bv_ts at dwords 0/1/2, while RB EOP timestamps live in the
+ * separate memstore.  A real backend must pass the actual addresses/offsets.
+ * Submission publishes ring memory before advancing CP_RB_WPTR, and every
+ * failure after the first ring store poisons the ring because the device may
+ * already have observed a partial command stream.
  *
  * Register offsets and packet opcodes live in YudiGpuRingConfig so the A730
  * port can pass values taken from yudi's own gen7 source instead of inheriting
@@ -60,7 +63,8 @@ typedef struct {
     uint32_t rb_rptr_addr;
     uint32_t rb_rptr;
     uint32_t rb_wptr;
-    uint32_t rb_scratch;       /* zero skips the scratch clear */
+    uint32_t rb_scratch;       /* optional; yudi gen7 evidence for 0x885 is
+                                * UNKNOWN, leave zero unless separately proven */
     uint32_t ring_bytes;       /* power of two, 8 KiB..1 MiB */
     uint32_t block_bytes;      /* power of two, 32..2048 */
     uint32_t fence_word_offset;/* timestamp dword inside the fence page */

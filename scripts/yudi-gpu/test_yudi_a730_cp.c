@@ -25,7 +25,7 @@ static void ring_config(YudiGpuRingConfig *config)
     config->rb_rptr_addr = 0x804;
     config->rb_rptr = 0x806;
     config->rb_wptr = 0x807;
-    config->rb_scratch = 0x885;
+    config->rb_scratch = 0;
     config->ring_bytes = 8192;
     config->block_bytes = 32;
     config->fence_word_offset = 4;
@@ -68,7 +68,7 @@ static void test_config_defaults(void)
     CHECK(config.pwrup_reglist_iova == 0x40001000u);
     CHECK(config.thread_control_opcode == 0x17);
     CHECK(config.me_init_opcode == 0x48);
-    CHECK(config.me_init_mask == 0x14b);
+    CHECK(config.me_init_mask == 0x94b);
     CHECK(config.hardware_contexts == 3);
     CHECK(config.error_detection == 0x20000000u);
     CHECK(config.operation_mode == 2);
@@ -92,7 +92,7 @@ static void test_cp_init(void)
     CHECK(yudi_a730_cp_init(&cp, ring.regs, &ring, &config, &seq) ==
           YUDI_A730_CP_OK);
     CHECK(seq == 1 && cp.done && !cp.poisoned);
-    CHECK(cp.me_init_mask == 0x14b);
+    CHECK(cp.me_init_mask == 0x94b);
     CHECK(cp.writes == 12);
     CHECK(regs.words[0x830] == 0x40000000u);
     CHECK(regs.words[0x831] == 0);
@@ -100,7 +100,7 @@ static void test_cp_init(void)
     CHECK(*fake_bo_word(&ring_bo, 0) == yudi_gpu_pm4_type7(0x17, 1));
     CHECK(*fake_bo_word(&ring_bo, 4) == (UINT32_C(1) << 27));
     CHECK(*fake_bo_word(&ring_bo, 8) == yudi_gpu_pm4_type7(0x48, 7));
-    CHECK(*fake_bo_word(&ring_bo, 12) == 0x14b);
+    CHECK(*fake_bo_word(&ring_bo, 12) == 0x94b);
     CHECK(*fake_bo_word(&ring_bo, 16) == 3);
     CHECK(*fake_bo_word(&ring_bo, 20) == 0x20000000u);
     CHECK(*fake_bo_word(&ring_bo, 24) == 2);
@@ -134,7 +134,7 @@ static void test_stale_state_reset(void)
     CHECK(yudi_a730_cp_init(&cp, ring.regs, &ring, &config, &seq) ==
           YUDI_A730_CP_OK);
     CHECK(seq == 1 && cp.done && !cp.poisoned);
-    CHECK(cp.fence == 1 && cp.me_init_mask == 0x14b && cp.writes == 12);
+    CHECK(cp.fence == 1 && cp.me_init_mask == 0x94b && cp.writes == 12);
 }
 
 static void test_installed_sqe_and_cntl(void)
@@ -182,6 +182,32 @@ static void test_installed_sqe_and_cntl(void)
           YUDI_A730_CP_OK);
     CHECK(regs.words[0x808] == 1);
     CHECK(cp.writes == 13);
+}
+
+static void test_dms_mask(void)
+{
+    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuRing ring;
+    YudiA730CpConfig config;
+    YudiA730Cp cp = {0};
+    uint32_t seq = 0;
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring) == YUDI_GPU_RING_OK);
+    yudi_a730_cp_config_init(&config, 0x40000000u, 0x40001000u);
+    CHECK(!config.dms_enabled);
+    CHECK(yudi_a730_cp_init(&cp, ring.regs, &ring, &config, &seq) ==
+          YUDI_A730_CP_OK);
+    CHECK(*fake_bo_word(&ring_bo, 12) == 0x94b);
+    CHECK(cp.me_init_mask == 0x94b);
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring) == YUDI_GPU_RING_OK);
+    memset(&cp, 0, sizeof(cp));
+    yudi_a730_cp_config_init(&config, 0x40000000u, 0x40001000u);
+    config.dms_enabled = 1;
+    CHECK(yudi_a730_cp_init(&cp, ring.regs, &ring, &config, &seq) ==
+          YUDI_A730_CP_OK);
+    CHECK(*fake_bo_word(&ring_bo, 12) == 0x14b);
+    CHECK(cp.me_init_mask == 0x14b);
 }
 
 static void test_unfenced_init(void)
@@ -285,8 +311,12 @@ static void test_difference_table(void)
     entry = find_diff("HWCG table");
     CHECK(entry && entry->policy == YUDI_A730_DIFF_MUST_NOT_SUBSTITUTE);
     entry = find_diff("CP register offsets");
-    CHECK(entry && entry->policy == YUDI_A730_DIFF_UNVERIFIED);
+    CHECK(entry && entry->policy == YUDI_A730_DIFF_CONFIGURABLE);
     entry = find_diff("CP_ME_INIT payload");
+    CHECK(entry && entry->policy == YUDI_A730_DIFF_MUST_NOT_SUBSTITUTE);
+    entry = find_diff("SQE start");
+    CHECK(entry && entry->policy == YUDI_A730_DIFF_MUST_NOT_SUBSTITUTE);
+    entry = find_diff("CP scratch and RPTR shadow");
     CHECK(entry && entry->policy == YUDI_A730_DIFF_UNVERIFIED);
     entry = find_diff("SMMU geometry");
     CHECK(entry && entry->policy == YUDI_A730_DIFF_CONFIGURABLE);
@@ -301,6 +331,7 @@ int main(void)
     test_cp_init();
     test_stale_state_reset();
     test_installed_sqe_and_cntl();
+    test_dms_mask();
     test_unfenced_init();
     test_failures();
     test_difference_table();
