@@ -121,6 +121,15 @@ UNIXNU="$UNIXNU" YUDI_GMU_FW="$FW" YUDI_GPU_BUILD="$OUT" \
 # S2 exec slice: BO lease, fence timeline, ring submission and A730 CP
 # diff/policy.  Own script, always run here so integration cannot skip it.
 YUDI_GPU_BUILD="$OUT" bash "$HERE/run-exec-tests.sh"
+# S3 Metal/IOGPU: the suite needs the nested components/AdrenoMetal checkout,
+# which is a separate repository and not present in every worktree.  Skip it
+# loudly instead of failing the whole suite; the ABI reports are still checked
+# by the S3 owner in a tree where the component exists.
+if [ -d "$ROOT/components/AdrenoMetal" ]; then
+  YUDI_GPU_BUILD="$OUT" bash "$ROOT/run-metal-tests.sh"
+else
+  printf 'SKIP: S3 Metal/IOGPU suite (components/AdrenoMetal is not checked out)\n'
+fi
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -I "$HERE" "$HERE/test_yudi_gpu_measure.c" "$HERE/yudi_gpu_measure.c" \
   -o "$OUT/test-yudi-gpu-measure-san"
