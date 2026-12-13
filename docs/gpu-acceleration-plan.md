@@ -1855,8 +1855,6 @@ _yudi_a730_a740_diff
 
 未来实现 `yudi_exec33_*` platform/probe 后，再增加其入口与状态符号；当前不虚构名称。独立 arm64 BO/fence/ring/CP 对象仍禁止出现 IOKit/libc 分配等未解析外部符号；最终 XNU adapter 可以引用由内核解析的 IOKit/XNU 符号，但最终内核不得留下 unexpected undefined，也不得新增 ICC/GMU 发送、设备 reset 或未审计 MMIO 依赖。符号存在只证明链接，不证明 stage33 在硬件上执行。
 
-### 4.8 模块日志开关与降噪（2026-12-08）
-
 ### 4.7.43 ICC commit 三态提交证据与 GMU 安全拒绝（2026-12-13，主机侧）
 
 核心 `yudi_icc_commit.[ch]` 已移除 `yudi_gmu.h` 依赖，改用中立的 `YUDI_ICC_XFER_OK/PENDING/TIMEOUT/REJECTED` 和 `YUDI_ICC_SUBMISSION_UNKNOWN/NOT_SUBMITTED/SUBMITTED`；GMU 绑定拆到 `yudi_icc_commit_gmu.[ch]`，只在适配层映射 `YUDI_GMU_DDR_*`。arm64 核心对象没有 GMU 未定义符号。
@@ -1868,6 +1866,31 @@ no-change 在 `yudi_icc_commit_run()` 仍为 `OK + no_change=1 + sent=0`，GMU �
 R3 复审的四个 OPEN 已在主机侧闭合：`partial_send` 与 `safe_reject` 统一由“是否已有成功段、SUBMITTED/UNKNOWN 段或调用前内部异常”判定，adapter 不再另算一套计数。首次且唯一一次明确 `NOT_SUBMITTED + REJECTED + complete=0`、零成功/提交/sent、cleanup=0 且 generation 不变时，核心为 `partial_send=0/retained=0/hardware_retained=0/safe_reject=1`，adapter 返回 DDR 3；多段中前段已成功或可能写出后，后段即使明确 NOT_SUBMITTED 也不得返回整批可重试 3。缺 ledger/transport/ib_kbps 及 inactive/mismatch 请求统一保留具体 `INPUT/EVIDENCE` 错误，并记录 `last_status=REJECTED`、`safe_reject=1`、`ledger_unsynced=1`；空 binding 无法记录，是唯一例外。`exec_next/exec_done` 异常标记 `PROTOCOL/protocol_error=1`，由同一失败收尾强制 `safe_reject=0` 并 retained；即使 `exec_next` 在零 transport 调用时异常，也不允许 `retained=1` 与 `safe_reject=1` 并存。
 
 新增回归覆盖 no-change→3→GMU PREREQUISITE/不 poison/CM3 不释放及同 session 去 freshness 后重试成功、**首段 NOT_SUBMITTED+REJECTED→ddr=3→真实 `yudi_gmu_start()` 返回 PREREQUISITE/不 poison/CM3 不释放→修正 transport 后同 session 重试成功**、预检字段归因、分别注册的 REJECTED+SUBMITTED 与 REJECTED+UNKNOWN 协议矛盾、两段计划的第二段 REJECTED/TIMEOUT/PENDING/cleanup 失败、段间和第二段后 generation 变化，以及 commit 层 `exec_next/exec_done` 异常注入（真实 txn 实现 + 调用点故障注入）。两项有效性变异均被测试捕获：把 `sent=1` 提前到 transport 调用前导致 GMU 重试回归断言失败；删除 `exec_done` 异常 retained 导致 fault 测试断言失败；变异后源码已恢复并核对哈希。完整共享套件 rc=0；这些仍是主机假 transport 证据，真实 XNU transport/client census/owner/freshness 未闭合。
+
+### 4.7.44 Runtime census/lock/floor 离线证据模型（2026-12-14，纯离线）
+
+新增 [yudi_icc_census.h](file:///home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/scripts/yudi-gpu/yudi_icc_census.h)/[.c](file:///home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/scripts/yudi-gpu/yudi_icc_census.c) 和主机测试，只做 known-writer、证据身份、写阶段、generation/freshness、cleanup 与 floor 来源的结构化分类。**没有 MMIO/RPMh/DDR 发送、没有接入 `YudiGpuClockProbe.cpp` 或 stage30 sampler、没有安装 XNU transport、没有连接 CM3/HFI 释放。** `send_allowed=0`、`real_ddr_commit=0`、`absolute_commit_allowed=0` 是模型硬限制，不是运行时测量结果。
+
+**已知 RSC 写者盘点（静态源码 + 已归档证据，不是全系统枚举）**：
+
+| 条目 | 当前证据边界 |
+| --- | --- |
+| 键盘 LDO12/LDO13 regulator | `YudiKeyboardProbe.cpp` 直接在 apps RSC 上选择空闲 TCS0–2，写 WAIT/MSGID/ADDR/DATA/ENABLE、trigger，轮询 CMD STATUS COMPLETE，随后清 ENABLE/WAIT/IRQ/CONTROL。route28d 新 session 中六次 LDO 写有 `status=00010101 ok`；这证明该次键盘写执行，不证明统一锁、全局 owner、RSC generation 或 DDR commit。 |
+| display voter1 / 独立 display RSC | stock FDT 给出 `0xaf20000`、DRV0、2 个 TCS、wait mask=1；XNU display 的实际 RPMh/ICC 写者、锁、TCS 与完成序列未完整枚举，不能复用 apps DRV2 结论。 |
+| GPU/ICC 诊断 | stage25/28/29/30 是 command-db、RSC 历史和只读 sampler；`yudi_icc_send_batch()` 是已有受控发送原语，但没有证据表明 stage30 调用它。ICC commit 六对象已可进入 archive 做链接验证，真实 `YudiIccCommitTransport.send_segment` 尚未安装。 |
+| 未来 `ddr_commit` | 只有核心/GMU binding 和假 transport 测试；不得把对象入 archive 或链接锚点解释为已发起 ICC/RPMh/DDR 提交。 |
+
+注册表只预置上述四个静态已知条目，`all_system_writers_complete` 与 `unknown_writers` 缺省均为 **UNKNOWN**。任何其他 regulator、DCVS、display、AOP 协处理器或扫描根之外的写者都不能被“清单中没有”推断为不存在；只有单独提供并验证 `unknown_writers_absent` 与 `all_writers_current` 后，资格模型才允许把 census 完整性计入 commit 前置。
+
+**统一锁与写阶段证据**：`YudiIccCensusWrite` 分开记录 TCS selection、MSGID、ADDR、DATA、CMD ENABLE、WAIT、trigger、completion 和 cleanup，并保留 writer/domain/voter/tcs、expected/complete/cleaned commands、polls、TCS STATUS、transport rc/calls、cleanup rc、ledger/observed/RSC generation 和 freshness。`YudiIccCensusLock` 分开记录 ownership、RSC generation、统一锁、跨 voter 顺序、全部已知写者当前性和未知写者缺席；任一缺省 UNKNOWN 都不会被转成 0、idle 或 complete。锁必须覆盖键盘直接写、未来 apps ICC request/recompute/select/write/trigger/poll/cleanup，以及 display voter1 的跨域顺序；当前没有证据证明这些路径共享同一把锁。
+
+**身份与重放**：census ledger 绑定 16 字节 boot session 和单调 read sequence；跨 session、sequence=0、重复或回退 sequence 返回 `ERR_SESSION/ERR_STALE`，失败记录不推进 `last_sequence`。旧 ledger/observed/current generation、非零不匹配 RSC generation、非 `FRESH_CURRENT`（包括 `READ_STABLE_ONLY`）均阻止 commit 资格。payload 完成与事务 cleanup 分开：所有命令 COMPLETE 且 TCS STATUS 非零只构成 `payload_complete`；cleanup 阶段和逐命令清理计数也成功才构成 `complete`。部分 cleanup、旧 generation/freshness、协议矛盾或未知写出均 retained，不能作为整批安全重试。
+
+**send_batch/transport 三态映射**：预检参数/busy 失败且明确零 MSGID/ADDR/DATA/ENABLE/WAIT/trigger 时可 NOT_SUBMITTED；`-3` 可能发生在部分命令字写出之后，保持 UNKNOWN；`-5` 在 trigger/轮询之后，若无显式 SUBMITTED 或完整 COMPLETE 证据也保持 UNKNOWN。只有 transport 明确 SUBMITTED 或完整 payload 证据才可 SUBMITTED。`REJECTED+SUBMITTED/UNKNOWN` 是协议矛盾；显式 NOT_SUBMITTED+REJECTED 仍须满足唯一一次调用、零命令字/trigger、cleanup 成功和 generation 当前，才可 safe reject。timeout、cleanup、generation、freshness 字段独立保留。
+
+**Floor 来源**：`YudiIccCensusFloor` 区分 `EXPLICIT_ZERO`、`RUNTIME_OBSERVED` 和 `STOCK_ZERO_PATH`。`explicit_zero` 永远不是运行时事实；真实逐节点观测必须带本 boot 的新 read sequence 与 runtime-observed 声明。等价的 stock 零初始化路径必须有固定源码/版本、当前 XNU 适用证据和独立验证，不能只因 Linux `get_bw` stub 返回 0 就把当前 XNU 节点标为已证实。混合来源会分别统计 runtime/stock-equivalent/unresolved 节点；只要仍有 unresolved，`floor_source_ready=0`，且 floor 分类本身永不开放 commit。
+
+**输出域与阶段门**：若未来把 census 放到 stage30 只读路径，必须使用独立的 **`yudi-icc-census-v1`** 记录/summary schema；`yudi-icc-sampler-v1` 的严格记录、字段顺序和 summary 不被扩展或污染。阶段编号不变：stage31 仅 CM3 release/FW_INIT，stage32 为 HFI INIT + 匹配 ACK，stage33+ 才是 EXEC/CP/ring/fence。本模型不改变任何阶段的真机验收状态。
 
 ### 4.8 模块日志开关与降噪（2026-12-08）
 
