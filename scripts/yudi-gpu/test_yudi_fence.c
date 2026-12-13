@@ -85,6 +85,51 @@ static void test_wrap_and_observe(void)
     CHECK(observed == 8);
 }
 
+static void test_zero_timeout_single_read(void)
+{
+    YudiGpuBo page;
+    YudiFence fence;
+    FakeClock clock;
+    uint32_t observed = 0;
+    unsigned cache_before;
+
+    CHECK(setup(&page, &fence) == YUDI_GPU_BO_OK);
+    fake_clock_init(&clock, 1000);
+
+    cache_before = mem.cache_invalidate;
+    *fake_bo_word(&page, 4) = 4;
+    CHECK(yudi_fence_observe(&fence, 5, &clock.ops, 0, &observed) ==
+          YUDI_FENCE_TIMEOUT);
+    CHECK(observed == 4);
+    CHECK(mem.cache_invalidate == cache_before + 1);
+    CHECK(clock.calls == 0);
+
+    /* Reaching the target on the first and only read must still complete. */
+    cache_before = mem.cache_invalidate;
+    CHECK(yudi_fence_observe(&fence, 4, &clock.ops, 0, &observed) ==
+          YUDI_FENCE_COMPLETE);
+    CHECK(observed == 4);
+    CHECK(mem.cache_invalidate == cache_before + 1);
+    CHECK(clock.calls == 0);
+
+    /* wait() shares the same zero-timeout rule and arms timeout accounting. */
+    CHECK(yudi_fence_arm(&fence, 9) == YUDI_GPU_BO_OK);
+    cache_before = mem.cache_invalidate;
+    CHECK(yudi_fence_wait(&fence, &clock.ops, 0, &observed) ==
+          YUDI_FENCE_TIMEOUT);
+    CHECK(observed == 4);
+    CHECK(mem.cache_invalidate == cache_before + 1);
+    CHECK(clock.calls == 0);
+    CHECK(fence.timeouts == 1);
+
+    /* A NULL clock also performs exactly one read and never needs time. */
+    cache_before = mem.cache_invalidate;
+    CHECK(yudi_fence_observe(&fence, 9, 0, 123456, &observed) ==
+          YUDI_FENCE_TIMEOUT);
+    CHECK(mem.cache_invalidate == cache_before + 1);
+    CHECK(clock.calls == 0);
+}
+
 static void test_poison_and_arguments(void)
 {
     YudiGpuBo page;
@@ -118,6 +163,7 @@ int main(void)
 {
     test_complete_and_timeout();
     test_wrap_and_observe();
+    test_zero_timeout_single_read();
     test_poison_and_arguments();
 
     if (failures) {

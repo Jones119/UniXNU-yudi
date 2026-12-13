@@ -16,6 +16,30 @@ static int failures;
 
 static FakeMem mem;
 
+static int overflow_alloc(void *cookie, uint64_t bytes, uint64_t align,
+                          uint32_t flags, YudiGpuMemAllocation *out)
+{
+    (void)cookie; (void)bytes; (void)align; (void)flags;
+    /* An oversized backend length is rejected before it can reach map. */
+    out->cpu = (void *)(uintptr_t)0x1000;
+    out->bytes = UINT64_MAX - 2048u;
+    out->physical = 0;
+    out->device_address = 0;
+    return 0;
+}
+
+static int misaligned_alloc(void *cookie, uint64_t bytes, uint64_t align,
+                            uint32_t flags, YudiGpuMemAllocation *out)
+{
+    (void)cookie; (void)bytes; (void)flags;
+    out->cpu = (void *)(uintptr_t)0x1000;
+    out->bytes = 4096;
+    out->physical = 0x10000;
+    out->device_address = 0x10000;
+    (void)align;
+    return 0;
+}
+
 static int bad_alloc(void *cookie, uint64_t bytes, uint64_t align,
                      uint32_t flags, YudiGpuMemAllocation *out)
 {
@@ -38,6 +62,8 @@ static void test_lifecycle(void)
     CHECK(bo.allocated && !bo.mapped && !bo.poisoned);
     CHECK(bo.allocation.bytes == 8192);
     CHECK((bo.allocation.physical & 4095u) == 0);
+    CHECK((bo.allocation.physical & 8191u) == 0);
+    CHECK(mem.last_alloc_align == 8192);
     CHECK(mem.alloc_calls == 1);
 
     CHECK(yudi_gpu_bo_map(&bo, 0x10000001u) == YUDI_GPU_BO_INVALID);
@@ -172,11 +198,86 @@ static void test_backend_failures(void)
     mem.fail_free_at = 0;
 }
 
+static void test_alignment_limits_and_arena(void)
+{
+    YudiGpuBo bo;
+    YudiGpuMemOps bad;
+    const YudiGpuMemOps *ops = fake_mem_init(&mem);
+
+    /* align values below a page are legal at the API and promoted by the
+     * fake backend for physical backing. */
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 4, YUDI_GPU_BO_READ) ==
+          YUDI_GPU_BO_OK);
+    CHECK(mem.last_alloc_align == 4096);
+    CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_OK);
+
+    ops = fake_mem_init(&mem);
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 4096, YUDI_GPU_BO_READ) ==
+          YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 65536, YUDI_GPU_BO_READ) ==
+          YUDI_GPU_BO_OK);
+    CHECK(mem.last_alloc_align == 65536);
+    CHECK((bo.allocation.physical & 65535u) == 0);
+    CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_OK);
+
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 4096, YUDI_GPU_BO_READ) ==
+          YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, 8192, 2 * 1024 * 1024,
+                            YUDI_GPU_BO_READ) == YUDI_GPU_BO_OK);
+    CHECK(mem.last_alloc_align == 2 * 1024 * 1024);
+    CHECK((bo.allocation.physical & (2 * 1024 * 1024 - 1u)) == 0);
+    CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_OK);
+
+    /* Numeric overflow / unsupported API shape is INVALID before backend. */
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, UINT64_MAX, 0, YUDI_GPU_BO_READ) ==
+          YUDI_GPU_BO_INVALID);
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, YUDI_GPU_BO_MAX_BYTES + 1, 0,
+                            YUDI_GPU_BO_READ) == YUDI_GPU_BO_INVALID);
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096,
+                            YUDI_GPU_BO_MAX_ALIGN << 1,
+                            YUDI_GPU_BO_READ) == YUDI_GPU_BO_INVALID);
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 4097, YUDI_GPU_BO_READ) ==
+          YUDI_GPU_BO_INVALID);
+
+    /* A backend that returns a misaligned physical block is rejected. */
+    bad = *ops;
+    bad.alloc = misaligned_alloc;
+    CHECK(yudi_gpu_bo_alloc(&bo, &bad, 4096, 2 * 1024 * 1024,
+                            YUDI_GPU_BO_READ) == YUDI_GPU_BO_IO);
+    CHECK(!bo.allocated);
+
+    /* An overflowing/oversized backend length is rejected. */
+    bad = *ops;
+    bad.alloc = overflow_alloc;
+    CHECK(yudi_gpu_bo_alloc(&bo, &bad, 4096, 0, YUDI_GPU_BO_READ) ==
+          YUDI_GPU_BO_IO);
+    CHECK(!bo.allocated);
+
+    /* Physical address arithmetic overflow inside the backend is IO. */
+    ops = fake_mem_init(&mem);
+    mem.next_physical = UINT64_MAX - 2048u;
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 65536, YUDI_GPU_BO_READ) ==
+          YUDI_GPU_BO_IO);
+    CHECK(!bo.allocated);
+
+    /* The fixed fake arena reports exhaustion as backend IO, not INVALID. */
+    ops = fake_mem_init(&mem);
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, FAKE_MEM_ARENA_BYTES, 4096,
+                            YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) ==
+          YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 4096, YUDI_GPU_BO_READ) ==
+          YUDI_GPU_BO_IO);
+    CHECK(!bo.allocated);
+}
+
 int main(void)
 {
     test_lifecycle();
     test_range();
     test_invalid_arguments();
+    test_alignment_limits_and_arena();
     test_backend_failures();
 
     if (failures) {

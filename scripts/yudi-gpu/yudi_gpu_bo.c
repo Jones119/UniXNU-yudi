@@ -14,6 +14,8 @@ static int is_power_of_two(uint64_t value)
 
 static uint64_t round_pages(uint64_t bytes)
 {
+    if (bytes > UINT64_MAX - YUDI_GPU_BO_PAGE_BYTES + 1u)
+        return 0;
     return (bytes + YUDI_GPU_BO_PAGE_BYTES - 1u) &
            ~(uint64_t)(YUDI_GPU_BO_PAGE_BYTES - 1u);
 }
@@ -40,13 +42,14 @@ int yudi_gpu_bo_alloc(YudiGpuBo *bo, const YudiGpuMemOps *ops, uint64_t bytes,
     if (!ops || !ops->alloc || !ops->free || !ops->map || !ops->unmap ||
         !ops->cache_sync)
         return YUDI_GPU_BO_INVALID;
-    if (bytes == 0 || bytes > UINT64_C(1) << 40)
+    if (bytes == 0 || bytes > YUDI_GPU_BO_MAX_BYTES)
         return YUDI_GPU_BO_INVALID;
     if ((flags & ~YUDI_GPU_BO_FLAGS_MASK) ||
         !(flags & (YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE)))
         return YUDI_GPU_BO_INVALID;
     if (align == 0) align = YUDI_GPU_BO_PAGE_BYTES;
-    if (align < 4 || align > (UINT64_C(1) << 48) || !is_power_of_two(align))
+    if (align < 4 || align > YUDI_GPU_BO_MAX_ALIGN ||
+        !is_power_of_two(align))
         return YUDI_GPU_BO_INVALID;
 
     zero_bytes(&allocation, sizeof(allocation));
@@ -56,9 +59,12 @@ int yudi_gpu_bo_alloc(YudiGpuBo *bo, const YudiGpuMemOps *ops, uint64_t bytes,
     /* A backend must supply a complete, page-rounded result.  Reject rather
      * than trust a partially filled descriptor. */
     if (!allocation.cpu || allocation.bytes < requested ||
+        allocation.bytes > YUDI_GPU_BO_MAX_BYTES ||
         (allocation.bytes & (YUDI_GPU_BO_PAGE_BYTES - 1u)) ||
         (allocation.physical & (YUDI_GPU_BO_PAGE_BYTES - 1u)) ||
         (allocation.device_address & (YUDI_GPU_BO_PAGE_BYTES - 1u)) ||
+        (allocation.physical &&
+         (allocation.physical & (align - 1u))) ||
         ((flags & YUDI_GPU_BO_CONTIGUOUS) && allocation.physical == 0)) {
         (void)ops->free(ops->cookie, &allocation);
         return YUDI_GPU_BO_IO;
@@ -82,7 +88,7 @@ int yudi_gpu_bo_map(YudiGpuBo *bo, uint64_t iova)
     if (iova == 0 || (iova & (YUDI_GPU_BO_PAGE_BYTES - 1u)))
         return YUDI_GPU_BO_INVALID;
     mapped = round_pages(bo->allocation.bytes);
-    if (iova >= UINT64_C(1) << 48 ||
+    if (mapped == 0 || iova >= UINT64_C(1) << 48 ||
         mapped > (UINT64_C(1) << 48) - iova)
         return YUDI_GPU_BO_INVALID;
     status = bo->ops->map(bo->ops->cookie, &bo->allocation, iova, mapped,

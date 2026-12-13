@@ -52,13 +52,21 @@ int yudi_fence_arm(YudiFence *fence, uint32_t target);
 /* Invalidate and read the CP-written value without waiting. */
 int yudi_fence_value(YudiFence *fence, uint32_t *value);
 
-/* Poll until target is observed or timeout_us elapses.  A NULL clock makes
- * the wait a single observation.  timeout_us is only used with a clock. */
+/* Poll until target is observed or timeout_us elapses.  The observation
+ * count is deterministic:
+ *   - clock == NULL: read once, then return COMPLETE or TIMEOUT;
+ *   - clock != NULL and timeout_us == 0: read once; if the target is not
+ *     reached, return TIMEOUT immediately without calling the clock again
+ *     to extend the wait;
+ *   - clock != NULL and timeout_us > 0: read once, then poll according to
+ *     clock until the target is reached or the timeout expires.
+ * timeout_us is unused when clock == NULL. */
 YudiFenceStatus yudi_fence_wait(YudiFence *fence, const YudiFenceClock *clock,
                                 uint32_t timeout_us, uint32_t *observed);
 
 /* Observe an earlier fence without arming this object; only a value that
- * reaches target counts as complete. */
+ * reaches target counts as complete.  It uses the same single-read versus
+ * timed-polling rules as yudi_fence_wait(). */
 YudiFenceStatus yudi_fence_observe(YudiFence *fence, uint32_t target,
                                    const YudiFenceClock *clock,
                                    uint32_t timeout_us, uint32_t *observed);

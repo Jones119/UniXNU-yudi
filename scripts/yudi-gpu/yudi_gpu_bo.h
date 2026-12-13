@@ -23,6 +23,12 @@ extern "C" {
 
 #define YUDI_GPU_BO_PAGE_BYTES 4096u
 
+/* Generic API sanity bounds for the host implementation.  They are not
+ * claims about yudi's IAS/OAS: stage19b measured OAS=36 while the SMMU's
+ * UBS field reported 48.  Backends may impose tighter platform limits. */
+#define YUDI_GPU_BO_MAX_BYTES (UINT64_C(1) << 40)
+#define YUDI_GPU_BO_MAX_ALIGN (UINT64_C(1) << 48)
+
 #define YUDI_GPU_BO_READ (UINT32_C(1) << 0)
 #define YUDI_GPU_BO_WRITE (UINT32_C(1) << 1)
 /* Default is cacheable CPU memory; this asks for a non-cacheable mapping. */
@@ -56,8 +62,9 @@ typedef struct {
 typedef struct {
     void *cookie;
     /* Wire at least bytes, aligned to align.  On success every output field
-     * is filled; bytes is rounded up to a page multiple.  Failure leaves no
-     * allocation owned by the caller. */
+     * is filled; bytes is rounded up to a page multiple and must not exceed
+     * YUDI_GPU_BO_MAX_BYTES.  Failure leaves no allocation owned by the
+     * caller. */
     int (*alloc)(void *cookie, uint64_t bytes, uint64_t align, uint32_t flags,
                  YudiGpuMemAllocation *out);
     /* Release the exact allocation returned by alloc. */
@@ -83,8 +90,18 @@ typedef struct {
     unsigned poisoned;
 } YudiGpuBo;
 
-/* Allocate backing and hold it unmapped.  align==0 means one page.  Both
- * READ and WRITE may be requested, but at least one must be present. */
+/* Allocate backing and hold it unmapped.  align==0 means one page; otherwise
+ * align must be a power of two in [4, YUDI_GPU_BO_MAX_ALIGN].  There is no
+ * 4096-byte upper ceiling: 64 KiB, 2 MiB and larger powers are passed through
+ * to the backend.  Values below 4096 are effectively promoted to page
+ * alignment for physical backing.  align describes the physical backing, not
+ * CPU-side over-alignment; CPU mappings are only required to be page aligned.
+ *
+ * INVALID covers numeric contract violations (including oversized bytes and
+ * align).  IO covers backend failure, including arena exhaustion, lack of a
+ * suitable physically aligned block and backend arithmetic overflow.  A
+ * backend physical address of zero means "unknown" and skips the alignment
+ * check, except when CONTIGUOUS was requested. */
 int yudi_gpu_bo_alloc(YudiGpuBo *bo, const YudiGpuMemOps *ops, uint64_t bytes,
                       uint64_t align, uint32_t flags);
 

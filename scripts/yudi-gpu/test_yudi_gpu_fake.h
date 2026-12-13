@@ -36,6 +36,7 @@ typedef struct {
     unsigned map_calls;
     unsigned unmap_calls;
     unsigned cache_calls;
+    uint64_t last_alloc_align;
     unsigned cache_clean;
     unsigned cache_invalidate;
     unsigned cache_clean_invalidate;
@@ -52,6 +53,7 @@ typedef struct {
 
 static inline uint64_t fake_round_pages(uint64_t bytes)
 {
+    if (bytes > UINT64_MAX - 4095u) return 0;
     return (bytes + 4095u) & ~(uint64_t)4095u;
 }
 
@@ -68,18 +70,30 @@ static inline int fake_mem_alloc(void *cookie, uint64_t bytes, uint64_t align,
 {
     FakeMem *m = (FakeMem *)cookie;
     FakeBo *slot = 0;
-    uint64_t rounded = fake_round_pages(bytes);
-    uint64_t start;
+    uint64_t rounded, start, physical;
 
     ++m->alloc_calls;
     if (m->fail_alloc_at && m->fail_alloc_at == (int)m->alloc_calls)
         return -1;
-    if (!out || !rounded) return -1;
-    start = (m->arena_used + 4095u) & ~(uint64_t)4095u;
-    if (start > FAKE_MEM_ARENA_BYTES || rounded > FAKE_MEM_ARENA_BYTES - start)
-        return -1;
+    if (!out || !bytes) return -1;
+    /* Match yudi_gpu_bo_alloc(): page is the minimum physical alignment and
+     * larger powers of two are accepted, not capped at 4096. */
     if (align < 4096u) align = 4096u;
-    m->next_physical = (m->next_physical + align - 1u) & ~(align - 1u);
+    if (align > YUDI_GPU_BO_MAX_ALIGN || (align & (align - 1u)))
+        return -1;
+    rounded = fake_round_pages(bytes);
+    if (!rounded || rounded > FAKE_MEM_ARENA_BYTES) return -1;
+
+    start = (m->arena_used + 4095u) & ~(uint64_t)4095u;
+    if (start > FAKE_MEM_ARENA_BYTES ||
+        rounded > FAKE_MEM_ARENA_BYTES - start)
+        return -1;
+
+    physical = m->next_physical;
+    if (physical > UINT64_MAX - (align - 1u)) return -1;
+    physical = (physical + align - 1u) & ~(align - 1u);
+    if (physical > UINT64_MAX - rounded) return -1;
+
     for (unsigned i = 0; i < FAKE_MEM_MAX_BOS; ++i) {
         if (!m->bos[i].used) {
             slot = &m->bos[i];
@@ -91,12 +105,13 @@ static inline int fake_mem_alloc(void *cookie, uint64_t bytes, uint64_t align,
     memset(slot, 0, sizeof(*slot));
     slot->cpu = m->arena + start;
     slot->bytes = rounded;
-    slot->physical = m->next_physical;
-    slot->device_address = slot->physical;
+    slot->physical = physical;
+    slot->device_address = physical;
     slot->flags = flags;
     slot->used = 1;
     m->arena_used = start + rounded;
-    m->next_physical += rounded;
+    m->next_physical = physical + rounded;
+    m->last_alloc_align = align;
 
     out->cpu = slot->cpu;
     out->bytes = slot->bytes;
@@ -251,12 +266,14 @@ static inline const YudiGpuRegOps *fake_regs_init(FakeRegs *r)
 typedef struct {
     uint64_t now;
     uint64_t step;
+    unsigned calls;
     YudiFenceClock ops;
 } FakeClock;
 
 static inline uint64_t fake_clock_now(void *cookie)
 {
     FakeClock *c = (FakeClock *)cookie;
+    ++c->calls;
     c->now += c->step;
     return c->now;
 }
@@ -265,6 +282,7 @@ static inline void fake_clock_init(FakeClock *c, uint64_t step)
 {
     c->now = 0;
     c->step = step;
+    c->calls = 0;
     c->ops.cookie = c;
     c->ops.now_us = fake_clock_now;
 }
