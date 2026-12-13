@@ -178,6 +178,57 @@ static void test_ring_write_read_wrap_and_full(void)
            YUDI_HFI_RING_INVALID);
 }
 
+static void test_ring_corrupt_state(void)
+{
+    uint32_t queue[8];
+    uint32_t msg[4] = {0, 0x11111111, 0x22222222, 0x33333333};
+    uint32_t out[8];
+    unsigned dwords = 0;
+    YudiHfiQueueHeader hdr;
+
+    memset(queue, 0, sizeof(queue));
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.status = 1;
+    hdr.queue_size = 8;
+    assert(yudi_hfi_msg_header(1, 16, 0, 1, &msg[0]) == 0);
+    assert(yudi_hfi_ring_write(&hdr, queue, msg, 4) == YUDI_HFI_RING_OK);
+
+    /* Producer index out of range. */
+    hdr.write_index = 8;
+    assert(yudi_hfi_ring_read(&hdr, queue, out, 8, &dwords) ==
+           YUDI_HFI_RING_INVALID);
+    assert(hdr.read_index == 0);
+
+    /* Consumer index out of range. */
+    hdr.write_index = 4;
+    hdr.read_index = 8;
+    assert(yudi_hfi_ring_read(&hdr, queue, out, 8, &dwords) ==
+           YUDI_HFI_RING_INVALID);
+    assert(hdr.read_index == 8);
+    hdr.read_index = 0;
+
+    /* Corrupted header claims more dwords than the producer published. */
+    uint32_t claimed = 0;
+    uint32_t saved = queue[0];
+    assert(yudi_hfi_msg_header(1, 32, 0, 1, &claimed) == 0);
+    queue[0] = claimed;
+    assert(yudi_hfi_ring_read(&hdr, queue, out, 8, &dwords) ==
+           YUDI_HFI_RING_INVALID);
+    assert(hdr.read_index == 0);
+
+    /* Zero dword count is not a message. */
+    queue[0] = 1;
+    assert(yudi_hfi_ring_read(&hdr, queue, out, 8, &dwords) ==
+           YUDI_HFI_RING_INVALID);
+    assert(hdr.read_index == 0);
+
+    queue[0] = saved;
+    assert(yudi_hfi_ring_read(&hdr, queue, out, 8, &dwords) ==
+           YUDI_HFI_RING_OK);
+    assert(dwords == 4 && out[0] == msg[0] && out[3] == msg[3]);
+    assert(hdr.read_index == 4);
+}
+
 static void test_gen7_ack_transaction(void)
 {
     uint32_t request = 0;
@@ -323,6 +374,7 @@ int main(void)
     test_get_value_command();
     test_boot_commands();
     test_ring_write_read_wrap_and_full();
+    test_ring_corrupt_state();
     puts("PASS: yudi HFI queue table, ring, headers, gen7 ACK and GET_VALUE");
     return 0;
 }

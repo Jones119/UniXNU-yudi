@@ -1,0 +1,63 @@
+#!/bin/bash
+# Isolated yudi GMU/HFI host checks (S1 slice). Never touches a device.
+#
+# Covers CM3 release/FW_INIT/HFI INIT, the HFI queue table + ring + gen7 ACK,
+# and the fault-injection matrix (io/timeout/pending ddr_commit and corrupted
+# HFI queue state). Deliberately separate from run-host-tests.sh so the
+# integration session can wire it into the shared suite.
+set -euo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+if [ -z "${UNIXNU:-}" ]; then
+  for candidate in "$ROOT/../UniXNU" "$ROOT/../../UniXNU"; do
+    if [ -d "$candidate/kits/AdrenoFirmware" ]; then UNIXNU=$candidate; break; fi
+  done
+fi
+: "${UNIXNU:?set UNIXNU to the UniXNU checkout}"
+OUT=${YUDI_GPU_BUILD:-$ROOT/build/yudi-gpu-host}/gmu
+CC=${CC:-clang}
+
+FW=${YUDI_GMU_FW:-}
+if [ -z "$FW" ]; then
+  for candidate in \
+    "$ROOT/.cache/firmware/stock-firmware/vendor/firmware/gmu_gen70000.bin" \
+    "$ROOT/../UniXNU-yudi/.cache/firmware/stock-firmware/vendor/firmware/gmu_gen70000.bin" \
+    "$ROOT/../../UniXNU-yudi/.cache/firmware/stock-firmware/vendor/firmware/gmu_gen70000.bin"; do
+    if [ -f "$candidate" ]; then FW=$candidate; break; fi
+  done
+fi
+if [ -z "$FW" ] || [ ! -f "$FW" ]; then
+  echo "missing gmu_gen70000.bin; set YUDI_GMU_FW to the pinned stock firmware" >&2
+  exit 2
+fi
+
+mkdir -p "$OUT"
+HOST_FLAGS=(-std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+  -fno-omit-frame-pointer -I "$HERE" -I "$UNIXNU/kits/AdrenoFirmware")
+
+"$CC" "${HOST_FLAGS[@]}" -o "$OUT/test-yudi-gmu" \
+  "$HERE/test_yudi_gmu.c" "$HERE/yudi_gmu.c" \
+  "$UNIXNU/kits/AdrenoFirmware/AdrenoFirmware.c"
+"$OUT/test-yudi-gmu" "$FW"
+
+"$CC" "${HOST_FLAGS[@]}" -o "$OUT/test-yudi-gmu-prepare" \
+  "$HERE/test_yudi_gmu_prepare.c" "$HERE/yudi_gmu.c" \
+  "$UNIXNU/kits/AdrenoFirmware/AdrenoFirmware.c"
+"$OUT/test-yudi-gmu-prepare"
+
+"$CC" "${HOST_FLAGS[@]}" -o "$OUT/test-yudi-hfi" \
+  "$HERE/test_yudi_hfi.c" "$HERE/yudi_hfi.c"
+"$OUT/test-yudi-hfi"
+
+if [ "${YUDI_GMU_ARM64:-1}" = 1 ]; then
+  mkdir -p "$OUT/arm64"
+  for src in yudi_gmu yudi_hfi; do
+    xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra -Werror \
+      -Wno-incompatible-sysroot -ffreestanding \
+      -I "$HERE" -I "$UNIXNU/kits/AdrenoFirmware" \
+      -c "$HERE/$src.c" -o "$OUT/arm64/$src.o"
+  done
+  file "$OUT/arm64/yudi_gmu.o" "$OUT/arm64/yudi_hfi.o"
+fi
+
+echo "PASS: isolated yudi GMU/HFI suite"

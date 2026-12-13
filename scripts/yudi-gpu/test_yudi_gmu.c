@@ -583,6 +583,45 @@ static void test_start_fault_attribution_and_no_partial_release(void)
     CHECK(f.last_write_reg == YUDI_GMU_CM3_SYSRESET && f.last_write_value == 0);
 }
 
+static void test_ddr_commit_result_paths(void)
+{
+    static const struct {
+        int rc;
+        YudiGmuStatus expected;
+    } cases[] = {
+        {YUDI_GMU_DDR_COMMITTED, YUDI_GMU_OK},
+        {-1, YUDI_GMU_IO},
+        {YUDI_GMU_DDR_PENDING, YUDI_GMU_TIMEOUT},
+        {YUDI_GMU_DDR_TIMEOUT, YUDI_GMU_TIMEOUT},
+        {3, YUDI_GMU_IO},
+    };
+    YudiGmuConfig c = config(NULL, 0);
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        Fake f; init(&f);
+        YudiGmuOps o = ops(&f);
+        YudiGmuDevice d; YudiGmuResult r;
+        yudi_gmu_init(&d); d.firmware_loaded = 1;
+        CHECK(yudi_gmu_prepare(&d, &o, &c, &r) == YUDI_GMU_OK);
+        f.ddr_commit_rc = cases[i].rc;
+        CHECK(yudi_gmu_start(&d, &o, 781250, 1, &r) == cases[i].expected);
+        CHECK(r.ddr_commit_called == 1 && r.ddr_commit_result == cases[i].rc);
+        if (cases[i].rc == YUDI_GMU_DDR_COMMITTED) {
+            CHECK(d.poisoned == 0 && d.fw_ready == 1);
+            CHECK(f.release_after_ddr_commit == 1);
+            continue;
+        }
+        /* Every unproven commit keeps CM3 in reset, poisons the session and
+         * never writes HFI_CTRL_INIT. */
+        CHECK(d.poisoned == 1 && d.fw_ready == 0);
+        CHECK(f.release_after_ddr_commit == 0 && f.writes == 16);
+        CHECK(f.regs[W_GMU][YUDI_GMU_CM3_SYSRESET] == 1);
+        CHECK(f.regs[W_GMU][YUDI_GMU_HFI_CTRL_INIT] == 0);
+        CHECK(r.stage == YUDI_GMU_STAGE_PREREQUISITE);
+        CHECK(r.last_value == (uint32_t)cases[i].rc);
+        CHECK(yudi_gmu_start_hfi(&d, &o, 1, &r) == YUDI_GMU_POISONED);
+    }
+}
+
 static void test_firmware(const char *path)
 {
     if (!path) return;
@@ -619,6 +658,7 @@ int main(int argc, char **argv)
     test_start_requires_ddr_commit_and_fresh_reset_state();
     test_start_uses_100us_poll_and_never_reasserts_reset();
     test_start_fault_attribution_and_no_partial_release();
+    test_ddr_commit_result_paths();
     test_io_failure_and_bounds();
     test_firmware(argc == 2 ? argv[1] : NULL);
     test_firmware_load_callbacks(argc == 2 ? argv[1] : NULL);

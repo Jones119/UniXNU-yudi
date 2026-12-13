@@ -432,9 +432,17 @@ YudiGmuStatus yudi_gmu_start(YudiGmuDevice *d, const YudiGmuOps *ops,
      * CM3 release write. The callback owns the real ICC/RPMh transfer and
      * must not report success for an unimplemented or pending request. */
     int ddr_rc = ops->ddr_commit(ops->cookie, ddr_ib_kbps);
-    if (ddr_rc)
-        return fail(d, r, YUDI_GMU_STAGE_PREREQUISITE, YUDI_GMU_IO,
+    if (r) {
+        r->ddr_commit_called = 1;
+        r->ddr_commit_result = ddr_rc;
+    }
+    if (ddr_rc) {
+        YudiGmuStatus commit_status =
+            (ddr_rc == YUDI_GMU_DDR_PENDING || ddr_rc == YUDI_GMU_DDR_TIMEOUT)
+                ? YUDI_GMU_TIMEOUT : YUDI_GMU_IO;
+        return fail(d, r, YUDI_GMU_STAGE_PREREQUISITE, commit_status,
                     0, (uint32_t)ddr_rc);
+    }
 
     YudiGmuStatus status = write_reg(d, ops, r, YUDI_GMU_STAGE_FW_INIT,
                                      YUDI_GMU_CM3_SYSRESET, 0);

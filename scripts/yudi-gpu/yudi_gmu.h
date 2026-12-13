@@ -84,6 +84,16 @@ typedef enum {
     YUDI_GMU_STAGE_HFI_STATUS
 } YudiGmuStage;
 
+/* ddr_commit result convention. Only YUDI_GMU_DDR_COMMITTED permits releasing
+ * CM3; pending and timeout mean completion was not proven and the session is
+ * poisoned because the outstanding vote state is indeterminate. Every other
+ * nonzero value is treated as an I/O failure. */
+enum {
+    YUDI_GMU_DDR_COMMITTED = 0,
+    YUDI_GMU_DDR_PENDING = 1,
+    YUDI_GMU_DDR_TIMEOUT = 2
+};
+
 typedef struct {
     void *cookie;
     int (*read32)(void *, unsigned window, uint32_t reg, uint32_t *value);
@@ -91,7 +101,10 @@ typedef struct {
     int (*barrier)(void *);
     /* Synchronously commits the stock first-boot DDR IB vote and returns 0
      * only after the platform proves that the request completed. No generic
-     * boolean prerequisite may stand in for this transfer. */
+     * boolean prerequisite may stand in for this transfer. Implementations
+     * report YUDI_GMU_DDR_PENDING / YUDI_GMU_DDR_TIMEOUT when the request was
+     * submitted but completion is unproven; negative or unknown values are
+     * hard failures. */
     int (*ddr_commit)(void *, uint32_t ib_kbps);
     void (*wait_us)(void *, unsigned microseconds);
     /* Called only for nonzero payload blocks; destination is platform-owned. */
@@ -146,6 +159,8 @@ typedef struct {
     unsigned prealloc_ignored;
     unsigned loaded_blocks;
     size_t loaded_bytes;
+    unsigned ddr_commit_called;
+    int ddr_commit_result;
 } YudiGmuResult;
 
 void yudi_gmu_init(YudiGmuDevice *);
