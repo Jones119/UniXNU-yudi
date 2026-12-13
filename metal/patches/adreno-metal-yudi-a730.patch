@@ -1,0 +1,826 @@
+diff --git a/NativeAdrenoChipProfile.h b/NativeAdrenoChipProfile.h
+new file mode 100644
+index 0000000..095cf4c
+--- /dev/null
++++ b/NativeAdrenoChipProfile.h
+@@ -0,0 +1,86 @@
++/*
++ * Single source of truth for the yudi (Xiaomi Pad 6 Max 14 / SM8475) Adreno
++ * A730v3 profile used by the Metal frontend and by the Turnip hand-off.
++ *
++ * Values are derived from the stock decoded FDT and the prior offline ABI
++ * reports. They are NOT read back from a running XNU GPU. The *_verified
++ * flags are deliberately false until a target read-back exists; do not turn
++ * them into "hardware works" claims.
++ */
++#ifndef NATIVE_ADRENO_CHIP_PROFILE_H
++#define NATIVE_ADRENO_CHIP_PROFILE_H
++
++#include <stdint.h>
++
++namespace native_adreno {
++
++struct ChipProfile {
++    const char *profile;
++    const char *model;
++    const char *compatible;
++    uint32_t chip_id;
++    const char *generation;
++    uint16_t fd_dev_id;
++    bool fd_dev_id_verified;
++    uint32_t gmem_bytes;
++    bool gmem_verified;
++    uint8_t highest_bank_bit;
++    uint8_t ubwc_version;
++    uint8_t ubwc_mode;
++    uint32_t power_level_count;
++    uint32_t initial_pwrlevel;
++    const char *evidence;
++};
++
++inline constexpr ChipProfile kYudiA730v3 = {
++    "yudi-a730v3-gen7-4-0",
++    "Adreno730v3",
++    "qcom,adreno-gpu-gen7-4-0", /* first compatible; the FDT also lists qcom,kgsl-3d0 */
++    0x07030002u,
++    "gen7-4-0",
++    725,     /* expected Mesa freedreno A730 mapping, not read back */
++    false,
++    2u << 20, /* GMEM 2 MiB from the profile/plan, not read back */
++    false,
++    16,      /* highest bank bit; A740/A730 defaults must not be reused */
++    4,       /* UBWC 4.0 from the plan/ABI, not read back from FDT */
++    4,       /* UBWC mode from the stock profile */
++    13,      /* power levels in the stock profile */
++    11,      /* initial power level index in the stock profile */
++    "stock decoded FDT + prior offline reports; see metal/reports/chip-profile-yudi-a730v3.json",
++};
++
++struct MetalAbiProfile {
++    uint32_t provider_instance_bytes;
++    uint32_t provider_virtual_entries;
++    uint32_t provider_parent_bytes;
++    uint32_t provider_parent_entries;
++    uint32_t userclient_instance_bytes;
++    uint32_t userclient_virtual_entries;
++    uint32_t userclient_parent_bytes;
++    uint32_t start_slot;
++    uint32_t shared_descriptor_slot;
++    uint32_t device_factory_slot;
++    uint32_t first_required_callback_slot;
++};
++
++inline constexpr MetalAbiProfile kYudi21H461Abi = {
++    736, 215, 136, 168, /* IOGPU / IOAcceleratorES */
++    304, 189, 216,      /* IOGPUDeviceUserClient / IOUserClient */
++    86, 170, 189, 195,
++};
++
++static_assert(kYudiA730v3.chip_id == 0x07030002u, "yudi chip id drift");
++static_assert(kYudiA730v3.generation[0] == 'g' && kYudiA730v3.generation[5] == '4',
++              "yudi is gen7-4-0, not gen7-3-0/gen7-5-0");
++static_assert(kYudiA730v3.gmem_bytes == (2u << 20), "yudi GMEM must stay 2 MiB");
++static_assert(kYudiA730v3.highest_bank_bit == 16, "yudi highest bank bit");
++static_assert(kYudiA730v3.ubwc_version == 4, "yudi UBWC version");
++static_assert(kYudi21H461Abi.provider_instance_bytes == 736 && kYudi21H461Abi.provider_virtual_entries == 215,
++              "IOGPU ABI drift");
++static_assert(kYudi21H461Abi.userclient_instance_bytes == 304 && kYudi21H461Abi.userclient_virtual_entries == 189,
++              "IOGPUDeviceUserClient ABI drift");
++
++} // namespace native_adreno
++
++#endif /* NATIVE_ADRENO_CHIP_PROFILE_H */
+diff --git a/tests/fake_transport_test.cpp b/tests/fake_transport_test.cpp
+new file mode 100644
+index 0000000..ce56892
+--- /dev/null
++++ b/tests/fake_transport_test.cpp
+@@ -0,0 +1,638 @@
++// SPDX-License-Identifier: MIT
++// Host fake-transport verification for the Adreno Metal frontend ABI.
++//
++// Two layers are exercised, without a GPU, kernel, IOGPU instance or Metal:
++//   1. the real userspace NativeAdrenoClient (drivers/Adreno740/NativeAdrenoClient.cpp)
++//      over a fake NativeAdrenoTransport that enforces the exact wire records;
++//   2. a mirror of the frontend's tunnel path and first-submission sequence from
++//      drivers/AdrenoMetal/NativeAdrenoUserTest.h (sha256 6cd762e0dce1ab37b7365b45d97898e88bb0cb84effbd5443abcfabf4292795d).
++//      The run script refuses to run if that source changes: re-mirror it then.
++// Only the ARM "dsb sy" barrier is replaced by a C++ fence so the mirror builds
++// on the host. The PM4 header is the real kits/AdrenoPM4 encoder.
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <cstdint>
++#include <atomic>
++#include <map>
++#include <set>
++#include <string>
++#include <vector>
++#include <unistd.h>
++
++#include "NativeAdrenoClient.h"
++#include <IOKit/IOReturn.h>
++#include "AdrenoPM4.h"
++
++namespace {
++
++using CallFn = int (*)(unsigned, uint32_t, const void *, size_t, void *, size_t *);
++using MapFn = int (*)(unsigned, uint32_t, unsigned, uint64_t *, uint64_t *, uint32_t);
++using UnmapFn = int (*)(unsigned, uint32_t, unsigned, uint64_t);
++
++#define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #x); std::exit(1); } } while (0)
++
++constexpr uint32_t kTunnelMagic = 0x4e544e4c;
++constexpr uint64_t kVaStart = 0x800000;
++constexpr uint64_t kMaxBo = UINT64_C(1) << 32;
++
++struct Bo {
++    bool used = false;
++    bool mapped = false;
++    uint64_t bytes = 0;
++    uint64_t iova = 0;
++    uint32_t token = 0;
++    uint32_t leases = 0;
++    std::vector<uint8_t> mem;
++};
++
++struct FakeKernel {
++    Bo bos[64]{};
++    uint64_t next_handle = 1;
++    uint64_t fence = 0;
++    uint64_t ticks = 0x1234;
++    uint64_t faults = 0;
++    uint64_t suspends = 0;
++    uint64_t next_queue = 1;
++    std::set<uint64_t> queues;
++    std::map<uint64_t, std::string> metadata;
++    bool corrupt_version = false;
++    bool fail_open = false;
++    bool fail_submit = false;
++    bool stuck_fence = false;
++    unsigned calls = 0;
++    unsigned bad_sizes = 0;
++    unsigned unknown = 0;
++
++    static size_t input_size(uint32_t m) {
++        switch (m) {
++        case NativeAdrenoMethodQuery:
++        case NativeAdrenoMethodGetTimestamp:
++        case NativeAdrenoMethodGetStatus:
++        case NativeAdrenoMethodGetDeviceInfo: return 0;
++        case NativeAdrenoMethodBoAlloc: return sizeof(NativeAdrenoAbiBoAlloc);
++        case NativeAdrenoMethodBoMap: return sizeof(NativeAdrenoAbiBoMap);
++        case NativeAdrenoMethodBoImport: return sizeof(NativeAdrenoAbiBoImport);
++        case NativeAdrenoMethodBoFree: return sizeof(NativeAdrenoAbiBoFree);
++        case NativeAdrenoMethodSubmit: return sizeof(NativeAdrenoAbiSubmit);
++        case NativeAdrenoMethodSetMetadata:
++        case NativeAdrenoMethodGetMetadata: return sizeof(NativeAdrenoAbiMetadata);
++        case NativeAdrenoMethodCreateQueue:
++        case NativeAdrenoMethodCloseQueue: return sizeof(NativeAdrenoAbiQueue);
++        case NativeAdrenoMethodBoCpuMap: return sizeof(NativeAdrenoAbiBoCpuMap);
++        case NativeAdrenoMethodBoCpuUnmap: return sizeof(NativeAdrenoAbiBoCpuUnmap);
++        case NativeAdrenoMethodWaitFence: return sizeof(NativeAdrenoAbiWaitFence);
++        case NativeAdrenoMethodSetPriority: return sizeof(NativeAdrenoAbiPriority);
++        case NativeAdrenoMethodNote: return sizeof(NativeAdrenoAbiNote);
++        default: return SIZE_MAX;
++        }
++    }
++    static size_t output_size(uint32_t m) {
++        switch (m) {
++        case NativeAdrenoMethodQuery: return sizeof(NativeAdrenoAbiParams);
++        case NativeAdrenoMethodBoAlloc:
++        case NativeAdrenoMethodBoImport: return sizeof(NativeAdrenoAbiBoAllocReply);
++        case NativeAdrenoMethodBoMap: return sizeof(NativeAdrenoAbiBoMapReply);
++        case NativeAdrenoMethodBoFree: return 0;
++        case NativeAdrenoMethodSubmit: return sizeof(NativeAdrenoAbiSubmitReply);
++        case NativeAdrenoMethodWaitFence: return 0;
++        case NativeAdrenoMethodGetTimestamp: return sizeof(NativeAdrenoAbiTimestamp);
++        case NativeAdrenoMethodGetStatus: return sizeof(NativeAdrenoAbiStatus);
++        case NativeAdrenoMethodGetDeviceInfo: return sizeof(NativeAdrenoAbiDeviceInfo);
++        case NativeAdrenoMethodGetMetadata: return sizeof(NativeAdrenoAbiMetadata);
++        case NativeAdrenoMethodSetMetadata: return 0;
++        case NativeAdrenoMethodCreateQueue: return sizeof(NativeAdrenoAbiQueueReply);
++        case NativeAdrenoMethodCloseQueue: return 0;
++        case NativeAdrenoMethodBoCpuMap: return sizeof(NativeAdrenoAbiBoCpuMapReply);
++        case NativeAdrenoMethodBoCpuUnmap: return 0;
++        case NativeAdrenoMethodSetPriority:
++        case NativeAdrenoMethodNote: return 0;
++        default: return SIZE_MAX;
++        }
++    }
++
++    Bo *find(uint64_t handle) {
++        if (!handle || handle > 64) return nullptr;
++        Bo &b = bos[handle - 1];
++        return b.used ? &b : nullptr;
++    }
++    Bo *find_token(uint32_t token) { return find(token); }
++    Bo *find_address(uint64_t address, uint64_t bytes) {
++        for (Bo &b : bos)
++            if (b.used && b.mapped && b.iova <= address && address + bytes <= b.iova + b.bytes) return &b;
++        return nullptr;
++    }
++    static uint32_t read32(const uint8_t *p) {
++        uint32_t v; std::memcpy(&v, p, sizeof v); return v;
++    }
++
++    IOReturn dispatch(uint32_t m, const void *in, size_t is, void *out, size_t os) {
++        ++calls;
++        const size_t want_in = input_size(m), want_out = output_size(m);
++        if (want_in == SIZE_MAX || want_out == SIZE_MAX) { ++unknown; return kIOReturnUnsupported; }
++        if (is != want_in || os != want_out) { ++bad_sizes; return kIOReturnBadArgument; }
++        if ((want_in && !in) || (want_out && !out)) return kIOReturnBadArgument;
++        switch (m) {
++        case NativeAdrenoMethodQuery: {
++            NativeAdrenoAbiParams p{};
++            p.abi_version = corrupt_version ? NativeAdrenoAbiVersion + 1 : NativeAdrenoAbiVersion;
++            p.input_bits = 32;
++            p.output_bits = 40;
++            p.max_bo_bytes = kMaxBo;
++            std::memcpy(out, &p, sizeof p);
++            return fail_open ? kIOReturnTimeout : kIOReturnSuccess;
++        }
++        case NativeAdrenoMethodGetDeviceInfo: {
++            NativeAdrenoAbiDeviceInfo d{};
++            d.chip_id = 0x07030002;
++            d.gmem_bytes = 2u << 20;
++            d.gmem_base = 0x5f000000;
++            d.uche_trap_base = 0x5f100000;
++            d.va_start = kVaStart;
++            d.va_size = 0x1000000;
++            d.highest_bank_bit = 16;
++            d.ubwc_swizzle = 0;
++            d.macrotile_mode = 0;
++            d.ubwc_version = 4;
++            d.flags = NativeAdrenoDeviceClientIova;
++            std::memcpy(out, &d, sizeof d);
++            return kIOReturnSuccess;
++        }
++        case NativeAdrenoMethodBoAlloc: {
++            NativeAdrenoAbiBoAlloc a{};
++            std::memcpy(&a, in, sizeof a);
++            if (!a.bytes || (a.bytes & 4095) || a.bytes > kMaxBo || a.align_log2 < 12 || a.align_log2 > 24 ||
++                a.contiguous > 1) return kIOReturnBadArgument;
++            Bo *slot = nullptr;
++            for (Bo &b : bos) if (!b.used) { slot = &b; break; }
++            if (!slot) return kIOReturnNoResources;
++            *slot = Bo{};
++            slot->used = true;
++            slot->bytes = a.bytes;
++            slot->mem.assign(size_t(a.bytes), 0);
++            const uint64_t handle = next_handle++;
++            NativeAdrenoAbiBoAllocReply r{handle};
++            std::memcpy(out, &r, sizeof r);
++            return kIOReturnSuccess;
++        }
++        case NativeAdrenoMethodBoImport:
++            return kIOReturnUnsupported;
++        case NativeAdrenoMethodBoMap: {
++            NativeAdrenoAbiBoMap a{};
++            std::memcpy(&a, in, sizeof a);
++            Bo *b = find(a.handle);
++            if (!b || (a.iova & 4095) || b->mapped) return kIOReturnBadArgument;
++            b->mapped = true;
++            b->iova = a.iova;
++            NativeAdrenoAbiBoMapReply r{a.iova};
++            std::memcpy(out, &r, sizeof r);
++            return kIOReturnSuccess;
++        }
++        case NativeAdrenoMethodBoFree: {
++            NativeAdrenoAbiBoFree a{};
++            std::memcpy(&a, in, sizeof a);
++            Bo *b = find(a.handle);
++            if (!b) return kIOReturnBadArgument;
++            if (b->leases) return kIOReturnBusy;
++            *b = Bo{};
++            return kIOReturnSuccess;
++        }
++        case NativeAdrenoMethodBoCpuMap: {
++            NativeAdrenoAbiBoCpuMap a{};
++            std::memcpy(&a, in, sizeof a);
++            Bo *b = find(a.handle);
++            if (!b) return kIOReturnBadArgument;
++            if (b->leases == UINT32_MAX) return kIOReturnNoResources;
++            ++b->leases;
++            b->token = uint32_t(a.handle);
++            NativeAdrenoAbiBoCpuMapReply r{b->token, 0, b->bytes};
++            std::memcpy(out, &r, sizeof r);
++            return kIOReturnSuccess;
++        }
++        case NativeAdrenoMethodBoCpuUnmap: {
++            NativeAdrenoAbiBoCpuUnmap a{};
++            std::memcpy(&a, in, sizeof a);
++            Bo *b = find(a.handle);
++            if (!b || !a.token || a.token != b->token || !b->leases) return kIOReturnBusy;
++            --b->leases;
++            return kIOReturnSuccess;
++        }
++        case NativeAdrenoMethodSubmit: {
++            NativeAdrenoAbiSubmit a{};
++            std::memcpy(&a, in, sizeof a);
++            if (!a.buffer_count || a.buffer_count > NativeAdrenoAbiMaxBuffers) return kIOReturnBadArgument;
++            if (fail_submit) return kIOReturnTimeout;
++            for (uint32_t i = 0; i < a.buffer_count; ++i) {
++                const NativeAdrenoAbiSubmitBuffer &buf = a.buffers[i];
++                Bo *ib = find(buf.handle);
++                if (!ib || !ib->mapped || ib->iova != buf.iova || !buf.bytes || (buf.bytes & 3) || buf.bytes > ib->bytes)
++                    return kIOReturnBadArgument;
++                size_t at = 0;
++                while (at < buf.bytes) {
++                    const uint32_t header = read32(ib->mem.data() + at);
++                    if ((header >> 28) != 7) return kIOReturnUnsupported;
++                    const uint32_t opcode = (header >> 16) & 0x7f;
++                    const uint32_t count = header & 0x3fff;
++                    if (count > (buf.bytes - at - 4) / 4) return kIOReturnBadArgument;
++                    if (opcode == 0x3d && count == 3) {
++                        const uint64_t address = read32(ib->mem.data() + at + 4) |
++                            (uint64_t(read32(ib->mem.data() + at + 8)) << 32);
++                        const uint32_t value = read32(ib->mem.data() + at + 12);
++                        Bo *target = find_address(address, 4);
++                        if (!target) return kIOReturnBadArgument;
++                        std::memcpy(target->mem.data() + (address - target->iova), &value, sizeof value);
++                    } else {
++                        return kIOReturnUnsupported;
++                    }
++                    at += 4 + size_t(count) * 4;
++                }
++            }
++            ++fence;
++            NativeAdrenoAbiSubmitReply r{fence};
++            std::memcpy(out, &r, sizeof r);
++            return kIOReturnSuccess;
++        }
++        case NativeAdrenoMethodWaitFence: {
++            NativeAdrenoAbiWaitFence a{};
++            std::memcpy(&a, in, sizeof a);
++            if (a.fence && a.fence <= fence) return kIOReturnSuccess;
++            return stuck_fence || a.timeout_ns == 0 ? kIOReturnTimeout : kIOReturnTimeout;
++        }
++        case NativeAdrenoMethodGetTimestamp: {
++            NativeAdrenoAbiTimestamp r{ticks};
++            std::memcpy(out, &r, sizeof r);
++            return kIOReturnSuccess;
++        }
++        case NativeAdrenoMethodGetStatus: {
++            NativeAdrenoAbiStatus r{faults, suspends};
++            std::memcpy(out, &r, sizeof r);
++            return kIOReturnSuccess;
++        }
++        case NativeAdrenoMethodCreateQueue: {
++            const uint64_t q = next_queue++;
++            queues.insert(q);
++            NativeAdrenoAbiQueueReply r{q};
++            std::memcpy(out, &r, sizeof r);
++            return kIOReturnSuccess;
++        }
++        case NativeAdrenoMethodCloseQueue: {
++            NativeAdrenoAbiQueue a{};
++            std::memcpy(&a, in, sizeof a);
++            if (!a.queue || !queues.erase(a.queue)) return kIOReturnBadArgument;
++            return kIOReturnSuccess;
++        }
++        case NativeAdrenoMethodSetMetadata: {
++            NativeAdrenoAbiMetadata a{};
++            std::memcpy(&a, in, sizeof a);
++            if (a.bytes > NativeAdrenoAbiMetadataBytes) return kIOReturnBadArgument;
++            metadata[a.handle] = std::string(a.text, a.text + a.bytes);
++            return kIOReturnSuccess;
++        }
++        case NativeAdrenoMethodGetMetadata: {
++            NativeAdrenoAbiMetadata a{};
++            std::memcpy(&a, in, sizeof a);
++            auto it = metadata.find(a.handle);
++            if (it == metadata.end()) return kIOReturnBadArgument;
++            if (a.bytes < it->second.size()) return kIOReturnBadArgument;
++            NativeAdrenoAbiMetadata r{};
++            r.handle = a.handle;
++            r.bytes = uint32_t(it->second.size());
++            std::memcpy(r.text, it->second.data(), it->second.size());
++            std::memcpy(out, &r, sizeof r);
++            return kIOReturnSuccess;
++        }
++        case NativeAdrenoMethodSetPriority:
++        case NativeAdrenoMethodNote:
++            return kIOReturnSuccess;
++        default:
++            return kIOReturnUnsupported;
++        }
++    }
++};
++
++FakeKernel *gFake = nullptr;
++
++IOReturn client_call(void *cookie, uint32_t method, const void *in, size_t is, void *out, size_t os) {
++    return static_cast<FakeKernel *>(cookie)->dispatch(method, in, is, out, os);
++}
++
++int frontend_call(unsigned, uint32_t selector, const void *buffer, size_t size, void *out, size_t *out_size) {
++    if (selector != 0) return kIOReturnUnsupported;
++    if (!gFake || !buffer || size < 8) return kIOReturnBadArgument;
++    uint32_t magic = 0, method = 0;
++    std::memcpy(&magic, buffer, 4);
++    std::memcpy(&method, static_cast<const uint8_t *>(buffer) + 4, 4);
++    if (magic != kTunnelMagic) return kIOReturnUnsupported;
++    const size_t os = out_size ? *out_size : 0;
++    if (out_size) *out_size = 0;
++    const IOReturn status = gFake->dispatch(method, static_cast<const uint8_t *>(buffer) + 8, size - 8, out, os);
++    if (!status && out_size) *out_size = FakeKernel::output_size(method);
++    return status;
++}
++
++int frontend_map(unsigned, uint32_t token, unsigned, uint64_t *address, uint64_t *length, uint32_t) {
++    if (!gFake || !address || !length) return kIOReturnBadArgument;
++    Bo *b = gFake->find_token(token);
++    if (!b || !b->leases) return kIOReturnBadArgument;
++    *address = reinterpret_cast<uint64_t>(b->mem.data());
++    *length = b->bytes;
++    return 0;
++}
++
++int frontend_unmap(unsigned, uint32_t, unsigned, uint64_t) { return 0; }
++
++// ---- mirror of NativeAdrenoUserTest.h (lines 32..192) ----
++// The run script checks the source sha256; keep this block in sync.
++struct Gpu {
++    unsigned conn = 0;
++    CallFn call = nullptr;
++    MapFn map = nullptr;
++    UnmapFn unmap = nullptr;
++    uint32_t selector = 0;
++    unsigned admitted = 0;
++    uint64_t lastTicks = 0;
++    unsigned port = 0;
++    int (*openFn)(unsigned, unsigned, uint32_t, unsigned *) = nullptr;
++    int (*closeFn)(unsigned) = nullptr;
++    void mark(uint32_t) {}
++    volatile uint32_t *mailbox = nullptr;
++    uint32_t mailboxSeq = 0;
++    int mailboxMethod(uint32_t m, const void *in, size_t is, void *out, size_t os) {
++        if (!mailbox || is > 0x700 || os > 0x700) return -1;
++        if (is) std::memcpy(const_cast<uint32_t *>(mailbox) + 0x10, in, is);
++        mailbox[3] = m;
++        mailbox[5] = (uint32_t)is;
++        mailbox[6] = (uint32_t)os;
++        __sync_synchronize();
++        const uint32_t seq = ++mailboxSeq;
++        mailbox[1] = seq;
++        __sync_synchronize();
++        for (unsigned i = 0; i < 6000 && mailbox[2] != seq; ++i) usleep(500);
++        if (mailbox[2] != seq) return -2;
++        __sync_synchronize();
++        const int status = (int)mailbox[4];
++        if (!status && os) std::memcpy(out, const_cast<uint32_t *>(mailbox) + 0x200, os);
++        return status;
++    }
++    int method(uint32_t m, const void *in, size_t is, void *out, size_t os) {
++        if (mailbox) return mailboxMethod(m, in, is, out, os);
++        uint8_t buffer[8 + sizeof(NativeAdrenoAbiSubmit)];
++        if (is > sizeof(NativeAdrenoAbiSubmit)) return -1;
++        const uint32_t header[2] = {kTunnelMagic, m};
++        std::memcpy(buffer, header, 8);
++        if (is) std::memcpy(buffer + 8, in, is);
++        size_t o = os;
++        return call(conn, selector, buffer, 8 + is, os ? out : nullptr, os ? &o : nullptr);
++    }
++};
++
++[[maybe_unused]] void report(Gpu &gpu, const char *process, int step, int error, int verified, int verifiedWc, uint64_t ticks) {
++    NativeAdrenoAbiMetadata meta = {};
++    meta.handle = 1;
++    char text[NativeAdrenoAbiMetadataBytes] = {};
++    std::snprintf(text, sizeof text, "%.9s s%d e%x v%d/%d t%llx a%u/%u", process, step, error, verified, verifiedWc,
++                  (unsigned long long)ticks, gpu.mailbox ? 0xffffu : gpu.admitted, gpu.selector);
++    meta.bytes = (uint32_t)std::strlen(text);
++    std::memcpy(meta.text, text, meta.bytes);
++    gpu.method(NativeAdrenoMethodSetMetadata, &meta, sizeof meta, nullptr, 0);
++}
++
++int runTest(Gpu &gpu, uint32_t mapFlags, int &step, int &error) {
++    auto check = [&](int status) {
++        if (status && !error) error = status;
++        if (!status) ++step;
++        gpu.mark(status ? 0x4000 | (status & 0xfff) : 0x3000 | (mapFlags == 0x401 ? 0x100 : 0) | step);
++        return status == 0;
++    };
++    NativeAdrenoAbiParams params = {};
++    if (!check(gpu.method(NativeAdrenoMethodQuery, nullptr, 0, &params, sizeof params))) return -1;
++    NativeAdrenoAbiDeviceInfo info = {};
++    if (!check(gpu.method(NativeAdrenoMethodGetDeviceInfo, nullptr, 0, &info, sizeof info))) return -1;
++    NativeAdrenoAbiBoAlloc alloc = {4096, 12, 0};
++    NativeAdrenoAbiBoAllocReply ib = {}, target = {};
++    if (!check(gpu.method(NativeAdrenoMethodBoAlloc, &alloc, sizeof alloc, &ib, sizeof ib)) ||
++        !check(gpu.method(NativeAdrenoMethodBoAlloc, &alloc, sizeof alloc, &target, sizeof target))) return -1;
++    const uint64_t ibIova = info.va_start, tgtIova = info.va_start + 0x1000;
++    NativeAdrenoAbiBoMap mapIb = {ib.handle, ibIova, 1, 0, 2, 0}, mapTgt = {target.handle, tgtIova, 3, 0, 2, 0};
++    NativeAdrenoAbiBoMapReply mr = {};
++    if (!check(gpu.method(NativeAdrenoMethodBoMap, &mapIb, sizeof mapIb, &mr, sizeof mr)) ||
++        !check(gpu.method(NativeAdrenoMethodBoMap, &mapTgt, sizeof mapTgt, &mr, sizeof mr))) return -1;
++    NativeAdrenoAbiBoCpuMap cmIb = {ib.handle}, cmTgt = {target.handle};
++    NativeAdrenoAbiBoCpuMapReply crIb = {}, crTgt = {};
++    if (!check(gpu.method(NativeAdrenoMethodBoCpuMap, &cmIb, sizeof cmIb, &crIb, sizeof crIb)) ||
++        !check(gpu.method(NativeAdrenoMethodBoCpuMap, &cmTgt, sizeof cmTgt, &crTgt, sizeof crTgt))) return -1;
++    uint64_t ibAddr = 0, ibLen = 0, tgtAddr = 0, tgtLen = 0;
++    if (!check(gpu.map(gpu.conn, crIb.token, 0, &ibAddr, &ibLen, mapFlags)) ||
++        !check(gpu.map(gpu.conn, crTgt.token, 0, &tgtAddr, &tgtLen, mapFlags))) return -1;
++    if (ibLen < 4096 || tgtLen < 4096) { error = 0xbad1; return -1; }
++    volatile uint32_t *iw = reinterpret_cast<volatile uint32_t *>(ibAddr);
++    volatile uint32_t *tw = reinterpret_cast<volatile uint32_t *>(tgtAddr);
++    for (unsigned i = 0; i < 1024; ++i) tw[i] = 0xdeadbeef;
++    const uint32_t values[3] = {0x0adc0de1u, 0xfeed0002u, 0x600d0003u};
++    uint32_t words[12];
++    for (unsigned i = 0; i < 3; ++i) {
++        if (AdrenoPM4Type7(0x3d, 3, &words[i * 4]) != AdrenoPM4Success) { error = 0xbad2; return -1; }
++        words[i * 4 + 1] = uint32_t(tgtIova + i * 4);
++        words[i * 4 + 2] = uint32_t(tgtIova >> 32);
++        words[i * 4 + 3] = values[i];
++    }
++    for (unsigned i = 0; i < 12; ++i) iw[i] = words[i];
++    std::atomic_thread_fence(std::memory_order_seq_cst);  // host replacement for dsb sy
++    NativeAdrenoAbiSubmit submit = {};
++    submit.buffer_count = 1;
++    submit.buffers[0] = {ib.handle, ibIova, sizeof words};
++    NativeAdrenoAbiSubmitReply sr = {};
++    if (!check(gpu.method(NativeAdrenoMethodSubmit, &submit, sizeof submit, &sr, sizeof sr))) return -1;
++    NativeAdrenoAbiWaitFence wait = {sr.fence, 200000000ull};
++    if (!check(gpu.method(NativeAdrenoMethodWaitFence, &wait, sizeof wait, nullptr, 0))) return -1;
++    std::atomic_thread_fence(std::memory_order_seq_cst);
++    const int verified = (tw[0] == values[0]) + (tw[1] == values[1]) + (tw[2] == values[2]) + (tw[3] == 0xdeadbeef);
++    NativeAdrenoAbiTimestamp ts = {};
++    uint64_t ticks = 0;
++    if (check(gpu.method(NativeAdrenoMethodGetTimestamp, nullptr, 0, &ts, sizeof ts))) ticks = ts.ticks;
++    gpu.unmap(gpu.conn, crIb.token, 0, ibAddr);
++    gpu.unmap(gpu.conn, crTgt.token, 0, tgtAddr);
++    NativeAdrenoAbiBoCpuUnmap ui = {ib.handle, crIb.token, 0}, ut = {target.handle, crTgt.token, 0};
++    check(gpu.method(NativeAdrenoMethodBoCpuUnmap, &ui, sizeof ui, nullptr, 0));
++    check(gpu.method(NativeAdrenoMethodBoCpuUnmap, &ut, sizeof ut, nullptr, 0));
++    NativeAdrenoAbiBoFree fi = {ib.handle}, ft = {target.handle};
++    check(gpu.method(NativeAdrenoMethodBoFree, &fi, sizeof fi, nullptr, 0));
++    check(gpu.method(NativeAdrenoMethodBoFree, &ft, sizeof ft, nullptr, 0));
++    gpu.lastTicks = ticks;
++    return verified;
++}
++// ---- end mirror ----
++
++void test_frontend_sequence() {
++    FakeKernel fk;
++    gFake = &fk;
++    Gpu gpu;
++    gpu.conn = 1;
++    gpu.call = frontend_call;
++    gpu.map = frontend_map;
++    gpu.unmap = frontend_unmap;
++    int step = 0, error = 0;
++    const int verified = runTest(gpu, 0x401, step, error);
++    CHECK(verified == 4);
++    CHECK(error == 0);
++    CHECK(step >= 12);
++    CHECK(fk.fence == 1);
++    CHECK(fk.bad_sizes == 0);
++    CHECK(fk.unknown == 0);
++    std::printf("PASS frontend: mirrored tunnel + runTest, verified=%d steps=%d fence=%llu\n", verified, step,
++                (unsigned long long)fk.fence);
++}
++
++void test_frontend_submit_failure() {
++    FakeKernel fk;
++    fk.fail_submit = true;
++    gFake = &fk;
++    Gpu gpu;
++    gpu.conn = 1;
++    gpu.call = frontend_call;
++    gpu.map = frontend_map;
++    gpu.unmap = frontend_unmap;
++    int step = 0, error = 0;
++    CHECK(runTest(gpu, 0x101, step, error) == -1);
++    CHECK(error == kIOReturnTimeout);
++    CHECK(fk.fence == 0);
++    std::printf("PASS frontend-failure: submit refusal surfaced, step=%d error=%#x fence=%llu\n", step, error,
++                (unsigned long long)fk.fence);
++}
++
++void test_client_roundtrip() {
++    FakeKernel fk;
++    NativeAdrenoTransport t{&fk, client_call};
++    NativeAdrenoClient client;
++    CHECK(client.open(&t) == kIOReturnSuccess && client.isOpen());
++    CHECK(client.open(&t) == kIOReturnBusy);
++    NativeAdrenoAbiParams params{};
++    CHECK(client.query(&params) == kIOReturnSuccess && params.abi_version == NativeAdrenoAbiVersion);
++    NativeAdrenoAbiDeviceInfo info{};
++    CHECK(client.deviceInfo(&info) == kIOReturnSuccess && info.chip_id == 0x07030002 && info.highest_bank_bit == 16);
++
++    uint64_t ib = 0, target = 0;
++    CHECK(client.allocBo(4096, 12, false, &ib) == kIOReturnSuccess && ib);
++    CHECK(client.allocBo(4096, 12, false, &target) == kIOReturnSuccess && target);
++    uint64_t mapped = 0;
++    CHECK(client.mapBo(ib, kVaStart, 1, 0, 2, &mapped) == kIOReturnSuccess && mapped == kVaStart);
++    CHECK(client.mapBo(target, kVaStart + 0x1000, 3, 0, 2, &mapped) == kIOReturnSuccess);
++
++    Bo *ibbo = fk.find(ib), *tbo = fk.find(target);
++    CHECK(ibbo && tbo);
++    uint32_t words[12];
++    const uint32_t values[3] = {0x11111111u, 0x22222222u, 0x33333333u};
++    for (unsigned i = 0; i < 3; ++i) {
++        CHECK(AdrenoPM4Type7(0x3d, 3, &words[i * 4]) == AdrenoPM4Success);
++        words[i * 4 + 1] = uint32_t(kVaStart + 0x1000 + i * 4);
++        words[i * 4 + 2] = 0;
++        words[i * 4 + 3] = values[i];
++    }
++    std::memcpy(ibbo->mem.data(), words, sizeof words);
++
++    NativeAdrenoAbiSubmitBuffer buffer{ib, kVaStart, sizeof words};
++    uint64_t fence = 0;
++    CHECK(client.submit(&buffer, 1, 0, 0, &fence) == kIOReturnSuccess && fence == 1);
++    CHECK(client.waitFence(fence, 0) == kIOReturnSuccess);
++    for (unsigned i = 0; i < 3; ++i) {
++        uint32_t got = 0;
++        std::memcpy(&got, tbo->mem.data() + i * 4, sizeof got);   // BO-relative offset
++        CHECK(got == values[i]);
++    }
++
++    uint32_t token = 0;
++    uint64_t bytes = 0;
++    CHECK(client.cpuMap(target, &token, &bytes) == kIOReturnSuccess && token && bytes == 4096);
++    CHECK(client.freeBo(target) == kIOReturnBusy);
++    CHECK(client.cpuUnmap(target, token) == kIOReturnSuccess);
++    CHECK(client.freeBo(target) == kIOReturnSuccess);
++    CHECK(client.freeBo(ib) == kIOReturnSuccess);
++    CHECK(client.close() == kIOReturnSuccess && !client.isOpen());
++    std::printf("PASS client: real NativeAdrenoClient round trip, fence=%llu\n", (unsigned long long)fence);
++}
++
++void test_client_failures() {
++    {
++        FakeKernel fk;
++        fk.corrupt_version = true;
++        NativeAdrenoTransport t{&fk, client_call};
++        NativeAdrenoClient client;
++        CHECK(client.open(&t) == kIOReturnUnsupported && !client.isOpen());
++    }
++    {
++        FakeKernel fk;
++        fk.fail_open = true;
++        NativeAdrenoTransport t{&fk, client_call};
++        NativeAdrenoClient client;
++        CHECK(client.open(&t) == kIOReturnTimeout && !client.isOpen());
++    }
++    {
++        FakeKernel fk;
++        NativeAdrenoTransport t{&fk, client_call};
++        NativeAdrenoClient client;
++        CHECK(client.open(&t) == kIOReturnSuccess);
++        uint64_t ib = 0, target = 0;
++        CHECK(client.allocBo(4096, 12, false, &ib) == kIOReturnSuccess);
++        CHECK(client.allocBo(4096, 12, false, &target) == kIOReturnSuccess);
++        uint64_t mapped = 0;
++        CHECK(client.mapBo(ib, kVaStart, 1, 0, 2, &mapped) == kIOReturnSuccess);
++        CHECK(client.mapBo(target, kVaStart + 0x1000, 3, 0, 2, &mapped) == kIOReturnSuccess);
++        fk.fail_submit = true;
++        NativeAdrenoAbiSubmitBuffer buffer{ib, kVaStart, 16};
++        uint64_t fence = 0;
++        CHECK(client.submit(&buffer, 1, 0, 0, &fence) == kIOReturnTimeout && fence == 0);
++        fk.fail_submit = false;
++        CHECK(client.submit(&buffer, 1, 0, 0, &fence) == kIOReturnUnsupported); // zero IB header is not type 7
++        CHECK(client.close() == kIOReturnSuccess);
++    }
++    {
++        FakeKernel fk;
++        NativeAdrenoTransport t{&fk, client_call};
++        NativeAdrenoClient client;
++        CHECK(client.open(&t) == kIOReturnSuccess);
++        // Wrong record size must be refused by the kernel-side dispatch table.
++        NativeAdrenoAbiBoAlloc short_request{4096, 12, 0};
++        NativeAdrenoAbiBoAllocReply reply{};
++        CHECK(fk.dispatch(NativeAdrenoMethodBoAlloc, &short_request, sizeof(uint32_t), &reply, sizeof reply) ==
++              kIOReturnBadArgument);
++        CHECK(fk.bad_sizes == 1);
++        CHECK(fk.dispatch(0x99, nullptr, 0, nullptr, 0) == kIOReturnUnsupported);
++        CHECK(fk.unknown == 1);
++        CHECK(client.close() == kIOReturnSuccess);
++    }
++    {
++        // Direct tunnel framing refusals.
++        FakeKernel fk;
++        gFake = &fk;
++        uint32_t bad[2] = {0xdeadbeef, NativeAdrenoMethodQuery};
++        CHECK(frontend_call(1, 0, bad, sizeof bad, nullptr, nullptr) == kIOReturnUnsupported);
++        CHECK(frontend_call(1, 0, bad, 4, nullptr, nullptr) == kIOReturnBadArgument);
++        CHECK(frontend_call(1, 7, bad, sizeof bad, nullptr, nullptr) == kIOReturnUnsupported);
++    }
++    std::printf("PASS client-failures: version, open timeout, submit timeout, bad IB, record size and unknown method\n");
++}
++
++void test_abi_layout() {
++    static_assert(sizeof(NativeAdrenoAbiParams) == 24, "params");
++    static_assert(sizeof(NativeAdrenoAbiDeviceInfo) == 64, "device info");
++    static_assert(sizeof(NativeAdrenoAbiSubmit) == 32 + 24 * NativeAdrenoAbiMaxBuffers, "submit");
++    static_assert(sizeof(NativeAdrenoAbiMetadata) == 80, "metadata");
++    static_assert(sizeof(NativeAdrenoAbiBoMap) == 32, "map");
++    static_assert(sizeof(NativeAdrenoAbiNote) == 8 + 4 * NativeAdrenoNoteWords, "note");
++    static_assert(NativeAdrenoAbiVersion == 2, "version");
++    static_assert(NativeAdrenoAbiMaxBuffers == 128, "buffers");
++    std::printf("PASS abi-layout: params=24 device=64 submit=%zu metadata=80 version=2 buffers=128\n",
++                sizeof(NativeAdrenoAbiSubmit));
++}
++
++} // namespace
++
++int main() {
++    test_abi_layout();
++    test_frontend_sequence();
++    test_frontend_submit_failure();
++    test_client_roundtrip();
++    test_client_failures();
++    std::printf("PASS fake-transport: 5 groups; no GPU, kernel or Metal executed\n");
++    return 0;
++}
+diff --git a/tests/shim/IOKit/IOReturn.h b/tests/shim/IOKit/IOReturn.h
+new file mode 100644
+index 0000000..a4e6611
+--- /dev/null
++++ b/tests/shim/IOKit/IOReturn.h
+@@ -0,0 +1,16 @@
++/* Host-only IOReturn shim. Values match the ordinary IOKit return codes used by the driver. */
++#pragma once
++#include "IOTypes.h"
++
++enum {
++    kIOReturnSuccess = 0,
++    kIOReturnError = (int)0xe00002bc,
++    kIOReturnNoMemory = (int)0xe00002bd,
++    kIOReturnNoResources = (int)0xe00002be,
++    kIOReturnBadArgument = (int)0xe00002c2,
++    kIOReturnUnsupported = (int)0xe00002c7,
++    kIOReturnNotReady = (int)0xe00002c9,
++    kIOReturnBusy = (int)0xe00002d5,
++    kIOReturnTimeout = (int)0xe00002d6,
++    kIOReturnNotPermitted = (int)0xe00002e2,
++};
+diff --git a/tests/shim/IOKit/IOTypes.h b/tests/shim/IOKit/IOTypes.h
+new file mode 100644
+index 0000000..039b126
+--- /dev/null
++++ b/tests/shim/IOKit/IOTypes.h
+@@ -0,0 +1,6 @@
++/* Host-only IOKit type shim for the Adreno Metal transport tests. Not a kernel header. */
++#pragma once
++#include <stdint.h>
++#include <stddef.h>
++
++typedef int IOReturn;
+diff --git a/tests/shim/mach/mach.h b/tests/shim/mach/mach.h
+new file mode 100644
+index 0000000..b99e9c9
+--- /dev/null
++++ b/tests/shim/mach/mach.h
+@@ -0,0 +1,4 @@
++/* Host-only mach shim: the tests never address a real task. */
++#pragma once
++typedef unsigned mach_port_t;
++static inline unsigned mach_task_self(void) { return 0; }
+diff --git a/tests/test_chip_profile.cpp b/tests/test_chip_profile.cpp
+new file mode 100644
+index 0000000..6f67546
+--- /dev/null
++++ b/tests/test_chip_profile.cpp
+@@ -0,0 +1,40 @@
++// Validates the yudi A730v3 / 21H461 constants consumed by the Metal frontend.
++// This is a compile-time contract test; it proves no GPU or Metal behavior.
++#include "NativeAdrenoChipProfile.h"
++
++#include <cstdio>
++#include <cstring>
++
++#define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #x); return 1; } } while (0)
++
++int main() {
++    using namespace native_adreno;
++    CHECK(std::strcmp(kYudiA730v3.profile, "yudi-a730v3-gen7-4-0") == 0);
++    CHECK(std::strcmp(kYudiA730v3.model, "Adreno730v3") == 0);
++    CHECK(std::strcmp(kYudiA730v3.compatible, "qcom,adreno-gpu-gen7-4-0") == 0);
++    CHECK(kYudiA730v3.chip_id == 0x07030002u);
++    CHECK(std::strcmp(kYudiA730v3.generation, "gen7-4-0") == 0);
++    CHECK(kYudiA730v3.fd_dev_id == 725);
++    CHECK(!kYudiA730v3.fd_dev_id_verified); /* FD725 is expected, not target-read */
++    CHECK(kYudiA730v3.gmem_bytes == (2u << 20));
++    CHECK(!kYudiA730v3.gmem_verified);      /* 2 MiB is profile/plan, not target-read */
++    CHECK(kYudiA730v3.highest_bank_bit == 16);
++    CHECK(kYudiA730v3.ubwc_version == 4);
++    CHECK(kYudiA730v3.ubwc_mode == 4);
++    CHECK(kYudiA730v3.power_level_count == 13);
++    CHECK(kYudiA730v3.initial_pwrlevel == 11);
++
++    CHECK(kYudi21H461Abi.provider_instance_bytes == 736);
++    CHECK(kYudi21H461Abi.provider_virtual_entries == 215);
++    CHECK(kYudi21H461Abi.userclient_instance_bytes == 304);
++    CHECK(kYudi21H461Abi.userclient_virtual_entries == 189);
++    CHECK(kYudi21H461Abi.start_slot == 86);
++    CHECK(kYudi21H461Abi.shared_descriptor_slot == 170);
++    CHECK(kYudi21H461Abi.device_factory_slot == 189);
++    CHECK(kYudi21H461Abi.first_required_callback_slot == 195);
++
++    std::printf("PASS chip-profile: yudi A730v3 gen7-4-0 chip=0x07030002 GMEM=2MiB hbb=16 UBWC=4.0 pwr=13/11\n");
++    std::printf("PASS metal-abi: IOGPU=736/215 IOAcceleratorES=136/168 userclient=304/189 slots=86/170/189/195\n");
++    std::printf("NOTE fd_dev_id=725 and GMEM=2MiB are expected/profile values, not target read-back\n");
++    return 0;
++}
