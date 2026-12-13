@@ -4,9 +4,9 @@
 - 设备工作树：`/home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal`
 - 设备基线：`gpu-metal` @ `896d1d33`（route30-baseline）
 - 组件基线：`AdrenoMetal` @ `b25e48e`
-- 组件分支/提交：`yudi/a730-metal-transport` @ `2b49dd4`（`fe40dda` + 修正提交）
+- 组件分支/实际 HEAD：`yudi/a730-metal-transport` @ `2b49dd4`（`fe40dda` 仅为中间提交，不是最终 pin）
 - 组件 patch：[adreno-metal-yudi-a730.patch](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/patches/adreno-metal-yudi-a730.patch)
-- patch 为 `b25e48e..2b49dd4` 的合并 diff，已在 `AdrenoMetal` @ `b25e48e` 上 `git apply --check` 通过。
+- patch 为 `b25e48e..2b49dd4` 的合并 diff，含 stock FDT 校准后的 model/compatible/13 级功耗/初始索引 11；已在 `AdrenoMetal` @ `b25e48e` 上 `git apply --check` 通过。
 
 ## 1. 交付物
 
@@ -67,7 +67,7 @@ cd /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal
 
 | 项 | 状态 |
 | --- | --- |
-| AdrenoMetal 组件 | 基线 `b25e48e` 已固定 UniXNU/metal2vulkan fork；前端 `NativeBridgeMetalFrontend` 负责 IOGPU device/queue/command-buffer 映射 |
+| AdrenoMetal 组件 | 实际 pin `2b49dd4`（基线 `b25e48e`，`fe40dda` 为中间提交）已固定 UniXNU/metal2vulkan fork；前端 `NativeBridgeMetalFrontend` 负责 IOGPU device/queue/command-buffer 映射 |
 | Turnip 发现 | `TU_DARWIN_SERVICE=IOAcceleratorES`（`NativeTurnipSmoke.h`）；本轮未在 21H461 上运行 |
 | Turnip profile | A730v3 / gen7-4-0 / chip `0x07030002`；FD725、GMEM 2 MiB、hbb 16 已写入 chip profile，但标为未在目标读回 |
 | metal2vulkan 构建 | 未运行；本轮只验证它依赖的 user-client wire 契约和 tunnel 失败路径 |

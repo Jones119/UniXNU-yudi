@@ -2,7 +2,10 @@
 worktree: /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal
 UniXNU:   /home/gaojie/work/UniXNU-Yudi/UniXNU
 build:    /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/build/yudi-gpu-host/adreno-metal
-date:     2026-12-13T18:14:27+08:00
+component: yudi/a730-metal-transport @ 2b49dd4 (patch target b25e48e..2b49dd4)
+date:     2026-12-13T18:17:43+08:00
+
+PASS component-patch: /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/patches/adreno-metal-yudi-a730.patch applies cleanly to AdrenoMetal @ b25e48e
 
 -- 1. static ABI contract --
 PASS abi-enum: methods 1..18 = Query, BoAlloc, BoMap, BoFree, Submit, WaitFence, GetTimestamp, GetStatus, SetMetadata, GetMetadata, CreateQueue, CloseQueue, BoCpuMap, BoCpuUnmap, GetDeviceInfo, BoImport, SetPriority, Note

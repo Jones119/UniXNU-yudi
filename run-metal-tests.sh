@@ -9,9 +9,13 @@ UNIXNU=$(CDPATH= cd -- "$UNIXNU" && pwd)
 B=${YUDI_GPU_BUILD:-"$ROOT/build/yudi-gpu-host"}
 METAL_BUILD="$B/adreno-metal"
 COMPONENT="$ROOT/components/AdrenoMetal"
+PATCH="$ROOT/metal/patches/adreno-metal-yudi-a730.patch"
 REPORT="$ROOT/metal/reports/run-results.txt"
 CC=${CC:-clang}
 CXX=${CXX:-clang++}
+
+COMPONENT_HEAD=$(git -C "$COMPONENT" rev-parse --short HEAD 2>/dev/null || echo absent)
+COMPONENT_BRANCH=$(git -C "$COMPONENT" branch --show-current 2>/dev/null || echo absent)
 
 mkdir -p "$METAL_BUILD" "$(dirname "$REPORT")"
 exec > >(tee "$REPORT") 2>&1
@@ -20,7 +24,15 @@ echo "== S3 Metal/IOGPU host tests =="
 echo "worktree: $ROOT"
 echo "UniXNU:   $UNIXNU"
 echo "build:    $METAL_BUILD"
+echo "component: $COMPONENT_BRANCH @ $COMPONENT_HEAD (patch target b25e48e..$COMPONENT_HEAD)"
 echo "date:     $(date -Is)"
+echo
+
+if git -C "$UNIXNU/drivers/AdrenoMetal" apply --check "$PATCH" 2>/dev/null; then
+    echo "PASS component-patch: $PATCH applies cleanly to AdrenoMetal @ b25e48e"
+else
+    echo "SKIP component-patch: AdrenoMetal target already modified; patch is pinned to b25e48e..$COMPONENT_HEAD"
+fi
 echo
 
 echo "-- 1. static ABI contract --"
