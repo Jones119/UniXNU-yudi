@@ -1,0 +1,40 @@
+== S3 Metal/IOGPU host tests ==
+worktree: /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal
+UniXNU:   /home/gaojie/work/UniXNU-Yudi/UniXNU
+build:    /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/build/yudi-gpu-host/adreno-metal
+component: yudi/a730-metal-transport @ 2b49dd4 (patch target b25e48e..2b49dd4)
+date:     2026-12-13T18:17:43+08:00
+
+PASS component-patch: /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/patches/adreno-metal-yudi-a730.patch applies cleanly to AdrenoMetal @ b25e48e
+
+-- 1. static ABI contract --
+PASS abi-enum: methods 1..18 = Query, BoAlloc, BoMap, BoFree, Submit, WaitFence, GetTimestamp, GetStatus, SetMetadata, GetMetadata, CreateQueue, CloseQueue, BoCpuMap, BoCpuUnmap, GetDeviceInfo, BoImport, SetPriority, Note
+PASS dispatch: service=14 entries, publish=18 entries, all wire sizes match ABI
+PASS sizes: inputSize/outputSize match the publish table for methods 1..16
+PASS tunnel: 'NTNL' magic in driver and in fake transport tunnel path
+PASS mirror: NativeAdrenoUserTest.h sha256=6cd762e0dce1ab37b7365b45d97898e88bb0cb84effbd5443abcfabf4292795d
+PASS profile-source: header and chip-profile JSON agree (A730v3/gen7-4-0, 13 levels, level 11)
+GAP  SetPriority (method 17) is advertised by the publish table but has no inputSize/outputSize or dispatch implementation
+GAP  Note (method 18) is advertised by the publish table but has no inputSize/outputSize or dispatch implementation
+GAP  NativeAdrenoService.cpp direct table has no GetDeviceInfo (method 15); that method is tunnel-only
+GAP  NativeAdrenoPublish.cpp advertises BoImport (16), but NativeAdrenoUserClient::dispatch returns kIOReturnUnsupported
+PASS abi-contract: no core mismatch; gaps are reported above and in metal/reports/missing-selectors-structures.md
+
+-- 2. chip profile + frontend fake transport --
+PASS chip-profile: yudi A730v3 gen7-4-0 chip=0x07030002 GMEM=2MiB hbb=16 UBWC=4.0 pwr=13/11
+PASS metal-abi: IOGPU=736/215 IOAcceleratorES=136/168 userclient=304/189 slots=86/170/189/195
+NOTE fd_dev_id=725 and GMEM=2MiB are expected/profile values, not target read-back
+PASS abi-layout: params=24 device=64 submit=3104 metadata=80 version=2 buffers=128
+PASS frontend: mirrored tunnel + runTest, verified=4 steps=17 fence=1
+PASS frontend-failure: submit refusal surfaced, step=10 error=0xe00002d6 fence=0
+PASS client: real NativeAdrenoClient round trip, fence=1
+PASS client-failures: version, open timeout, submit timeout, bad IB, record size and unknown method
+PASS fake-transport: 5 groups; no GPU, kernel or Metal executed
+
+-- 3. arm64 Mach-O compile of the new profile header --
+/home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/build/yudi-gpu-host/adreno-metal/chip-profile-arm64.o: Mach-O 64-bit arm64 object, flags:<|SUBSECTIONS_VIA_SYMBOLS>
+0000000000000010 S __ZN13native_adreno11kYudiA730v3E
+0000000000000058 S __ZN13native_adreno14kYudi21H461AbiE
+0000000000000000 T _yudi_chip_profile_probe
+
+PASS run-metal-tests: all host checks passed; no GPU, kernel or Metal executed
