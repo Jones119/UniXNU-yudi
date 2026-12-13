@@ -412,6 +412,151 @@ static void test_gen7_ack_transaction(void)
            YUDI_HFI_GEN7_ACK_REQUEST_MISMATCH);
 }
 
+static void test_get_value_reply_parse(void)
+{
+    uint32_t request[3] = {0};
+    uint32_t ack[18];
+    uint32_t payload[16];
+    YudiHfiGetValueReply reply;
+
+    assert(yudi_hfi_cmd_get_value(request, 3, 109, 0) == 0);
+    request[0] = (request[0] & ~(0xfffu << 20)) | (0x321u << 20);
+
+    static const unsigned valid_payloads[] = {1, 3, 4, 16};
+    for (unsigned s = 0; s < sizeof(valid_payloads) / sizeof(valid_payloads[0]); ++s) {
+        const unsigned n = valid_payloads[s];
+        memset(ack, 0, sizeof(ack));
+        ack[1] = request[0];
+        for (unsigned i = 0; i < n; ++i) ack[2 + i] = 0xa5000000u + i;
+        assert(yudi_hfi_msg_header(YUDI_HFI_MSG_ACK, (2 + n) * 4,
+                                   YUDI_HFI_MSG_TYPE_ACK, 0x321, &ack[0]) == 0);
+        memset(payload, 0x5a, sizeof(payload));
+        memset(&reply, 0xa5, sizeof(reply));
+        assert(yudi_hfi_get_value_reply_parse(ack, 2 + n, request[0],
+                                              payload, 16, &reply) ==
+               YUDI_HFI_GET_VALUE_OK);
+        assert(reply.response_header == ack[0]);
+        assert(reply.request_header == request[0]);
+        assert(reply.payload_dwords == n);
+        assert(reply.has_value == (n != 0));
+        assert(reply.value == (n ? ack[2] : 0));
+        for (unsigned i = 0; i < n; ++i) assert(payload[i] == ack[2 + i]);
+    }
+
+    /* The fixed accessor reads pending_ack.results[2], i.e. data[0], so a
+     * reply without that word is a short/invalid property response even
+     * though the generic ACK copy itself would accept its declared size. */
+    memset(ack, 0, sizeof(ack));
+    ack[1] = request[0];
+    assert(yudi_hfi_msg_header(YUDI_HFI_MSG_ACK, 8,
+                               YUDI_HFI_MSG_TYPE_ACK, 0x321, &ack[0]) == 0);
+    memset(&reply, 0xa5, sizeof(reply));
+    assert(yudi_hfi_get_value_reply_parse(ack, 2, request[0],
+                                          payload, 16, &reply) ==
+           YUDI_HFI_GET_VALUE_BAD_HEADER);
+    assert(reply.payload_dwords == 0xa5a5a5a5u);
+
+    /* One data word is the minimum property reply. */
+    ack[2] = 109;
+    ack[0] = (ack[0] & ~(0xffu << 8)) | (3u << 8);
+    assert(yudi_hfi_get_value_reply_parse(ack, 3, request[0],
+                                          payload, 16, &reply) ==
+           YUDI_HFI_GET_VALUE_OK);
+    assert(reply.has_value && reply.value == 109 && reply.payload_dwords == 1);
+
+    /* Stock treats UINT_MAX in results[2] as an unsupported property and
+     * returns zero; the parser still succeeds because this is reply data, not
+     * a malformed message or a generic-ACK GMU status. */
+    memset(ack, 0, sizeof(ack));
+    ack[1] = request[0];
+    ack[2] = UINT32_MAX;
+    assert(yudi_hfi_msg_header(YUDI_HFI_MSG_ACK, 12,
+                               YUDI_HFI_MSG_TYPE_ACK, 0x321, &ack[0]) == 0);
+    assert(yudi_hfi_get_value_reply_parse(ack, 3, request[0],
+                                          payload, 16, &reply) ==
+           YUDI_HFI_GET_VALUE_OK);
+    assert(reply.has_value && reply.value == UINT32_MAX && payload[0] == UINT32_MAX);
+
+    /* Capacity is checked after the wire message is validated. */
+    memset(ack, 0, sizeof(ack));
+    ack[1] = request[0];
+    ack[2] = 1; ack[3] = 2; ack[4] = 3; ack[5] = 4;
+    assert(yudi_hfi_msg_header(YUDI_HFI_MSG_ACK, 24,
+                               YUDI_HFI_MSG_TYPE_ACK, 0x321, &ack[0]) == 0);
+    memset(payload, 0x5a, sizeof(payload));
+    memset(&reply, 0xa5, sizeof(reply));
+    assert(yudi_hfi_get_value_reply_parse(ack, 6, request[0],
+                                          payload, 3, &reply) ==
+           YUDI_HFI_GET_VALUE_NO_SPACE);
+    for (unsigned i = 0; i < 16; ++i) assert(payload[i] == 0x5a5a5a5au);
+    assert(reply.payload_dwords == 0xa5a5a5a5u);
+
+    /* Input shorter than the declared message, including a missing req_hdr. */
+    assert(yudi_hfi_get_value_reply_parse(ack, 5, request[0],
+                                          payload, 16, &reply) ==
+           YUDI_HFI_GET_VALUE_TRUNCATED);
+    assert(yudi_hfi_get_value_reply_parse(ack, 1, request[0],
+                                          payload, 16, &reply) ==
+           YUDI_HFI_GET_VALUE_TRUNCATED);
+
+    /* Extra trailing dwords are a framing error, not more payload. */
+    assert(yudi_hfi_get_value_reply_parse(ack, 7, request[0],
+                                          payload, 16, &reply) ==
+           YUDI_HFI_GET_VALUE_EXTRA);
+
+    /* Declared sizes outside the GET_VALUE layout are malformed/unsupported. */
+    uint32_t bad[19];
+    memcpy(bad, ack, sizeof(ack));
+    bad[0] = (bad[0] & ~(0xffu << 8)) | (0u << 8);
+    assert(yudi_hfi_get_value_reply_parse(bad, 2, request[0],
+                                          payload, 16, &reply) ==
+           YUDI_HFI_GET_VALUE_BAD_HEADER);
+    bad[0] = (bad[0] & ~(0xffu << 8)) | (1u << 8);
+    assert(yudi_hfi_get_value_reply_parse(bad, 2, request[0],
+                                          payload, 16, &reply) ==
+           YUDI_HFI_GET_VALUE_BAD_HEADER);
+    bad[0] = (bad[0] & ~(0xffu << 8)) | (19u << 8);
+    assert(yudi_hfi_get_value_reply_parse(bad, 19, request[0],
+                                          payload, 16, &reply) ==
+           YUDI_HFI_GET_VALUE_UNSUPPORTED);
+
+    /* A command/error request is not a GET_VALUE ACK. */
+    memcpy(bad, ack, sizeof(ack));
+    bad[0] = (bad[0] & ~(0xfu << 16)) | (YUDI_HFI_MSG_TYPE_CMD << 16);
+    bad[0] = (bad[0] & ~0xffu) | YUDI_HFI_MSG_ERR;
+    assert(yudi_hfi_get_value_reply_parse(bad, 6, request[0],
+                                          payload, 16, &reply) ==
+           YUDI_HFI_GET_VALUE_NOT_ACK);
+
+    memcpy(bad, ack, sizeof(ack));
+    bad[1] ^= 1u << 20;
+    assert(yudi_hfi_get_value_reply_parse(bad, 6, request[0],
+                                          payload, 16, &reply) ==
+           YUDI_HFI_GET_VALUE_SEQ_MISMATCH);
+
+    memcpy(bad, ack, sizeof(ack));
+    bad[1] ^= 1u;
+    assert(yudi_hfi_get_value_reply_parse(bad, 6, request[0],
+                                          payload, 16, &reply) ==
+           YUDI_HFI_GET_VALUE_REQUEST_MISMATCH);
+
+    assert(yudi_hfi_get_value_reply_parse(NULL, 6, request[0],
+                                          payload, 16, &reply) ==
+           YUDI_HFI_GET_VALUE_INVALID);
+    assert(yudi_hfi_get_value_reply_parse(ack, 6, 0,
+                                          payload, 16, &reply) ==
+           YUDI_HFI_GET_VALUE_INVALID);
+    assert(yudi_hfi_get_value_reply_parse(ack, 6, request[0] ^ 1u,
+                                          payload, 16, &reply) ==
+           YUDI_HFI_GET_VALUE_INVALID);
+    assert(yudi_hfi_get_value_reply_parse(ack, 6, request[0],
+                                          payload, 16, NULL) ==
+           YUDI_HFI_GET_VALUE_INVALID);
+    assert(yudi_hfi_get_value_reply_parse(ack, 6, request[0],
+                                          NULL, 1, &reply) ==
+           YUDI_HFI_GET_VALUE_INVALID);
+}
+
 static void test_get_value_command(void)
 {
     uint32_t msg[3] = {0};
@@ -473,6 +618,7 @@ int main(void)
     test_message_header_roundtrip();
     test_ack_matching();
     test_gen7_ack_transaction();
+    test_get_value_reply_parse();
     test_get_value_command();
     test_boot_commands();
     test_ring_write_read_wrap_and_full();
