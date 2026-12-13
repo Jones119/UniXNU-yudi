@@ -107,7 +107,7 @@ typedef struct {
      * physical resource retention. ledger_unsynced: no successful
      * yudi_pl_observe_commit publication; independent of hardware retention. */
     uint8_t retained, hardware_retained, ledger_unsynced;
-    uint8_t partial_send;         /* any earlier successful or uncertain payload followed by non-complete batch */
+    uint8_t partial_send;         /* non-complete batch with a succeeded, SUBMITTED or UNKNOWN payload */
     uint8_t generation_changed_after_send;
     uint8_t protocol_error;
     /* True only for deterministic pre-write rejection (or explicit

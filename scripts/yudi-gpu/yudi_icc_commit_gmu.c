@@ -28,8 +28,12 @@ static int ddr_reject(YudiIccCommitBinding *binding, int detailed)
 {
     binding->last_error = detailed;
     binding->last_status = YUDI_ICC_COMMIT_STATUS_REJECTED;
+    binding->last_result.status = YUDI_ICC_COMMIT_STATUS_REJECTED;
     binding->last_result.safe_reject = 1;
     binding->last_result.ledger_unsynced = 1;
+    binding->last_result.partial_send = 0;
+    binding->last_result.retained = 0;
+    binding->last_result.hardware_retained = 0;
     return YUDI_GMU_DDR_REJECTED;
 }
 
@@ -52,7 +56,7 @@ int yudi_icc_commit_ddr(void *cookie, uint32_t ib_kbps)
     binding->last_result.ledger_unsynced = 1;
 
     if (!binding->ledger || !binding->transport.send_segment || !ib_kbps)
-        return YUDI_GMU_DDR_REJECTED;
+        return ddr_reject(binding, YUDI_ICC_COMMIT_ERR_INPUT);
 
     request = binding_request(binding->ledger, binding->client_id,
                               binding->node_id);
@@ -80,12 +84,10 @@ int yudi_icc_commit_ddr(void *cookie, uint32_t ib_kbps)
         !result.ledger_unsynced)
         return YUDI_GMU_DDR_COMMITTED;
 
-    /* Only deterministic pre-write/no-write rejection is retryable by GMU. */
-    if (result.safe_reject && !result.sent &&
-        result.succeeded_segments == 0 && result.submitted_segments == 0 &&
-        !result.partial_send && !result.retained &&
-        !result.hardware_retained && !result.protocol_error &&
-        !result.generation_changed_after_send)
+    /* The core's finalize predicate is authoritative. Do not duplicate
+     * partial/sent counters here, which can drift from its meaning. */
+    if (result.safe_reject && !result.retained &&
+        !result.hardware_retained && !result.protocol_error)
         return YUDI_GMU_DDR_REJECTED;
 
     if (result.status == YUDI_ICC_COMMIT_STATUS_TIMEOUT)

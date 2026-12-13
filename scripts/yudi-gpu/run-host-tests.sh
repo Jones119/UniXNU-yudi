@@ -83,6 +83,15 @@ clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -o "$OUT/test-yudi-icc-commit-san"
 "$OUT/test-yudi-icc-commit-san"
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+  -fno-omit-frame-pointer -I "$HERE" -I "$UNIXNU/kits/AdrenoFirmware" \
+  "$HERE/test_yudi_icc_commit_fault.c" \
+  "$HERE/yudi_icc_commit_gmu.c" \
+  "$HERE/yudi_icc_txn.c" "$HERE/yudi_provider_ledger.c" \
+  "$HERE/yudi_voter_model.c" "$HERE/yudi_gmu.c" \
+  "$UNIXNU/kits/AdrenoFirmware/AdrenoFirmware.c" \
+  -o "$OUT/test-yudi-icc-commit-fault-san"
+"$OUT/test-yudi-icc-commit-fault-san"
+clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -fno-omit-frame-pointer -I "$HERE" \
   "$HERE/test_yudi_icc_sampler.c" "$HERE/yudi_icc_sampler.c" \
   "$HERE/yudi_icc.c" "$HERE/yudi_cmd_db.c" "$HERE/yudi_cx_power.c" \

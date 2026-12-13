@@ -51,23 +51,35 @@ static int commit_plan_error(int rc)
                                        : YUDI_ICC_COMMIT_ERR_PLAN;
 }
 
+static int commit_payload_started(const YudiIccCommitResult *out)
+{
+    /* This is the single definition shared by partial-send, safe-reject and
+     * hardware-retention decisions. sent covers SUBMITTED and UNKNOWN; the
+     * explicit counters also make successful/submitted accounting auditable. */
+    return out->succeeded_segments != 0 || out->submitted_segments != 0 ||
+           out->sent;
+}
+
 static void commit_mark_partial(YudiIccCommitResult *out)
 {
     /* segments_done is the transaction's confirmed next_segment; the number
-     * of individually completed payloads is tracked separately. */
-    out->partial_send = out->transport_calls > 0 && !out->complete;
+     * of individually completed payloads is tracked separately. A lone,
+     * explicitly NOT_SUBMITTED rejection has none of these conditions and
+     * therefore is not a partial send. */
+    out->partial_send = !out->complete && commit_payload_started(out);
     out->ledger_unsynced = 1;
 }
 
-/* Decide whether a failure can truthfully be returned as a deterministic,
- * retryable rejection. Any prior success or possibly-written payload forbids
- * this. */
-static void commit_update_safe_reject(YudiIccCommitResult *out)
+/* Compute the single authoritative safe-reject predicate. internal_error is
+ * for transaction/state/protocol exceptions: those are never deterministic
+ * pre-write business rejections, even when no transport call was made. */
+static void commit_update_safe_reject(YudiIccCommitResult *out,
+                                      int internal_error)
 {
     out->safe_reject = 0;
-    if (out->succeeded_segments != 0 || out->submitted_segments != 0 ||
-        out->sent || out->generation_changed_after_send ||
-        out->protocol_error || out->cleanup_rc != 0)
+    if (internal_error || out->protocol_error ||
+        out->generation_changed_after_send || out->cleanup_rc != 0 ||
+        commit_payload_started(out))
         return;
     if (out->transport_calls == 0) {
         out->safe_reject = 1;
@@ -76,8 +88,24 @@ static void commit_update_safe_reject(YudiIccCommitResult *out)
     if (out->transport_calls == 1 &&
         out->submission == YUDI_ICC_SUBMISSION_NOT_SUBMITTED &&
         out->transport_rc == YUDI_ICC_XFER_REJECTED &&
-        out->last_complete == 0 && out->cleanup_rc == 0)
+        out->last_complete == 0)
         out->safe_reject = 1;
+}
+
+static void commit_finalize_failure(YudiIccCommitResult *out,
+                                     int internal_error)
+{
+    commit_mark_partial(out);
+    commit_update_safe_reject(out, internal_error);
+    if (out->safe_reject) {
+        out->retained = 0;
+        out->hardware_retained = 0;
+        out->status = YUDI_ICC_COMMIT_STATUS_REJECTED;
+        return;
+    }
+    out->retained = 1;
+    out->hardware_retained = commit_payload_started(out) &&
+                             out->succeeded_segments < out->segment_count;
 }
 
 int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidence,
@@ -116,19 +144,19 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
     timeout_us = local.timeout_us ? local.timeout_us
                                   : YUDI_ICC_COMMIT_DEFAULT_TIMEOUT_US;
     if (timeout_us > YUDI_ICC_COMMIT_MAX_TIMEOUT_US) {
-        commit_update_safe_reject(out);
+        commit_update_safe_reject(out, 0);
         return YUDI_ICC_COMMIT_ERR_INPUT;
     }
 
     if (evidence->ledger_generation == 0 ||
         evidence->observed_generation != evidence->ledger_generation) {
-        commit_update_safe_reject(out);
+        commit_update_safe_reject(out, 0);
         return YUDI_ICC_COMMIT_ERR_EVIDENCE;
     }
     if (!commit_ledger_current(l, evidence->ledger_generation,
                                evidence->voter_index)) {
         out->status = YUDI_ICC_COMMIT_STATUS_REJECTED;
-        commit_update_safe_reject(out);
+        commit_update_safe_reject(out, 0);
         return YUDI_ICC_COMMIT_ERR_EVIDENCE;
     }
 
@@ -136,7 +164,7 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
                                YUDI_ICC_COMMIT_MAX_COMMANDS, &count);
     if (rc != YUDI_ICC_COMMIT_OK) {
         out->status = YUDI_ICC_COMMIT_STATUS_FAILED;
-        commit_update_safe_reject(out);
+        commit_update_safe_reject(out, 0);
         return rc;
     }
 
@@ -148,7 +176,7 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
                                     local.baseline_count, evidence, &decision);
         if (rc != YUDI_ICC_TXN_OK) {
             out->status = YUDI_ICC_COMMIT_STATUS_FAILED;
-            commit_update_safe_reject(out);
+            commit_update_safe_reject(out, 0);
             return commit_plan_error(rc);
         }
         if (decision) {
@@ -163,7 +191,7 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
     rc = yudi_icc_txn_plan(commands, count, evidence, &plan);
     if (rc != YUDI_ICC_TXN_OK) {
         out->status = YUDI_ICC_COMMIT_STATUS_FAILED;
-        commit_update_safe_reject(out);
+        commit_update_safe_reject(out, 0);
         return commit_plan_error(rc);
     }
     out->segment_count = plan.segment_count;
@@ -188,11 +216,9 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
         before_generation = l->recompute_generation;
         rc = yudi_icc_txn_exec_next(&exec, before_generation, 1, &segment);
         if (rc != YUDI_ICC_TXN_OK) {
-            out->status = YUDI_ICC_COMMIT_STATUS_FAILED;
-            out->retained = 1;
-            out->hardware_retained = out->sent;
-            commit_mark_partial(out);
-            commit_update_safe_reject(out);
+            out->status = YUDI_ICC_COMMIT_STATUS_PROTOCOL;
+            out->protocol_error = 1;
+            commit_finalize_failure(out, 1);
             return YUDI_ICC_COMMIT_ERR_STATE;
         }
         if (exec.state == YUDI_ICC_TXN_EXEC_RETAINED) break;
@@ -274,10 +300,7 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
         if (rc != YUDI_ICC_TXN_OK) {
             out->status = YUDI_ICC_COMMIT_STATUS_PROTOCOL;
             out->protocol_error = 1;
-            out->retained = 1;
-            out->hardware_retained = out->sent != 0;
-            commit_mark_partial(out);
-            commit_update_safe_reject(out);
+            commit_finalize_failure(out, 1);
             return YUDI_ICC_COMMIT_ERR_STATE;
         }
         if (exec.state == YUDI_ICC_TXN_EXEC_COMPLETE) {
@@ -290,16 +313,7 @@ int yudi_icc_commit_run(YudiProviderLedger *l, const YudiIccTxnEvidence *evidenc
     }
 
     if (exec.state != YUDI_ICC_TXN_EXEC_COMPLETE) {
-        commit_mark_partial(out);
-        out->retained = 1;
-        out->hardware_retained = out->sent != 0 &&
-                                 out->succeeded_segments < out->segment_count;
-        commit_update_safe_reject(out);
-        if (out->safe_reject) {
-            out->retained = 0;
-            out->hardware_retained = 0;
-            out->status = YUDI_ICC_COMMIT_STATUS_REJECTED;
-        }
+        commit_finalize_failure(out, 0);
         return YUDI_ICC_COMMIT_ERR_RETAINED;
     }
 

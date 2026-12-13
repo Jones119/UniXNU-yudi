@@ -824,6 +824,91 @@ static void test_gmu_no_change_rejection_does_not_poison(void)
     free(l);
 }
 
+static void test_gmu_first_not_submitted_rejection_can_retry(void)
+{
+    YudiProviderLedger *l = calloc(1, sizeof(*l));
+    GmuFake *g = calloc(1, sizeof(*g));
+    YudiGmuDevice device;
+    YudiGmuResult result;
+    YudiGmuOps ops;
+    YudiGmuConfig config;
+    Fake transport;
+
+    assert(l != NULL && g != NULL);
+    fixture(l);
+    memset(&transport, 0, sizeof(transport));
+    transport.ledger = l;
+    transport.expected_timeout = YUDI_ICC_COMMIT_DEFAULT_TIMEOUT_US;
+    transport.bump_after_segment = -1;
+    transport.submission = YUDI_ICC_SUBMISSION_NOT_SUBMITTED;
+    transport.complete_value = 0;
+    transport.transport_rc = YUDI_ICC_XFER_REJECTED;
+    g->fw_ready = 1;
+    g->gmu[YUDI_GMU_CM3_SYSRESET] = 1;
+    g->binding.ledger = l;
+    g->binding.evidence = make_evidence(l);
+    g->binding.client_id = 0;
+    g->binding.node_id = NODE_A;
+    g->binding.bucket = YUDI_VM_BUCKET_AMC;
+    g->binding.tcs = 0;
+    g->binding.tcs_wait_mask = 1u;
+    g->binding.transport.send_segment = fake_send;
+    g->binding.transport.cookie = &transport;
+
+    memset(&ops, 0, sizeof(ops));
+    ops.cookie = g;
+    ops.read32 = gmu_read;
+    ops.write32 = gmu_write;
+    ops.barrier = gmu_barrier;
+    ops.ddr_commit = gmu_ddr;
+    ops.wait_us = gmu_wait;
+    ops.load_block = gmu_load;
+    ops.prealloc_block = gmu_prealloc;
+    memset(&config, 0, sizeof(config));
+    config.hfi_table_iova = 0x60100000;
+    config.log_iova = 0x60104000;
+    config.chipid = 0x7030002;
+    config.prerequisites_ready = 1;
+    config.poll_count = 10;
+
+    yudi_gmu_init(&device);
+    device.firmware_loaded = 1;
+    assert(yudi_gmu_prepare(&device, &ops, &config, &result) == YUDI_GMU_OK);
+    assert(yudi_gmu_start(&device, &ops, 781250, 10, &result) ==
+           YUDI_GMU_PREREQUISITE);
+    assert(transport.calls == 1);
+    assert(g->ddr_calls == 1);
+    assert(result.ddr_commit_result == YUDI_GMU_DDR_REJECTED);
+    assert(g->binding.last_status == YUDI_ICC_COMMIT_STATUS_REJECTED);
+    assert(g->binding.last_error == YUDI_ICC_COMMIT_ERR_RETAINED);
+    assert(g->binding.last_result.transport_calls == 1);
+    assert(g->binding.last_result.sent == 0);
+    assert(g->binding.last_result.submitted_segments == 0);
+    assert(g->binding.last_result.succeeded_segments == 0);
+    assert(g->binding.last_result.partial_send == 0);
+    assert(g->binding.last_result.retained == 0);
+    assert(g->binding.last_result.hardware_retained == 0);
+    assert(g->binding.last_result.safe_reject == 1);
+    assert(g->binding.last_result.ledger_unsynced == 1);
+    assert(device.poisoned == 0);
+    assert(device.fw_ready == 0);
+    assert(g->release_after_ddr == 0);
+    assert(g->gmu[YUDI_GMU_CM3_SYSRESET] == 1);
+
+    /* Correct the transport precondition and retry the same session. */
+    transport.transport_rc = YUDI_ICC_XFER_OK;
+    transport.submission = YUDI_ICC_SUBMISSION_SUBMITTED;
+    transport.complete_value = 1;
+    assert(yudi_gmu_start(&device, &ops, 781250, 10, &result) == YUDI_GMU_OK);
+    assert(transport.calls == 2);
+    assert(g->ddr_calls == 2);
+    assert(device.poisoned == 0);
+    assert(device.fw_ready == 1);
+    assert(g->release_after_ddr == 1);
+    free(g);
+    free(l);
+}
+
 static void fixture_multisegment(YudiProviderLedger *l)
 {
     uint32_t nodes[1] = {NODE_A};
@@ -940,36 +1025,126 @@ static void test_pretransport_evidence_rejection_is_retryable(void)
     free(l);
 }
 
-static void test_rejected_with_submitted_or_unknown_is_protocol_violation(void)
+static void test_first_not_submitted_rejection_is_safe(void)
 {
-    for (unsigned submission = YUDI_ICC_SUBMISSION_SUBMITTED;
-         submission <= YUDI_ICC_SUBMISSION_UNKNOWN + 2; ++submission) {
-        YudiProviderLedger *l = calloc(1, sizeof(*l));
-        YudiIccCommitBinding binding;
-        Fake fake;
-        int rc;
+    YudiProviderLedger *l = calloc(1, sizeof(*l));
+    YudiIccCommitBinding binding;
+    YudiIccCommitConfig config;
+    YudiIccCommitResult result;
+    YudiPlPlatformEvidence proof;
+    Fake fake;
+    int rc;
 
-        assert(l != NULL);
-        fixture(l);
-        fake = make_fake(l);
-        fake.transport_rc = YUDI_ICC_XFER_REJECTED;
-        fake.complete_value = 0;
-        fake.submission = submission == 2 ? YUDI_ICC_SUBMISSION_SUBMITTED
-                                          : YUDI_ICC_SUBMISSION_UNKNOWN;
-        binding_defaults(&binding, l, &fake);
-        rc = yudi_icc_commit_ddr(&binding, 781250);
-        assert(rc != YUDI_GMU_DDR_REJECTED);
-        assert(rc < 0 || rc == YUDI_GMU_DDR_PENDING ||
-               rc == YUDI_GMU_DDR_TIMEOUT);
-        assert(fake.calls == 1);
-        assert(binding.last_result.protocol_error == 1);
-        assert(binding.last_result.retained == 1);
-        assert(binding.last_result.hardware_retained == 1);
-        assert(binding.last_result.safe_reject == 0);
-        assert(binding.last_result.ledger_unsynced == 1);
-        free(l);
-        if (submission == YUDI_ICC_SUBMISSION_UNKNOWN) break;
-    }
+    assert(l != NULL);
+    fixture(l);
+    fake = make_fake(l);
+    fake.transport_rc = YUDI_ICC_XFER_REJECTED;
+    fake.complete_value = 0;
+    fake.cleanup_rc = 0;
+    fake.submission = YUDI_ICC_SUBMISSION_NOT_SUBMITTED;
+    binding_defaults(&binding, l, &fake);
+    config.timeout_us = YUDI_ICC_COMMIT_DEFAULT_TIMEOUT_US;
+    config.baseline = (const YudiVmCmd *)0;
+    config.baseline_count = 0;
+    memset(&proof, 0, sizeof(proof));
+    rc = yudi_icc_commit_run(l, &binding.evidence, &binding.transport,
+                             &proof, 0, 1u, 0, &config, &result);
+    assert(rc == YUDI_ICC_COMMIT_ERR_RETAINED);
+    assert(fake.calls == 1);
+    assert(result.transport_calls == 1);
+    assert(result.submitted_segments == 0);
+    assert(result.succeeded_segments == 0);
+    assert(result.sent == 0);
+    assert(result.partial_send == 0);
+    assert(result.retained == 0);
+    assert(result.hardware_retained == 0);
+    assert(result.ledger_unsynced == 1);
+    assert(result.safe_reject == 1);
+
+    assert(yudi_icc_commit_ddr(&binding, 781250) ==
+           YUDI_GMU_DDR_REJECTED);
+    assert(binding.last_status == YUDI_ICC_COMMIT_STATUS_REJECTED);
+    assert(binding.last_error == YUDI_ICC_COMMIT_ERR_RETAINED);
+    assert(binding.last_transport_rc == YUDI_ICC_XFER_REJECTED);
+    assert(binding.last_cleanup_rc == 0);
+    assert(binding.last_result.partial_send == 0);
+    free(l);
+}
+
+static void test_preflight_missing_inputs_have_reject_attribution(void)
+{
+    YudiProviderLedger *l = calloc(1, sizeof(*l));
+    YudiIccCommitBinding binding;
+    Fake fake;
+
+    assert(l != NULL);
+    fixture(l);
+    fake = make_fake(l);
+    binding_defaults(&binding, l, &fake);
+
+    assert(yudi_icc_commit_ddr(&binding, 0) ==
+           YUDI_GMU_DDR_REJECTED);
+    assert(binding.last_error == YUDI_ICC_COMMIT_ERR_INPUT);
+    assert(binding.last_status == YUDI_ICC_COMMIT_STATUS_REJECTED);
+    assert(binding.last_result.safe_reject == 1);
+    assert(binding.last_result.ledger_unsynced == 1);
+    assert(binding.last_result.retained == 0);
+    assert(fake.calls == 0);
+
+    binding.transport.send_segment = (void *)0;
+    assert(yudi_icc_commit_ddr(&binding, 781250) ==
+           YUDI_GMU_DDR_REJECTED);
+    assert(binding.last_error == YUDI_ICC_COMMIT_ERR_INPUT);
+    assert(binding.last_status == YUDI_ICC_COMMIT_STATUS_REJECTED);
+    assert(binding.last_result.safe_reject == 1);
+    assert(binding.last_result.ledger_unsynced == 1);
+
+    binding.ledger = (YudiProviderLedger *)0;
+    assert(yudi_icc_commit_ddr(&binding, 781250) ==
+           YUDI_GMU_DDR_REJECTED);
+    assert(binding.last_error == YUDI_ICC_COMMIT_ERR_INPUT);
+    assert(binding.last_status == YUDI_ICC_COMMIT_STATUS_REJECTED);
+    assert(binding.last_result.safe_reject == 1);
+    assert(binding.last_result.ledger_unsynced == 1);
+    free(l);
+}
+
+static void run_rejected_with_submission(unsigned submission)
+{
+    YudiProviderLedger *l = calloc(1, sizeof(*l));
+    YudiIccCommitBinding binding;
+    Fake fake;
+    int rc;
+
+    assert(l != NULL);
+    fixture(l);
+    fake = make_fake(l);
+    fake.transport_rc = YUDI_ICC_XFER_REJECTED;
+    fake.complete_value = 0;
+    fake.submission = submission;
+    binding_defaults(&binding, l, &fake);
+    rc = yudi_icc_commit_ddr(&binding, 781250);
+    assert(rc != YUDI_GMU_DDR_REJECTED);
+    assert(rc < 0 || rc == YUDI_GMU_DDR_PENDING ||
+           rc == YUDI_GMU_DDR_TIMEOUT);
+    assert(fake.calls == 1);
+    assert(binding.last_result.submission == submission);
+    assert(binding.last_result.protocol_error == 1);
+    assert(binding.last_result.retained == 1);
+    assert(binding.last_result.hardware_retained == 1);
+    assert(binding.last_result.safe_reject == 0);
+    assert(binding.last_result.ledger_unsynced == 1);
+    free(l);
+}
+
+static void test_rejected_with_submitted_is_protocol_violation(void)
+{
+    run_rejected_with_submission(YUDI_ICC_SUBMISSION_SUBMITTED);
+}
+
+static void test_rejected_with_unknown_is_protocol_violation(void)
+{
+    run_rejected_with_submission(YUDI_ICC_SUBMISSION_UNKNOWN);
 }
 
 static void run_second_segment_failure(int second_rc, int second_complete,
@@ -1133,10 +1308,14 @@ int main(void)
     test_ddr_forwards_timeout_and_pending();
     test_gmu_treats_icc_timeout_as_timeout_and_keeps_cm3_reset();
     test_gmu_no_change_rejection_does_not_poison();
+    test_gmu_first_not_submitted_rejection_can_retry();
     test_build_rejects_unpublished_or_bad_capacity();
     test_no_change_ddr_is_rejected_and_session_can_retry();
     test_pretransport_evidence_rejection_is_retryable();
-    test_rejected_with_submitted_or_unknown_is_protocol_violation();
+    test_first_not_submitted_rejection_is_safe();
+    test_preflight_missing_inputs_have_reject_attribution();
+    test_rejected_with_submitted_is_protocol_violation();
+    test_rejected_with_unknown_is_protocol_violation();
     test_multisegment_second_failures_are_partial_and_retained();
     test_generation_changes_are_never_safe_reject();
     test_txn_exec_exception_paths_stay_retained();
