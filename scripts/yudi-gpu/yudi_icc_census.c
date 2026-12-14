@@ -1,10 +1,18 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
+#include <stddef.h>
 #include "yudi_icc_census.h"
 
 static void census_zero(void *p, unsigned n)
 {
     unsigned char *b = p;
     for (unsigned i = 0; i < n; ++i) b[i] = 0;
+}
+
+static int census_zero_session(const uint8_t session[16])
+{
+    unsigned combined = 0;
+    for (unsigned i = 0; i < 16; ++i) combined |= session[i];
+    return combined == 0;
 }
 
 static int census_same_session(const uint8_t a[16], const uint8_t b[16])
@@ -18,23 +26,31 @@ static int census_identity(YudiIccCensusLedger *ledger,
                            const YudiIccCensusIdentity *identity,
                            YudiIccCensusClassification *out)
 {
-    out->valid = 1;
-    out->identity_ok = 1;
-    out->session_ok = 1;
-    if (!ledger) return YUDI_ICC_CENSUS_OK;
-    if (!census_same_session(ledger->boot_session, identity->boot_session)) {
-        out->valid = 0;
-        out->identity_ok = 0;
-        out->session_ok = 0;
-        return YUDI_ICC_CENSUS_ERR_SESSION;
+    out->valid = 0;
+    out->bound = ledger != NULL &&
+                 !census_zero_session(ledger->boot_session);
+    out->identity_ok = 0;
+    out->session_ok = 0;
+    if (!ledger) {
+        /* Isolated transport classification has no replay/session authority
+         * and can never contribute to a commit decision. */
+        out->valid = 1;
+        out->identity_ok = 1;
+        out->session_ok = 1;
+        return YUDI_ICC_CENSUS_OK;
     }
+    if (census_zero_session(ledger->boot_session) ||
+        census_zero_session(identity->boot_session) ||
+        !census_same_session(ledger->boot_session, identity->boot_session))
+        return YUDI_ICC_CENSUS_ERR_SESSION;
+    out->session_ok = 1;
     if (!identity->read_sequence ||
         identity->read_sequence <= ledger->last_sequence) {
-        out->valid = 0;
-        out->identity_ok = 0;
         out->stale_sequence = 1;
         return YUDI_ICC_CENSUS_ERR_STALE;
     }
+    out->valid = 1;
+    out->identity_ok = 1;
     return YUDI_ICC_CENSUS_OK;
 }
 
@@ -121,8 +137,7 @@ int yudi_icc_census_registry_summarize(const YudiIccCensusRegistry *r,
             ++s->runtime_observed_writers;
     s->all_system_writers_complete =
         r->all_system_writers_complete == YUDI_ICC_CENSUS_OBSERVED;
-    /* UNKNOWN and PRESENT both prevent a known-complete census. */
-    s->unknown_writers = r->unknown_writers == YUDI_ICC_CENSUS_OBSERVED;
+    s->unknown_writers = r->unknown_writers;
     s->all_writers_current = 0;
     s->commit_eligible = 0;
     census_summary_hard_limits(s);
@@ -228,7 +243,9 @@ int yudi_icc_census_classify_write(YudiIccCensusLedger *ledger,
 
     /* A clean payload still cannot publish against stale generation, only
      * read-stable freshness or incomplete cleanup. */
-    out->commit_eligible = out->complete && out->generation_current &&
+    out->commit_eligible = ledger != NULL &&
+                           ledger->current_generation != 0 &&
+                           out->complete && out->generation_current &&
                            out->freshness_current &&
                            w->rsc_generation_valid == YUDI_ICC_CENSUS_OBSERVED &&
                            w->rsc_generation != 0 && !out->protocol_error;
@@ -257,40 +274,68 @@ int yudi_icc_census_classify_lock(YudiIccCensusLedger *ledger,
     s->unified_lock_held = l->unified_lock == YUDI_ICC_CENSUS_OBSERVED;
     s->cross_voter_order_valid =
         l->cross_voter_order == YUDI_ICC_CENSUS_OBSERVED;
+    s->unknown_writers = l->unknown_writer_present
+        ? YUDI_ICC_CENSUS_UNKNOWN_WRITERS_PRESENT
+        : (l->unknown_writers_absent == YUDI_ICC_CENSUS_OBSERVED
+               ? YUDI_ICC_CENSUS_NO_UNKNOWN_WRITERS
+               : YUDI_ICC_CENSUS_UNKNOWN);
     s->all_writers_current =
         l->all_writers_current == YUDI_ICC_CENSUS_OBSERVED &&
-        l->unknown_writers_absent == YUDI_ICC_CENSUS_OBSERVED &&
-        !l->unknown_writer_present;
-    s->unknown_writers = l->unknown_writer_present ? 1 :
-        (l->unknown_writers_absent == YUDI_ICC_CENSUS_OBSERVED ? 0 : 1);
+        s->unknown_writers == YUDI_ICC_CENSUS_NO_UNKNOWN_WRITERS;
     s->all_system_writers_complete = s->all_writers_current;
-    if (l->floor_ready != YUDI_ICC_CENSUS_UNKNOWN)
-        s->floor_source_ready = l->floor_ready == YUDI_ICC_CENSUS_OBSERVED;
-    s->commit_eligible = s->ownership_current && s->rsc_generation_valid &&
+
+    s->floor_bound = ledger != NULL && ledger->floor_valid;
+    s->floor_source_ready = 0;
+    if (ledger && ledger->floor_valid && ledger->floor_ready &&
+        l->identity.read_sequence > ledger->floor_sequence &&
+        l->domain == ledger->floor_domain &&
+        l->voter_index == ledger->floor_voter &&
+        l->ledger_generation == ledger->floor_ledger_generation &&
+        l->observed_generation == ledger->floor_observed_generation &&
+        l->rsc_generation == ledger->floor_rsc_generation &&
+        l->generation == YUDI_ICC_CENSUS_OBSERVED &&
+        ledger->floor_rsc_generation_valid == YUDI_ICC_CENSUS_OBSERVED)
+        s->floor_source_ready = 1;
+
+    s->commit_eligible = ledger != NULL && ledger->current_generation != 0 &&
+                         s->ownership_current && s->rsc_generation_valid &&
                          s->unified_lock_held && s->cross_voter_order_valid &&
                          s->all_writers_current && s->floor_source_ready &&
                          l->ledger_generation != 0 &&
                          l->observed_generation == l->ledger_generation &&
-                         (!ledger || !ledger->current_generation ||
-                          l->observed_generation == ledger->current_generation);
+                         l->observed_generation == ledger->current_generation;
     census_summary_hard_limits(s);
     census_accept_sequence(ledger, l->identity.read_sequence);
     return YUDI_ICC_CENSUS_OK;
 }
 
-int yudi_icc_census_classify_floors(const YudiIccCensusFloor *floors,
+int yudi_icc_census_classify_floors(YudiIccCensusLedger *ledger,
+                                    const YudiIccCensusFloorSnapshot *snapshot,
+                                    const YudiIccCensusFloor *floors,
                                     unsigned count,
                                     YudiIccCensusSummary *s)
 {
-    if (!s || (!floors && count)) return YUDI_ICC_CENSUS_ERR_INPUT;
+    YudiIccCensusClassification identity;
+    unsigned generation_current, nodes_domain_match = 1;
+    int rc;
+
+    if (!s || !snapshot || (!floors && count))
+        return YUDI_ICC_CENSUS_ERR_INPUT;
+    census_zero(&identity, sizeof(identity));
+    rc = census_identity(ledger, &snapshot->identity, &identity);
+    if (rc != YUDI_ICC_CENSUS_OK) return rc;
+
     s->floor_nodes = count;
+    s->floor_bound = ledger != NULL;
     s->floor_runtime_observed_nodes = 0;
     s->floor_stock_zero_equivalent_nodes = 0;
     s->floor_unresolved_nodes = 0;
     for (unsigned i = 0; i < count; ++i) {
         const YudiIccCensusFloor *f = &floors[i];
+        if (f->domain != snapshot->domain || !f->node_id)
+            nodes_domain_match = 0;
         if (f->provenance == YUDI_ICC_CENSUS_FLOOR_RUNTIME_OBSERVED &&
-            f->runtime_observed == YUDI_ICC_CENSUS_OBSERVED && f->sequence)
+            f->runtime_observed == YUDI_ICC_CENSUS_OBSERVED)
             ++s->floor_runtime_observed_nodes;
         else if (f->provenance == YUDI_ICC_CENSUS_FLOOR_STOCK_ZERO_PATH &&
                  f->stock_path_verified && f->stock_evidence_current)
@@ -298,16 +343,37 @@ int yudi_icc_census_classify_floors(const YudiIccCensusFloor *floors,
         else
             ++s->floor_unresolved_nodes;
     }
+    generation_current = snapshot->ledger_generation != 0 &&
+        snapshot->observed_generation == snapshot->ledger_generation &&
+        (!ledger || (ledger->current_generation != 0 &&
+         snapshot->observed_generation == ledger->current_generation));
     s->floor_runtime_current = count != 0 &&
-        s->floor_runtime_observed_nodes == count;
+        s->floor_runtime_observed_nodes == count && generation_current;
     s->floor_stock_zero_equivalent = count != 0 &&
-        s->floor_stock_zero_equivalent_nodes == count;
-    s->floor_source_ready = count != 0 && s->floor_unresolved_nodes == 0 &&
+        s->floor_stock_zero_equivalent_nodes == count && generation_current;
+    s->floor_source_ready = ledger != NULL && count != 0 && nodes_domain_match &&
+        snapshot->domain <= YUDI_ICC_CENSUS_RSC_DISPLAY &&
+        snapshot->voter_index <= 1 && generation_current &&
+        snapshot->rsc_generation_valid == YUDI_ICC_CENSUS_OBSERVED &&
+        snapshot->rsc_generation != 0 && s->floor_unresolved_nodes == 0 &&
         (s->floor_runtime_observed_nodes +
          s->floor_stock_zero_equivalent_nodes == count);
-    /* Floor classification alone never opens commit. Preserve other lock
-     * evidence but do not promote a previous eligible result after new floors. */
+    /* Every accepted snapshot replaces the previous one, including an
+     * unresolved/stale snapshot. Floor classification alone never commits. */
     s->commit_eligible = 0;
     census_summary_hard_limits(s);
+
+    if (ledger) {
+        ledger->floor_valid = 1;
+        ledger->floor_ready = s->floor_source_ready;
+        ledger->floor_sequence = snapshot->identity.read_sequence;
+        ledger->floor_domain = snapshot->domain;
+        ledger->floor_voter = snapshot->voter_index;
+        ledger->floor_ledger_generation = snapshot->ledger_generation;
+        ledger->floor_observed_generation = snapshot->observed_generation;
+        ledger->floor_rsc_generation = snapshot->rsc_generation;
+        ledger->floor_rsc_generation_valid = snapshot->rsc_generation_valid;
+        census_accept_sequence(ledger, snapshot->identity.read_sequence);
+    }
     return YUDI_ICC_CENSUS_OK;
 }

@@ -142,7 +142,6 @@ typedef struct {
 
 typedef struct {
     uint32_t node_id, domain;
-    uint32_t sequence;
     uint8_t provenance;
     uint8_t runtime_observed;
     uint8_t stock_path_verified;
@@ -150,12 +149,24 @@ typedef struct {
 } YudiIccCensusFloor;
 
 typedef struct {
+    YudiIccCensusIdentity identity;
+    uint32_t domain, voter_index;
+    uint32_t ledger_generation, observed_generation, rsc_generation;
+    uint8_t rsc_generation_valid;
+} YudiIccCensusFloorSnapshot;
+
+typedef struct {
     uint32_t last_sequence, current_generation;
     uint8_t boot_session[16];
+    uint8_t floor_valid, floor_ready;
+    uint32_t floor_sequence, floor_domain, floor_voter;
+    uint32_t floor_ledger_generation, floor_observed_generation;
+    uint32_t floor_rsc_generation;
+    uint8_t floor_rsc_generation_valid;
 } YudiIccCensusLedger;
 
 typedef struct {
-    unsigned valid, identity_ok, session_ok, stale_sequence;
+    unsigned valid, bound, identity_ok, session_ok, stale_sequence;
     unsigned generation_current, freshness_current;
     unsigned payload_complete, cleanup_ok, complete;
     unsigned retained, safe_reject, timeout, protocol_error;
@@ -168,7 +179,7 @@ typedef struct {
     unsigned all_system_writers_complete, unknown_writers;
     unsigned ownership_current, rsc_generation_valid;
     unsigned unified_lock_held, cross_voter_order_valid;
-    unsigned all_writers_current, floor_source_ready;
+    unsigned all_writers_current, floor_source_ready, floor_bound;
     unsigned floor_nodes, floor_runtime_observed_nodes;
     unsigned floor_stock_zero_equivalent_nodes, floor_unresolved_nodes;
     unsigned floor_runtime_current, floor_stock_zero_equivalent;
@@ -186,9 +197,12 @@ int yudi_icc_census_registry_add(YudiIccCensusRegistry *,
 int yudi_icc_census_registry_summarize(const YudiIccCensusRegistry *,
                                        YudiIccCensusSummary *);
 
-/* ledger may be NULL when classifying an isolated transport result. When it
- * is non-NULL, a bound session and strictly increasing sequence are required;
- * rejected evidence does not advance last_sequence. */
+/* ledger may be NULL only for isolated transport classification. isolated
+ * results have bound=0 and can never be commit_eligible. With a ledger, both
+ * ledger and evidence sessions must be nonzero and equal, current_generation
+ * must be nonzero for eligibility, and sequence must strictly increase.
+ * Identity failures do not advance last_sequence; valid business observations
+ * do advance it even when cleanup/generation/freshness later blocks commit. */
 int yudi_icc_census_classify_write(YudiIccCensusLedger *,
                                    const YudiIccCensusWrite *,
                                    YudiIccCensusClassification *);
@@ -196,8 +210,14 @@ int yudi_icc_census_classify_lock(YudiIccCensusLedger *,
                                   const YudiIccCensusLock *,
                                   YudiIccCensusSummary *);
 
-/* Preserve other summary fields when summary has already been initialized. */
-int yudi_icc_census_classify_floors(const YudiIccCensusFloor *, unsigned count,
+/* Classify one coherent floor snapshot. Every node belongs to snapshot.domain;
+ * node provenance never supplies its own sequence or identity. With a ledger,
+ * snapshot identity/generations are validated and the latest accepted snapshot
+ * (including an unresolved one) replaces ledger floor state and advances the
+ * sequence high-water mark. NULL ledger is unbound isolated classification. */
+int yudi_icc_census_classify_floors(YudiIccCensusLedger *,
+                                    const YudiIccCensusFloorSnapshot *,
+                                    const YudiIccCensusFloor *, unsigned count,
                                     YudiIccCensusSummary *);
 
 #ifdef __cplusplus
