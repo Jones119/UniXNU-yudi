@@ -62,6 +62,7 @@
 #include "yudi-gpu/yudi_gmu_prereq.h"
 #include "yudi-gpu/yudi_icc.h"
 #include "yudi-gpu/yudi_icc_sampler_xnu.h"
+#include "yudi-gpu/yudi_icc_census_xnu.h"
 #include "yudi-gpu/yudi_rsc_evidence.h"
 #include "yudi-gpu/yudi_cmd_db.h"
 #include "yudi-gpu/yudi_hfi.h"
@@ -1584,8 +1585,8 @@ extern "C" kern_return_t yudi_gpuclk_probe(void)
     unsigned stage = 0, delay = 120;
     if (!PE_parse_boot_argn("yudi-gpuclk", &stage, sizeof(stage)) || !stage)
         return KERN_SUCCESS;
-    if (stage > 30 || stage == 27) {
-        IOLog("yudi-gpuclk: stage=%u unsupported; 1=GPUCC read, 2=AHB/SMMU gates, 3=GCC/GPLL0 read, 4=A1 transaction, 5=AHB trace, 6=CLK_DIS_WAIT=8 + AHB trace, 7=read-only GMU/GBIF access, 8=read-only GBIF time series, 9=read-only GPUCC/GCC route table, 10=GPUCC measurement v1, 11=measurement v2 (GCC debug CBCR/postdiv), 12=HUB RCG 150 MHz + AHB branch readback, 13=read-only hub BCR/CBCR/RCG audit, 14=stage12 sequence + failure-point hub audit, 15=branch write probe (freq_measure control, memnoc/ahb), 16=GMU/XO RCG rows + 0x911c access-width probe, 17=read-only GMU/HFI preflight, 18=offline memory/SMMU dry-run (no MMIO), 19=read-only GPU SMMU ownership audit, 20=real contiguous page allocation + declared table audit (no SMMU MMIO), 21=reviewed SID5 context+attach (one-shot, retained on failure; no CM3/HFI), 22=stage21 + prealloc/payload load and TCM readback (no prepare/CM3 release/HFI), 23=stage22 + HFI/log init and prepare register readback (CM3 stays reset; no HFI INIT), 24=read-only PDC/RSC/AO prerequisite audit (no firmware/SMMU/prepare/CM3/HFI/ICC/AOP), 25=read-only ICC command-db/topology/BCM/QoS/RSC audit (no RPMh/CX/CM3/HFI), 26=read-only full DRV2 TCS history/shared-voter audit (no RPMh writes/echo/CM3/HFI), 28=read-only missing BCM aux and ACTIVE TCS0-2 time series (no writes/echo), 29=read-only all18 apps BCM aux plus full configured DRV2 TCS snapshot (no writes/echo/owner claim), 30=sessionized read-only apps plus yudi-icc-display=1 optional display RSC sampling (no writes/echo/commit)\n", stage);
+    if ((stage > 30 && stage != 40) || stage == 27) {
+        IOLog("yudi-gpuclk: stage=%u unsupported; 1=GPUCC read, 2=AHB/SMMU gates, 3=GCC/GPLL0 read, 4=A1 transaction, 5=AHB trace, 6=CLK_DIS_WAIT=8 + AHB trace, 7=read-only GMU/GBIF access, 8=read-only GBIF time series, 9=read-only GPUCC/GCC route table, 10=GPUCC measurement v1, 11=measurement v2 (GCC debug CBCR/postdiv), 12=HUB RCG 150 MHz + AHB branch readback, 13=read-only hub BCR/CBCR/RCG audit, 14=stage12 sequence + failure-point hub audit, 15=branch write probe (freq_measure control, memnoc/ahb), 16=GMU/XO RCG rows + 0x911c access-width probe, 17=read-only GMU/HFI preflight, 18=offline memory/SMMU dry-run (no MMIO), 19=read-only GPU SMMU ownership audit, 20=real contiguous page allocation + declared table audit (no SMMU MMIO), 21=reviewed SID5 context+attach (one-shot, retained on failure; no CM3/HFI), 22=stage21 + prealloc/payload load and TCM readback (no prepare/CM3 release/HFI), 23=stage22 + HFI/log init and prepare register readback (CM3 stays reset; no HFI INIT), 24=read-only PDC/RSC/AO prerequisite audit (no firmware/SMMU/prepare/CM3/HFI/ICC/AOP), 25=read-only ICC command-db/topology/BCM/QoS/RSC audit (no RPMh/CX/CM3/HFI), 26=read-only full DRV2 TCS history/shared-voter audit (no RPMh writes/echo/CM3/HFI), 28=read-only missing BCM aux and ACTIVE TCS0-2 time series (no writes/echo), 29=read-only all18 apps BCM aux plus full configured DRV2 TCS snapshot (no writes/echo/owner claim), 30=sessionized read-only apps plus yudi-icc-display=1 optional display RSC sampling (no writes/echo/commit), 31=CM3/FW_INIT only, 32=HFI INIT plus matching ACK, 33+=EXEC/CP/ring/fence, 40=independent yudi-icc-census-v1 apps DRV2 read-only snapshot (no display/floor/write phases)\n", stage);
         return KERN_INVALID_ARGUMENT;
     }
     PE_parse_boot_argn("yudi-gpuclk-delay", &delay, sizeof(delay));
@@ -1597,6 +1598,10 @@ extern "C" kern_return_t yudi_gpuclk_probe(void)
             return KERN_INVALID_ARGUMENT;
         const int sample_rc = yudi_icc_sampling_run(include_display);
         return sample_rc == 0 ? KERN_SUCCESS : KERN_FAILURE;
+    }
+    if (stage == 40) {
+        const int census_rc = yudi_icc_census_run();
+        return census_rc == 0 ? KERN_SUCCESS : KERN_FAILURE;
     }
     if (stage == 29)
         return runStage29FullIccEvidence();

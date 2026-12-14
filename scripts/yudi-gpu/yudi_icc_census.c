@@ -4,7 +4,7 @@
 
 static void census_zero(void *p, unsigned n)
 {
-    unsigned char *b = p;
+    unsigned char *b = (unsigned char *)p;
     for (unsigned i = 0; i < n; ++i) b[i] = 0;
 }
 
@@ -278,7 +278,7 @@ int yudi_icc_census_classify_lock(YudiIccCensusLedger *ledger,
         ? YUDI_ICC_CENSUS_UNKNOWN_WRITERS_PRESENT
         : (l->unknown_writers_absent == YUDI_ICC_CENSUS_OBSERVED
                ? YUDI_ICC_CENSUS_NO_UNKNOWN_WRITERS
-               : YUDI_ICC_CENSUS_UNKNOWN);
+               : YUDI_ICC_CENSUS_UNKNOWN_WRITERS);
     s->all_writers_current =
         l->all_writers_current == YUDI_ICC_CENSUS_OBSERVED &&
         s->unknown_writers == YUDI_ICC_CENSUS_NO_UNKNOWN_WRITERS;

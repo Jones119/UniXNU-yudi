@@ -34,7 +34,7 @@ class ClockProbeTests(unittest.TestCase):
         self.assertNotIn('rsc.write(', text)
         self.assertNotIn('words[r.offset', text)
         self.assertNotIn('r.offset] =', text)
-        self.assertIn('stage > 30 || stage == 27', text)
+        self.assertIn('(stage > 30 && stage != 40) || stage == 27', text)
         for forbidden in ('0x9104', '0x9314', '0x9058', '0x9288', '0x929c',
                           '0x03da0000', 'gen7_gmu_load_fw', 'clk_set_rate'):
             self.assertNotIn(forbidden, text)
@@ -999,6 +999,24 @@ class ClockProbeTests(unittest.TestCase):
         self.assertIn('return sample_rc == 0 ? KERN_SUCCESS : KERN_FAILURE;', text)
         self.assertLess(text.index('if (stage == 30)'),
                         text.index('if (stage == 29)'))
+
+    def test_stage40_is_independent_apps_census_without_writes(self):
+        text = SOURCE.read_text()
+        adapter = (ROOT / 'scripts/yudi-gpu/yudi_icc_census_xnu.cpp').read_text()
+        core = (ROOT / 'scripts/yudi-gpu/yudi_icc_census_probe.c').read_text()
+        self.assertIn('if (stage == 40)', text)
+        self.assertIn('yudi_icc_census_run()', text)
+        self.assertLess(text.index('if (stage == 40)'),
+                        text.index('if (stage == 29)'))
+        self.assertIn('YUDI_ICC_CENSUS_DOMAIN', adapter)
+        self.assertIn('kIOMapReadOnly', adapter)
+        self.assertNotIn('yudi_icc_sampling_run', adapter)
+        self.assertNotIn('0xaf20000', adapter)
+        for forbidden in ('send_batch', 'yudi_icc_commit_run', 'CM3_SYSRESET',
+                          'HFI_CTRL_INIT', 'IRQ_CLEAR', 'YUDI_RSC_IRQ_CLEAR',
+                          '->write', '.write_reg ='):
+            self.assertNotIn(forbidden, core)
+        self.assertNotIn('write_reg', (ROOT / 'scripts/yudi-gpu/yudi_icc_census_probe.h').read_text())
 
     def test_builder_and_host_tests_include_gate_module(self):
         builder = (ROOT / 'scripts/build-yudi-gpu-clock-probe.py').read_text()

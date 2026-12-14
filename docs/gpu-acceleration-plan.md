@@ -1892,7 +1892,11 @@ R3 复审的四个 OPEN 已在主机侧闭合：`partial_send` 与 `safe_reject`
 
 `explicit_zero` 永远不是运行时事实；真实逐节点观测必须属于上述已绑定快照并带 runtime-observed 声明。等价的 stock 零初始化路径必须有固定源码/版本、当前 XNU 适用证据和独立验证，不能只因 Linux `get_bw` stub 返回 0 就把当前 XNU 节点标为已证实。混合来源分别统计 runtime/stock-equivalent/unresolved 节点；只要仍有 unresolved，`floor_source_ready=0`，且 floor 分类本身永不开放 commit。
 
-**输出域与阶段门**：若未来把 census 放到 stage30 只读路径，必须使用独立的 **`yudi-icc-census-v1`** 记录/summary schema；`yudi-icc-sampler-v1` 的严格记录、字段顺序和 summary 不被扩展或污染。阶段编号不变：stage31 仅 CM3 release/FW_INIT，stage32 为 HFI INIT + 匹配 ACK，stage33+ 才是 EXEC/CP/ring/fence。本模型不改变任何阶段的真机验收状态。
+**输出域与阶段门**：stage40 使用独立的 **`yudi-icc-census-v1`** 记录/summary schema；`yudi-icc-sampler-v1` 的严格记录、字段顺序和 summary 不被扩展或污染。阶段编号固定为：**stage31=仅 CM3 release/FW_INIT；stage32=HFI INIT + 匹配 ACK；stage33+=EXEC/CP/ring/fence；stage40=独立 census 只读快照**。stage40 不复用 stage30 两轮采样输出，也不访问 display。本模型不改变任何阶段的真机验收状态。
+
+**stage40 第一片（2026-12-14，离线/归档验证，未上机）**：新增 `yudi_icc_census_probe.[ch]`、`yudi_icc_census_xnu.[h/cpp]` 和 `scripts/yudi_icc_census_log.py`。启动参数仅接受唯一 `yudi-gpuclk=40`，分发在 stage30/29 之前独立返回，不进入 CX/clock 写序列。实际访问范围仅为既有 stock-FDT apps RSC `0x17a20000` 的只读映射、DRV2 `0xd00` TCS 几何、`HW_CONFIG` 和 8 个 TCS 的 control/status/enabled/wait 及每 TCS 16 个 CMD 的 MSGID/ADDR/DATA/STATUS；不读取 display `0xaf20000`，不写 TCS/CMD/ENABLE/WAIT/CONTROL，不 trigger、不清 IRQ、不做 cleanup 写，也不调用 `yudi_icc_send_batch`、`yudi_icc_commit_run` 或安装 RPMh/DDR transport。读失败保留 status=2 且数值输出 null，不编码成硬件零；TCS/CMD 序号严格递增，summary 的 records/read_errors 必须与实际记录一致。
+
+输出包含四个 static-known writer，但它们的 `runtime_observed=0`，所有写阶段为 `NOT_ATTEMPTED`；本轮没有给键盘或 display 写者伪造 selection/trigger/completion/cleanup 证据。ownership、RSC generation、unified lock、cross-voter order、all-writers-current、unknown-writers-absent 保持 UNKNOWN；floor 为 `NOT_ATTEMPTED`、`floor_bound=0/floor_source_ready=0`，不生成 150 节点，也不把 explicit-zero/get_bw=0 升级为 STOCK_ZERO_PATH。summary 固定 `commit_eligible=0`、`send_allowed=0`、`real_ddr_commit=0`、`absolute_commit_allowed=0`。严格解析器校验 session/连续 sequence/字段枚举/计数/唯一且最后的 summary、null 读值和权限字段；真实 stage30 `1992AA1E` 日志不能作为 census 成功，census 记录也不能被 stage30 解析器接受。上述仅为主机测试与 arm64/archive 编译事实，**没有 stage40 真机日志，也不证明任何真实写者、锁、owner、generation、floor 或 DDR 状态**。
 
 ### 4.8 模块日志开关与降噪（2026-12-08）
 

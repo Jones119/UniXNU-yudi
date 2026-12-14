@@ -637,7 +637,15 @@ static void test_valid_floor_then_higher_lock_can_be_eligible(void)
     assert(summary.real_ddr_commit == 0);
     assert(summary.absolute_commit_allowed == 0);
 
+    /* Clearing the bound current generation invalidates even a newer lock. */
+    lock = eligible_lock(12);
+    ledger.current_generation = 0;
+    assert(yudi_icc_census_classify_lock(&ledger, &lock, &summary) == 0);
+    assert(summary.commit_eligible == 0);
+
     /* A different lock domain cannot reuse the apps floor snapshot. */
+    init_ledger(&ledger);
+    accept_runtime_floor(&ledger, 10, &summary);
     lock = eligible_lock(12);
     lock.domain = YUDI_ICC_CENSUS_RSC_DISPLAY;
     lock.voter_index = 1;
