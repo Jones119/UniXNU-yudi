@@ -119,7 +119,7 @@ class DecoderTests(unittest.TestCase):
         set_cmd(rows, 0, 0, addr=0x42e00, data=0x1800)
         result = self.decode(rows)
         cmd = result["tcs"][0]["commands"][0]
-        self.assertEqual(cmd["resource"]["name"], "ldoc12")
+        self.assertEqual(cmd["resource"]["name"], "ldoc12_voltage")
         self.assertIsNone(cmd["payload"]["bcm_vote"])
         self.assertIn("non_bcm_regulator_payload", cmd["reasons"])
         self.assertEqual(cmd["candidate_matches"][0]["id"],
@@ -148,13 +148,41 @@ class DecoderTests(unittest.TestCase):
         self.assertEqual(cmd["slot"], 7)
         self.assertEqual(cmd["resource"]["name"], "SH0")
 
+    def test_msgid_and_bcm_reserved_bits_are_enforced(self):
+        for msgid, reason in ((0x8, "write_required"),
+                              (0x10009, "invalid_msgid_length"),
+                              (0x30108, "illegal_msgid")):
+            rows = empty_commands(census_test.valid_records())
+            set_cmd(rows, 0, 0, msgid=msgid)
+            cmd = self.decode(rows)["tcs"][0]["commands"][0]
+            self.assertEqual(cmd["evidence_level"], "UNKNOWN")
+            self.assertIn(reason, cmd["reasons"])
+
+        for data in ((1 << 31) | (1 << 29), (1 << 28) | (1 << 29)):
+            rows = empty_commands(census_test.valid_records())
+            set_cmd(rows, 0, 0, data=data)
+            cmd = self.decode(rows)["tcs"][0]["commands"][0]
+            self.assertFalse(cmd["payload"]["bcm_vote"])
+            self.assertIn("reserved_payload_bits", cmd["reasons"])
+            self.assertEqual(cmd["evidence_level"], "UNKNOWN")
+
+        # CE0 in the real snapshot has COMMIT=1, VALID=0, X=Y=0. That zero
+        # vote is legal; only bits28/31 are reserved by the BCM_TCS_CMD mask.
+        rows = empty_commands(census_test.valid_records())
+        set_cmd(rows, 0, 12, addr=0x5003c, data=0x40000000)
+        cmd = self.decode(rows)["tcs"][0]["commands"][12]
+        self.assertTrue(cmd["payload"]["bcm_vote"])
+        self.assertEqual(cmd["evidence_level"], "HISTORY_OR_STALE_UNKNOWN")
+
     def test_explicit_same_slot_runtime_evidence_can_mark_current_only(self):
         rows = empty_commands(census_test.valid_records())
         set_cmd(rows, 0, 0)
         evidence = [{
             "session": SESSION, "tcs": 0, "slot": 0,
-            "source": "synthetic direct phase observation",
-            "locator": "test fixture",
+            "operation_id": 0, "phase": "trigger",
+            "source": "writer-v1", "locator": "op0/trigger",
+            "register": "CONTROL", "value": 0x01010000,
+            "timestamp": 147.5,
         }]
         result = self.decode(rows, current_evidence=evidence)
         cmd = result["tcs"][0]["commands"][0]
@@ -170,13 +198,33 @@ class DecoderTests(unittest.TestCase):
 
     def test_direct_keyboard_evidence_does_not_infer_owner_or_generation(self):
         rows = empty_commands(census_test.valid_records())
-        set_cmd(rows, 0, 0, addr=0x42e00, data=0x1800)
+        set_cmd(rows, 0, 0, addr=0x42e00, data=1800)
         evidence = [{"session": SESSION, "tcs": 0, "slot": 0,
-                     "source": "synthetic direct phase observation"}]
+                     "operation_id": 0, "phase": "trigger",
+                     "source": "writer-v1", "locator": "op0/trigger",
+                     "register": "CONTROL", "value": 0x01010000,
+                     "timestamp": 147.5}]
         cmd = self.decode(rows, current_evidence=evidence)["tcs"][0]["commands"][0]
         self.assertEqual(cmd["evidence_level"], "DECODED_CURRENT")
         self.assertEqual(cmd["owner"], "UNKNOWN")
         self.assertEqual(cmd["generation"], "UNKNOWN")
+
+    def test_tcs_slot_match_without_phase_provenance_never_promotes(self):
+        rows = empty_commands(census_test.valid_records())
+        set_cmd(rows, 0, 0)
+        for evidence in (
+                {"session": SESSION, "tcs": 0, "slot": 0},
+                {"session": SESSION, "tcs": 0, "slot": 0,
+                 "source": "static-addr-match", "locator": "topology"},
+                {"session": SESSION, "tcs": 0, "slot": 0,
+                 "phase": "trigger", "source": "writer-v1"},
+                {"session": SESSION, "tcs": 0, "slot": 0,
+                 "phase": "bogus", "source": "writer-v1",
+                 "locator": "x", "register": "CONTROL", "value": 0,
+                 "timestamp": 1}):
+            cmd = self.decode(rows, current_evidence=[evidence])["tcs"][0]["commands"][0]
+            self.assertFalse(cmd["current_selection_proven"], evidence)
+            self.assertEqual(cmd["evidence_level"], "HISTORY_OR_STALE_UNKNOWN")
 
     def test_later_keyboard_log_lines_are_not_snapshot_currentness(self):
         rows = empty_commands(census_test.valid_records())
@@ -189,7 +237,30 @@ class DecoderTests(unittest.TestCase):
         self.assertEqual(len(keyboard["post_snapshot_same_log_writes"]), 1)
         self.assertTrue(keyboard["post_snapshot_same_log_writes"][0]
                         ["after_last_census_timestamp"])
+        write = keyboard["post_snapshot_same_log_writes"][0]
+        self.assertEqual(write["data"], 1800)
+        self.assertEqual(write["source_format"], "decimal_u32")
+        self.assertEqual(write["resource"], "ldoc12_voltage")
         self.assertEqual(result["summary"]["current_commands"], 0)
+
+        text = rows_text(empty_commands(census_test.valid_records()))
+        for address, data, resource, mv in (
+                (0x42e00, 1800, "ldoc12_voltage", 1800),
+                (0x42e08, 4, "ldoc12_mode", None),
+                (0x42e04, 1, "ldoc12_enable", None),
+                (0x41500, 2700, "ldoc13_voltage", 2700),
+                (0x41508, 4, "ldoc13_mode", None),
+                (0x41504, 1, "ldoc13_enable", None)):
+            text += (f"[  300.0]: yudi-keyboard: rpmh tcs=0 addr={address:x} "
+                     f"data={data} status=00010101 ok\n")
+        writes = self.decode(text)["keyboard_candidates"]["post_snapshot_same_log_writes"]
+        self.assertEqual([w["resource"] for w in writes],
+                         ["ldoc12_voltage", "ldoc12_mode", "ldoc12_enable",
+                          "ldoc13_voltage", "ldoc13_mode", "ldoc13_enable"])
+        self.assertEqual([w["data"] for w in writes], [1800, 4, 1, 2700, 4, 1])
+        self.assertEqual([w.get("voltage_mv") for w in writes],
+                         [1800, None, None, 2700, None, None])
+        self.assertTrue(all(w["source_format"] == "decimal_u32" for w in writes))
 
     def test_identical_early_view_is_one_acquisition_not_two(self):
         rows = census_test.valid_records()

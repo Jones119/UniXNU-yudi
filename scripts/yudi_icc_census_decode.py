@@ -41,6 +41,14 @@ _spec.loader.exec_module(census_parser)
 READ_OK = census_parser.READ_OK
 NONEMPTY_FIELDS = ("msgid", "addr", "data", "cmd_status")
 KNOWN_MSGID_MASK = 0x00010108
+MSGID_WRITE = 1 << 16
+MSGID_LENGTH = 8
+# include/soc/qcom/tcs.h: all fields except commit/valid/X/Y are reserved.
+BCM_PAYLOAD_RESERVED_MASK = ~((3 << 29) | (0x3FFF << 14) | 0x3FFF) & 0xFFFFFFFF
+DIRECT_PHASES = {
+    "selection", "msgid_write", "addr_write", "data_write", "enable",
+    "wait_write", "trigger", "poll", "cleanup",
+}
 KEYBOARD_RE = re.compile(r"kLdo(12|13)Addr\s*=\s*(0x[0-9a-fA-F]+)")
 
 SOURCE_REFS = {
@@ -153,11 +161,16 @@ def directory_from_topology(topology: dict[str, Any]) -> dict[int, dict[str, Any
 
 def load_keyboard_addresses(path: Path) -> dict[int, str]:
     text = path.read_text()
-    result = {}
+    bases = {}
     for match in KEYBOARD_RE.finditer(text):
-        result[int(match.group(2), 16)] = f"ldoc{match.group(1)}"
-    if set(result) != {0x42E00, 0x41500}:
+        bases[int(match.group(2), 16)] = f"ldoc{match.group(1)}"
+    if set(bases) != {0x42E00, 0x41500}:
         raise ValueError("keyboard LDO12/LDO13 static addresses changed")
+    result = {}
+    for base, name in bases.items():
+        result[base] = f"{name}_voltage"
+        result[base + 4] = f"{name}_enable"
+        result[base + 8] = f"{name}_mode"
     return result
 
 
@@ -171,8 +184,10 @@ def _msgid(value: int) -> tuple[dict[str, Any], list[str]]:
     # Other low-level response/control encodings are not inferred here.
     if value & ~KNOWN_MSGID_MASK:
         reasons.append("illegal_msgid")
-    if (value & 0xFF) != 8:
-        reasons.append("unrecognized_msgid_length")
+    if not value & MSGID_WRITE:
+        reasons.append("write_required")
+    if (value & 0xFF) != MSGID_LENGTH:
+        reasons.append("invalid_msgid_length")
     decoded = {
         "raw": value,
         "length": value & 0xFF,
@@ -194,6 +209,8 @@ def _payload(addr: int, data: int, known_bcm: bool) -> tuple[dict[str, Any], lis
         "raw": data,
     }
     reasons = []
+    if data & BCM_PAYLOAD_RESERVED_MASK:
+        reasons.append("reserved_payload_bits")
     if vote["valid"] != int(bool(vote["vote_x"] or vote["vote_y"])):
         reasons.append("valid_vote_mismatch")
     # A command-db BCM address is necessary but not sufficient to prove that
@@ -263,7 +280,19 @@ def decode_log(text: str, *, topology: dict[str, Any] | None = None,
 
     evidence_keys = set()
     for item in current_evidence or []:
-        if item.get("session", "").lower() != parsed["session"]:
+        if not isinstance(item, dict) or \
+                item.get("session", "").lower() != parsed["session"]:
+            continue
+        required = ("operation_id", "phase", "source", "locator",
+                    "register", "value", "timestamp")
+        if any(key not in item for key in required):
+            continue
+        if item["phase"] not in DIRECT_PHASES or \
+                item["source"] not in ("writer-v1", "direct-phase-register") or \
+                not isinstance(item["locator"], str) or not item["locator"] or \
+                not isinstance(item["register"], str) or \
+                type(item["value"]) is not int or \
+                type(item["timestamp"]) not in (int, float):
             continue
         if isinstance(item.get("tcs"), int) and isinstance(item.get("slot"), int):
             evidence_keys.add((item["tcs"], item["slot"]))
@@ -329,15 +358,20 @@ def decode_log(text: str, *, topology: dict[str, Any] | None = None,
                 known_bcm = bool(topo)
                 cmd["resource_evidence"] = "DECODED_STATIC" if known_bcm else "UNKNOWN"
             else:
-                keyboard_name = keyboard_addresses.get(addr)
+                keyboard_resource = keyboard_addresses.get(addr)
+                keyboard_name = (keyboard_resource.rsplit("_", 1)[0]
+                                 if keyboard_resource else None)
                 cmd["resource"] = {
-                    "name": keyboard_name, "address": addr,
-                    "slave": 4 if keyboard_name else None, "vcd": None,
+                    "name": keyboard_resource, "address": addr,
+                    "ldo": keyboard_name,
+                    "register_kind": (keyboard_resource.rsplit("_", 1)[1]
+                                      if keyboard_resource else None),
+                    "slave": 4 if keyboard_resource else None, "vcd": None,
                     "sources": [dict(SOURCE_REFS["keyboard"])]
-                    if keyboard_name else [dict(SOURCE_REFS["cmd_db"])],
+                    if keyboard_resource else [dict(SOURCE_REFS["cmd_db"])],
                 }
                 known_bcm = False
-                if not keyboard_name:
+                if not keyboard_resource:
                     reasons.append("unmapped_addr")
 
             is_keyboard_addr = addr in keyboard_addresses
@@ -376,14 +410,16 @@ def decode_log(text: str, *, topology: dict[str, Any] | None = None,
 
             current = ((tcs_id, slot) in evidence_keys and not any(
                 reason in reasons for reason in
-                ("illegal_msgid", "unrecognized_msgid_length", "unmapped_addr",
-                 "valid_vote_mismatch")))
+                ("illegal_msgid", "invalid_msgid_length", "write_required",
+                 "unmapped_addr", "valid_vote_mismatch",
+                 "reserved_payload_bits")))
             cmd["current_selection_proven"] = current
             if current and (known_bcm or is_keyboard_addr):
                 cmd["evidence_level"] = "DECODED_CURRENT"
             elif known_bcm and not any(r in reasons for r in
-                                      ("illegal_msgid", "unrecognized_msgid_length",
-                                       "unmapped_addr", "non_bcm_payload")):
+                                      ("illegal_msgid", "invalid_msgid_length",
+                                       "write_required", "unmapped_addr",
+                                       "reserved_payload_bits", "non_bcm_payload")):
                 # A static BCM resource/payload mapping is not proof that this
                 # retained word belongs to the current selection/generation.
                 cmd["evidence_level"] = "HISTORY_OR_STALE_UNKNOWN"
@@ -438,14 +474,20 @@ def decode_log(text: str, *, topology: dict[str, Any] | None = None,
                 last_timestamp = timestamp
                 last_census_index = line_index
         match = re.search(r"yudi-keyboard: rpmh tcs=(\d+) addr=([0-9a-fA-F]+) "
-                         r"data=([0-9a-fA-F]+) status=([0-9a-fA-F]+)", line)
+                         r"data=(\d+) status=([0-9a-fA-F]+)", line)
         if not match:
             continue
         addr = int(match.group(2), 16)
+        resource = keyboard_addresses.get(addr)
+        data = int(match.group(3), 10)  # existing IOLog format is data=%u
+        voltage_mv = data if resource and resource.endswith("_voltage") else None
         post_snapshot.append({
             "tcs": int(match.group(1)), "address": addr,
-            "resource": keyboard_addresses.get(addr),
-            "data": int(match.group(3), 16), "status": int(match.group(4), 16),
+            "resource": resource,
+            "data": data, "source_format": "decimal_u32",
+            "voltage_mv": voltage_mv,
+            "status": int(match.group(4), 16),
+            "status_source_format": "hex_u32",
             "timestamp": timestamp,
             "after_last_census_timestamp": bool(
                 line_index > last_census_index >= 0 and
