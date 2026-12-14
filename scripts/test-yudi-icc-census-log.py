@@ -46,8 +46,10 @@ def valid_records() -> list[dict]:
         session_parse_rc=0, display_visited=0, read_only=1,
         write_operations=0)
     for writer, voter, kind, name in (
-            (1, 0, 1, "keyboard"), (2, 1, 2, "display"),
-            (3, 0, 3, "diagnostic"), (4, 0, 4, "future")):
+            (1, 0, 1, "keyboard-ldo12-ldo13"),
+            (2, 1, 2, "display-voter1"),
+            (3, 0, 3, "gpu-rsc-diagnostic"),
+            (4, 0, 4, "future-icc-ddr-commit")):
         kw = {p: 1 for p in PHASES}
         add("writer", writer=writer, rsc_domain=0, voter=voter, writer_kind=kind,
             name=name, static_known=1, runtime_observed=0,
@@ -62,7 +64,7 @@ def valid_records() -> list[dict]:
         unresolved_nodes=0)
     add("geometry", controller_base=0x17A00000, drv_window_base=0x17A20000,
         drv_id=2, tcs_offset=0xD00, wait_mask=3, hw_config=8 << 12,
-        hw_read_status=0, cfg_rc=0, max_tcs=8, total_tcs=8)
+        hw_read_status=0, cfg_attempted=1, cfg_rc=0, max_tcs=8, total_tcs=8)
     for tcs in range(8):
         add("tcs", rsc_domain=0, voter=0, tcs=tcs, slot=0,
             ledger_generation=0, observed_generation=0, rsc_generation=0,
@@ -166,13 +168,17 @@ class CensusParserTests(unittest.TestCase):
         rows.pop(removed)
         for i, r in enumerate(rows):
             r["seq"] = i + 1
-        self.assertInvalid(rows, "16 CMD")
+        rows[-1]["cmd_records"] = 127
+        self.assertInvalid(rows, "128 distinct CMD")
         rows = valid_records()
         rows[8]["control_status"] = 2
         rows[8]["control"] = None
+        rows[8]["masks_valid"] = 0
+        rows[8]["complete_mask"] = 0
+        rows[8]["cmd_status_ok_mask"] = 0
         rows[-1]["read_errors"] = 1
         rows[-1]["rc"] = -82
-        self.assertInvalid(rows, "read errors")
+        self.assertInvalid(rows, "non-OK")
         result = parser.parse_log(text(rows), allow_read_errors=True)
         self.assertEqual(result["read_errors"], 1)
         rows[-1]["read_errors"] = 0
@@ -204,6 +210,116 @@ class CensusParserTests(unittest.TestCase):
         rows[-1]["bound"] = 0
         rows[-1]["rc"] = 0
         self.assertInvalid(rows, "rc")
+
+    def test_geometry_success_stock_and_failure_profiles(self):
+        for key, value in (("total_tcs", 0), ("total_tcs", 7),
+                          ("max_tcs", 7), ("max_tcs", None),
+                          ("max_tcs", True), ("total_tcs", "8")):
+            rows = valid_records()
+            rows[7][key] = value
+            if key == "total_tcs" and value == 7:
+                for rec in [r for r in rows if r["kind"] in ("tcs", "cmd") and
+                            r["tcs"] == 7]:
+                    rows.remove(rec)
+                rows[-1].update(tcs_records=7, cmd_records=112)
+                for i, rec in enumerate(rows, 1):
+                    rec["seq"] = i
+            self.assertInvalid(rows)
+        rows = valid_records()
+        rows[7]["max_tcs"] = 12
+        parser.parse_log(text(rows))
+
+        rows = valid_records()
+        rows[7]["total_tcs"] = 7
+        for rec in [r for r in rows if r["kind"] in ("tcs", "cmd")]:
+            rows.remove(rec)
+        rows[-1].update(rc=-81, tcs_records=0, cmd_records=0)
+        for i, rec in enumerate(rows, 1):
+            rec["seq"] = i
+        result = parser.parse_log(text(rows))
+        self.assertEqual(result["profile"], "geometry")
+        self.assertFalse(result["success"])
+
+        rows = valid_records()
+        rows[7].update(cfg_attempted=0, cfg_rc=-82, hw_config=None,
+                       hw_read_status=2, max_tcs=0, total_tcs=0)
+        for rec in [r for r in rows if r["kind"] in ("tcs", "cmd")]:
+            rows.remove(rec)
+        rows[0]["session_parse_rc"] = 0
+        rows[-1].update(rc=-82, tcs_records=0, cmd_records=0, read_errors=1)
+        for i, rec in enumerate(rows, 1):
+            rec["seq"] = i
+        result = parser.parse_log(text(rows), allow_read_errors=True)
+        self.assertEqual(result["profile"], "hw-config")
+        self.assertFalse(result["success"])
+
+        rows = valid_records()
+        rows.pop(7)
+        for rec in [r for r in rows if r["kind"] in ("tcs", "cmd")]:
+            rows.remove(rec)
+        rows[-1].update(rc=-82, tcs_records=0, cmd_records=0)
+        for i, rec in enumerate(rows, 1):
+            rec["seq"] = i
+        result = parser.parse_log(text(rows))
+        self.assertEqual(result["profile"], "pre-geometry")
+        self.assertFalse(result["success"])
+
+        rows = copy.deepcopy(rows)
+        rows[0]["session_parse_rc"] = -2
+        rows[0]["session"] = "00000000-0000-0000-0000-000000000000"
+        for rec in rows[1:-1]:
+            rec["session"] = rows[0]["session"]
+        rows[-1].update(session=rows[0]["session"], rc=-80, bound=0)
+        result = parser.parse_log(text(rows))
+        self.assertEqual(result["profile"], "unbound-early")
+        self.assertFalse(result["success"])
+        rows[-1]["bound"] = 1
+        self.assertInvalid(rows, "bound")
+
+    def test_fixed_identity_masks_and_malformed_types(self):
+        for index, voter, kind, name in (
+                (1, 0, 1, "keyboard-ldo12-ldo13"),
+                (2, 1, 2, "display-voter1"),
+                (3, 0, 3, "gpu-rsc-diagnostic"),
+                (4, 0, 4, "future-icc-ddr-commit")):
+            rows = valid_records()
+            writer = next(r for r in rows if r["kind"] == "writer" and
+                          r["writer"] == index)
+            self.assertEqual((writer["voter"], writer["writer_kind"],
+                              writer["name"]), (voter, kind, name))
+        for field, value in (("xnu_runtime_enumerated", 1),
+                             ("geometry_source", "runtime_mmio"),
+                             ("unknown_writers", 1)):
+            rows = valid_records()
+            target = rows[0] if field != "unknown_writers" else rows[-1]
+            target[field] = value
+            self.assertInvalid(rows)
+        rows = valid_records()
+        rows[2]["voter"] = 0
+        self.assertInvalid(rows)
+        rows = valid_records()
+        for rec in [r for r in rows if r["kind"] == "writer"]:
+            rec["writer"] = 1
+        self.assertInvalid(rows)
+        rows = valid_records()
+        rows[8]["masks_valid"] = 0
+        rows[8]["complete_mask"] = 1
+        self.assertInvalid(rows, "masks")
+        rows = valid_records()
+        rows[8]["complete_mask"] = 0xffff
+        self.assertInvalid(rows, "mask")
+        for mutation in (
+                lambda r: r[-1].update(rc="0"),
+                lambda r: r[-1].update(rc=True),
+                lambda r: r[-1].update(rc=[]),
+                lambda r: r[-1].update(rc=None),
+                lambda r: r[7].update(max_tcs=0x100000000),
+                lambda r: r[7].update(max_tcs=64),
+                lambda r: r[0].update(session_parse_rc="0"),
+                lambda r: r[0].update(_line=1)):
+            rows = valid_records()
+            mutation(rows)
+            self.assertInvalid(rows)
 
     def test_stage30_real_log_is_not_census(self):
         sample = ROOT / "logs/yudi-log-1992AA1E/kmsg.txt"

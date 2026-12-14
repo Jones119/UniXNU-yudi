@@ -21,7 +21,6 @@ enum {
 
 typedef struct {
     int (*read_reg)(void *ctx, uint32_t offset, uint32_t *value);
-    uint32_t (*next_seq)(void *ctx);
     void *ctx;
 } YudiIccCensusProbeIo;
 
@@ -42,7 +41,9 @@ typedef struct {
 } YudiIccCensusProbeCmd;
 
 typedef struct {
-    uint32_t seq, rc, tcs_records, cmd_records, read_errors;
+    uint32_t seq, tcs_records, cmd_records, read_errors;
+    int32_t rc;
+    uint8_t seq_overflow;
 } YudiIccCensusProbeSummary;
 
 typedef struct {
@@ -57,6 +58,7 @@ typedef struct {
     uint32_t next_sequence;
     uint32_t read_errors;
     uint32_t tcs_records, cmd_records;
+    uint8_t seq_overflow, read_failed;
     YudiIccCensusProbeCmd commands[YUDI_ICP_SLOTS];
 } YudiIccCensusProbe;
 
@@ -64,8 +66,8 @@ void yudi_icc_census_probe_init(YudiIccCensusProbe *probe);
 uint32_t yudi_icc_census_probe_next_sequence(YudiIccCensusProbe *probe);
 
 /* hw_config has already been read by the adapter. Parsing and all subsequent
- * accesses are reads through io. The initial sequence is supplied by caller
- * after run/writer/phase/lock/geometry records. */
+ * accesses are reads through io. next_sequence is the single high-water mark
+ * shared with the adapter's run/writer/lock/floor/geometry/summary records. */
 int yudi_icc_census_probe_run(YudiIccCensusProbe *probe,
                                const YudiIccCensusProbeIo *io,
                                const YudiIccCensusProbeSink *sink,

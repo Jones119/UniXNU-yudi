@@ -5,6 +5,7 @@
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOLib.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "yudi_icc_census.h"
 #include "yudi_icc_census_probe.h"
@@ -12,6 +13,10 @@
 #include "yudi_session_id.h"
 
 extern "C" char bootsessionuuid_string[37];
+#ifdef YUDI_ICC_CENSUS_HOST_FAULTS
+extern "C" int yudi_icc_census_host_read_fault(uint32_t offset);
+extern "C" uint32_t yudi_icc_census_host_initial_sequence(void);
+#endif
 
 namespace {
 
@@ -52,7 +57,6 @@ struct Adapter {
     char session[37];
     Window window;
     YudiIccCensusProbe probe;
-    uint32_t sequence;
     int geometry_rc;
     uint8_t hw_status, bound;
 };
@@ -72,13 +76,22 @@ static void format_session(Adapter *a, const uint8_t bytes[16])
 
 static uint32_t next_seq(Adapter *a)
 {
-    if (a->sequence == UINT32_MAX) return 0;
-    return ++a->sequence;
+    return yudi_icc_census_probe_next_sequence(&a->probe);
 }
 
-static uint32_t next_seq_ctx(void *ctx)
+static void common(const Adapter *a, const char *kind, uint32_t seq);
+
+/* All records, including summary, use this one allocator. A zero return means
+ * uint32 exhaustion; callers stop rather than emitting an invalid record. */
+static int begin_record(Adapter *a, const char *kind)
 {
-    return next_seq(static_cast<Adapter *>(ctx));
+    uint32_t seq = next_seq(a);
+    if (!seq) {
+        a->probe.seq_overflow = 1;
+        return -1;
+    }
+    common(a, kind, seq);
+    return 0;
 }
 
 static int read_reg(void *ctx, uint32_t offset, uint32_t *value)
@@ -87,6 +100,9 @@ static int read_reg(void *ctx, uint32_t offset, uint32_t *value)
     if (!a || !value || !a->window.words || !a->window.map ||
         offset >= YUDI_IS_WINDOW_SIZE || (offset & 3u))
         return -1;
+#ifdef YUDI_ICC_CENSUS_HOST_FAULTS
+    if (yudi_icc_census_host_read_fault(offset)) return -1;
+#endif
     *value = a->window.words[offset >> 2];
     return 0;
 }
@@ -100,7 +116,7 @@ static void common(const Adapter *a, const char *kind, uint32_t seq)
 
 static void log_run(Adapter *a, int session_rc)
 {
-    common(a, "run", next_seq(a));
+    if (begin_record(a, "run") != 0) return;
     IOLog(R"JSON(,"stage":40,"voter":0,"domain_id":0,)JSON"
           R"JSON("geometry_source":"stock_fdt","xnu_runtime_enumerated":0,)JSON"
           R"JSON("session_parse_rc":%d,"display_visited":0,)JSON"
@@ -111,7 +127,7 @@ static void log_run(Adapter *a, int session_rc)
 static void log_writer(Adapter *a, uint32_t id, uint32_t voter,
                        uint32_t kind, const char *name)
 {
-    common(a, "writer", next_seq(a));
+    if (begin_record(a, "writer") != 0) return;
     IOLog(R"JSON(,"writer":%u,"rsc_domain":0,"voter":%u,"writer_kind":%u,)JSON"
           R"JSON("name":"%s","static_known":1,"runtime_observed":0,)JSON"
           R"JSON("selection":1,"msgid_write":1,"addr_write":1,"data_write":1,)JSON"
@@ -123,7 +139,7 @@ static void log_writer(Adapter *a, uint32_t id, uint32_t voter,
 
 static void log_unknown_state(Adapter *a, const char *kind, uint32_t writer)
 {
-    common(a, kind, next_seq(a));
+    if (begin_record(a, kind) != 0) return;
     IOLog(R"JSON(,"writer":%u,"rsc_domain":0,"voter":0,)JSON"
           R"JSON("ownership":0,"rsc_generation_valid":0,"rsc_generation":0,)JSON"
           R"JSON("unified_lock":0,"cross_voter_order":0,)JSON"
@@ -134,21 +150,27 @@ static void log_unknown_state(Adapter *a, const char *kind, uint32_t writer)
 
 static void log_floor(Adapter *a)
 {
-    common(a, "floor", next_seq(a));
+    if (begin_record(a, "floor") != 0) return;
     IOLog(R"JSON(,"floor_evidence":1,"floor_source_ready":0,)JSON"
           R"JSON("floor_bound":0,"node_count":0,"runtime_nodes":0,)JSON"
           R"JSON("stock_zero_nodes":0,"unresolved_nodes":0})JSON" "\n");
 }
 
-static void log_geometry(Adapter *a, uint32_t hw_config, int cfg_rc)
+static void value_or_null(uint32_t value, uint8_t status);
+
+static void log_geometry(Adapter *a, uint32_t hw_config, int cfg_attempted,
+                         int cfg_rc)
 {
     const YudiIccSamplerVoterConfig *v = &a->probe.config;
-    common(a, "geometry", next_seq(a));
+    if (begin_record(a, "geometry") != 0) return;
     IOLog(R"JSON(,"controller_base":%u,"drv_window_base":%u,"drv_id":%u,)JSON"
-          R"JSON("tcs_offset":%u,"wait_mask":%u,"hw_config":%u,)JSON"
-          R"JSON("hw_read_status":%u,"cfg_rc":%d,"max_tcs":%u,"total_tcs":%u})JSON" "\n",
+          R"JSON("tcs_offset":%u,"wait_mask":%u,"hw_config":)JSON",
           v->controller_base, v->drv_window_base, v->drv_id,
-          v->tcs_offset, v->wait_mask, hw_config, a->hw_status, cfg_rc,
+          v->tcs_offset, v->wait_mask);
+    value_or_null(hw_config, a->hw_status);
+    IOLog(R"JSON(,"hw_read_status":%u,"cfg_attempted":%d,"cfg_rc":%d,)JSON"
+          R"JSON("max_tcs":%u,"total_tcs":%u})JSON" "\n",
+          a->hw_status, cfg_attempted, cfg_rc,
           a->probe.parsed.max_tcs, a->probe.parsed.total_tcs);
 }
 
@@ -161,6 +183,7 @@ static void value_or_null(uint32_t value, uint8_t status)
 static int sink_tcs(void *ctx, const YudiIccCensusProbeTcs *r)
 {
     Adapter *a = static_cast<Adapter *>(ctx);
+    if (r->seq == 0) return -1;
     common(a, "tcs", r->seq);
     IOLog(R"JSON(,"rsc_domain":0,"voter":0,"tcs":%u,"slot":0,)JSON"
           R"JSON("ledger_generation":0,"observed_generation":0,)JSON"
@@ -183,6 +206,7 @@ static int sink_tcs(void *ctx, const YudiIccCensusProbeTcs *r)
 static int sink_cmd(void *ctx, const YudiIccCensusProbeCmd *r)
 {
     Adapter *a = static_cast<Adapter *>(ctx);
+    if (r->seq == 0) return -1;
     common(a, "cmd", r->seq);
     IOLog(R"JSON(,"rsc_domain":0,"voter":0,"tcs":%u,"slot":%u,)JSON"
           R"JSON("ledger_generation":0,"observed_generation":0,)JSON"
@@ -202,7 +226,7 @@ static int sink_cmd(void *ctx, const YudiIccCensusProbeCmd *r)
 static void log_summary(Adapter *a, int rc, uint32_t records,
                         uint32_t read_errors)
 {
-    common(a, "summary", next_seq(a));
+    if (begin_record(a, "summary") != 0) return;
     IOLog(R"JSON(,"rc":%d,"tcs_records":%u,"cmd_records":%u,"read_errors":%u,)JSON"
           R"JSON("bound":%u,"floor_bound":0,"unknown_writers":0,)JSON"
           R"JSON("ownership":0,"rsc_generation_valid":0,"unified_lock":0,)JSON"
@@ -227,10 +251,13 @@ extern "C" int yudi_icc_census_run(void)
     YudiIccSamplerVoterConfig config = {};
     uint8_t session[16] = {};
     uint32_t hw_config = 0;
-    int session_rc, rc = YUDI_ICP_OK;
+    int session_rc, rc = YUDI_ICP_OK, cfg_attempted = 0;
 
     a->session[0] = '\0';
     yudi_icc_census_probe_init(&a->probe);
+#ifdef YUDI_ICC_CENSUS_HOST_FAULTS
+    a->probe.next_sequence = yudi_icc_census_host_initial_sequence();
+#endif
     session_rc = yudi_session_id_parse(bootsessionuuid_string, session);
     a->bound = session_rc == 0;
     if (session_rc == 0) format_session(a, session);
@@ -247,6 +274,10 @@ extern "C" int yudi_icc_census_run(void)
                YUDI_ICC_CENSUS_WRITER_FUTURE_ICC, "future-icc-ddr-commit");
     log_unknown_state(a, "lock", YUDI_ICC_CENSUS_WRITER_UNKNOWN);
     log_floor(a);
+    if (a->probe.seq_overflow) {
+        rc = YUDI_ICP_ERR_INPUT;
+        goto out;
+    }
 
     if (session_rc != 0) {
         rc = YUDI_ICP_ERR_INPUT;
@@ -262,10 +293,19 @@ extern "C" int yudi_icc_census_run(void)
     a->hw_status = read_reg(a, kHwConfigOffset, &hw_config) == 0
         ? YUDI_IS_READ_OK : YUDI_IS_READ_ERROR;
     if (a->hw_status != YUDI_IS_READ_OK) ++a->probe.read_errors;
-    rc = yudi_icc_rsc_config_parse(config.cells, 10, config.drv_id,
-                                   hw_config, &a->probe.parsed);
+    if (a->hw_status == YUDI_IS_READ_OK) {
+        cfg_attempted = 1;
+        rc = yudi_icc_rsc_config_parse(config.cells, 10, config.drv_id,
+                                       hw_config, &a->probe.parsed);
+    } else {
+        rc = YUDI_ICP_ERR_READ;
+    }
     a->geometry_rc = rc;
-    log_geometry(a, hw_config, rc);
+    log_geometry(a, hw_config, cfg_attempted, rc);
+    if (a->probe.seq_overflow) {
+        rc = YUDI_ICP_ERR_INPUT;
+        goto out;
+    }
     if (a->hw_status != YUDI_IS_READ_OK) {
         rc = YUDI_ICP_ERR_READ;
         goto out;
@@ -275,19 +315,16 @@ extern "C" int yudi_icc_census_run(void)
         goto out;
     }
 
-    /* All collector records use the adapter sequence as their high-water
-     * baseline. The collector increments before each TCS/CMD record. */
-    a->probe.next_sequence = a->sequence;
     io.read_reg = read_reg;
-    io.next_seq = next_seq_ctx;
     io.ctx = a;
     sink.tcs = sink_tcs;
     sink.cmd = sink_cmd;
     rc = yudi_icc_census_probe_run(&a->probe, &io, &sink, a, hw_config);
-    a->sequence = a->probe.next_sequence;
 
 out:
     a->window.close();
-    log_summary(a, rc, 0, a->probe.read_errors);
+    if (!a->probe.seq_overflow)
+        log_summary(a, rc, 0, a->probe.read_errors);
+    if (a->probe.seq_overflow) rc = YUDI_ICP_ERR_INPUT;
     return rc;
 }

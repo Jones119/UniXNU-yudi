@@ -1022,7 +1022,7 @@ class ClockProbeTests(unittest.TestCase):
         builder = (ROOT / 'scripts/build-yudi-gpu-clock-probe.py').read_text()
         host = (ROOT / 'scripts/yudi-gpu/run-host-tests.sh').read_text()
         self.assertIn("ROOT / 'scripts/yudi-gpu/yudi_gpu_clock.c'", builder)
-        self.assertIn("'boot_arg': 'yudi-gpuclk=1..26,28,29,30; 27 is offline-only; 30 is apps-only unless yudi-icc-display=1'", builder)
+        self.assertIn("'boot_arg': 'yudi-gpuclk=1..26,28,29,30,40; 27 is offline-only; 30 is apps-only unless yudi-icc-display=1; 40=apps-only read-only yudi-icc-census-v1'", builder)
         self.assertIn("ROOT / 'scripts/yudi-gpu/yudi_gmu_prereq.c'", builder)
         self.assertIn('test_yudi_gmu_prereq.c', host)
         self.assertIn('arm64/yudi_gmu_prereq.o', host)
