@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -38,6 +39,13 @@ assert _spec and _spec.loader
 census_parser = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(census_parser)
 
+_WRITER_PATH = SCRIPTS / "yudi_icc_writer_log.py"
+_spec = importlib.util.spec_from_file_location(
+    "yudi_writer_parser_for_decode", _WRITER_PATH)
+assert _spec and _spec.loader
+writer_parser = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(writer_parser)
+
 READ_OK = census_parser.READ_OK
 NONEMPTY_FIELDS = ("msgid", "addr", "data", "cmd_status")
 KNOWN_MSGID_MASK = 0x00010108
@@ -49,6 +57,17 @@ DIRECT_PHASES = {
     "selection", "msgid_write", "addr_write", "data_write", "enable",
     "wait_write", "trigger", "poll", "cleanup",
 }
+# Canonical writer-v1 phase names accepted by the evidence binder. The
+# census-side selection/msgid_write/... names remain supported for explicitly
+# supplied direct observations, but are never treated as raw writer records.
+EVIDENCE_PHASES = (set(DIRECT_PHASES) | set(writer_parser.PHASES) |
+                   {"poll", "command_enable"})
+REGISTER_BY_PHASE = dict(writer_parser.REGISTER_NAMES)
+REGISTER_BY_PHASE.update({
+    "selection": "WAIT", "msgid_write": "MSGID", "addr_write": "ADDR",
+    "data_write": "DATA", "wait_write": "WAIT", "command_enable": "ENABLE",
+    "completion": "CMD_STATUS", "cleanup": "CONTROL",
+})
 KEYBOARD_RE = re.compile(r"kLdo(12|13)Addr\s*=\s*(0x[0-9a-fA-F]+)")
 
 SOURCE_REFS = {
@@ -243,7 +262,9 @@ def decode_log(text: str, *, topology: dict[str, Any] | None = None,
                source_path: str | None = None,
                source_sha256: str | None = None,
                early_text: str | None = None,
-               early_sha256: str | None = None) -> dict[str, Any]:
+               early_sha256: str | None = None,
+               writer_text: str | None = None,
+               writer_sha256: str | None = None) -> dict[str, Any]:
     topology = topology or load_topology(DEFAULT_TOPOLOGY)
     directory = directory if directory is not None else load_directory(DEFAULT_DIRECTORY)
     if not directory:
@@ -278,24 +299,178 @@ def decode_log(text: str, *, topology: dict[str, Any] | None = None,
         view_count = 1
         normalized_equal = None
 
+    # Writer evidence is accepted only from a separately supplied raw stream
+    # that the strict writer parser accepted. A JSON claim labelled writer-v1
+    # without seq/address/data cannot authenticate itself.
+    writer_evidence = []
+    writer_parse = None
+    if writer_text is not None:
+        writer_parse = writer_parser.parse_log(writer_text)
+        if writer_parse["session"] != parsed["session"] or \
+                writer_parse["session_parse_rc"] != 0:
+            raise ValueError("writer/census session mismatch or unbound writer")
+        writer_evidence = writer_parser.current_evidence(writer_text)
+        if len(writer_evidence) != 66:
+            raise ValueError("successful writer evidence must contain 60 phases and six polls")
+        current_evidence = list(current_evidence or []) + writer_evidence
+
+    # Index actual census commands before deciding whether an observation is
+    # bound to the same TCS/slot and the same ADDR/DATA/MSGID words.
+    census_by_slot = {(r["tcs"], r["slot"]): r for r in rows
+                      if r["kind"] == "cmd"}
+    # Map each CMD seq to its source timestamp. Real kmsg has these prefixes;
+    # synthetic fixtures may omit them, in which case no temporal claim is
+    # made beyond exact raw-record binding.
+    census_line_by_seq = {}
+    for line in raw_text.splitlines():
+        if census_parser.MARKER not in line:
+            continue
+        try:
+            rec = json.loads(line[line.find(census_parser.MARKER) +
+                                  len(census_parser.MARKER):])
+        except (ValueError, json.JSONDecodeError):
+            continue
+        if isinstance(rec, dict) and type(rec.get("seq")) is int:
+            match = re.match(r"^\[\s*(\d+(?:\.\d+)?)\]", line)
+            census_line_by_seq[rec["seq"]] = (
+                float(match.group(1)) if match else None)
     evidence_keys = set()
+    accepted_evidence = []
+    rejected_evidence = []
     for item in current_evidence or []:
-        if not isinstance(item, dict) or \
-                item.get("session", "").lower() != parsed["session"]:
-            continue
-        required = ("operation_id", "phase", "source", "locator",
-                    "register", "value", "timestamp")
-        if any(key not in item for key in required):
-            continue
-        if item["phase"] not in DIRECT_PHASES or \
-                item["source"] not in ("writer-v1", "direct-phase-register") or \
-                not isinstance(item["locator"], str) or not item["locator"] or \
-                not isinstance(item["register"], str) or \
-                type(item["value"]) is not int or \
-                type(item["timestamp"]) not in (int, float):
-            continue
-        if isinstance(item.get("tcs"), int) and isinstance(item.get("slot"), int):
-            evidence_keys.add((item["tcs"], item["slot"]))
+        reason = None
+        if not isinstance(item, dict):
+            reason = "not_object"
+        elif not isinstance(item.get("session"), str) or \
+                item["session"].lower() != parsed["session"]:
+            reason = "session_mismatch"
+        else:
+            required = ("operation_id", "phase", "source", "locator",
+                        "register", "offset", "value", "timestamp",
+                        "tcs", "slot")
+            if any(key not in item for key in required):
+                reason = "missing_provenance"
+            else:
+                op_id = item["operation_id"]
+                tcs_id = item["tcs"]
+                slot = item["slot"]
+                phase = item["phase"]
+                source = item["source"]
+                timestamp = item["timestamp"]
+                if type(op_id) is not int or not 0 <= op_id < 6 or \
+                        type(tcs_id) is not int or not 0 <= tcs_id <= 2 or \
+                        type(slot) is not int or slot != 0:
+                    reason = "op_tcs_slot_invalid"
+                elif phase not in EVIDENCE_PHASES or source not in (
+                        "writer-v1", "direct-phase-register") or \
+                        not isinstance(item["locator"], str) or \
+                        item["locator"] != f"op{op_id}/{phase}" or \
+                        item["register"] != REGISTER_BY_PHASE.get(phase) or \
+                        type(item["value"]) is not int or \
+                        type(item["offset"]) is not int or \
+                        type(timestamp) not in (int, float) or \
+                        not math.isfinite(timestamp) or timestamp < 0:
+                    reason = "phase_register_value_or_timestamp_invalid"
+                else:
+                    expected_op = writer_parser.EXPECTED_OPS[op_id]
+                    op_address, op_data = expected_op[1], expected_op[4]
+                    address_ok = ("address" not in item or (
+                        type(item["address"]) is int and
+                        item["address"] == op_address))
+                    data_ok = ("data" not in item or (
+                        type(item["data"]) is int and item["data"] == op_data))
+                    msgid_ok = ("msgid" not in item or (
+                        type(item["msgid"]) is int and
+                        item["msgid"] == writer_parser.MSGID))
+                    if not (address_ok and data_ok and msgid_ok):
+                        reason = "op_address_data_mismatch"
+                    else:
+                        if phase in writer_parser.PHASES:
+                            expected_offset = writer_parser.reg_offset(phase, tcs_id)
+                            expected_value = writer_parser.expected_phases({
+                                "tcs": tcs_id, "address": op_address,
+                                "data": op_data})[
+                                    writer_parser.PHASES.index(phase)][2]
+                        elif phase == "poll":
+                            expected_offset = writer_parser.reg_offset("status", tcs_id)
+                            # Poll STATUS is a read, so only offset is fixed;
+                            # final status must agree with the writer summary.
+                            expected_value = item["value"]
+                        elif phase in ("selection", "msgid_write", "addr_write",
+                                       "data_write", "wait_write", "cleanup",
+                                       "command_enable"):
+                            # Legacy direct-evidence names map to fixed writer
+                            # phases; require their canonical expected value.
+                            canonical = {
+                                "selection": "wait", "msgid_write": "msgid",
+                                "addr_write": "addr", "data_write": "data",
+                                "wait_write": "wait", "cleanup": "control_restore",
+                                "command_enable": "enable",
+                            }[phase]
+                            expected_offset = writer_parser.reg_offset(
+                                canonical, tcs_id)
+                            expected_value = writer_parser.expected_phases({
+                                "tcs": tcs_id, "address": op_address,
+                                "data": op_data})[
+                                    writer_parser.PHASES.index(canonical)][2]
+                        elif phase == "completion":
+                            expected_offset = writer_parser.reg_offset("status", tcs_id)
+                            expected_value = item["value"]
+                        else:
+                            reason = "unsupported_phase"
+                            expected_offset = None
+                            expected_value = None
+                        if reason is None and (
+                                item.get("offset") != expected_offset or
+                                item["value"] != expected_value):
+                            reason = "offset_or_value_mismatch"
+                        elif reason is None and source == "writer-v1":
+                            if type(item.get("seq")) is not int or writer_text is None:
+                                reason = "raw_writer_seq_unverifiable"
+                            else:
+                                try:
+                                    raw_rows = writer_parser.records(writer_text)
+                                except writer_parser.ParseError:
+                                    raw_rows = []
+                                raw = next((r for r, _ in raw_rows
+                                            if r.get("seq") == item["seq"]), None)
+                                if raw is None or raw.get("op") != op_id or \
+                                        raw.get("phase", "poll") != phase or \
+                                        raw.get("offset", expected_offset) != expected_offset or \
+                                        raw.get("value", raw.get("final_status")) != item["value"]:
+                                    reason = "raw_writer_record_mismatch"
+                                elif item.get("timestamp") != writer_parser.timestamp_for_line(
+                                        writer_text,
+                                        next((n for r, n in raw_rows if r is raw), 0)):
+                                    reason = "raw_writer_timestamp_mismatch"
+                        if reason is None:
+                            cmd_rec = census_by_slot.get((tcs_id, slot))
+                            if cmd_rec is None or cmd_rec["addr"] != op_address or \
+                                    cmd_rec["data"] != op_data or \
+                                    cmd_rec["msgid"] != writer_parser.MSGID:
+                                # A later keyboard write to the same slot is
+                                # not the earlier census command word.
+                                reason = "census_command_word_mismatch"
+                            else:
+                                census_timestamp = census_line_by_seq.get(cmd_rec["seq"])
+                                if census_timestamp is not None and \
+                                        timestamp > census_timestamp:
+                                    reason = "writer_observation_after_census_read"
+                if reason is None:
+                    evidence_keys.add((tcs_id, slot))
+                    accepted_evidence.append({
+                        "tcs": tcs_id, "slot": slot, "operation_id": op_id,
+                        "phase": phase, "source": source,
+                        "locator": item["locator"], "seq": item.get("seq"),
+                        "timestamp": item.get("timestamp"),
+                    })
+                else:
+                    rejected_evidence.append({
+                        "operation_id": item.get("operation_id"),
+                        "locator": item.get("locator"),
+                        "source": item.get("source"),
+                        "seq": item.get("seq"), "reason": reason,
+                    })
 
     by_tcs: dict[int, list[dict]] = {i: [] for i in range(8)}
     for rec in rows:
@@ -524,6 +699,10 @@ def decode_log(text: str, *, topology: dict[str, Any] | None = None,
             "topology_archive_commit": "896d1d331e3633a1443ba07056793a9281184185",
             "keyboard_source_sha256": sha256_bytes(DEFAULT_KEYBOARD_SOURCE.read_bytes()),
             "keyboard_source_commit": "a49eff848ffef30bf1d022da63b276df76e8d7bc",
+            "writer_schema": "yudi-icc-writer-v1",
+            "writer_binding": ("session+op+tcs/slot+phase+register+offset+"
+                               "value+ADDR/DATA/MSGID; raw seq/timestamp when "
+                               "--writer-log is supplied"),
             "reused_decoder": ("scripts/analyze-yudi-rsc-history.py "
                                "@896d1d331e3633a1443ba07056793a9281184185: "
                                "load_directory and BCM constants"),
@@ -564,6 +743,16 @@ def decode_log(text: str, *, topology: dict[str, Any] | None = None,
             "note": ("Shared name/address geometry does not move these words to "
                      "display RSC 0xaf20000 or voter1; this snapshot is apps "
                      "DRV2 voter0 and did not visit display."),
+        },
+        "current_evidence": {
+            "writer_log_sha256": writer_sha256,
+            "writer_records": len(writer_evidence),
+            "accepted": accepted_evidence,
+            "rejected": rejected_evidence,
+            "limitations": ("Evidence must match session, op/tcs/slot, phase, "
+                            "register/offset, value, raw seq and census "
+                            "ADDR/DATA/MSGID; this still does not prove owner, "
+                            "generation, freshness or global completion."),
         },
         "runtime_unknowns": {
             "owner": "UNKNOWN", "rsc_generation": "UNKNOWN",
@@ -657,9 +846,11 @@ def render_markdown(result: dict[str, Any]) -> str:
         "",
         "- **owner、RSC generation、freshness、unified lock、cross-voter order、"
         "all-writers-current、unknown-writers-absence 均为 UNKNOWN。**",
-        "- writer 九 phase 未插桩；control/status/enabled/wait、CMD_STATUS=0、"
-        "空槽、重复读取稳定或 mask 一致，都不能证明当前选择、trigger、"
-        "generation、cleanup、payload completion 或 DDR complete。",
+        "- census 自身不提供逐写者 phase 证据；外部 writer-v1 记录只有通过 "
+        "session/op/tcs/slot/register/offset/value/原始 seq 及 census 命令字 "
+        "绑定才可能支持 DECODED_CURRENT。control/status/enabled/wait、"
+        "CMD_STATUS=0、空槽、重复读取稳定或 mask 一致，都不能单独证明当前选择、"
+        "trigger、generation、cleanup、payload completion 或 DDR complete。",
         "- floor 未采集：floor_evidence=NOT_ATTEMPTED、floor_bound=0、"
         "floor_source_ready=0、node_count=0 不表示真实 floor 没有节点。",
         "- 不生成或提升 commit_eligible；保持 **commit_eligible=0**，"
@@ -694,6 +885,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--keyboard-source", type=Path, default=DEFAULT_KEYBOARD_SOURCE)
     parser.add_argument("--current-evidence", type=Path,
                         help="optional same-session direct selection observations JSON list")
+    parser.add_argument("--writer-log", type=Path,
+                        help="optional raw yudi-icc-writer stream; strict parse and seq binding required")
     parser.add_argument("--output-json", type=Path, required=True)
     parser.add_argument("--output-md", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -709,13 +902,20 @@ def main(argv: list[str] | None = None) -> int:
         current = None
         if args.current_evidence:
             current = json.loads(args.current_evidence.read_text())
+        writer_text = None
+        writer_hash = None
+        if args.writer_log:
+            writer_data = args.writer_log.read_bytes()
+            writer_text = writer_data.decode(errors="replace")
+            writer_hash = sha256_bytes(writer_data)
         result = decode_log(
             text, topology=load_topology(args.topology),
             directory=load_directory(args.directory),
             keyboard_addresses=load_keyboard_addresses(args.keyboard_source),
             current_evidence=current, source_path=str(args.log),
             source_sha256=sha256_bytes(data), early_text=early_text,
-            early_sha256=early_hash)
+            early_sha256=early_hash, writer_text=writer_text,
+            writer_sha256=writer_hash)
         args.output_json.parent.mkdir(parents=True, exist_ok=True)
         args.output_md.parent.mkdir(parents=True, exist_ok=True)
         args.output_json.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
@@ -729,6 +929,8 @@ def main(argv: list[str] | None = None) -> int:
         "nonempty": result["summary"]["nonempty_commands"],
         "decoded": result["summary"]["decoded_resources"],
         "unknown": result["summary"]["unknown_resources"],
+        "current": result["summary"]["current_commands"],
+        "writer_evidence": result["current_evidence"]["writer_records"],
         "json": str(args.output_json), "markdown": str(args.output_md),
     }, sort_keys=True))
     return 0

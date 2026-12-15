@@ -176,13 +176,14 @@ class DecoderTests(unittest.TestCase):
 
     def test_explicit_same_slot_runtime_evidence_can_mark_current_only(self):
         rows = empty_commands(census_test.valid_records())
-        set_cmd(rows, 0, 0)
+        set_cmd(rows, 0, 0, addr=0x42e00, data=1800)
         evidence = [{
             "session": SESSION, "tcs": 0, "slot": 0,
             "operation_id": 0, "phase": "trigger",
-            "source": "writer-v1", "locator": "op0/trigger",
-            "register": "CONTROL", "value": 0x01010000,
-            "timestamp": 147.5,
+            "source": "direct-phase-register", "locator": "op0/trigger",
+            "register": "CONTROL", "offset": 0xD14,
+            "value": 0x01010000, "timestamp": 147.5,
+            "address": 0x42e00, "data": 1800, "msgid": 0x10108,
         }]
         result = self.decode(rows, current_evidence=evidence)
         cmd = result["tcs"][0]["commands"][0]
@@ -196,14 +197,21 @@ class DecoderTests(unittest.TestCase):
         result = self.decode(rows, current_evidence=evidence)
         self.assertEqual(result["summary"]["current_commands"], 0)
 
+        legacy = [dict(evidence[0], slot=0, phase="msgid_write",
+                       locator="op0/msgid_write", register="MSGID",
+                       offset=0xD30, value=0x10108)]
+        result = self.decode(rows, current_evidence=legacy)
+        self.assertTrue(result["tcs"][0]["commands"][0]["current_selection_proven"])
+
     def test_direct_keyboard_evidence_does_not_infer_owner_or_generation(self):
         rows = empty_commands(census_test.valid_records())
         set_cmd(rows, 0, 0, addr=0x42e00, data=1800)
         evidence = [{"session": SESSION, "tcs": 0, "slot": 0,
                      "operation_id": 0, "phase": "trigger",
-                     "source": "writer-v1", "locator": "op0/trigger",
-                     "register": "CONTROL", "value": 0x01010000,
-                     "timestamp": 147.5}]
+                     "source": "direct-phase-register", "locator": "op0/trigger",
+                     "register": "CONTROL", "offset": 0xD14,
+                     "value": 0x01010000, "timestamp": 147.5,
+                     "address": 0x42e00, "data": 1800}]
         cmd = self.decode(rows, current_evidence=evidence)["tcs"][0]["commands"][0]
         self.assertEqual(cmd["evidence_level"], "DECODED_CURRENT")
         self.assertEqual(cmd["owner"], "UNKNOWN")
@@ -217,14 +225,141 @@ class DecoderTests(unittest.TestCase):
                 {"session": SESSION, "tcs": 0, "slot": 0,
                  "source": "static-addr-match", "locator": "topology"},
                 {"session": SESSION, "tcs": 0, "slot": 0,
-                 "phase": "trigger", "source": "writer-v1"},
+                 "phase": "trigger", "source": "direct-phase-register"},
                 {"session": SESSION, "tcs": 0, "slot": 0,
-                 "phase": "bogus", "source": "writer-v1",
-                 "locator": "x", "register": "CONTROL", "value": 0,
-                 "timestamp": 1}):
+                 "phase": "bogus", "source": "direct-phase-register",
+                 "locator": "x", "register": "CONTROL", "offset": 0xD14,
+                 "value": 0, "timestamp": 1}):
             cmd = self.decode(rows, current_evidence=[evidence])["tcs"][0]["commands"][0]
             self.assertFalse(cmd["current_selection_proven"], evidence)
             self.assertEqual(cmd["evidence_level"], "HISTORY_OR_STALE_UNKNOWN")
+
+    def test_current_evidence_must_match_real_op_register_and_value(self):
+        rows = empty_commands(census_test.valid_records())
+        set_cmd(rows, 0, 0, addr=0x42e00, data=1800)
+        valid = {
+            "session": SESSION, "tcs": 0, "slot": 0,
+            "operation_id": 0, "phase": "trigger",
+            "source": "direct-phase-register", "locator": "op0/trigger",
+            "register": "CONTROL", "offset": 0xD14,
+            "value": 0x01010000, "timestamp": 147.5,
+            "address": 0x42e00, "data": 1800,
+        }
+        mutations = (
+            {"source": "writer-v1"}, {"operation_id": "bogus"},
+            {"operation_id": 999},
+            {"locator": "op5/trigger"}, {"register": "BOGUS"},
+            {"value": 0}, {"tcs": 1}, {"slot": 1},
+            {"offset": 0x9999}, {"timestamp": "147.5"},
+            {"address": 0x41500}, {"data": 2700}, {"msgid": 0xdeadbeef},
+            {"timestamp": float("nan")},
+        )
+        for mutation in mutations:
+            evidence = dict(valid, **mutation)
+            cmd = self.decode(rows, current_evidence=[evidence])["tcs"][0]["commands"][0]
+            self.assertFalse(cmd["current_selection_proven"], mutation)
+            self.assertNotEqual(cmd["evidence_level"], "DECODED_CURRENT")
+
+    def test_writer_records_are_parsed_for_operation_bound_evidence(self):
+        writer = decoder.writer_parser
+        self.assertTrue(hasattr(writer, "current_evidence"))
+        evidence = writer.current_evidence(
+            'yudi-icc-writer {"kind":"phase","schema":1,'
+            '"domain":"yudi-icc-writer-v1","session":"%s","seq":8,'
+            '"session_parse_rc":0,"op":0,"phase":"trigger",'
+            '"offset":3348,"value":16842752,"write_kind":1}\n' % SESSION)
+        self.assertEqual(evidence, [])
+
+    def test_raw_writer_evidence_binds_original_record_and_census_word(self):
+        rows = empty_commands(census_test.valid_records())
+        set_cmd(rows, 0, 0, addr=0x42e00, data=1800)
+        # Build a complete six-op writer log with the same session and tcs0.
+        records = []
+        session = SESSION
+        records.append({"kind": "run", "enabled": 1,
+                        "writer": "keyboard-ldo12-ldo13", "operation_count": 6})
+        for op, (_, address, _, register_kind, data) in enumerate(
+                decoder.writer_parser.EXPECTED_OPS):
+            records.append({"kind": "op", "op": op, "tcs": 0,
+                            "offset": 0xD34, "ldo": f"ldoc{12 if op < 3 else 13}",
+                            "register_kind": register_kind, "address": address,
+                            "data": data, "msgid": 0x10108})
+            for name, offset, value in decoder.writer_parser.expected_phases(
+                    {"tcs": 0, "address": address, "data": data}):
+                records.append({"kind": "phase", "op": op, "phase": name,
+                                "offset": offset, "value": value, "write_kind": 1})
+            status = 0x10101
+            records.append({"kind": "poll", "op": op, "first_status": status,
+                            "final_status": status, "polls": 1,
+                            "complete_seen": 1, "issued_seen": 1})
+            records.append({"kind": "cleanup", "op": op, "performed": 1,
+                            "disabled": 1, "wait_cleared": 1,
+                            "irq_cleared": 1, "control_restored": 1})
+            records.append({"kind": "summary", "op": op, "rc": 0,
+                            "complete_seen": 1, "polls": 1,
+                            "final_status": status, "cleanup_performed": 1,
+                            "owner": 0, "rsc_generation": 0, "freshness": 0,
+                            "unified_lock": 0, "cross_voter_order": 0})
+        lines = []
+        for seq, rec in enumerate(records, 1):
+            rec.update(schema=1, domain="yudi-icc-writer-v1", session=session,
+                       seq=seq, session_parse_rc=0)
+            lines.append(f"[  147.{seq:06d}] yudi-icc-writer " +
+                         json.dumps(rec, separators=(",", ":")))
+        writer_text = "\n".join(lines) + "\n"
+        evidence = decoder.writer_parser.current_evidence(writer_text)
+        self.assertEqual(len(evidence), 66)
+        result = self.decode(rows, writer_text=writer_text)
+        cmd = result["tcs"][0]["commands"][0]
+        self.assertTrue(cmd["current_selection_proven"])
+        self.assertEqual(result["summary"]["current_commands"], 1)
+
+        forged = [dict(item) for item in evidence[:1]]
+        forged[0]["value"] = 0
+        result = self.decode(rows, current_evidence=forged)
+        self.assertFalse(result["tcs"][0]["commands"][0]
+                         ["current_selection_proven"])
+
+        forged_timestamp = [dict(item) for item in evidence[:1]]
+        forged_timestamp[0]["timestamp"] += 1
+        result = self.decode(rows, writer_text=writer_text,
+                             current_evidence=forged_timestamp)
+        rejected = result["current_evidence"]["rejected"]
+        self.assertIn("raw_writer_timestamp_mismatch",
+                      [item["reason"] for item in rejected])
+        self.assertNotIn(forged_timestamp[0]["timestamp"],
+                         [item["timestamp"] for item in
+                          result["current_evidence"]["accepted"]
+                          if item["seq"] == evidence[0]["seq"]])
+
+        # Each writer op is bound by its own ADDR/DATA. Op1 targets mode=4, so
+        # a census slot0 containing that word may be promoted by op1, not op0.
+        rows = empty_commands(census_test.valid_records())
+        set_cmd(rows, 0, 0, addr=0x42e08, data=4)
+        result = self.decode(rows, writer_text=writer_text)
+        self.assertTrue(result["tcs"][0]["commands"][0]["current_selection_proven"])
+        accepted = result["current_evidence"]["accepted"]
+        self.assertEqual({item["operation_id"] for item in accepted}, {1})
+
+        # The same writer evidence cannot promote an unrelated retained word.
+        rows = empty_commands(census_test.valid_records())
+        set_cmd(rows, 0, 0, addr=0x42e08, data=1800)
+        result = self.decode(rows, writer_text=writer_text)
+        self.assertEqual(result["summary"]["current_commands"], 0)
+
+    @unittest.skipUnless((ROOT / "logs/yudi-log-DE17044B/kmsg-stream.txt").is_file(),
+                         "real DE17044B log is local ignored evidence")
+    def test_de17044b_corrupt_writer_never_promotes_current(self):
+        path = ROOT / "logs/yudi-log-DE17044B/kmsg-stream.txt"
+        text = path.read_text(errors="replace")
+        with self.assertRaises(decoder.writer_parser.ParseError):
+            decoder.writer_parser.parse_log(text)
+        rows = empty_commands(census_test.valid_records())
+        set_cmd(rows, 0, 0, addr=0x42e00, data=1800)
+        evidence = decoder.writer_parser.current_evidence(text)
+        self.assertEqual(evidence, [])
+        result = self.decode(rows, current_evidence=evidence)
+        self.assertEqual(result["summary"]["current_commands"], 0)
 
     def test_later_keyboard_log_lines_are_not_snapshot_currentness(self):
         rows = empty_commands(census_test.valid_records())

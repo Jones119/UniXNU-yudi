@@ -10,6 +10,11 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IOService.h>
 #include <libkern/c++/OSMetaClass.h>
+#ifdef YUDI_KEYBOARD_WRITER_HOST
+#include <stdio.h>
+#else
+#include <libkern/libkern.h>
+#endif
 #include <kern/thread.h>
 #include <mach/kmod.h>
 #include <pexpert/pexpert.h>
@@ -18,9 +23,12 @@
 #include "GeniI2c.h"
 #include "NanosicFrame.h"
 
+#include <stdarg.h>
+
 #ifdef YUDI_KEYBOARD_WRITER_HOST
 extern "C" void yudi_keyboard_host_record(char kind, uint32_t offset, uint32_t value);
 extern "C" uint32_t yudi_keyboard_host_read(uint32_t offset, uint32_t value);
+extern "C" uint32_t yudi_keyboard_host_initial_sequence(void);
 #endif
 
 extern "C" kmod_info_t g_kernel_kmod_info;
@@ -212,19 +220,41 @@ uint32_t tcsReg(unsigned tcs, unsigned command, uint32_t reg)
 	return kTcsOffset + tcs * kTcsStride + command * kCmdStride + reg;
 }
 
-void writerCommon(const char *kind, uint32_t seq)
+bool writerEmit(const char *kind, const char *format, ...)
 {
-	IOLog("yudi-icc-writer {\"kind\":\"%s\",\"schema\":1,"
-	      "\"domain\":\"yudi-icc-writer-v1\",\"session\":\"%s\","
-	      "\"seq\":%u,\"session_parse_rc\":%d",
-	      kind, gWriterSession, seq, gWriterSessionRc);
-}
-
-uint32_t writerBegin(const char *kind)
-{
-	if (!gWriterTrace || gWriterSeq == UINT32_MAX) return 0;
-	writerCommon(kind, ++gWriterSeq);
-	return gWriterSeq;
+	if (!gWriterTrace) return false;
+	if (gWriterSeq == UINT32_MAX) {
+		gWriterTrace = false;
+		return false;
+	}
+	const uint32_t seq = gWriterSeq + 1;
+	char line[768];
+	int prefix = snprintf(line, sizeof line,
+		"yudi-icc-writer {\"kind\":\"%s\",\"schema\":1,"
+		"\"domain\":\"yudi-icc-writer-v1\",\"session\":\"%s\","
+		"\"seq\":%u,\"session_parse_rc\":%d",
+		kind, gWriterSession, seq, gWriterSessionRc);
+	if (prefix < 0 || static_cast<size_t>(prefix) >= sizeof line) {
+		gWriterTrace = false;
+		return false;
+	}
+	va_list ap;
+	va_start(ap, format);
+	const int body = vsnprintf(line + prefix, sizeof line - prefix,
+				   format, ap);
+	va_end(ap);
+	if (body < 0 || static_cast<size_t>(body) >= sizeof line - prefix) {
+		gWriterTrace = false;
+		return false;
+	}
+	const size_t length = static_cast<size_t>(prefix + body);
+	if (length < 3 || line[length - 2] != '}' || line[length - 1] != '\n') {
+		gWriterTrace = false;
+		return false;
+	}
+	gWriterSeq = seq;
+	IOLog("%s", line); /* exactly one call for the complete JSON record */
+	return true;
 }
 
 int writerSessionParse(const char *text)
@@ -266,9 +296,8 @@ void writerRun()
 	} else {
 		memcpy(gWriterSession, "00000000-0000-0000-0000-000000000000", 37);
 	}
-	writerBegin("run");
-	IOLog(",\"enabled\":1,\"writer\":\"keyboard-ldo12-ldo13\","
-	      "\"operation_count\":6}\n");
+	writerEmit("run", ",\"enabled\":1,\"writer\":\"keyboard-ldo12-ldo13\","
+		   "\"operation_count\":6}\n");
 }
 
 const char *writerLdo(uint32_t address)
@@ -291,47 +320,43 @@ const char *writerRegisterKind(uint32_t address)
 
 void writerOp(unsigned op, unsigned tcs, uint32_t address, uint32_t data)
 {
-	if (!writerBegin("op")) return;
-	IOLog(",\"op\":%u,\"tcs\":%u,\"offset\":%u,\"ldo\":\"%s\","
-	      "\"register_kind\":\"%s\",\"address\":%u,\"data\":%u,\"msgid\":%u}\n",
-	      op, tcs, tcsReg(tcs, 0, kRscCmdAddr), writerLdo(address),
-	      writerRegisterKind(address), address, data, kCmdMsgid);
+	writerEmit("op", ",\"op\":%u,\"tcs\":%u,\"offset\":%u,\"ldo\":\"%s\","
+		   "\"register_kind\":\"%s\",\"address\":%u,\"data\":%u,\"msgid\":%u}\n",
+		   op, tcs, tcsReg(tcs, 0, kRscCmdAddr), writerLdo(address),
+		   writerRegisterKind(address), address, data, kCmdMsgid);
 }
 
 void writerPhase(unsigned op, const char *phase, uint32_t offset,
 		 uint32_t value, unsigned writeKind)
 {
-	if (!writerBegin("phase")) return;
-	IOLog(",\"op\":%u,\"phase\":\"%s\",\"offset\":%u,\"value\":%u,"
-	      "\"write_kind\":%u}\n", op, phase, offset, value, writeKind);
+	writerEmit("phase", ",\"op\":%u,\"phase\":\"%s\",\"offset\":%u,\"value\":%u,"
+		   "\"write_kind\":%u}\n", op, phase, offset, value, writeKind);
 }
 
 void writerPoll(unsigned op, uint32_t first, uint32_t finalStatus,
 		uint32_t polls, bool complete, bool issued)
 {
-	if (!writerBegin("poll")) return;
-	IOLog(",\"op\":%u,\"first_status\":%u,\"final_status\":%u,\"polls\":%u,"
-	      "\"complete_seen\":%u,\"issued_seen\":%u}\n",
-	      op, first, finalStatus, polls, complete, issued);
+	writerEmit("poll", ",\"op\":%u,\"first_status\":%u,\"final_status\":%u,"
+		   "\"polls\":%u,\"complete_seen\":%u,\"issued_seen\":%u}\n",
+		   op, first, finalStatus, polls, complete, issued);
 }
 
 void writerCleanup(unsigned op, bool performed)
 {
-	if (!writerBegin("cleanup")) return;
-	IOLog(",\"op\":%u,\"performed\":%u,\"disabled\":%u,\"wait_cleared\":%u,"
-	      "\"irq_cleared\":%u,\"control_restored\":%u}\n",
-	      op, performed, performed, performed, performed, performed);
+	writerEmit("cleanup", ",\"op\":%u,\"performed\":%u,\"disabled\":%u,"
+		   "\"wait_cleared\":%u,\"irq_cleared\":%u,"
+		   "\"control_restored\":%u}\n",
+		   op, performed, performed, performed, performed, performed);
 }
 
 void writerSummary(unsigned op, int rc, uint32_t finalStatus, uint32_t polls,
 		   bool complete, bool cleanup)
 {
-	if (!writerBegin("summary")) return;
-	IOLog(",\"op\":%u,\"rc\":%d,\"complete_seen\":%u,\"polls\":%u,"
-	      "\"final_status\":%u,\"cleanup_performed\":%u,\"owner\":0,"
-	      "\"rsc_generation\":0,\"freshness\":0,\"unified_lock\":0,"
-	      "\"cross_voter_order\":0}\n",
-	      op, rc, complete, polls, finalStatus, cleanup);
+	writerEmit("summary", ",\"op\":%u,\"rc\":%d,\"complete_seen\":%u,"
+		   "\"polls\":%u,\"final_status\":%u,\"cleanup_performed\":%u,"
+		   "\"owner\":0,\"rsc_generation\":0,\"freshness\":0,"
+		   "\"unified_lock\":0,\"cross_voter_order\":0}\n",
+		   op, rc, complete, polls, finalStatus, cleanup);
 }
 
 int rpmhRegulatorWrite(unsigned tcs, uint32_t address, uint32_t data)
@@ -771,6 +796,9 @@ extern "C" int yudi_keyboard_writer_test_main(void)
 	static uint32_t tlmm_words[kTlmmSize / 4] = {};
 	gTlmm.va = tlmm_words;
 	if (!mapWindow(gRsc, kRscBase, kRscSize)) return -2;
+#ifdef YUDI_KEYBOARD_WRITER_HOST
+	gWriterSeq = yudi_keyboard_host_initial_sequence();
+#endif
 	writerRun();
 	const char *mode = getenv("YUDI_KB_TEST_MODE") ?: "";
 	if (!strcmp(mode, "badsession")) return gWriterSessionRc == 0 ? -1 : 0;
