@@ -23,6 +23,8 @@ class GpuPowerGateTests(unittest.TestCase):
         text = BUILDER.read_text()
         self.assertIn('libYudiGpuPowerProbe.a', text)
         self.assertIn('--enable-link', text)
+        self.assertIn('undefined_symbols', text)
+        self.assertIn('actual - allowed', text)
         self.assertNotIn("(ROOT / 'board.toml')", text)
 
     def test_display_weak_hook_and_default_off_start(self):

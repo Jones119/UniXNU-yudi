@@ -133,11 +133,14 @@ def main() -> int:
     archive = OUT / 'libYudiGpuPowerProbe.a'
     archive.unlink(missing_ok=True)
     subprocess.run(['xcrun', 'ar', 'rcs', str(archive), *map(str, objects)], check=True)
-    runtime_symbols = [line.split()[-1] for line in subprocess.run(
+    # llvm-nm -u prints bare symbol names; some nm variants print a leading U.
+    undefined_lines = subprocess.run(
         ['xcrun', 'llvm-nm', '-u', str(OUT / 'YudiGpuPowerProbe.o')],
         check=True, capture_output=True, text=True).stdout.splitlines()
-        if line.split() and line.split()[0] == 'U' and
-        line.split()[-1].startswith('_yudi_rsc_')]
+    undefined_symbols = [line.split()[-1] for line in undefined_lines
+                         if line.split() and not line.endswith(':')]
+    runtime_symbols = [symbol for symbol in undefined_symbols
+                       if symbol.startswith('_yudi_rsc_runtime_')]
     expected_runtime = {
         '_yudi_rsc_runtime_initialize',
         '_yudi_rsc_runtime_init_state',
@@ -151,9 +154,6 @@ def main() -> int:
     }
     if not set(runtime_symbols) <= expected_runtime:
         fail(f'unexpected shared runtime symbols: {runtime_symbols}')
-    undefined = subprocess.run(
-        ['xcrun', 'llvm-nm', '-u', str(OUT / 'YudiGpuPowerProbe.o')],
-        check=True, capture_output=True, text=True).stdout.splitlines()
     allowed = {
         '_IODelay', '_IOLog', '_IOSleep', '_PE_parse_boot_argn',
         '__ZN14IODeviceMemory9withRangeEyy', '_bootsessionuuid_string',
@@ -163,8 +163,7 @@ def main() -> int:
         '_yudi_rsc_find_active_tcs', '_yudi_rsc_find_active_tcs_filtered',
         '_yudi_rsc_send_single', '_yudi_rsc_tcs_reg',
     } | expected_runtime
-    actual = {line.split()[-1] for line in undefined
-              if line.split() and line.split()[0] == 'U'}
+    actual = set(undefined_symbols)
     if actual - allowed:
         fail(f'unexpected power undefined symbols: {sorted(actual - allowed)}')
     for name in ('yudi_icc_lease.o', 'yudi_rsc_runtime.o',
