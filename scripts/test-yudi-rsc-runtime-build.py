@@ -44,6 +44,17 @@ class RuntimeBuildMetadataTests(unittest.TestCase):
                           "YudiGpuClockProbe"):
             self.assertNotIn(forbidden, text)
 
+    def test_keyboard_has_no_private_runtime_or_lock(self):
+        text = (ROOT / "scripts/YudiKeyboardProbe.cpp").read_text()
+        self.assertNotIn("gRscRuntime", text)
+        self.assertNotIn("gRscLock", text)
+        self.assertNotIn("IORecursiveLockAlloc", text)
+        self.assertNotIn("yudi_il_runtime_init", text)
+        self.assertIn("yudi_rsc_runtime_initialize", text)
+        self.assertIn("yudi_rsc_runtime_acquire", text)
+        self.assertIn("yudi_rsc_runtime_bind", text)
+        self.assertIn("yudi_rsc_runtime_release", text)
+
     def test_no_second_device_archive_compiles_runtime_or_lease(self):
         runtime = "build-yudi-rsc-runtime.py"
         for pattern in ("yudi_icc_lease.c", "yudi_rsc_runtime.c"):

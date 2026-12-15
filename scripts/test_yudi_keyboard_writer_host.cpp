@@ -9,8 +9,7 @@
 #include <pthread.h>
 #include <string>
 #include <vector>
-#include "yudi_icc_lease.h"
-extern "C" const YudiIccRuntime *yudi_keyboard_host_runtime(void);
+#include "yudi_rsc_runtime.h"
 
 extern "C" char bootsessionuuid_string[37];
 char bootsessionuuid_string[37] = "123e4567-e89b-12d3-a456-426614174000";
@@ -28,10 +27,10 @@ uint32_t initial_sequence;
 pthread_mutex_t rsc_lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_t rsc_holder;
 bool rsc_locked;
-uint32_t rsc_lock_calls, rsc_unlock_calls;
+uint32_t rsc_lock_calls, rsc_unlock_calls, rsc_have_calls;
 }
 
-extern "C" void yudi_keyboard_host_lock_lock(void *)
+static void host_rsc_lock(void *)
 {
     ++rsc_lock_calls;
     assert(pthread_mutex_lock(&rsc_lock) == 0);
@@ -39,7 +38,7 @@ extern "C" void yudi_keyboard_host_lock_lock(void *)
     rsc_locked = true;
 }
 
-extern "C" void yudi_keyboard_host_lock_unlock(void *)
+static void host_rsc_unlock(void *)
 {
     assert(rsc_locked);
     rsc_locked = false;
@@ -47,9 +46,25 @@ extern "C" void yudi_keyboard_host_lock_unlock(void *)
     assert(pthread_mutex_unlock(&rsc_lock) == 0);
 }
 
-extern "C" unsigned yudi_keyboard_host_lock_have(void *)
+static unsigned host_rsc_have_lock(void *)
 {
+    ++rsc_have_calls;
+    /* acquire performs pre/post checks (1,2), bind checks at 3 and release at
+     * 4.  Fault one owner check to prove the keyboard cannot ignore failure. */
+    const char *fault = std::getenv("YUDI_KB_HOST_FAULT");
+    if (fault && !std::strcmp(fault, "bind") && rsc_have_calls == 3) return 0;
+    if (fault && !std::strcmp(fault, "release") && rsc_have_calls == 4) return 0;
     return rsc_locked && pthread_equal(rsc_holder, pthread_self());
+}
+
+extern "C" int yudi_rsc_platform_lock_alloc(YudiIccRuntimeOps *ops)
+{
+    if (!ops) return YUDI_IL_ERR_INPUT;
+    ops->context = nullptr;
+    ops->lock = host_rsc_lock;
+    ops->unlock = host_rsc_unlock;
+    ops->have_lock = host_rsc_have_lock;
+    return YUDI_IL_OK;
 }
 
 extern "C" uint32_t yudi_keyboard_host_initial_sequence(void)
@@ -166,7 +181,10 @@ int main(int argc, char **argv)
     json += ",\"rsc_lock_calls\":" + std::to_string(rsc_lock_calls);
     json += ",\"rsc_unlock_calls\":" + std::to_string(rsc_unlock_calls);
     json += ",\"rsc_locked\":" + std::to_string(rsc_locked);
-    const YudiIccRuntime *runtime = yudi_keyboard_host_runtime();
+    const YudiIccRuntime *runtime = yudi_rsc_runtime_snapshot();
+    json += ",\"rsc_init_state\":" + std::to_string(yudi_rsc_runtime_init_state());
+    json += ",\"same_drv_unregistered_writers\":" +
+            std::to_string(yudi_rsc_runtime_same_drv_unregistered_count());
     json += ",\"lease_state\":" + std::to_string(runtime->state);
     json += ",\"lease_releases\":" + std::to_string(runtime->release_count);
     json += ",\"lease_retained\":" + std::to_string(runtime->retained_count);

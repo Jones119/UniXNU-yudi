@@ -22,10 +22,7 @@
 
 #include "GeniI2c.h"
 #include "NanosicFrame.h"
-#include "yudi_icc_lease.h"
-#ifndef YUDI_KEYBOARD_WRITER_HOST
-#include <IOKit/IOLocks.h>
-#endif
+#include "yudi_rsc_runtime.h"
 
 #include <stdarg.h>
 
@@ -33,9 +30,6 @@
 extern "C" void yudi_keyboard_host_record(char kind, uint32_t offset, uint32_t value);
 extern "C" uint32_t yudi_keyboard_host_read(uint32_t offset, uint32_t value);
 extern "C" uint32_t yudi_keyboard_host_initial_sequence(void);
-extern "C" void yudi_keyboard_host_lock_lock(void *);
-extern "C" void yudi_keyboard_host_lock_unlock(void *);
-extern "C" unsigned yudi_keyboard_host_lock_have(void *);
 #endif
 
 extern "C" kmod_info_t g_kernel_kmod_info;
@@ -110,16 +104,8 @@ bool gWriterTrace;
 char gWriterSession[37];
 int gWriterSessionRc;
 uint32_t gWriterSeq, gWriterOp;
-YudiIccRuntime gRscRuntime;
-bool gRscLockEnabled, gRscLockReady, gRscLeaseHeld;
-uint32_t gRscLeaseOwner = 1;
-uint32_t gRscSoftwareGeneration = 1;
-uint32_t gRscAcquireRc, gRscReleaseRc, gRscCleanupComplete;
-#ifdef YUDI_KEYBOARD_WRITER_HOST
-void *gRscHostLock;
-#else
-IORecursiveLock *gRscLock;
-#endif
+bool gRscEnabled, gRscLeaseHeld, gRscWriterFault;
+uint32_t gRscCleanupComplete;
 uint32_t gKinds[4], gLastSequence, gRawDumps;
 uint8_t gPreviousReport[NANOSIC_FRAME_BYTES - 2];
 int32_t gMinX = -1, gMaxX = -1, gMinY = -1, gMaxY = -1;
@@ -431,70 +417,73 @@ int rpmhRegulatorWrite(unsigned tcs, uint32_t address, uint32_t data)
 	return -1;
 }
 
-#ifdef YUDI_KEYBOARD_WRITER_HOST
-void keyboardHostLockLock(void *ctx) { yudi_keyboard_host_lock_lock(ctx); }
-void keyboardHostLockUnlock(void *ctx) { yudi_keyboard_host_lock_unlock(ctx); }
-unsigned keyboardHostLockHave(void *ctx) { return yudi_keyboard_host_lock_have(ctx); }
-#else
-void keyboardLockLock(void *ctx) { IORecursiveLockLock(static_cast<IORecursiveLock *>(ctx)); }
-void keyboardLockUnlock(void *ctx) { IORecursiveLockUnlock(static_cast<IORecursiveLock *>(ctx)); }
-unsigned keyboardLockHave(void *ctx) { return IORecursiveLockHaveLock(static_cast<const IORecursiveLock *>(ctx)); }
-#endif
-
 bool keyboardRuntimeInit()
 {
 	unsigned enabled = 0;
 	PE_parse_boot_argn("yudi-rsc-lock", &enabled, sizeof enabled);
-	gRscLockEnabled = enabled != 0;
-	if (!gRscLockEnabled) return true;
-	YudiIccRuntimeOps ops = {};
-#ifdef YUDI_KEYBOARD_WRITER_HOST
-	ops.context = gRscHostLock;
-	ops.lock = keyboardHostLockLock;
-	ops.unlock = keyboardHostLockUnlock;
-	ops.have_lock = keyboardHostLockHave;
-#else
-	gRscLock = IORecursiveLockAlloc();
-	if (!gRscLock) {
-		IOLog("yudi-keyboard: yudi-rsc-lock allocation failed; no TCS access\n");
+	gRscEnabled = enabled != 0;
+	if (!gRscEnabled) return true;
+	/* The shared runtime performs atomic one-time allocation.  Repeated probe
+	 * or thread start cannot clear the registry, lock or retained TCS state. */
+	int rc = yudi_rsc_runtime_initialize();
+	if (rc != 0) {
+		gRscWriterFault = true;
+		IOLog("yudi-keyboard: shared RSC runtime init rc=%d state=%u; no TCS access\n",
+		      rc, yudi_rsc_runtime_init_state());
 		return false;
 	}
-	ops.context = gRscLock;
-	ops.lock = keyboardLockLock;
-	ops.unlock = keyboardLockUnlock;
-	ops.have_lock = keyboardLockHave;
-#endif
-	if (yudi_il_runtime_init(&gRscRuntime, 2, 2, &ops) != 0) {
-		IOLog("yudi-keyboard: runtime lock init failed; no TCS access\n");
+	rc = yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_KEYBOARD,
+					     YUDI_RSC_DRV_APPS, 1);
+	if (rc != 0) {
+		gRscWriterFault = true;
+		IOLog("yudi-keyboard: keyboard writer registration rc=%d; no TCS access\n", rc);
 		return false;
 	}
-	gRscLockReady = true;
-	IOLog("yudi-keyboard: yudi-rsc-lock enabled, apps DRV2 lock ready=%u\n",
-	      gRscLockReady);
+	/* GPU power/clock remain known same-DRV writers outside this lock entry.
+	 * Registering them as observers must not lower the unregistered count. */
+	const int power_reg_rc = yudi_rsc_runtime_register_writer(
+		YUDI_RSC_WRITER_GPU_POWER, YUDI_RSC_DRV_APPS, 0);
+	const int clock_reg_rc = yudi_rsc_runtime_register_writer(
+		YUDI_RSC_WRITER_GPU_CLOCK, YUDI_RSC_DRV_APPS, 0);
+	YudiRscWriterInfo power = {}, clock = {};
+	if (power_reg_rc != 0 || clock_reg_rc != 0 ||
+	    yudi_rsc_runtime_writer_info(YUDI_RSC_WRITER_GPU_POWER, &power) != 0 ||
+	    yudi_rsc_runtime_writer_info(YUDI_RSC_WRITER_GPU_CLOCK, &clock) != 0 ||
+	    power.drv != YUDI_RSC_DRV_APPS || clock.drv != YUDI_RSC_DRV_APPS ||
+	    !power.registered || !clock.registered ||
+	    power.uses_same_lock_entry || clock.uses_same_lock_entry) {
+		gRscWriterFault = true;
+		IOLog("yudi-keyboard: known-writer registry validation failed; no TCS access\n");
+		return false;
+	}
+	IOLog("yudi-keyboard: yudi-rsc-lock enabled, shared apps DRV2 ready=%u unregistered=%u\n",
+	      yudi_rsc_runtime_available(),
+	      yudi_rsc_runtime_same_drv_unregistered_count());
 	return true;
 }
 
 bool keyboardLeaseAcquire()
 {
-	if (!gRscLockEnabled) return true;
+	if (!gRscEnabled) return true;
 	YudiIccLeaseAcquire a = {};
-	a.drv = 2;
-	a.owner_id = gRscLeaseOwner;
-	a.software_generation = gRscSoftwareGeneration;
+	a.drv = YUDI_RSC_DRV_APPS;
+	a.owner_id = YUDI_RSC_WRITER_KEYBOARD;
+	a.software_generation = 1;
 	a.tcs = YUDI_IL_TCS_ANY;
 	a.now = 0;
 	a.expires_at = UINT64_MAX;
 	const int session_rc = yudi_il_parse_session(bootsessionuuid_string, a.session);
 	if (session_rc != 0) {
-		gRscAcquireRc = static_cast<uint32_t>(session_rc);
+		gRscWriterFault = true;
 		IOLog("yudi-keyboard: lease session invalid rc=%d; no TCS access\n",
 		      session_rc);
 		return false;
 	}
-	gRscAcquireRc = static_cast<uint32_t>(yudi_il_runtime_acquire(&gRscRuntime, &a));
-	if (gRscAcquireRc) {
-		IOLog("yudi-keyboard: RSC lease acquire rc=%u; no TCS scan/write\n",
-		      gRscAcquireRc);
+	const int acquire_rc = yudi_rsc_runtime_acquire(&a);
+	if (acquire_rc != 0) {
+		gRscWriterFault = true;
+		IOLog("yudi-keyboard: RSC lease acquire rc=%d; no TCS scan/write\n",
+		      acquire_rc);
 		return false;
 	}
 	gRscLeaseHeld = true;
@@ -503,22 +492,36 @@ bool keyboardLeaseAcquire()
 
 bool keyboardLeaseBind(unsigned tcs)
 {
-	if (!gRscLockEnabled) return true;
-	if (!gRscLeaseHeld) return false;
-	return yudi_il_runtime_bind_tcs(&gRscRuntime, gRscLeaseOwner, tcs) == 0;
+	if (!gRscEnabled) return true;
+	if (!gRscLeaseHeld) {
+		gRscWriterFault = true;
+		return false;
+	}
+	const int rc = yudi_rsc_runtime_bind(YUDI_RSC_WRITER_KEYBOARD, tcs);
+	if (rc != 0) {
+		gRscWriterFault = true;
+		IOLog("yudi-keyboard: RSC lease bind tcs=%u rc=%d; no write\n", tcs, rc);
+	}
+	return rc == 0;
 }
 
-void keyboardLeaseRelease(bool cleanupComplete)
+/* Returns true only for the one successful release of this acquisition.
+ * A failed release means mutex ownership/lease state is uncertain; callers
+ * must stop further TCS access and must not retry release blindly. */
+bool keyboardLeaseRelease(bool cleanupComplete)
 {
-	if (!gRscLockEnabled || !gRscLeaseHeld) return;
+	if (!gRscEnabled || !gRscLeaseHeld) return true;
 	gRscCleanupComplete = cleanupComplete;
-	gRscReleaseRc = static_cast<uint32_t>(
-		yudi_il_runtime_release(&gRscRuntime, gRscLeaseOwner, cleanupComplete));
-	if (gRscReleaseRc != 0 || !cleanupComplete) {
-		IOLog("yudi-keyboard: RSC lease release rc=%u cleanup=%u retained=%u\n",
-		      gRscReleaseRc, gRscCleanupComplete, gRscRuntime.retained_count);
-	}
+	const int rc = yudi_rsc_runtime_release(YUDI_RSC_WRITER_KEYBOARD,
+						cleanupComplete ? 1u : 0u);
 	gRscLeaseHeld = false;
+	if (rc != 0 || !cleanupComplete) {
+		const YudiIccRuntime *rt = yudi_rsc_runtime_snapshot();
+		gRscWriterFault = true;
+		IOLog("yudi-keyboard: RSC lease release rc=%d cleanup=%u retained=%u\n",
+		      rc, gRscCleanupComplete, rt ? rt->retained_count : 0);
+	}
+	return rc == 0;
 }
 
 bool powerKeyboardSupplies()
@@ -531,7 +534,7 @@ bool powerKeyboardSupplies()
 	bool allCleanup = false;
 	bool selected = false;
 	for (unsigned tcs = 0; tcs < 3; ++tcs) {
-		if (gRscLockEnabled && !yudi_il_runtime_tcs_available(&gRscRuntime, tcs)) {
+		if (gRscEnabled && !yudi_rsc_runtime_tcs_available(tcs)) {
 			continue;
 		}
 		const uint32_t control = rd(gRsc.va, tcsReg(tcs, 0, kRscControl));
@@ -541,11 +544,11 @@ bool powerKeyboardSupplies()
 		if ((control & kTcsAmcTrigger) || enabled) {
 			continue;
 		}
+		selected = true;
 		if (!keyboardLeaseBind(tcs)) {
 			allCleanup = false;
 			goto out;
 		}
-		selected = true;
 		// VRM register indices: mv +0, en +4, mode +8. Match the stock
 		// qcom,init-voltage, qcom,init-mode=4 and consumer enable sequence.
 		if (rpmhRegulatorWrite(tcs, kLdo12Addr, 1800) ||
@@ -564,13 +567,14 @@ bool powerKeyboardSupplies()
 	IOLog("yudi-keyboard: no idle ACTIVE TCS; supplies not voted\n");
 out:
 	/* IOSleep(20), GPIO and I2C work happen after this transaction lock. */
-	if (selected) keyboardLeaseRelease(allCleanup);
-	else if (gRscLockEnabled && gRscLeaseHeld) {
-		/* No TCS/op was selected, so there is no hardware transaction or
-		 * missing cleanup to retain. */
-		(void)yudi_il_runtime_release(&gRscRuntime, gRscLeaseOwner, 1);
-		gRscLeaseHeld = false;
+	if (gRscEnabled && gRscLeaseHeld) {
+		/* No selected TCS/op has hardware cleanup to retain.  A bind failure
+		 * is different: retain the lease/TCS rather than pretending the
+		 * transaction was cleaned up. */
+		const bool cleanup = selected ? allCleanup : true;
+		if (!keyboardLeaseRelease(cleanup)) result = false;
 	}
+	if (gRscWriterFault) result = false;
 	if (result) {
 		IOSleep(20);
 		IOLog("yudi-keyboard: supplies-on io48=%u io49=%u status46=%u irq50=%u reset83=%u\n",
@@ -925,11 +929,6 @@ void keyboardThread(void *, wait_result_t)
 }  // namespace
 
 #ifdef YUDI_KEYBOARD_WRITER_HOST
-extern "C" const YudiIccRuntime *yudi_keyboard_host_runtime(void)
-{
-	return &gRscRuntime;
-}
-
 extern "C" int yudi_keyboard_writer_test_main(void)
 {
 	static uint32_t tlmm_words[kTlmmSize / 4] = {};
@@ -944,9 +943,12 @@ extern "C" int yudi_keyboard_writer_test_main(void)
 	if (!strcmp(mode, "badsession")) return gWriterSessionRc == 0 ? -1 : 0;
 	if (!strcmp(mode, "timeout")) {
 		if (!keyboardLeaseAcquire()) return -4;
-		keyboardLeaseBind(0);
+		if (!keyboardLeaseBind(0)) {
+			keyboardLeaseRelease(false);
+			return -5;
+		}
 		const int rc = rpmhRegulatorWrite(0, kLdo12Addr, 1800);
-		keyboardLeaseRelease(rc == 0);
+		if (!keyboardLeaseRelease(rc == 0)) return -6;
 		return rc == 0;
 	}
 	return powerKeyboardSupplies() ? 0 : -1;

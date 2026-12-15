@@ -33,6 +33,7 @@ def build_harness(directory: Path) -> Path:
     output = directory / "keyboard-writer-host"
     sources = [HERE / "test_yudi_keyboard_writer_host.cpp",
                HERE / "YudiKeyboardProbe.cpp", HERE / "GeniI2c.c",
+               HERE / "yudi_rsc_runtime.c",
                HERE / "yudi-gpu/yudi_icc_lease.c"]
     cmd = [clang, "-std=c++17", "-Wall", "-Wextra", "-Werror",
            "-Wno-deprecated-declarations", "-Wno-unused-parameter",
@@ -60,7 +61,7 @@ class WriterTraceTests(unittest.TestCase):
 
     def run_host(self, mode: str, trace: bool = True, interleave: bool = False,
                  rsc_lock: bool | None = None, all_busy: bool = False,
-                 expect_rc: int = 0):
+                 fault: str | None = None, expect_rc: int = 0):
         env = os.environ.copy()
         if interleave:
             env["YUDI_KB_HOST_INTERLEAVE"] = "1"
@@ -68,6 +69,8 @@ class WriterTraceTests(unittest.TestCase):
             env["YUDI_KB_HOST_LOCK"] = "1" if rsc_lock else "0"
         if all_busy:
             env["YUDI_KB_HOST_ALL_BUSY"] = "1"
+        if fault is not None:
+            env["YUDI_KB_HOST_FAULT"] = fault
         proc = subprocess.run([str(self.binary), mode, "1" if trace else "0"],
                               text=True, capture_output=True, timeout=30, env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -273,7 +276,7 @@ class WriterTraceTests(unittest.TestCase):
         start = source.index("bool powerKeyboardSupplies()")
         end = source.index("\nvoid driveOutput", start)
         body = source[start:end]
-        release = body.index("keyboardLeaseRelease(allCleanup)")
+        release = body.index("keyboardLeaseRelease(cleanup)")
         sleep = body.index("IOSleep(20);")
         gpio_log = body.index("supplies-on")
         self.assertLess(release, sleep)
@@ -313,6 +316,27 @@ class WriterTraceTests(unittest.TestCase):
         self.assertEqual(busy["lease_retained"], 0)
         self.assertFalse(any(op["kind"] == "W" and op["offset"] >= 0xd00
                              for op in busy["mmio"]))
+
+    def test_bind_and_release_owner_failures_are_not_ignored(self):
+        _, bind = self.run_host("success", True, rsc_lock=True, fault="bind",
+                                expect_rc=-1)
+        self.assertFalse(any(op["kind"] == "W" and op["offset"] >= 0xd00
+                             for op in bind["mmio"]))
+        self.assertEqual(bind["lease_state"], 7)  # RETAINED after failed bind
+        self.assertEqual(bind["lease_releases"], 0)
+        self.assertEqual(bind["lease_retained"], 1)
+        self.assertEqual(bind["rsc_unlock_calls"], 1)
+        self.assertIn("RSC lease bind", bind["stdout"])
+        self.assertIn("rc=-143", bind["stdout"])
+        self.assertIn("RSC lease release", bind["stdout"])
+
+        _, release = self.run_host("success", True, rsc_lock=True,
+                                   fault="release", expect_rc=-1)
+        self.assertEqual(release["lease_state"], 3)  # HELD; no fake release
+        self.assertEqual(release["lease_releases"], 0)
+        self.assertEqual(release["rsc_lock_calls"], 1)
+        self.assertEqual(release["rsc_unlock_calls"], 0)
+        self.assertIn("RSC lease release rc=-144", release["stdout"])
 
     def test_success_mmio_sequence_identical_trace_off_on(self):
         off, a = self.run_host("success", False)
