@@ -1,0 +1,14 @@
+{
+  "delay_count": 0,
+  "delays_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "mmio_ops": 47,
+  "mmio_sha256": "c9e287ede3d118e6c26762872179f31bc4ff6c5dd94620c1e1cedc937e65cf90",
+  "mmio_writes": 11,
+  "rc": 0,
+  "schema": "yudi-power-host-baseline-v1",
+  "sleeps": [
+    0
+  ],
+  "source": "pre-B YudiGpuPowerProbe.cpp at f57ec619; host MMIO read/write hooks added without changing sequence",
+  "stdout_sha256": "fd87de352a9c4422f19a1157192e8a34e83d5b719c8181da2f7c875284b0f574"
+}

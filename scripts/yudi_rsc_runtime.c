@@ -166,6 +166,22 @@ int yudi_rsc_runtime_release(uint32_t owner_id, unsigned cleanup_complete)
     return yudi_il_runtime_release(&g_runtime, owner_id, cleanup_complete);
 }
 
+int yudi_rsc_runtime_abandon_after_release_failure(uint32_t owner_id)
+{
+    if (!yudi_rsc_runtime_available() || owner_id == 0 ||
+        owner_id > YUDI_RSC_MAX_WRITERS ||
+        g_runtime.owner_id != owner_id ||
+        g_runtime.state != YUDI_IL_LEASE_HELD)
+        return YUDI_IL_ERR_RUNTIME_OWNER;
+    /* Balance only the validated current holder's mutex acquisition.  Do not
+     * clear owner/state/blocked bits: a later acquire must see the stale HELD
+     * lease and fail closed. */
+    if (!g_runtime.ops.have_lock(g_runtime.ops.context))
+        return YUDI_IL_ERR_RUNTIME_RELEASE;
+    g_runtime.ops.unlock(g_runtime.ops.context);
+    return YUDI_IL_OK;
+}
+
 unsigned yudi_rsc_runtime_tcs_available(uint32_t tcs)
 {
     if (!yudi_rsc_runtime_available()) return 0;

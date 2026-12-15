@@ -1,4 +1,5 @@
 #include "yudi_cx_power.h"
+#include <stddef.h>
 
 #define RSC_CMD_POLLS 5000u
 #define RSC_CMD_DELAY_US 100u
@@ -23,11 +24,14 @@ uint32_t yudi_rsc_cmd_reg(unsigned tcs, unsigned command, uint32_t reg)
     return yudi_rsc_tcs_reg(tcs, reg) + command * YUDI_RSC_CMD_STRIDE;
 }
 
-int yudi_rsc_find_active_tcs(const YudiMmio *rsc, unsigned *tcs)
+int yudi_rsc_find_active_tcs_filtered(const YudiMmio *rsc, unsigned *tcs,
+                                      YudiRscTcsAvailableFn available,
+                                      void *available_ctx)
 {
     unsigned i;
     if (!rsc || !tcs || !rsc->read) return -1;
     for (i = 0; i < YUDI_RSC_ACTIVE_TCS_COUNT; ++i) {
+        if (available && !available(available_ctx, i)) continue;
         const uint32_t control = rd(rsc, yudi_rsc_tcs_reg(i, YUDI_RSC_CONTROL));
         const uint32_t enabled = rd(rsc, yudi_rsc_tcs_reg(i, YUDI_RSC_CMD_ENABLE));
         if (!(control & (YUDI_RSC_TCS_TRIGGER | YUDI_RSC_TCS_AMC_ENABLE)) &&
@@ -37,6 +41,11 @@ int yudi_rsc_find_active_tcs(const YudiMmio *rsc, unsigned *tcs)
         }
     }
     return -2;
+}
+
+int yudi_rsc_find_active_tcs(const YudiMmio *rsc, unsigned *tcs)
+{
+    return yudi_rsc_find_active_tcs_filtered(rsc, tcs, NULL, NULL);
 }
 
 int yudi_rsc_send_single(const YudiMmio *rsc, unsigned tcs,

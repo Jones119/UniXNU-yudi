@@ -87,6 +87,7 @@ for registration_mode in 0 1 2; do
   "$OUT/test-yudi-rsc-shared-san" registration-race "$registration_mode"
 done
 python3 "$ROOT/scripts/test-yudi-rsc-runtime-build.py"
+python3 "$ROOT/scripts/test-yudi-gpu-power-probe.py"
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -fno-omit-frame-pointer -I "$HERE" \
   "$HERE/test_yudi_session_id.c" "$HERE/yudi_session_id.c" \
@@ -256,7 +257,7 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
     -c "$HERE/yudi_cmd_db.c" -o "$OUT/arm64/yudi_cmd_db.o"
   xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra -Werror \
     -Wno-incompatible-sysroot -ffreestanding \
-    -I "$HERE" \
+    -I "$ROOT/scripts" -I "$HERE" \
     -c "$HERE/yudi_cx_power.c" -o "$OUT/arm64/yudi_cx_power.o"
   xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra -Werror \
     -Wno-incompatible-sysroot -ffreestanding \
@@ -451,6 +452,12 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
     case "$symbol" in
       U|_yudi_il_runtime_acquire|_yudi_il_runtime_bind_tcs|_yudi_il_runtime_init|_yudi_il_runtime_release|_yudi_il_runtime_tcs_available|_yudi_rsc_platform_lock_alloc|___stack_chk_fail|___stack_chk_guard) ;;
       *) printf 'Unexpected RSC runtime undefined symbol: %s\n' "$symbol" >&2; exit 1 ;;
+    esac
+  done
+  for symbol in $(xcrun llvm-nm -u "$OUT/arm64/yudi_cx_power.o"); do
+    case "$symbol" in
+      U|___stack_chk_fail|___stack_chk_guard) ;;
+      *) printf 'Unexpected CX power undefined symbol: %s\n' "$symbol" >&2; exit 1 ;;
     esac
   done
   for symbol in $(xcrun llvm-nm -u "$OUT/arm64/yudi_icc_census.o"); do

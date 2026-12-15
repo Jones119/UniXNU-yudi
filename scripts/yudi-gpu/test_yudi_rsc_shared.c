@@ -215,7 +215,7 @@ static int registration_race_main(unsigned mode)
     assert(mode < 3);
     assert(yudi_rsc_runtime_initialize() == 0);
     if (mode == 1) {
-        /* Keyboard-first observer registration before power upgrade. */
+        /* Observer-first startup (keyboard init) before power upgrade. */
         assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_POWER, 2, 0) == 0);
         assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_CLOCK, 2, 0) == 0);
         assert(yudi_rsc_runtime_same_drv_unregistered_count() == 2);

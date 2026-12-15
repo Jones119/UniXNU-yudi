@@ -66,8 +66,9 @@ class RuntimeBuildMetadataTests(unittest.TestCase):
         for consumer in ("build-yudi-gpu-power-probe.py",
                          "build-yudi-gpu-clock-probe.py"):
             text = (ROOT / "scripts" / consumer).read_text()
-            self.assertNotIn("yudi_icc_lease", text, consumer)
-            self.assertNotIn("yudi_rsc_runtime", text, consumer)
+            self.assertNotIn("yudi_icc_lease.c", text, consumer)
+            self.assertNotIn("yudi_rsc_runtime.c", text, consumer)
+            self.assertNotIn("yudi_rsc_runtime_xnu.cpp", text, consumer)
 
     def test_single_global_singleton_and_atomic_once(self):
         text = (ROOT / "scripts/yudi_rsc_runtime.c").read_text()

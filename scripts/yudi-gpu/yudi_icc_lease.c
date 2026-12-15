@@ -106,13 +106,16 @@ int yudi_il_runtime_bind_tcs(YudiIccRuntime *rt, uint32_t owner_id,
 {
     if (!rt || !rt->initialized || tcs >= YUDI_IL_TCS_COUNT)
         return YUDI_IL_ERR_RUNTIME_DOMAIN;
-    if (rt->state != YUDI_IL_LEASE_HELD || rt->owner_id != owner_id ||
-        !rt->ops.have_lock(rt->ops.context))
+    if (rt->state != YUDI_IL_LEASE_HELD || rt->owner_id != owner_id)
         return YUDI_IL_ERR_RUNTIME_OWNER;
     if (rt->tcs != YUDI_IL_TCS_ANY && rt->tcs != tcs)
         return YUDI_IL_ERR_RUNTIME_DOMAIN;
-    if (rt->tcs_blocked[tcs]) return YUDI_IL_ERR_RUNTIME_TCS_RETAINED;
+    /* Associate the candidate after owner validation but before the platform
+     * ownership check, so failed bind + incomplete release quarantines it. */
     rt->tcs = tcs;
+    if (!rt->ops.have_lock(rt->ops.context))
+        return YUDI_IL_ERR_RUNTIME_OWNER;
+    if (rt->tcs_blocked[tcs]) return YUDI_IL_ERR_RUNTIME_TCS_RETAINED;
     return YUDI_IL_OK;
 }
 

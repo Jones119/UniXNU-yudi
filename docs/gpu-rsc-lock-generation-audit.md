@@ -470,3 +470,12 @@ before/after software generation, final lease state/retained flag
 - 未枚举的 IRQ clear/control 访问者。
 
 因此，`known-writer scoped` 只有在**注册表内所有已识别同 DRV 写者**（当前至少键盘、GPU power、GPU clock，以及启用后的 ICC 真发送）都使用同一 lock entry、lease 状态与实际 TCS 一致时才成立；它仍不等于 global ownership、全局跨 voter 顺序或硬件 generation。
+
+## 14. R19-m1/R20 实现状态（2026-12-15，仅主机与 arm64 对象验证）
+
+- writer registry 的 `registered` 与 `uses_same_lock_entry` 已合并为单个原子状态字，状态只增不减；并发 0/1 注册中任一请求声明共享锁后，最终保持 1。后到 observer 的 0 请求为幂等 OK，不降级。
+- 键盘启动时的 power/clock observer 注册接受对方已经升级的 `uses_same_lock_entry=1`，不再把升级状态误判为失败。
+- GPU power stage2/3 仅在 `yudi-rsc-lock=1` 时初始化共享 runtime 并以 `GPU_POWER/uses_same_lock_entry=1` acquire；stage1 与 lock-off 不初始化、不 acquire。成功 cleanup 后 release，随后才进入 stage3 GDSC/5 s hold/collapse。
+- vote 非零返回（尤其 `-5`）按 `cleanup_complete=0` release mutex 并 RETAIN/block 已绑定 TCS；不补 cleanup、不重试、不进入 GDSC。no-TCS 选择失败按未开始硬件事务干净 release。release 校验失败时只做一次经 owner/HELD 校验的 mutex 平衡，保留 HELD 状态并阻止后续 acquire/GDSC。
+- GPU clock **尚未接入**共享 runtime，stage 分派和 CX vote 路径未改。因此 power 注册后 `same_drv_unregistered_writers=1`（仅剩 GPU_CLOCK）；`scoped_transfer_eligible`、`global_commit_eligible`、`stage31_release_eligible` 仍均为 0，`hardware_rsc_generation` 仍 UNKNOWN。
+- 以上是源码/host fake/arm64 编译结论，不是内核最终链接唯一性、真机并发、硬件完成、RPMh commit 或 global ownership 证据。

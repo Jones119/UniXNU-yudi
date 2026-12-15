@@ -86,7 +86,8 @@ def compile_command(record: dict, source: Path, output: Path) -> list[str]:
                 '-Wno-c99-designator', '-Wno-reorder-init-list',
                 '-Wno-deprecated-enum-enum-conversion',
                 '-Wno-unnecessary-virtual-specifier', '-Wno-deprecated-declarations',
-                '-I', str(ROOT / 'scripts')]
+                '-I', str(ROOT / 'scripts'),
+                '-I', str(ROOT / 'scripts/yudi-gpu')]
     return command
 
 
@@ -132,10 +133,50 @@ def main() -> int:
     archive = OUT / 'libYudiGpuPowerProbe.a'
     archive.unlink(missing_ok=True)
     subprocess.run(['xcrun', 'ar', 'rcs', str(archive), *map(str, objects)], check=True)
+    runtime_symbols = [line.split()[-1] for line in subprocess.run(
+        ['xcrun', 'llvm-nm', '-u', str(OUT / 'YudiGpuPowerProbe.o')],
+        check=True, capture_output=True, text=True).stdout.splitlines()
+        if line.split() and line.split()[0] == 'U' and
+        line.split()[-1].startswith('_yudi_rsc_')]
+    expected_runtime = {
+        '_yudi_rsc_runtime_initialize',
+        '_yudi_rsc_runtime_init_state',
+        '_yudi_rsc_runtime_register_writer',
+        '_yudi_rsc_runtime_acquire',
+        '_yudi_rsc_runtime_bind',
+        '_yudi_rsc_runtime_release',
+        '_yudi_rsc_runtime_abandon_after_release_failure',
+        '_yudi_rsc_runtime_tcs_available',
+        '_yudi_rsc_runtime_snapshot',
+    }
+    if not set(runtime_symbols) <= expected_runtime:
+        fail(f'unexpected shared runtime symbols: {runtime_symbols}')
+    undefined = subprocess.run(
+        ['xcrun', 'llvm-nm', '-u', str(OUT / 'YudiGpuPowerProbe.o')],
+        check=True, capture_output=True, text=True).stdout.splitlines()
+    allowed = {
+        '_IODelay', '_IOLog', '_IOSleep', '_PE_parse_boot_argn',
+        '__ZN14IODeviceMemory9withRangeEyy', '_bootsessionuuid_string',
+        '___stack_chk_fail', '___stack_chk_guard',
+        '_yudi_cx_gdsc_enable', '_yudi_cx_gdsc_collapse',
+        '_yudi_il_parse_session', '_yudi_rsc_cmd_reg',
+        '_yudi_rsc_find_active_tcs', '_yudi_rsc_find_active_tcs_filtered',
+        '_yudi_rsc_send_single', '_yudi_rsc_tcs_reg',
+    } | expected_runtime
+    actual = {line.split()[-1] for line in undefined
+              if line.split() and line.split()[0] == 'U'}
+    if actual - allowed:
+        fail(f'unexpected power undefined symbols: {sorted(actual - allowed)}')
+    for name in ('yudi_icc_lease.o', 'yudi_rsc_runtime.o',
+                 'yudi_rsc_runtime_xnu.o', 'test_yudi_rsc_shared.o'):
+        if name in subprocess.run(['xcrun', 'ar', 't', str(archive)],
+                                  check=True, capture_output=True, text=True).stdout.split():
+            fail(f'power archive must not repack {name}')
     report = {
         'source_sha256': {str(p.relative_to(ROOT)): sha256(p) for p in sources},
         'header_sha256': sha256(ROOT / 'scripts/yudi-gpu/yudi_cx_power.h'),
         'object_sha256': {p.name: sha256(p) for p in objects},
+        'shared_runtime_undefined_symbols': sorted(runtime_symbols),
         'archive_sha256': sha256(archive),
         'boot_arg': 'yudi-gpupwr=1|2|3', 'default_boot_argument': False,
         'scope': 'stage1 read-only; stage2 one cx.lvl hlvl=6 ACTIVE vote; stage3 CX GDSC only',

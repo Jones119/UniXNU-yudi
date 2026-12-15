@@ -59,6 +59,13 @@ typedef struct {
 uint32_t yudi_rsc_tcs_reg(unsigned tcs, uint32_t reg);
 uint32_t yudi_rsc_cmd_reg(unsigned tcs, unsigned command, uint32_t reg);
 
+/* Optional software-quarantine filter for lock-on writers.  available()
+ * returns nonzero when the TCS is not RETAINED/blocked.  The hardware idle
+ * criteria are identical to yudi_rsc_find_active_tcs(). */
+typedef unsigned (*YudiRscTcsAvailableFn)(void *ctx, unsigned tcs);
+int yudi_rsc_find_active_tcs_filtered(const YudiMmio *rsc, unsigned *tcs,
+                                      YudiRscTcsAvailableFn available,
+                                      void *available_ctx);
 /* TCS0-2 only; returns -2 if no ACTIVE TCS is demonstrably idle. */
 int yudi_rsc_find_active_tcs(const YudiMmio *rsc, unsigned *tcs);
 /* One ARC command. Timeout leaves registers untouched for postmortem. */

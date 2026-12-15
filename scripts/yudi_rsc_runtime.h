@@ -53,6 +53,10 @@ uint32_t yudi_rsc_runtime_same_drv_unregistered_count(void);
 int yudi_rsc_runtime_acquire(const YudiIccLeaseAcquire *acquire);
 int yudi_rsc_runtime_bind(uint32_t owner_id, uint32_t tcs);
 int yudi_rsc_runtime_release(uint32_t owner_id, unsigned cleanup_complete);
+/* Last-resort mutex balance after a failed release validation.  The lease and
+ * TCS quarantine remain unchanged; this never substitutes for a successful
+ * release and must not be called after one. */
+int yudi_rsc_runtime_abandon_after_release_failure(uint32_t owner_id);
 unsigned yudi_rsc_runtime_tcs_available(uint32_t tcs);
 
 /* Snapshot for host tests and diagnostics; pointer remains boot-live. */
