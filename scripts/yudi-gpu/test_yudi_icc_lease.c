@@ -272,12 +272,16 @@ static void test_same_drv_unregistered_gpu_writer_still_blocks_scope(void)
     YudiIccLeaseInput in = valid_input();
     YudiIccLeaseResult out;
     setup_model(&model);
-    /* GPU power and clock CX-vote paths are known same-DRV writers but are
-     * not yet users of this lock entry. */
-    in.same_drv_unregistered_writers = 2;
+    /* GPU power now uses the shared entry; GPU clock remains the one known
+     * same-DRV writer outside it.  Any nonzero count blocks scope. */
+    in.same_drv_unregistered_writers = 1;
     assert(evaluate(&model, &in, &out) ==
            YUDI_IL_ERR_SAME_DRV_UNREGISTERED);
     assert(out.scoped_preconditions_met == 0);
+    assert_all_ineligible(&out);
+    in.same_drv_unregistered_writers = 2;
+    assert(evaluate(&model, &in, &out) ==
+           YUDI_IL_ERR_SAME_DRV_UNREGISTERED);
     assert_all_ineligible(&out);
 }
 
