@@ -465,6 +465,7 @@ bool keyboardLeaseAcquire()
 {
 	if (!gRscEnabled) return true;
 	YudiIccLeaseAcquire a = {};
+	a.purpose = YUDI_IL_PURPOSE_BOOT_LOCAL_MUTEX;
 	a.drv = YUDI_RSC_DRV_APPS;
 	a.owner_id = YUDI_RSC_WRITER_KEYBOARD;
 	a.software_generation = 1;

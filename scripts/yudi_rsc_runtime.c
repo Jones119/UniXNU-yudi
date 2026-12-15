@@ -50,7 +50,9 @@ static int init_once(void)
     }
     rc = yudi_rsc_platform_lock_alloc(&ops);
     if (rc == 0)
-        rc = yudi_il_runtime_init(&g_runtime, YUDI_RSC_LOCK_DOMAIN_APPS,
+        rc = yudi_il_runtime_init(&g_runtime,
+                                  YUDI_IL_PURPOSE_BOOT_LOCAL_MUTEX,
+                                  YUDI_RSC_LOCK_DOMAIN_APPS,
                                   YUDI_RSC_DRV_APPS, &ops);
     __atomic_store_n(&g_init_state,
                      rc == 0 ? YUDI_RSC_RUNTIME_READY :

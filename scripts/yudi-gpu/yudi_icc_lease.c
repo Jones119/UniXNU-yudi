@@ -26,12 +26,16 @@ static int uuid_hex(char c)
     return -1;
 }
 
-int yudi_il_runtime_init(YudiIccRuntime *rt, uint32_t lock_domain,
-                         uint32_t drv, const YudiIccRuntimeOps *ops)
+int yudi_il_runtime_init(YudiIccRuntime *rt, uint32_t purpose,
+                         uint32_t lock_domain, uint32_t drv,
+                         const YudiIccRuntimeOps *ops)
 {
-    if (!rt || !ops || !ops->lock || !ops->unlock || !ops->have_lock)
-        return YUDI_IL_ERR_INPUT;
+    if (!rt || !ops || !ops->lock || !ops->unlock || !ops->have_lock ||
+        (purpose != YUDI_IL_PURPOSE_BOOT_LOCAL_MUTEX &&
+         purpose != YUDI_IL_PURPOSE_ICC_TRANSPORT_EVIDENCE))
+        return YUDI_IL_ERR_PURPOSE;
     il_zero(rt, sizeof(*rt));
+    rt->purpose = purpose;
     rt->lock_domain = lock_domain;
     rt->drv = drv;
     rt->ops = *ops;
@@ -53,6 +57,11 @@ int yudi_il_runtime_acquire(YudiIccRuntime *rt,
 {
     if (!rt || !a) return YUDI_IL_ERR_INPUT;
     if (!rt->initialized) return YUDI_IL_ERR_RUNTIME_UNINITIALIZED;
+    if (a->purpose == YUDI_IL_PURPOSE_NONE || a->purpose != rt->purpose)
+        return YUDI_IL_ERR_PURPOSE;
+    /* No authenticated ICC transport/evidence adapter exists yet. */
+    if (a->purpose == YUDI_IL_PURPOSE_ICC_TRANSPORT_EVIDENCE)
+        return YUDI_IL_ERR_UNSUPPORTED_TRANSPORT;
     if (a->drv != rt->drv) return YUDI_IL_ERR_RUNTIME_DOMAIN;
     if (a->owner_id == 0 || !runtime_session_nonzero(a->session) ||
         a->software_generation == 0)
@@ -91,6 +100,7 @@ int yudi_il_runtime_acquire(YudiIccRuntime *rt,
 
     ++rt->lease_id;
     if (rt->lease_id == 0) ++rt->lease_id;
+    rt->purpose = a->purpose;
     rt->state = YUDI_IL_LEASE_HELD;
     rt->owner_id = a->owner_id;
     rt->tcs = a->tcs;
@@ -278,6 +288,9 @@ int yudi_il_evaluate(YudiIccLeaseModel *model,
     il_zero(&result, sizeof(result));
     if (!model || !model->initialized || !in)
         return fail(out, YUDI_IL_ERR_INPUT);
+    if (in->purpose != YUDI_IL_PURPOSE_ICC_TRANSPORT_EVIDENCE ||
+        in->lease.purpose != in->purpose)
+        return fail(out, YUDI_IL_ERR_PURPOSE);
     if (in->writer_count == 0 || in->writer_count > YUDI_IL_MAX_WRITERS)
         return fail(out, YUDI_IL_ERR_INPUT);
     if (in->command_count > YUDI_IL_MAX_COMMANDS)
@@ -297,6 +310,12 @@ int yudi_il_evaluate(YudiIccLeaseModel *model,
         ((model->boot_session[0] || model->last_read_sequence) &&
          in->read_sequence <= model->last_read_sequence))
         return fail(out, YUDI_IL_ERR_STALE_SEQUENCE);
+    if (in->now_monotonic == UINT64_MAX ||
+        in->lease.expires_at == UINT64_MAX ||
+        in->now_monotonic >= in->lease.expires_at ||
+        (model->last_now_monotonic &&
+         in->now_monotonic <= model->last_now_monotonic))
+        return fail(out, YUDI_IL_ERR_LEASE);
     {
         uint8_t session_diff = 0;
         for (unsigned i = 0; i < YUDI_IL_SESSION_BYTES; ++i)
@@ -317,8 +336,6 @@ int yudi_il_evaluate(YudiIccLeaseModel *model,
         return fail(out, YUDI_IL_ERR_LEASE);
     if (in->conflicting_leases)
         return fail(out, YUDI_IL_ERR_LEASE_CONFLICT);
-    if (in->now_monotonic >= in->lease.expires_at)
-        return fail(out, YUDI_IL_ERR_LEASE);
     if (in->lease.domain != model->plan.domain ||
         in->lease.drv != model->plan.drv ||
         in->lease.tcs != model->plan.tcs ||
@@ -327,10 +344,18 @@ int yudi_il_evaluate(YudiIccLeaseModel *model,
         return fail(out, YUDI_IL_ERR_LEASE);
     if (!same_session(in->lease.boot_session, in->boot_session))
         return fail(out, YUDI_IL_ERR_SESSION);
-    if (in->lease.software_generation != in->software_ledger_generation)
+    if (in->lease.software_generation != in->software_ledger_generation ||
+        in->software_generation_after != in->software_ledger_generation)
         return fail(out, YUDI_IL_ERR_GENERATION);
     if (!same_hash(in->lease.plan_hash, model->plan.plan_hash))
         return fail(out, YUDI_IL_ERR_LEASE);
+    {
+        uint8_t hash_bits = 0;
+        for (unsigned i = 0; i < YUDI_IL_HASH_BYTES; ++i)
+            hash_bits |= in->lease.transaction_hash[i] |
+                         in->transaction_hash[i];
+        if (!hash_bits) return fail(out, YUDI_IL_ERR_TRANSACTION);
+    }
 
     for (uint32_t i = 0; i < in->writer_count; ++i) {
         const YudiIccRegisteredWriter *writer = &in->writers[i];
@@ -364,6 +389,7 @@ int yudi_il_evaluate(YudiIccLeaseModel *model,
     result.cross_voter_order = 0;
     result.all_writers_current = 0;
     result.freshness = 0;
+    result.purpose = in->purpose;
     result.lease_id = in->lease.lease_id;
     result.lease_state = in->lease.state;
     result.lock_scope = in->lease.scope;
@@ -377,10 +403,10 @@ int yudi_il_evaluate(YudiIccLeaseModel *model,
     il_copy(result.boot_session, in->boot_session,
             sizeof(result.boot_session));
 
-    /* Transport and post-transport evidence is separate from local lease and
-     * keyboard completion.  No backend exists in this offline model. */
-    if (in->transport_backend != YUDI_IL_TRANSPORT_REAL_RPMH)
-        result.block_reasons |= YUDI_IL_BLOCK_TRANSPORT_UNAVAILABLE;
+    /* Purpose authenticated the evidence shape, but no real transport adapter
+     * is installed in this round.  Even a synthetic REAL_RPMH label cannot set
+     * scoped_preconditions_met or authorize a commit. */
+    result.block_reasons |= YUDI_IL_BLOCK_TRANSPORT_UNAVAILABLE;
     if (!in->submitted || !in->completed || !in->cleanup_complete)
         result.block_reasons |= YUDI_IL_BLOCK_TRANSPORT_INCOMPLETE;
     if (in->software_generation_after != in->software_ledger_generation)
@@ -401,6 +427,7 @@ int yudi_il_evaluate(YudiIccLeaseModel *model,
     il_copy(model->boot_session, in->boot_session,
             sizeof(model->boot_session));
     model->last_read_sequence = in->read_sequence;
+    model->last_now_monotonic = in->now_monotonic;
     model->current_software_generation = in->software_ledger_generation;
     if (out) *out = result;
     return rc;

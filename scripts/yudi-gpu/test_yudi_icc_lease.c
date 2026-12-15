@@ -48,6 +48,8 @@ static YudiIccLeaseInput valid_input(void)
     memset(&in, 0, sizeof(in));
     assert(yudi_il_parse_session(session_text, in.boot_session) == 0);
     memcpy(in.lease.boot_session, in.boot_session, YUDI_IL_SESSION_BYTES);
+    in.purpose = YUDI_IL_PURPOSE_ICC_TRANSPORT_EVIDENCE;
+    in.lease.purpose = in.purpose;
     in.read_sequence = 100;
     in.software_ledger_generation = 9;
     in.observed_software_generation = 9;
@@ -126,7 +128,9 @@ static void test_valid_scope_conditions_never_release_global_or_stage31(void)
 
     setup_model(&model);
     assert(evaluate(&model, &in, &out) == YUDI_IL_OK);
-    assert(out.scoped_preconditions_met == 1);
+    assert(out.purpose == YUDI_IL_PURPOSE_ICC_TRANSPORT_EVIDENCE);
+    assert(out.scoped_preconditions_met == 0);
+    assert(out.block_reasons & YUDI_IL_BLOCK_TRANSPORT_UNAVAILABLE);
     assert(out.registered_writers_lock_bound == 1);
     assert(out.shared_lock_observed == YUDI_IL_LOCK_OBSERVED);
     assert(out.hardware_rsc_generation == 0);
@@ -135,7 +139,7 @@ static void test_valid_scope_conditions_never_release_global_or_stage31(void)
     assert(out.global_owner == 0 && out.cross_voter_order == 0);
     assert(out.all_writers_current == 0 && out.freshness == 0);
     assert_all_ineligible(&out);
-    assert(out.block_reasons == YUDI_IL_BLOCK_NONE);
+    assert(out.block_reasons == YUDI_IL_BLOCK_TRANSPORT_UNAVAILABLE);
 
     in.transport_backend = YUDI_IL_TRANSPORT_NONE;
     setup_model(&model);
@@ -308,10 +312,12 @@ static void test_replay_sequence_generation_session_and_topology(void)
     in = valid_input();
     in.read_sequence = 101;
     in.topology_revision = 39;
+    setup_model(&model);
     assert(evaluate(&model, &in, &out) == YUDI_IL_ERR_TOPOLOGY);
 
     in = valid_input();
     in.read_sequence = 101;
+    setup_model(&model);
     assert(yudi_il_parse_session(other_session, in.boot_session) == 0);
     assert(evaluate(&model, &in, &out) == YUDI_IL_ERR_SESSION);
 }
@@ -342,9 +348,101 @@ static void test_command_plan_transport_and_generation_after_match(void)
     in = valid_input();
     setup_model(&model);
     in.software_generation_after = 10;
-    assert(evaluate(&model, &in, &out) == YUDI_IL_OK);
+    assert(evaluate(&model, &in, &out) == YUDI_IL_ERR_GENERATION);
     assert(out.scoped_preconditions_met == 0);
-    assert(out.block_reasons & YUDI_IL_BLOCK_GENERATION_CHANGED);
+    assert_all_ineligible(&out);
+}
+
+/* Reproduce S4's hand-mapped boot-local snapshot.  All ledger/plan/writer
+ * conditions are made valid, but purpose and boot-local evidence values must
+ * still be rejected before scoped preconditions can become true. */
+static void test_boot_local_snapshot_cannot_become_icc_evidence(void)
+{
+    YudiIccLeaseModel model;
+    YudiIccLeaseInput in = valid_input();
+    YudiIccLeaseResult out;
+    setup_model(&model);
+
+    in.purpose = YUDI_IL_PURPOSE_BOOT_LOCAL_MUTEX;
+    in.lease.purpose = YUDI_IL_PURPOSE_BOOT_LOCAL_MUTEX;
+    in.lease.software_generation = 1;
+    in.software_ledger_generation = in.observed_software_generation =
+        in.current_software_generation = in.software_generation_after = 1;
+    in.now_monotonic = 0;
+    in.lease.expires_at = UINT64_MAX;
+    memset(in.lease.transaction_hash, 0, sizeof(in.lease.transaction_hash));
+    memset(in.transaction_hash, 0, sizeof(in.transaction_hash));
+    assert(evaluate(&model, &in, &out) == YUDI_IL_ERR_PURPOSE);
+    assert(out.scoped_preconditions_met == 0);
+    assert_all_ineligible(&out);
+
+    in = valid_input();
+    in.purpose = YUDI_IL_PURPOSE_NONE;
+    in.lease.purpose = YUDI_IL_PURPOSE_NONE;
+    setup_model(&model);
+    assert(evaluate(&model, &in, &out) == YUDI_IL_ERR_PURPOSE);
+
+    in = valid_input();
+    in.lease.purpose = YUDI_IL_PURPOSE_BOOT_LOCAL_MUTEX;
+    setup_model(&model);
+    assert(evaluate(&model, &in, &out) == YUDI_IL_ERR_PURPOSE);
+}
+
+static void test_icc_purpose_requires_fresh_finite_bound_evidence(void)
+{
+    struct Case { const char *name; int kind; int expected; } cases[] = {
+        {"zero-transaction-hash", 0, YUDI_IL_ERR_TRANSACTION},
+        {"infinite-expiry", 1, YUDI_IL_ERR_LEASE},
+        {"expired", 2, YUDI_IL_ERR_LEASE},
+        {"old-generation", 3, YUDI_IL_ERR_GENERATION},
+        {"generation-after", 4, YUDI_IL_ERR_GENERATION},
+        {"zero-session", 5, YUDI_IL_ERR_SESSION},
+        {"zero-read-sequence", 6, YUDI_IL_ERR_STALE_SEQUENCE},
+        {"nonmonotonic-now", 7, YUDI_IL_ERR_LEASE},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        YudiIccLeaseModel model;
+        YudiIccLeaseInput in = valid_input();
+        YudiIccLeaseResult out;
+        setup_model(&model);
+        switch (cases[i].kind) {
+        case 0:
+            memset(in.lease.transaction_hash, 0, 32);
+            memset(in.transaction_hash, 0, 32);
+            break;
+        case 1: in.lease.expires_at = UINT64_MAX; break;
+        case 2: in.now_monotonic = in.lease.expires_at; break;
+        case 3: in.lease.software_generation = 8; break;
+        case 4: in.software_generation_after = 10; break;
+        case 5: memset(in.boot_session, 0, 16); break;
+        case 6: in.read_sequence = 0; break;
+        case 7:
+            assert(evaluate(&model, &in, &out) == YUDI_IL_OK);
+            in.read_sequence = 101;
+            in.now_monotonic = 500;
+            break;
+        }
+        assert(evaluate(&model, &in, &out) == cases[i].expected);
+        assert(out.purpose == 0);
+        assert(out.scoped_preconditions_met == 0);
+        assert_all_ineligible(&out);
+    }
+}
+
+static void test_icc_runtime_purpose_is_unsupported_without_transport(void)
+{
+    YudiIccRuntime rt;
+    YudiIccRuntimeOps ops = {};
+    YudiIccLeaseAcquire a = {0};
+    /* Zero ops are rejected before any lock use; purpose validation is first
+     * in init, so an invalid purpose must not be silently converted. */
+    assert(yudi_il_runtime_init(&rt, YUDI_IL_PURPOSE_NONE, 0, 0, &ops) ==
+           YUDI_IL_ERR_PURPOSE);
+    assert(yudi_il_runtime_init(&rt, 99, 0, 0, &ops) ==
+           YUDI_IL_ERR_PURPOSE);
+    a.purpose = YUDI_IL_PURPOSE_NONE;
+    assert(yudi_il_runtime_acquire(&rt, &a) ==
+           YUDI_IL_ERR_RUNTIME_UNINITIALIZED);
 }
 
 int main(void)
@@ -359,6 +457,9 @@ int main(void)
     test_same_drv_unregistered_gpu_writer_still_blocks_scope();
     test_replay_sequence_generation_session_and_topology();
     test_command_plan_transport_and_generation_after_match();
+    test_boot_local_snapshot_cannot_become_icc_evidence();
+    test_icc_purpose_requires_fresh_finite_bound_evidence();
+    test_icc_runtime_purpose_is_unsupported_without_transport();
     puts("PASS: test_yudi_icc_lease");
     return 0;
 }

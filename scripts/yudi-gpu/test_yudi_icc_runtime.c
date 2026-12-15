@@ -67,7 +67,8 @@ static void init_registry(YudiIccRuntime *rt, MockLock *lock, uint32_t drv)
 {
     YudiIccRuntimeOps ops = mock_ops(lock);
     memset(rt, 0, sizeof(*rt));
-    assert(yudi_il_runtime_init(rt, 0, drv, &ops) == YUDI_IL_OK);
+    assert(yudi_il_runtime_init(rt, YUDI_IL_PURPOSE_BOOT_LOCAL_MUTEX,
+                                0, drv, &ops) == YUDI_IL_OK);
 }
 
 static YudiIccLeaseAcquire request(uint32_t owner, uint32_t tcs)
@@ -75,6 +76,7 @@ static YudiIccLeaseAcquire request(uint32_t owner, uint32_t tcs)
     YudiIccLeaseAcquire a;
     memset(&a, 0, sizeof(a));
     memcpy(a.session, session, sizeof(a.session));
+    a.purpose = YUDI_IL_PURPOSE_BOOT_LOCAL_MUTEX;
     a.drv = 2;
     a.owner_id = owner;
     a.software_generation = 1;

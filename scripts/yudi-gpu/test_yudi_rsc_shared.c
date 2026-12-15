@@ -92,7 +92,8 @@ static void private_init(YudiIccRuntime *rt, PrivateLock *p)
     ops.lock = private_lock;
     ops.unlock = private_unlock;
     ops.have_lock = private_have;
-    assert(yudi_il_runtime_init(rt, 2, 2, &ops) == 0);
+    assert(yudi_il_runtime_init(rt, YUDI_IL_PURPOSE_BOOT_LOCAL_MUTEX,
+                                2, 2, &ops) == 0);
 }
 
 static YudiIccLeaseAcquire acquire(uint32_t owner)
@@ -100,6 +101,7 @@ static YudiIccLeaseAcquire acquire(uint32_t owner)
     YudiIccLeaseAcquire a;
     memset(&a, 0, sizeof(a));
     for (unsigned i = 0; i < YUDI_IL_SESSION_BYTES; ++i) a.session[i] = (uint8_t)(i + 1);
+    a.purpose = YUDI_IL_PURPOSE_BOOT_LOCAL_MUTEX;
     a.drv = 2;
     a.owner_id = owner;
     a.software_generation = 1;

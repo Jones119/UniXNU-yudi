@@ -232,6 +232,7 @@ static YudiIccLeaseAcquire race_acquire(uint32_t owner, uint32_t tcs)
 {
     YudiIccLeaseAcquire a = {};
     for (unsigned i = 0; i < YUDI_IL_SESSION_BYTES; ++i) a.session[i] = i + 1;
+    a.purpose = YUDI_IL_PURPOSE_BOOT_LOCAL_MUTEX;
     a.drv = 2; a.owner_id = owner; a.software_generation = 1;
     a.tcs = tcs; a.now = 0; a.expires_at = UINT64_MAX;
     return a;
@@ -297,6 +298,7 @@ int main(int argc, char **argv)
             if (!(preblocked & (1u << tcs))) continue;
             YudiIccLeaseAcquire a = {};
             for (unsigned i = 0; i < YUDI_IL_SESSION_BYTES; ++i) a.session[i] = i + 1;
+            a.purpose = YUDI_IL_PURPOSE_BOOT_LOCAL_MUTEX;
             a.drv = 2; a.owner_id = YUDI_RSC_WRITER_KEYBOARD;
             a.software_generation = 1; a.tcs = YUDI_IL_TCS_ANY;
             a.now = 0; a.expires_at = UINT64_MAX;
@@ -311,6 +313,7 @@ int main(int argc, char **argv)
     if (getenv("YUDI_POWER_POST_ACQUIRE")) {
         YudiIccLeaseAcquire a = {};
         for (unsigned i = 0; i < YUDI_IL_SESSION_BYTES; ++i) a.session[i] = i + 1;
+        a.purpose = YUDI_IL_PURPOSE_BOOT_LOCAL_MUTEX;
         a.drv = 2; a.owner_id = YUDI_RSC_WRITER_GPU_POWER;
         a.software_generation = 1; a.tcs = 0;
         a.now = 0; a.expires_at = UINT64_MAX;

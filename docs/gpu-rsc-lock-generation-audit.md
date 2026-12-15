@@ -479,3 +479,10 @@ before/after software generation, final lease state/retained flag
 - vote 非零返回（尤其 `-5`）按 `cleanup_complete=0` release mutex 并 RETAIN/block 已绑定 TCS；不补 cleanup、不重试、不进入 GDSC。no-TCS 选择失败按未开始硬件事务干净 release。release 校验失败时只做一次经 owner/HELD 校验的 mutex 平衡，保留 HELD 状态并阻止后续 acquire/GDSC。
 - GPU clock **尚未接入**共享 runtime，stage 分派和 CX vote 路径未改。因此 power 注册后 `same_drv_unregistered_writers=1`（仅剩 GPU_CLOCK）；`scoped_transfer_eligible`、`global_commit_eligible`、`stage31_release_eligible` 仍均为 0，`hardware_rsc_generation` 仍 UNKNOWN。
 - 以上是源码/host fake/arm64 编译结论，不是内核最终链接唯一性、真机并发、硬件完成、RPMh commit 或 global ownership 证据。
+
+## 15. Lease purpose 隔离（2026-12-15）
+
+- `YudiIccLeaseAcquire`、`YudiIccRuntime`、`YudiIccLease`、`YudiIccLeaseInput/Result` 显式携带 `purpose`。`NONE=0` 缺省拒绝；键盘/GPU power/GPU clock 只能使用 `BOOT_LOCAL_MUTEX=1`。
+- boot-local 的 `software_generation=1`、`now=0`、`expires_at=UINT64_MAX`、零 transaction hash 只服务本启动内互斥和 TCS quarantine，不是 ledger freshness、真实 plan/transaction、submitted/completed/cleanup 或 DDR evidence，禁止 memcpy/映射到 ICC input。
+- `yudi_il_evaluate()` 要求 input 与 lease 双侧均为 `ICC_TRANSPORT_EVIDENCE=2`，并重新校验 session/read sequence、单调有限时间、ledger/current/after generation、非零匹配 plan/transaction hash、命令/topology/lease/cleanup 证据。purpose 不符返回 `YUDI_IL_ERR_PURPOSE`，不产生 `scoped_preconditions_met`。
+- ICC purpose 的 runtime acquire 在真实 transport/evidence adapter 接入前返回 `YUDI_IL_ERR_UNSUPPORTED_TRANSPORT`。即使离线输入声明 synthetic `REAL_RPMH`，本轮也固定标记 transport unavailable，因此 `scoped_preconditions_met=0`；三种 eligible 始终为 0。

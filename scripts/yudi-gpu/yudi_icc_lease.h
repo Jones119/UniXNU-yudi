@@ -34,6 +34,16 @@ extern "C" {
 #define YUDI_IL_MAX_COMMANDS 16
 
 enum {
+    YUDI_IL_PURPOSE_NONE = 0,
+    /* Start-local mutual exclusion/TCS quarantine only.  Its constant
+     * generation/expiry/zero hash are not ledger or transport evidence. */
+    YUDI_IL_PURPOSE_BOOT_LOCAL_MUTEX = 1,
+    /* Authenticated future ICC transport evidence.  Never inferred from a
+     * boot-local lease or installed by memcpy from runtime snapshot. */
+    YUDI_IL_PURPOSE_ICC_TRANSPORT_EVIDENCE = 2,
+};
+
+enum {
     YUDI_IL_OK = 0,
     YUDI_IL_ERR_INPUT = -120,
     YUDI_IL_ERR_SESSION = -121,
@@ -54,6 +64,8 @@ enum {
     YUDI_IL_ERR_RUNTIME_OWNER = -143,
     YUDI_IL_ERR_RUNTIME_RELEASE = -144,
     YUDI_IL_ERR_RUNTIME_TCS_RETAINED = -145,
+    YUDI_IL_ERR_PURPOSE = -146,
+    YUDI_IL_ERR_UNSUPPORTED_TRANSPORT = -147,
 };
 
 #define YUDI_IL_TCS_COUNT 3
@@ -110,6 +122,7 @@ enum {
 
 typedef struct {
     uint8_t boot_session[YUDI_IL_SESSION_BYTES];
+    uint32_t purpose;
     uint32_t domain;
     uint32_t drv;
     uint32_t tcs;
@@ -170,6 +183,7 @@ typedef struct {
     unsigned rsc_generation_valid;
 
     YudiIccLease lease;
+    uint32_t purpose;
     uint64_t now_monotonic;
     unsigned conflicting_leases;
 
@@ -194,6 +208,7 @@ typedef struct {
 
 typedef struct {
     uint8_t boot_session[YUDI_IL_SESSION_BYTES];
+    uint32_t purpose;
     uint32_t read_sequence;
     uint64_t software_ledger_generation;
     uint64_t current_software_generation;
@@ -226,6 +241,7 @@ typedef struct {
     uint8_t boot_session[YUDI_IL_SESSION_BYTES];
     uint32_t last_read_sequence;
     uint64_t current_software_generation;
+    uint64_t last_now_monotonic;
     unsigned initialized;
 } YudiIccLeaseModel;
 
@@ -240,6 +256,7 @@ typedef struct {
 
 typedef struct {
     uint8_t session[YUDI_IL_SESSION_BYTES];
+    uint32_t purpose;
     uint32_t drv;
     uint32_t owner_id;
     uint64_t software_generation;
@@ -252,6 +269,7 @@ typedef struct {
 
 typedef struct {
     unsigned initialized;
+    uint32_t purpose;
     uint32_t lock_domain;
     uint32_t drv;
     YudiIccRuntimeOps ops;
@@ -274,8 +292,9 @@ typedef struct {
     unsigned tcs_blocked[YUDI_IL_TCS_COUNT];
 } YudiIccRuntime;
 
-int yudi_il_runtime_init(YudiIccRuntime *rt, uint32_t lock_domain,
-                         uint32_t drv, const YudiIccRuntimeOps *ops);
+int yudi_il_runtime_init(YudiIccRuntime *rt, uint32_t purpose,
+                         uint32_t lock_domain, uint32_t drv,
+                         const YudiIccRuntimeOps *ops);
 
 /* On success the platform mutex is held and state=HELD. tcs may be ANY for
  * the keyboard scan interval; bind_tcs records the selected TCS afterward. */

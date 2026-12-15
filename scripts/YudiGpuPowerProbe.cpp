@@ -181,6 +181,7 @@ extern "C" kern_return_t yudi_gpupwr_probe(void)
             goto out;
         }
         YudiIccLeaseAcquire acquire = {};
+        acquire.purpose = YUDI_IL_PURPOSE_BOOT_LOCAL_MUTEX;
         acquire.drv = YUDI_RSC_DRV_APPS;
         acquire.owner_id = YUDI_RSC_WRITER_GPU_POWER;
         acquire.software_generation = 1;
