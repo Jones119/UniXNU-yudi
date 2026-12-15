@@ -83,6 +83,9 @@ clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 "$OUT/test-yudi-rsc-shared-san"
 "$OUT/test-yudi-rsc-shared-san" failure
 "$OUT/test-yudi-rsc-shared-san" init-race
+for registration_mode in 0 1 2; do
+  "$OUT/test-yudi-rsc-shared-san" registration-race "$registration_mode"
+done
 python3 "$ROOT/scripts/test-yudi-rsc-runtime-build.py"
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -fno-omit-frame-pointer -I "$HERE" \

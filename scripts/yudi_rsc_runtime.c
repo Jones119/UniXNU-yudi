@@ -4,6 +4,11 @@
 static YudiIccRuntime g_runtime;
 static volatile uint32_t g_init_state;
 static YudiRscWriterInfo g_writers[YUDI_RSC_MAX_WRITERS];
+/* registered and uses_same_lock_entry are one atomic state.  SAME is monotonic.
+ * A later observer registration preserves it instead of clearing it. */
+#define WRITER_STATE_REGISTERED (1u << 0)
+#define WRITER_STATE_SAME_LOCK  (1u << 1)
+static uint32_t g_writer_states[YUDI_RSC_MAX_WRITERS];
 
 static int init_once(void)
 {
@@ -41,6 +46,7 @@ static int init_once(void)
         g_writers[i].drv = YUDI_RSC_DRV_APPS;
         g_writers[i].registered = 0;
         g_writers[i].uses_same_lock_entry = 0;
+        g_writer_states[i] = 0;
     }
     rc = yudi_rsc_platform_lock_alloc(&ops);
     if (rc == 0)
@@ -71,52 +77,39 @@ uint32_t yudi_rsc_runtime_init_state(void)
 int yudi_rsc_runtime_register_writer(uint32_t writer_id, uint32_t drv,
                                      unsigned uses_same_lock_entry)
 {
-    YudiRscWriterInfo *w;
-    uint32_t expected;
+    uint32_t *state;
+    uint32_t observed;
+    uint32_t wanted = WRITER_STATE_REGISTERED |
+                      (uses_same_lock_entry ? WRITER_STATE_SAME_LOCK : 0);
     int rc = init_once();
     if (rc != 0) return rc;
     if (writer_id == 0 || writer_id > YUDI_RSC_MAX_WRITERS ||
-        drv != YUDI_RSC_DRV_APPS)
+        drv != YUDI_RSC_DRV_APPS ||
+        g_writers[writer_id - 1].drv != drv)
         return YUDI_IL_ERR_RUNTIME_DOMAIN;
-    w = &g_writers[writer_id - 1];
-    if (__atomic_load_n(&w->drv, __ATOMIC_ACQUIRE) != drv)
-        return YUDI_IL_ERR_RUNTIME_DOMAIN;
-    /* Registration is idempotent and never clears lease/TCS state.  A known
-     * observer may later upgrade 0 -> 1 when its lock entry is implemented;
-     * downgrading an active same-lock writer is rejected. */
-    if (__atomic_load_n(&w->registered, __ATOMIC_ACQUIRE)) {
-        if (!uses_same_lock_entry &&
-            __atomic_load_n(&w->uses_same_lock_entry, __ATOMIC_ACQUIRE))
-            return YUDI_IL_ERR_RUNTIME_OWNER;
-        if (uses_same_lock_entry)
-            __atomic_store_n(&w->uses_same_lock_entry, 1, __ATOMIC_RELEASE);
-        return YUDI_IL_OK;
+    state = &g_writer_states[writer_id - 1];
+    observed = __atomic_load_n(state, __ATOMIC_ACQUIRE);
+    for (;;) {
+        /* OR only adds bits: registration is idempotent and SAME_LOCK cannot
+         * be downgraded by a concurrent/late observer registration. */
+        const uint32_t updated = observed | wanted;
+        if (updated == observed) return YUDI_IL_OK;
+        if (__atomic_compare_exchange_n(state, &observed, updated, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            return YUDI_IL_OK;
     }
-    __atomic_store_n(&w->uses_same_lock_entry,
-                     uses_same_lock_entry != 0, __ATOMIC_RELEASE);
-    expected = 0;
-    if (!__atomic_compare_exchange_n(&w->registered, &expected, 1, 0,
-                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-        if (!uses_same_lock_entry &&
-            __atomic_load_n(&w->uses_same_lock_entry, __ATOMIC_ACQUIRE))
-            return YUDI_IL_ERR_RUNTIME_OWNER;
-        if (uses_same_lock_entry)
-            __atomic_store_n(&w->uses_same_lock_entry, 1, __ATOMIC_RELEASE);
-    }
-    return YUDI_IL_OK;
 }
 
 int yudi_rsc_runtime_writer_info(uint32_t writer_id, YudiRscWriterInfo *out)
 {
-    const YudiRscWriterInfo *w;
+    uint32_t state;
     if (!out || writer_id == 0 || writer_id > YUDI_RSC_MAX_WRITERS)
         return YUDI_IL_ERR_INPUT;
-    w = &g_writers[writer_id - 1];
+    state = __atomic_load_n(&g_writer_states[writer_id - 1], __ATOMIC_ACQUIRE);
     out->writer_id = writer_id;
-    out->drv = __atomic_load_n(&w->drv, __ATOMIC_ACQUIRE);
-    out->uses_same_lock_entry =
-        __atomic_load_n(&w->uses_same_lock_entry, __ATOMIC_ACQUIRE);
-    out->registered = __atomic_load_n(&w->registered, __ATOMIC_ACQUIRE);
+    out->drv = g_writers[writer_id - 1].drv;
+    out->registered = (state & WRITER_STATE_REGISTERED) != 0;
+    out->uses_same_lock_entry = (state & WRITER_STATE_SAME_LOCK) != 0;
     return YUDI_IL_OK;
 }
 
@@ -124,12 +117,13 @@ uint32_t yudi_rsc_runtime_same_drv_unregistered_count(void)
 {
     uint32_t count = 0;
     /* GPU power and clock are known same-DRV writers but have not entered the
-     * shared lock entry. ICC is not counted until a real writer is installed. */
+     * shared lock entry. ICC and keyboard do not participate in this count. */
     for (uint32_t id = YUDI_RSC_WRITER_GPU_POWER;
          id <= YUDI_RSC_WRITER_GPU_CLOCK; ++id) {
-        const YudiRscWriterInfo *w = &g_writers[id - 1];
-        if (!__atomic_load_n(&w->registered, __ATOMIC_ACQUIRE) ||
-            !__atomic_load_n(&w->uses_same_lock_entry, __ATOMIC_ACQUIRE))
+        const uint32_t state =
+            __atomic_load_n(&g_writer_states[id - 1], __ATOMIC_ACQUIRE);
+        if (!(state & WRITER_STATE_REGISTERED) ||
+            !(state & WRITER_STATE_SAME_LOCK))
             ++count;
     }
     return count;
@@ -142,12 +136,15 @@ int yudi_rsc_runtime_acquire(const YudiIccLeaseAcquire *acquire)
     if (!acquire || acquire->drv != YUDI_RSC_DRV_APPS)
         return YUDI_IL_ERR_RUNTIME_DOMAIN;
     if (acquire->owner_id == 0 ||
-        acquire->owner_id > YUDI_RSC_MAX_WRITERS ||
-        !__atomic_load_n(&g_writers[acquire->owner_id - 1].registered,
-                         __ATOMIC_ACQUIRE) ||
-        !__atomic_load_n(&g_writers[acquire->owner_id - 1].uses_same_lock_entry,
-                          __ATOMIC_ACQUIRE))
+        acquire->owner_id > YUDI_RSC_MAX_WRITERS)
         return YUDI_IL_ERR_RUNTIME_OWNER;
+    {
+        const uint32_t state = __atomic_load_n(
+            &g_writer_states[acquire->owner_id - 1], __ATOMIC_ACQUIRE);
+        if ((state & (WRITER_STATE_REGISTERED | WRITER_STATE_SAME_LOCK)) !=
+            (WRITER_STATE_REGISTERED | WRITER_STATE_SAME_LOCK))
+            return YUDI_IL_ERR_RUNTIME_OWNER;
+    }
     return yudi_il_runtime_acquire(&g_runtime, acquire);
 }
 

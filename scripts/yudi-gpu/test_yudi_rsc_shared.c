@@ -180,6 +180,82 @@ static int init_race_main(void)
     return 0;
 }
 
+#define REG_THREADS 8
+#define REG_ROUNDS 200
+static unsigned reg_errors;
+static uint32_t reg_writer_id = YUDI_RSC_WRITER_GPU_POWER;
+
+static void *register_writer_main(void *ctx)
+{
+    uintptr_t index = (uintptr_t)ctx;
+    const unsigned rounds = getenv("YUDI_RSC_REG_ONCE") ? 1u : REG_ROUNDS;
+    for (unsigned round = 0; round < rounds; ++round) {
+        const unsigned same = (index + round) & 1u;
+        if (yudi_rsc_runtime_register_writer(reg_writer_id, 2, same) != 0)
+            __atomic_fetch_add(&reg_errors, 1, __ATOMIC_RELAXED);
+        sched_yield();
+    }
+    return NULL;
+}
+
+static void assert_power_observed(unsigned registered, unsigned same)
+{
+    YudiRscWriterInfo info;
+    memset(&info, 0, sizeof(info));
+    assert(yudi_rsc_runtime_writer_info(YUDI_RSC_WRITER_GPU_POWER, &info) == 0);
+    assert(info.registered == registered);
+    assert(info.uses_same_lock_entry == same);
+    assert(info.drv == 2);
+}
+
+static int registration_race_main(unsigned mode)
+{
+    pthread_t threads[REG_THREADS];
+    const unsigned thread_count = getenv("YUDI_RSC_REG_TWO") ? 2u : REG_THREADS;
+    assert(mode < 3);
+    assert(yudi_rsc_runtime_initialize() == 0);
+    if (mode == 1) {
+        /* Keyboard-first observer registration before power upgrade. */
+        assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_POWER, 2, 0) == 0);
+        assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_CLOCK, 2, 0) == 0);
+        assert(yudi_rsc_runtime_same_drv_unregistered_count() == 2);
+    } else if (mode == 2) {
+        /* Power-first upgrade followed by a late keyboard observer. */
+        assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_POWER, 2, 1) == 0);
+        assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_POWER, 2, 0) == 0);
+        assert(yudi_rsc_runtime_same_drv_unregistered_count() == 1);
+    }
+    for (uintptr_t i = 0; i < thread_count; ++i)
+        assert(pthread_create(&threads[i], NULL, register_writer_main,
+                              (void *)i) == 0);
+    for (unsigned i = 0; i < thread_count; ++i)
+        assert(pthread_join(threads[i], NULL) == 0);
+    YudiRscWriterInfo raced;
+    memset(&raced, 0, sizeof(raced));
+    assert(yudi_rsc_runtime_writer_info(YUDI_RSC_WRITER_GPU_POWER, &raced) == 0);
+    fprintf(stderr, "registration mode=%u errors=%u registered=%u same=%u\n",
+            mode, reg_errors, raced.registered, raced.uses_same_lock_entry);
+    assert_power_observed(1, 1);
+    assert(reg_errors == 0);
+    assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_POWER, 2, 0) == 0);
+    assert_power_observed(1, 1);
+    /* Power=1, clock=0 (or still unregistered): exactly one missing writer. */
+    assert(yudi_rsc_runtime_same_drv_unregistered_count() == 1);
+    assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_CLOCK, 2, 0) == 0);
+    assert(yudi_rsc_runtime_same_drv_unregistered_count() == 1);
+    assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_CLOCK, 2, 1) == 0);
+    assert(yudi_rsc_runtime_same_drv_unregistered_count() == 0);
+    assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_CLOCK, 2, 0) == 0);
+    assert(yudi_rsc_runtime_same_drv_unregistered_count() == 0);
+    assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_POWER, 3, 1) ==
+           YUDI_IL_ERR_RUNTIME_DOMAIN);
+    assert(yudi_rsc_runtime_register_writer(0, 2, 1) ==
+           YUDI_IL_ERR_RUNTIME_DOMAIN);
+    assert_power_observed(1, 1);
+    printf("PASS: test_yudi_rsc_registration_race mode=%u\n", mode);
+    return 0;
+}
+
 static int shared_main(void)
 {
     assert(yudi_rsc_runtime_initialize() == 0);
@@ -267,6 +343,8 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "failure")) return failure_main();
     if (argc == 2 && !strcmp(argv[1], "init-race")) return init_race_main();
+    if (argc == 3 && !strcmp(argv[1], "registration-race"))
+        return registration_race_main((unsigned)strtoul(argv[2], NULL, 0));
     if (argc != 1) return 2;
     return shared_main();
 }
