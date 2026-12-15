@@ -105,11 +105,13 @@ class FusionTests(unittest.TestCase):
             text, topology=self.topology,
             keyboard_addresses=self.keyboard_addresses)
 
-    def fuse(self, census_text, writer_text, decoded=None, selection=None):
+    def fuse(self, census_text, writer_text, decoded=None, selection=None,
+             input_hashes=None):
         decoded = decoded if decoded is not None else self.decode_census(census_text)
         return self.fusion.fuse(
             census_text=census_text, writer_text=writer_text,
-            decoded=decoded, selection_evidence=selection)
+            decoded=decoded, selection_evidence=selection,
+            input_hashes=input_hashes)
 
     @staticmethod
     def command(result, tcs=0, slot=0):
@@ -174,6 +176,45 @@ class FusionTests(unittest.TestCase):
         self.assertTrue(self.command(result)["current_selection_proven"])
         self.assertEqual(self.command(result)["owner"], "UNKNOWN")
         self.assertEqual(self.command(result)["rsc_generation"], "UNKNOWN")
+
+    def test_selection_uuid_is_validated_then_case_normalized(self):
+        census_text = census_text_with_timestamps(census_rows_with_command())
+        writer_text = make_writer()
+        upper = dict(self.valid_selection(), session=SESSION.upper())
+        result = self.fuse(census_text, writer_text, selection=[upper])
+        self.assertEqual(result["census"]["current_commands"], 1)
+        self.assertEqual(result["census"]["selection_accepted"][0]["session"],
+                         SESSION)
+
+        for bad_session in ("not-a-uuid", "00000000-0000-0000-0000-000000000000",
+                            OTHER_SESSION):
+            with self.subTest(session=bad_session):
+                evidence = dict(self.valid_selection(), session=bad_session)
+                result = self.fuse(census_text, writer_text, selection=[evidence])
+                self.assertEqual(result["census"]["current_commands"], 0)
+                self.assertIn("session", result["census"]["selection_rejected"][0]
+                               ["reason"])
+
+    def test_input_hashes_cannot_override_computed_values(self):
+        census_text = census_text_with_timestamps(census_rows_with_command())
+        writer_text = make_writer()
+        census_hash = self.fusion.sha256_text(census_text)
+        writer_hash = self.fusion.sha256_text(writer_text)
+        matching = self.fuse(
+            census_text, writer_text,
+            input_hashes={"census_sha256": census_hash,
+                          "writer_sha256": writer_hash,
+                          "caller_note": "offline-test"})
+        self.assertEqual(matching["inputs"]["census_sha256"], census_hash)
+        self.assertEqual(matching["inputs"]["caller_note"], "offline-test")
+        for key, bad in (("census_sha256", "0" * 64),
+                         ("writer_sha256", "f" * 64),
+                         ("census_records", 144),
+                         ("writer_records", 84)):
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(ValueError, "input hash"):
+                    self.fuse(census_text, writer_text,
+                              input_hashes={key: bad})
 
     def test_bad_session_slot_address_time_op_register_and_value_never_promote(self):
         census_text = census_text_with_timestamps(census_rows_with_command())

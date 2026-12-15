@@ -251,7 +251,14 @@ def _evaluate_selection(item: Any, *, duplicate_seq: bool, session: str,
         return "selection_not_object"
     if duplicate_seq:
         return "duplicate_selection_seq"
-    if item.get("session") != session:
+    selection_session = item.get("session")
+    if not isinstance(selection_session, str) or \
+            not writer_parser.SESSION_RE.fullmatch(selection_session):
+        return "selection_session_invalid"
+    selection_session = selection_session.lower()
+    if selection_session == writer_parser.ZERO_SESSION:
+        return "selection_session_unbound"
+    if selection_session != session:
         return "selection_session_mismatch"
     seq = item.get("seq")
     if type(seq) is not int or seq <= 0:
@@ -428,6 +435,8 @@ def fuse(*, census_text: str, writer_text: str,
         if reason:
             selection_rejected.append({**audit, "reason": reason})
             continue
+        if isinstance(audit.get("session"), str):
+            audit["session"] = audit["session"].lower()
         selection_accepted.append({**audit, "reason": None})
         command = commands[(item["tcs"], item["slot"])]
         command["current_selection_proven"] = True
@@ -476,7 +485,11 @@ def fuse(*, census_text: str, writer_text: str,
         "early_records": (census_result["sequence"] if early_match else None),
         "early_matches_stream": early_match,
     }
-    inputs.update(input_hashes or {})
+    for key, value in (input_hashes or {}).items():
+        if key in inputs and inputs[key] is not None and inputs[key] != value:
+            raise ValueError(f"input hash/metadata conflict for {key}: "
+                             f"computed={inputs[key]!r}, supplied={value!r}")
+        inputs[key] = value
     return {
         "schema": "yudi-icc-writer-fusion-v1",
         "domain": "offline-keyboard-writer-census-fusion",
