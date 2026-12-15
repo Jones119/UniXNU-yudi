@@ -333,8 +333,13 @@ class FusionTests(unittest.TestCase):
 
         forged = copy.deepcopy(decoded)
         forged["tcs"][0]["commands"][0]["evidence_level"] = "DECODED_CURRENT"
+        forged["summary"]["commit_eligible"] = True
+        forged["summary"]["send_allowed"] = 1
         result = self.fuse(census_text, writer_text, decoded=forged)
         self.assertEqual(result["census"]["current_commands"], 0)
+        self.assertFalse(result["safety"]["commit_eligible"])
+        self.assertEqual(result["safety"]["allowed"],
+                         {"send": 0, "real_ddr_commit": 0, "absolute_commit": 0})
 
         forged = copy.deepcopy(decoded)
         item = dict(self.fusion.writer_parser.current_evidence(writer_text)[0])
