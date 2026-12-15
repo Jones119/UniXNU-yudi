@@ -1,0 +1,311 @@
+# yudi RPMh/RSC 锁、owner、generation 与 freshness 静态审计
+
+日期：2026-12-15  
+范围：仅静态审计和证据模型；不修改 GMU/HFI/键盘/ICC 实现，不提出或实施新的硬件写序列。
+
+## 0. 结论摘要
+
+1. 固定 Linux 源码中不存在覆盖“键盘 RSC 直写 + display voter + 未来 GPU/ICC”的单一全局锁。存在的是多个不同层级的软件锁：RSC controller 的 `drv->lock`、RSC cache 的 `cache_lock`、每个 BCM voter 的 `voter->lock`，以及 BCM voter 注册用的 `bcm_voter_lock`。
+2. 键盘探针直接写 apps DRV2 MMIO，不调用 Linux `rpmh_write*`，因此不会取得同一 `drv->lock`/`cache_lock`；即使改走 Linux API，也只进入对应 controller 的锁域，不会自动与独立 display DRV/voter 或 XNU 中的其他直写者互斥。
+3. 固定驱动使用的 RSC 寄存器接口没有提供 HLOS 可读的“当前 owner、全局 RSC generation、global commit generation、latest-transaction ID”。`tcs_in_use`、`req[]`、ledger generation、read sequence、VCD 都是不同层次的软件或命令组织概念，不能统称硬件全局代次。
+4. `CONTROL/STATUS/CMD_ENABLE/MSGID/CMD_STATUS/IRQ_STATUS` 只能证明该 TCS/命令在 RSC/AOSS 协议中的 trigger、issued、complete、IRQ 等状态；不能证明其他软件客户端没有使用该 TCS，也不能单独证明 cleanup、全局排序或 DDR 带宽已生效。
+5. 要求一个可读取的“硬件全局 RSC generation”作为 release gate，在固定证据中没有依据。若该字段实际表示软件聚合/快照代次，应改名为 `software_ledger_generation`、`observed_software_generation` 等；`rsc_generation*` 在取得新的厂商/硬件证据前应保持 UNKNOWN，而不是要求一个非零观测值。
+6. 对未来 `ddr_commit`/stage31，最小可行模型是“明确 writer 注册表和锁域 + 排他 TCS 软件租约 + 当前 boot session/read sequence + 软件 ledger/topology generation + 自包含命令与逐阶段证据”。它可以支持限定范围内的提交资格判断，但不能宣称全局 owner、跨 voter 顺序或全局 DDR completion。
+
+## 1. 证据来源与等级
+
+### 1.1 固定源码
+
+固定仓库：`MiCode/Xiaomi_Kernel_OpenSource`，分支 `yudi-t-oss`，commit `202c7eaa479bdee197467e5e9c044a0d07234bf6`。  
+本地只读仓：`/home/gaojie/work/UniXNU-Yudi/UniXNU-yudi/.cache/yudi-kernel-oss`。
+
+| 文件 | SHA-256（`git show HEAD:<file>`） |
+| --- | --- |
+| `drivers/soc/qcom/rpmh-rsc.c` | `fd90094dbb4bb4779ad237d5dad6b2052101ed04119a2288d37f818cb508b9f5` |
+| `drivers/soc/qcom/rpmh.c` | `95077148de3c957811cf458c399d2919765b4dfdfcf76d72a7aba87bd81a81f3` |
+| `drivers/soc/qcom/rpmh-internal.h` | `fb49201a2ef6893a84c665b87bd45360a019fd3c7066b6c9b32d94a3b9bb5d7c` |
+| `include/soc/qcom/tcs.h` | `641d7f5585d47810fb05ee0f1d919a601af2a5a4d910ae8c72080cef5138e644` |
+| `drivers/interconnect/qcom/bcm-voter.c` | `c5792bace31068abad8a873f958dbab7608776be0d7cfb34d4051e68aa061ab9` |
+| `drivers/interconnect/qcom/bcm-voter.h` | `f2f98cda9b2542a3bbb1d18b5774406bd81a4bb755784e287b9e689cf1501a97` |
+
+行号按上述 commit 的文件内容。该快照是同机型硬件参考，不等于当前 XNU 已运行这些 Linux 锁，也不证明未列出的寄存器不存在。
+
+### 1.2 本地实现与已提供现场证据
+
+- `scripts/YudiKeyboardProbe.cpp`：`rpmhRegulatorWrite()` 直接计算 apps RSC TCS/command MMIO 偏移并写 WAIT/MSGID/ADDR/DATA/ENABLE/CONTROL；`writerSummary()` 将 `owner/rsc_generation/freshness/unified_lock/cross_voter_order` 固定记为 0。
+- `scripts/yudi-gpu/yudi_icc_census.h`：区分 `ledger_generation`、`observed_generation`、`rsc_generation`、`freshness`、`ownership`、`unified_lock`、`cross_voter_order`。
+- `scripts/yudi-gpu/yudi_icc_census.c:172-178,240-251,300-301`：当前资格模型要求 ledger/observed generation 一致、freshness current、`rsc_generation_valid == OBSERVED` 且 `rsc_generation != 0`。
+- `scripts/yudi-gpu/yudi_icc_commit.c`：使用 `recompute_generation`、`observed_generation`、`before/after_generation` 和平台 `proof`，这些是软件 ledger/事务证据，不是硬件全局代次。
+- 已提供的 session `4A3B5837-EBE0-48B7-954B-804874E25A01` 事实：stage40 完成 apps DRV2 8 TCS × 16 CMD 只读快照；keyboard writer-v1 记录六次 TCS0 LDO 写，`MSGID=0x10108`、`status=00010101`、`polls=1`、`rc=0`、`cleanup=1`；这些写发生在 census 之后，六个 ADDR/DATA 与 census 命令字不匹配；66 条 writer evidence 全部因 `census_command_word_mismatch` 被拒绝，census 的 16 条旧命令仍为 `HISTORY_OR_STALE_UNKNOWN/current=0`。
+
+上述 session 计数作为任务方已提供证据引用；本轮未重新解析设备日志，也未进行任何设备访问。
+
+### 1.3 证据等级
+
+- **源码事实**：固定源码或本仓可定位实现直接显示。
+- **推断**：由源码事实和已提供现场证据推导，但没有运行时全局实验证明。
+- **UNKNOWN**：固定证据不能确认，或需要额外硬件/厂商/真机证据。
+
+## 2. 问题 1：Linux RPMh 的各把锁分别保护什么
+
+### 2.1 `drv->lock`：单个 RSC controller 的 TCS 分配与回收
+
+**源码事实**：
+
+- `rpmh-internal.h:113-154`：`rsc_drv` 含 `tcs_in_use` 位图、`spinlock_t lock`、`tcs_wait`；注释明确 `tcs_in_use` 是 ACTIVE_ONLY 传输的软件状态，访问必须持 `drv->lock`。
+- `rpmh-rsc.c:219-232`：`tcs_is_free()` 就是 `!test_bit(tcs_id, drv->tcs_in_use)`，调用者必须持锁。
+- `rpmh-rsc.c:592-620`：`claim_tcs_for_req()` 在持锁状态下检查同地址在途请求并寻找空闲 TCS。
+- `rpmh-rsc.c:644-679`：`rpmh_rsc_send_data()` 持 `drv->lock` 等待/申请 TCS、设置 `req[]` 和 `tcs_in_use`，然后解锁再写命令并 trigger。
+- `rpmh-rsc.c:460-470`：TX done IRQ 中重新持锁清除 `tcs_in_use` 并唤醒等待者。
+
+结论：它保护的是**该 `rsc_drv` 实例的 TCS 软件租约/在途状态和同地址冲突检查**，不是整个 SoC 的 RPMh 寄存器，也不是 display/GPU 各自 voter 的聚合值。
+
+### 2.2 `ctrlr->cache_lock`：RPMh cache、dirty/batch 与 solver 状态
+
+**源码事实**：
+
+- `rpmh-internal.h:78-95`：`rpmh_ctrlr` 含 cache list、`cache_lock`、`dirty`、`batch_cache`。
+- `rpmh.c:126-176`：`cache_rpm_request()` 持 `cache_lock` 更新 sleep/wake cache。
+- `rpmh.c:314-321`：batch cache 入队持锁；`rpmh.c:514-542` flush 使用 `spin_trylock(&ctrlr->cache_lock)`。
+- `rpmh-internal.h:132-134` 还规定若同时需要 `drv->lock` 与 cache lock，顺序为 `drv->lock` 后 `cache_lock`。
+
+结论：它保护**该 controller 的软件缓存、batch/flush 状态及部分 solver 状态**；不等同于 TCS 硬件完成锁，也不是跨 controller 全局锁。
+
+### 2.3 `voter->lock`：单个 BCM voter 的聚合、排序和 commit list
+
+**源码事实**：
+
+- `bcm-voter.c:23-37`：每个 `bcm_voter` 有 `mutex lock`，保护 commit/wake/sleep lists。
+- `bcm-voter.c:276-293`：加入 commit list 持该 mutex。
+- `bcm-voter.c:309-410`：`qcom_icc_bcm_voter_commit()` 持 `voter->lock` 完成 aggregate、VCD 排序、命令生成、RPMh batch 发送及 list 迁移。
+
+结论：它保护**该 voter 实例的 BCM 投票聚合和提交顺序**。不同 voter（例如 apps 与 display）没有由这把锁建立的共同顺序。
+
+### 2.4 `bcm_voter_lock`：voter 注册/查找
+
+**源码事实**：`bcm-voter.c:20` 定义静态 `DEFINE_MUTEX(bcm_voter_lock)`；`234-267`、`448-471` 用于 voter 列表/注册路径。
+
+结论：它保护 **voter 的全局注册表**，不是每次 BCM commit 的全局事务锁。
+
+### 2.5 是否存在单一全局锁
+
+**结论：源码事实为“未见”，推断为不存在覆盖所有这些写者的单一全局锁。** 上述锁的作用域分别是 controller、cache、voter 和注册表。固定源码不能证明 XNU 或厂商其他固件没有额外锁，但那些锁不在此证据链内。
+
+## 3. 问题 2：键盘直写能否与 Linux rpmh-rsc 软件锁互斥
+
+**源码事实**：
+
+- `YudiKeyboardProbe.cpp:362-401` 的 `rpmhRegulatorWrite()` 直接 MMIO 写 WAIT/MSGID/ADDR/DATA/ENABLE/CONTROL，并自行 poll/cleanup。
+- 该路径没有调用 `rpmh_write*`、`rpmh_rsc_send_data()`，也没有获取 `drv->lock`、`cache_lock` 或任何 BCM voter mutex。
+- Linux 的 `tcs_in_use` 只有经过 `rpmh_rsc_send_data()`/TX done IRQ 才会置位/清除。
+
+**结论**：
+
+- 键盘直写与 Linux `rpmh-rsc` 的 `drv->lock` **不可能仅靠当前调用路径互斥**；它甚至不会更新 `tcs_in_use`。
+- 如果 XNU 中根本没有运行这套 Linux锁，则“取得同一把 Linux 锁”在当前环境中没有实际意义；必须建立 XNU 自己的 writer registry/lock 域。
+- 要形成真正的统一锁，至少需要改造或包装：
+  1. keyboard LDO/regulator 直写入口；
+  2. apps RSC 上其他 XNU 直写者；
+  3. display 路径及其 DRV/voter（若要求跨 DRV 顺序，需要更上层的全局排序锁，而不是复用 apps `drv->lock`）；
+  4. 未来 GPU/ICC `ddr_commit`；
+  5. 任何 recovery、solver、fast-path 或固件/ACP 写者。
+- 验证条件：所有写者都经过同一锁/租约入口；锁覆盖“选择 TCS → 写命令 → trigger → 完成/超时 → cleanup → 释放租约”；异常路径不提前释放；并发和故障注入证明无两个 owner 同时使用同一 TCS。
+
+## 4. 问题 3：硬件 owner / generation / transaction ID 与软件字段的对应
+
+### 4.1 固定寄存器接口中未见 owner/generation
+
+**源码事实**：`rpmh-rsc.c:58-94` 列出的驱动寄存器包括 IRQ enable/status/clear、TCS CONTROL/STATUS/CMD_ENABLE/WAIT/MSGID/ADDR/DATA/STATUS；没有 owner、global generation 或 latest-transaction ID 字段。`print_tcs_info()`（约 `779-817`）也是读取这些寄存器及软件 `tcs_in_use/req`。
+
+**结论边界**：只能说“固定 Linux 驱动使用和读取的接口没有这些字段”。不能据此断言整个 SoC 绝无未使用/未文档化的只读 ID 寄存器；后者为 **UNKNOWN**。
+
+### 4.2 现有模型字段应如何解释
+
+| 名称 | 可证实/合理的含义 | 不能代表什么 |
+| --- | --- | --- |
+| `tcs_in_use` | **软件** bitmap，表示本 Linux `rsc_drv` 是否已分配 TCS | 不是硬件 owner，也不覆盖绕过 API 的键盘直写 |
+| `tcs_group.req[]` | 软件保存的当前 ACTIVE 请求指针，供 TX done 使用 | 不是全局事务 ID 或硬件 generation |
+| `ledger_generation` / `recompute_generation` | 本地 provider ledger 聚合/重算版本 | 不是 RSC 硬件代次，也不证明其他 voter 未变化 |
+| `observed_generation` | 本次证据观察到的软件/ledger 版本，需与当前 ledger 比较 | 不是硬件全局 commit 序号 |
+| `current_generation` | 当前软件 ledger 代次高水位 | 不是 RSC generation |
+| `read_sequence` | 同一 boot session 内日志/快照读取顺序 | 不是硬件事务序号；跨 session 不可直接比较 |
+| `boot_session` | 一次启动的身份（如 UUID） | 不是单调 generation |
+| `freshness` | 证据是否对应当前 session/sequence/快照的分类 | 不是硬件完成信号 |
+| `VCD` | BCM 的虚拟通道/提交顺序分组；同 VCD 最后一条命令置 COMMIT | 不是全局 commit generation |
+| cmd-db/topology 标识 | 命令数据库/拓扑输入的版本或哈希证据 | 不是每次 RSC 提交的代次 |
+| `rsc_generation` | 当前 census 模型中的待证字段；固定源码未给出硬件对应物 | 在重新定义前不能当作已观测的硬件全局代次 |
+
+## 5. 问题 4：CONTROL/STATUS/ENABLE/MSGID/CMD_STATUS 各证明什么
+
+**源码事实**：
+
+- `rpmh-rsc.c:70-72`：`RSC_DRV_CONTROL=0x14`、`RSC_DRV_STATUS=0x18`，注释为“zero if tcs is busy”；`RSC_DRV_CMD_ENABLE=0x1C`。
+- `rpmh-rsc.c:90-94`：`CMD_MSGID_RESP_REQ=BIT(8)`、`CMD_MSGID_WRITE=BIT(16)`；`CMD_STATUS_ISSUED=BIT(8)`、`CMD_STATUS_COMPL=BIT(16)`。
+- `rpmh-rsc.c:352-389`：trigger 通过 CONTROL 的 AMC mode/trigger 位完成；写 CONTROL 本身不是完成证据。
+- `rpmh-rsc.c:423-470`：TX done 读取 IRQ_STATUS，随后清 CMD_ENABLE、IRQ_CLEAR、CONTROL trigger，并清软件 `tcs_in_use`。
+- `rpmh-rsc.c:797-817`：debug 路径把 `STATUS` 解释为 IDLE/BUSY，把 IRQ status 的 TCS bit 解释为 COMPLETED/PENDING；若 `ISSUED` 已置位而 `COMPL` 未置位，则认为 accelerator 尚未响应。
+
+因此：
+
+| 证据 | 能证明 | 不能单独证明 |
+| --- | --- | --- |
+| CONTROL AMC/trigger 写入或回读 | 驱动执行了 trigger 相关操作；某些模式位状态 | 所有命令已被 AOSS 接受/完成，或其他客户端未使用 |
+| STATUS nonzero/zero | 该 TCS 当前 idle/busy 的硬件状态 | 空闲 TCS 属于哪个软件 owner；历史 ENABLE/ADDR 是否残留 |
+| CMD_ENABLE bit | 该 command slot 被启用/仍启用 | 命令已 issued、已 complete，或 cleanup 已完成 |
+| MSGID | 命令长度、write、response-request 等协议属性 | owner、generation、DDR 生效；`0x10108` 也不是事务 ID |
+| CMD_STATUS ISSUED | 命令已 issued 的协议状态 | 所有命令完成、cleanup、全局顺序、DDR 生效 |
+| CMD_STATUS COMPL | 该命令在 RSC/AOSS 协议层完成 | 其他 TCS/voter 完成、软件 cleanup、DDR 实际带宽测量 |
+| IRQ_STATUS TCS bit | 该 TCS 的 TX done/完成事件（按驱动解释） | 全局所有 writer、DDR 生效或软件租约已释放 |
+| cleanup rc / disabled 计数 | 执行者完成了自己的 disable/clear 步骤 | 全局 cleanup，或其他 client 的 TCS 也已清理 |
+
+对键盘现场的直接推论：六次 `status=00010101`、`polls=1`、`rc=0` 和本 TCS cleanup=1，支持“该键盘操作在所选 TCS0 上看到 issued/complete 并执行了本地清理”；**不支持**统一锁、硬件 owner、全局 generation、跨 voter 顺序、全局 RSC/DDR completion。
+
+## 6. 问题 5：如何区分空闲、残留、活动和他人使用的 TCS
+
+**只读 `CONTROL/ENABLED/STATUS` 不足以证明独占所有权。** 理由：
+
+- 硬件状态没有 software owner 字段（见问题 3）。
+- `CMD_ENABLE`、ADDR/DATA、STATUS 可能保留历史值；idle 不等于从未被使用，也不等于没有软件仍持有租约。
+- Linux 的“free”首先是 `!tcs_in_use`，不是仅看 STATUS；该位图对绕过 API 的写者无感知。
+- 未知 XNU/display/固件写者不会更新本软件的 registry。
+
+建议的分类模型（软件定义，不冒充硬件事实）：
+
+1. **空闲可分配**：当前 writer registry/lock 持有全局写锁；无未过期租约；session/topology 匹配；预期的 ENABLE/WAIT/trigger 已处于规定的非活动状态，或经授权的初始化/清理已完成；没有未知 writer。
+2. **历史残留**：命令字/ENABLE/STATUS 与当前 boot session 的任何租约和事务记录都不匹配，或来自旧 census/旧 sequence；只能标记 `HISTORY_OR_STALE_UNKNOWN`，不能直接当作可安全复用。
+3. **本租约活动**：存在当前 session 的有效 lease/transaction ID，且处于 selected/written/triggered/waiting 状态；硬件 STATUS/ISSUED/COMPL 与记录相符。
+4. **其他客户端活动或未知**：存在非本租约的 ENABLE/trigger/busy/issued 证据，或 registry 无法排除其他 writer。此时不得抢占、清理或 reuse。
+
+独占租约至少应包含：`boot_session`、`domain/drv/tcs`、`owner_id`、单调 `lease_id`、`software_ledger_generation`、selection 摘要、获取/过期状态、cleanup 状态和释放者。租约超时不能自动等同于硬件已完成；超时后应保持 retained/UNKNOWN，除非有独立的 quiesce 证据和明确恢复授权。
+
+## 7. 问题 6：BCM VCD、COMMIT/VALID、RPMh completion 与 DDR 生效
+
+**源码事实**：
+
+- `bcm-voter.c:44-54` 的 `cmp_vcd()` 按 `aux_data.vcd` 排序。
+- `bcm-voter.c:130-157`：`VALID` 在 vote_x/vote_y 均为 0 时清除；`COMMIT` 由调用参数设置；`wait` 只在 commit 且 voter 的 `tcs_wait` 包含该 bucket 时设置。
+- `bcm-voter.c:160-203`：同 VCD 分组，只有该 VCD 最后一条 BCM 命令设置 `commit=true`；这样同组命令在 COMMIT 前完成编程。
+- `bcm-voter.c:309-360`：commit 在 voter mutex 内排序并调用 `rpmh_write_batch()`；TX done 完成来自 RSC 完成路径。
+
+结论：
+
+- **VCD 是提交顺序/依赖分组编号，不是全局版本号。**
+- **COMMIT/VALID 是 BCM 命令数据中的控制位**：COMMIT 触发该 VCD 的提交，VALID 表示投票有效。
+- **RPMh completion 是 TCS/AOSS 传输完成证据**，说明命令协议路径完成；它不是 DDR 带宽的直接测量或端到端生效证明。
+- BCM 聚合/硬件投票可能最终影响 DDR/NoC，但固定源码没有提供“读取 DDR 实际 bandwidth 并与本次 commit 对比”的完成证据。
+
+软件 ledger generation/freshness 应这样定义，才能防重放而不冒充硬件代次：
+
+- `boot_session`：标识本次启动；不同 session 的 sequence/快照不得拼接。
+- `read_sequence`：同一 session 内单调递增的读取/日志顺序；旧 sequence、回退 sequence、重复 sequence 必须拒绝或归入 stale。
+- `software_ledger_generation`：每次聚合候选变化、client 请求变化或 floor/topology 更新时递增；提交前后必须比较，变化即不得发布成功。
+- `observed_software_generation`：快照产生时观察到的 ledger generation；必须与当前 ledger 相等。
+- `topology/cmd_db_generation`：命令库、BCM 映射、voter/domain 拓扑的内容版本（哈希/构建版本/显式快照 ID），与 ledger 分开保存。
+- `transaction_id`：单次提交的软件唯一 ID，用于关联 selection、MMIO trace、poll、IRQ 和 cleanup；不是硬件全局 ID。
+- `freshness`：`boot_session + read_sequence + software generation + topology ID + 读取完整性` 的联合分类，不是单独一个布尔硬件位。
+
+## 8. 问题 7：未来 yudi ddr_commit 与 stage31 的最小前置模型
+
+### 8.1 已知写者与锁域
+
+至少为每个写者记录：
+
+| 写者 | 已证据的入口/域 | 锁域状态 |
+| --- | --- | --- |
+| keyboard LDO probe | apps RSC DRV2、当前 TCS0 直写 | 未见统一锁；仅本操作 trace/cleanup |
+| stage40 census | apps DRV2 8 TCS × 16 CMD 只读 | 只读，不构成 owner 或租约 |
+| display/BCM voter | 独立 voter/可能独立 RSC DRV | 不得假设与 apps voter0 或键盘共锁；UNKNOWN |
+| Linux rpmh/rsc（若运行） | per-controller `drv->lock`、`cache_lock` | 不覆盖 XNU 直写；当前 XNU 是否存在等价物为 UNKNOWN |
+| 未来 GPU/ICC | `ddr_commit`/RSC command batch | 尚未接入统一 registry；不得声称已互斥 |
+
+### 8.2 独占 TCS 的分配/租约条件
+
+最小条件：
+
+1. 所有**已知**会访问同一 DRV/TCS 集合的写者都进入同一个 XNU 软件锁/租约 registry；若只覆盖键盘和 GPU，就只能声明这两者互斥，不能声明 display/全局互斥。
+2. 提交前确认 lease 空闲、session/topology 匹配、无未知 writer 警告、无同 ADDR 在途冲突。
+3. 选择并锁定唯一 TCS，记录 `drv/tcs/command_count/lease_id`；写入期间其他注册写者不得复用。
+4. 完成或明确 timeout/UNKNOWN 前不得释放 lease；cleanup 失败、generation 在发送后变化或提交状态未知时转入 retained。
+5. 只读 census 不能作为租约；旧命令字匹配只能证明历史内容关联，不能授予所有权。
+
+### 8.3 每次提交必须保存的证据
+
+```text
+boot_session, read_sequence, transaction_id, lease_id,
+software_ledger_generation, observed_software_generation,
+topology/cmd_db_generation, domain, drv, voter, tcs, bucket,
+selection_rc, expected_command_count,
+for each command index: MSGID, ADDR, DATA, ENABLE, WAIT,
+trigger_value/trigger_rc, first/final STATUS,
+issued/complete bit masks, polls, timeout_us,
+irq_status/irq_clear if used,
+submission class (NOT_SUBMITTED/SUBMITTED/UNKNOWN),
+transport_rc, cleanup performed/rc/disabled mask,
+before/after software generation, final lease state/retained flag
+```
+
+还必须保存命令字与当前 census/ledger 计划的匹配结果。键盘现场的 `census_command_word_mismatch` 说明：即使单次 MMIO 写成功，缺少“当前计划 → 当前命令字 → 当前 sequence”的绑定也不能被当前 census 接受。
+
+### 8.4 哪些未知项阻止什么
+
+**必须阻止 `ddr_commit` 成功或 CM3 release 的项**：
+
+- 无法证明本操作对应的 TCS/命令确实提交并完成，或 submission 为 UNKNOWN；
+- cleanup 失败、完成位不足、transport timeout、trigger 后状态不明；
+- 发送前后软件 ledger generation 变化、session 不符、sequence 回退、拓扑不匹配；
+- 当前聚合要求的命令计划与实际 MSGID/ADDR/DATA/ENABLE/WAIT 不一致；
+- 调用方把 pending/timeout/未知结果当作成功；
+- 需要全局/跨 voter 正确性，但统一锁和跨 voter 顺序未建立。
+
+**可以通过“自包含 + 独占租约 + 当前软件代次”限定的项**：
+
+- 不要求证明“硬件全局 generation 存在”；可用当前软件 ledger/topology generation 防止本软件旧状态重放。
+- 不要求枚举所有历史客户端，才能执行一个**明确限定于已登记写者和已租约 TCS 的实验性操作**；但报告必须写“known-writer scoped”，不能声称全局独占。
+- 不需要把其他 TCS 的历史残留全部清理，只要本 TCS 的选择、命令匹配、租约和活动状态可证，且不与本操作冲突。
+- 单次 TCS 完成可支持“本操作在该 TCS 上完成”的结论；不能外推为全局 DDR completion。
+
+对 stage31：若 `ddr_commit` 的目的只是满足 CM3 释放前的显式 DDR IB 门，则还必须有**本次 commit 与当前 GPU 请求的绑定及平台完成证据**。仅键盘六次写完成、旧 census 快照或 TCS0 STATUS/COMPL 不满足该条件。若无法证明全局 voter 聚合，只能把结论限制为“自包含已知写者范围内的传输完成”，并明确这不是绝对/全局 DDR 投票。
+
+## 9. 问题 8：“硬件全局 RSC generation”是否是不存在/不可读的门
+
+**结论：作为当前模型所要求的“HLOS 可读、全局、可观测的 RSC generation”，固定源码不支持其存在；继续要求 `rsc_generation_valid == OBSERVED && rsc_generation != 0` 会形成无证据可满足的门。** 但这不等于已证明硬件绝对没有任何未文档化 ID 寄存器，该项仍为 UNKNOWN。
+
+建议改名（本论仅建议，未改代码）：
+
+| 当前名称 | 建议名称 | 理由 |
+| --- | --- | --- |
+| `ledger_generation` | `software_ledger_generation` | 明确是本地聚合代次 |
+| `observed_generation` | `observed_software_generation` | 避免被读成硬件观测 |
+| `current_generation` | `current_software_generation` | 与 ledger 对应 |
+| `freshness` | `snapshot_freshness` / `evidence_freshness` | 表示 session/sequence/拓扑新鲜度 |
+| `ownership` | `lease_ownership_state` 或 `known_writer_lease_state` | 不冒充硬件 owner |
+| `unified_lock` | `known_writers_unified_lock_state` | 明确只覆盖已登记写者 |
+| `cross_voter_order` | `known_voter_order_state` | 不假设 display/apps 共锁 |
+| `rsc_generation` | 若无证据则删除/保持 UNKNOWN；若实际表示快照序号，改为 `rsc_snapshot_sequence` | 不把 read sequence 叫硬件代次 |
+| `rsc_generation_valid` | `rsc_generation_evidence_state` | 允许 UNKNOWN，而非强迫 OBSERVED |
+| `observed_topology` 相关字段 | `topology/cmd_db_revision` | 与每次事务 generation 分开 |
+
+在改名前，报告和日志应把 `rsc_generation=0` 解释为“无硬件 generation 证据/未定义”，而不是“硬件代次为 0”或“硬件代次校验失败”。
+
+## 10. 改造范围与验证条件（仅列出，不实施）
+
+若未来要建立真正统一的写者锁，需要：
+
+1. 在 XNU 侧定义所有相关 DRV/voter 的锁域和 owner registry，明确 apps DRV2、display voter、GPU/ICC 是否属于同一全局排序域。
+2. 将 keyboard、display、GPU/ICC、recovery/solver 等真实 MMIO 写入口全部改为经过同一 lock/lease API；不能只在 decoder 或日志中声明 `unified_lock=1`。
+3. 锁覆盖完整事务生命周期，包括超时后的 retained/quiesce；禁止在 UNKNOWN 状态下强行清 ENABLE、trigger 或复用 TCS。
+4. 用并发故障注入证明：两个注册写者不能同时持有同一 TCS；旧 session/旧 sequence/旧 ledger generation 不能被接受；发送后 generation 变化会 retain；cleanup 失败不会释放租约。
+5. 用只读审计和完整命令字匹配证明 lease 与当前计划一致；任何未知 writer 都使“全局 ownership/order”保持 UNKNOWN。
+6. DDR 生效若需更强结论，必须增加独立的 BCM/ICC 状态或 DDR 带宽证据；TCS completion 不能替代它。
+
+## 11. UNKNOWN 清单
+
+- 是否存在固定 Linux 驱动未使用的硬件 owner/generation/transaction-ID 寄存器。
+- 当前 XNU 是否有其他未登记的 apps/display/PMIC/AOSS/固件 RPMh 写者及其锁。
+- display 具体使用哪个 DRV/voter，是否与 apps voter0/TCS 集合存在硬件或软件顺序依赖。
+- stage40 census 的 16 条旧命令与六次键盘写之间的完整时间线；本轮只采用任务方提供的 mismatch 结论，未重新解析日志。
+- 六次键盘写之外是否有其他客户端在同一期间访问 TCS0。
+- 每个 BCM commit 完成后 DDR/NoC 的实际生效时间和可读取证明。
+- 键盘 `status=00010101` 中所有位的厂商完整语义；本审计只采用固定驱动对 ISSUED/COMPL 位的定义。
+- 未来 GPU/ICC 聚合是否应贡献绝对峰值、sum 或 max_peak，以及如何与 display/其他 client 共享 ledger。
+- 是否存在厂商要求的跨 voter 全局排序协议；固定 Linux voter 锁不能回答该硬件/固件策略问题。
