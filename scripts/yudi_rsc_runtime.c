@@ -135,7 +135,10 @@ int yudi_rsc_runtime_acquire(const YudiIccLeaseAcquire *acquire)
 {
     int rc = init_once();
     if (rc != 0) return rc;
-    if (!acquire || acquire->drv != YUDI_RSC_DRV_APPS)
+    if (!acquire) return YUDI_IL_ERR_INPUT;
+    if (acquire->purpose != YUDI_IL_PURPOSE_BOOT_LOCAL_MUTEX)
+        return YUDI_IL_ERR_PURPOSE;
+    if (acquire->drv != YUDI_RSC_DRV_APPS)
         return YUDI_IL_ERR_RUNTIME_DOMAIN;
     if (acquire->owner_id == 0 ||
         acquire->owner_id > YUDI_RSC_MAX_WRITERS)
