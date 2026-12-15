@@ -268,6 +268,17 @@ class WriterTraceTests(unittest.TestCase):
             writer_parser.parse_log(wrapped["stdout"], expect_six=False,
                                     allow_partial=True)
 
+    def test_post_vote_sleep_and_gpio_log_follow_lease_release(self):
+        source = (HERE / "YudiKeyboardProbe.cpp").read_text()
+        start = source.index("bool powerKeyboardSupplies()")
+        end = source.index("\nvoid driveOutput", start)
+        body = source[start:end]
+        release = body.index("keyboardLeaseRelease(allCleanup)")
+        sleep = body.index("IOSleep(20);")
+        gpio_log = body.index("supplies-on")
+        self.assertLess(release, sleep)
+        self.assertLess(release, gpio_log)
+
     def test_rsc_lock_off_on_preserves_mmio_and_releases_once(self):
         _, off = self.run_host("success", True, rsc_lock=False)
         _, on = self.run_host("success", True, rsc_lock=True)

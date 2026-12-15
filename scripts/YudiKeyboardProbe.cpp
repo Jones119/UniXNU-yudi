@@ -557,13 +557,6 @@ bool powerKeyboardSupplies()
 			allCleanup = false;
 			goto out;
 		}
-		IOSleep(20);
-		IOLog("yudi-keyboard: supplies-on io48=%u io49=%u status46=%u irq50=%u reset83=%u\n",
-		      rd(gTlmm.va, 48 * kTlmmStride + 4) & 1u,
-		      rd(gTlmm.va, 49 * kTlmmStride + 4) & 1u,
-		      rd(gTlmm.va, 46 * kTlmmStride + 4) & 1u,
-		      rd(gTlmm.va, 50 * kTlmmStride + 4) & 1u,
-		      rd(gTlmm.va, 83 * kTlmmStride + 4) & 1u);
 		result = true;
 		allCleanup = true;
 		goto out;
@@ -577,6 +570,15 @@ out:
 		 * missing cleanup to retain. */
 		(void)yudi_il_runtime_release(&gRscRuntime, gRscLeaseOwner, 1);
 		gRscLeaseHeld = false;
+	}
+	if (result) {
+		IOSleep(20);
+		IOLog("yudi-keyboard: supplies-on io48=%u io49=%u status46=%u irq50=%u reset83=%u\n",
+		      rd(gTlmm.va, 48 * kTlmmStride + 4) & 1u,
+		      rd(gTlmm.va, 49 * kTlmmStride + 4) & 1u,
+		      rd(gTlmm.va, 46 * kTlmmStride + 4) & 1u,
+		      rd(gTlmm.va, 50 * kTlmmStride + 4) & 1u,
+		      rd(gTlmm.va, 83 * kTlmmStride + 4) & 1u);
 	}
 	return result;
 }
