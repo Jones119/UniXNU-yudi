@@ -309,3 +309,25 @@ before/after software generation, final lease state/retained flag
 - 键盘 `status=00010101` 中所有位的厂商完整语义；本审计只采用固定驱动对 ISSUED/COMPL 位的定义。
 - 未来 GPU/ICC 聚合是否应贡献绝对峰值、sum 或 max_peak，以及如何与 display/其他 client 共享 ledger。
 - 是否存在厂商要求的跨 voter 全局排序协议；固定 Linux voter 锁不能回答该硬件/固件策略问题。
+
+## 12. R18 写者与锁上下文盘点（2026-12-15，源码离线）
+
+本节只盘点本仓 XNU 代码，不把固定 Linux 驱动中的锁当作 XNU 已持有。apps RSC 指 `0x17a20000`、DRV2、TCS offset `0xd00`、TCS stride `0x2a0`、CMD stride `0x14`；其他 DRV/display 不并入该锁域。
+
+| 文件/入口/线程 | 实际 RSC 范围与行为 | 现有锁 | 与键盘 TCS0–2 / 未来 ICC 的冲突 |
+| --- | --- | --- | --- |
+| `scripts/YudiKeyboardProbe.cpp::keyboardThread`，由 `yudi_keyboard_probe()` 用 `kernel_thread_start` 创建；`powerKeyboardSupplies()` 扫描 TCS0–2，`rpmhRegulatorWrite()` 写 WAIT/MSGID/ADDR/DATA/ENABLE/CONTROL、轮询 CMD_STATUS，成功后 DISABLE/WAIT_CLEAR/IRQ_CLEAR(`0xd08`)/CONTROL=0 | 六次完整单命令 LDO 事务；失败路径无成功 cleanup | 原实现无共享 RSC 锁 | **直接同域**；会占用扫描到的 TCS0–2，未来 ICC 也可能选择同一 TCS |
+| `scripts/YudiGpuPowerProbe.cpp::yudi_gpupwr_probe`，由 display 的 `yudi_gpu_power_thread` 经 `kernel_thread_start` 创建；`yudi_rsc_find_active_tcs()` 扫描 `YUDI_RSC_ACTIVE_TCS_COUNT`，随后 `yudi_rsc_send_single()` | 选择 ACTIVE TCS 后一次完整 CX ARC 写，含 trigger/poll 和成功 cleanup；不是只读 | 未见 apps RSC 共享锁 | **同 DRV、同 TCS0–2 冲突域，但尚未接入同一 lock entry**；不能被 keyboard registry 声称为已覆盖 |
+| `scripts/YudiGpuClockProbe.cpp::yudi_gpuclk_probe` 的 CX vote 前置路径；由 `yudi_gpu_clock_thread` 经 `kernel_thread_start` 创建，调用同样的 find/send helper | 与 GPU power 相同的一次 CX 写；后续 stage25/26/28/29/40 的 TCS/CMD snapshot 为只读 | CX vote 未见共享锁；只读 snapshot 无写锁 | **CX vote 是同域未接入写者**；只读扫描不占用 TCS，但可与并发事务读到变化中的状态 |
+| `scripts/yudi-gpu/yudi_icc.c::yudi_icc_send_batch` 与 `yudi_icc_commit.c::yudi_icc_commit_run` | 已有受控 batch/commit 核心和 fake transport 测试；本仓当前 XNU stage40 不调用真实 RPMh transport，`YudiIccCommitTransport.send_segment` 未安装 | 旧 provider/ledger 资格检查不等于 MMIO 互斥锁 | 未来真实 ICC commit **必须**在同一 apps DRV 锁内覆盖 selection、整批命令、trigger、poll、generation 检查和 cleanup；当前无真实发送 |
+| `scripts/yudi-gpu/yudi_icc_sampler.c`、`yudi_icc_census_probe.c`、stage40 emitter 及 GPU clock 的 RSC snapshot | 只读 geometry/control/status/enabled/wait/IRQ 和 CMD MSGID/ADDR/DATA/STATUS；`yudi_icc_sampler.c` 明确注释写操作不属于该文件 | 无写锁；census 要求只读 | 不选择/占用 TCS，不产生 MMIO 写；但不能把快照一致性等同于与其他写者互斥 |
+| `scripts/YudiDisplayProbe.cpp` | 未发现直接映射或写 `0xaf20000`/apps `0x17a20000` 的 display RSC 路径；display 自身 DPU/DSI/线程不属于本 RSC 锁域 | display 相关锁/工作循环需按各自模块另行核对 | **不得把 display voter1 或 `0xaf20000` 混入 apps DRV2 锁**；其真实 RPMh/其他 EE 访问仍 UNKNOWN |
+| 其他 OS、firmware、AOSS、PMIC、recovery/solver 或厂商客户端 | 本仓没有完整清单 | UNKNOWN | 仍是 global unknown；本盘点不声称其缺席 |
+
+**锁原语与上下文依据**：XNU Kernel.framework `IOKit/IOLocks.h` 声明 `IORecursiveLockAlloc/Lock/Unlock/HaveLock`。`IORecursiveLockLock` 在线程间阻塞等待，明确不得用于 interrupt level 或持有 spinlock 时；同线程递归获取由 `HaveLock` 检测并拒绝。`IOLockAlloc` 的普通 mutex 也有相同上下文限制，且递归加锁会死锁。键盘/GPU 入口均为 `kernel_thread_start` 线程，不是中断上下文；键盘 RSC 事务内只有 MMIO 读、`IODelay`、既有 poll 和 IOLog，不调用 I2C/GPIO/PMIC/BCM voter，因此选择**可阻塞的 `IORecursiveLock`**，不使用自旋锁。
+
+**锁顺序**：RSC 临界区内不得再获取 BCM voter、PMIC、I2C、GPU workloop/command gate 或其他可能反向获取 RSC 锁的对象。当前盘点未发现键盘/GPU CX 路径在持有这些锁时调用 RSC，但这不是对未知 XNU 客户端的全局证明。若未来某路径必须嵌套，应先单独证明全局顺序，不能在本 registry 内猜测。
+
+**事务边界**：键盘从 `powerKeyboardSupplies()` 的 TCS 扫描前 acquire，覆盖六次 LDO 写及各自 poll/cleanup，在第六次 summary/cleanup 后 release；之后的 `IOSleep(20)`、TLMM/GPIO、GENI I2C 和 HID 流程不持锁。单次超时后保持既有控制流：不新增 cleanup、不重置 TCS、不改变 MMIO；若没有完成 cleanup，lease 只能进入 `RETAINED_UNKNOWN` 语义，不能伪装为已释放成功。未来 ICC 必须以同一 DRV lock entry 覆盖完整 batch，而不是逐命令加锁。
+
+**未知写者对资格的影响**：GPU power/clock CX vote 属于“同一 apps DRV/TCS0–2 冲突域、但尚未使用该 lock entry”的已识别未登记写者，应记为 `SAME_DRV_UNREGISTERED_WRITER`，而不是 `UNKNOWN_NO_OTHER_WRITERS`。因此即使键盘 opt-in 锁工作正常，现有 scoped/global/stage31 eligibility 仍全部为 0；该开关只提供已接入键盘写者之间的软件互斥，不证明其他 EE、未知 XNU 写者、display 或硬件全局所有权。
