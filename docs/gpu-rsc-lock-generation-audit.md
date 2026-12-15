@@ -331,3 +331,142 @@ before/after software generation, final lease state/retained flag
 **事务边界**：键盘从 `powerKeyboardSupplies()` 的 TCS 扫描前 acquire，覆盖六次 LDO 写及各自 poll/cleanup，在第六次 summary/cleanup 后 release；之后的 `IOSleep(20)`、TLMM/GPIO、GENI I2C 和 HID 流程不持锁。单次超时后保持既有控制流：不新增 cleanup、不重置 TCS、不改变 MMIO；若没有完成 cleanup，lease 只能进入 `RETAINED_UNKNOWN` 语义，不能伪装为已释放成功。未来 ICC 必须以同一 DRV lock entry 覆盖完整 batch，而不是逐命令加锁。
 
 **未知写者对资格的影响**：GPU power/clock CX vote 属于“同一 apps DRV/TCS0–2 冲突域、但尚未使用该 lock entry”的已识别未登记写者，应记为 `SAME_DRV_UNREGISTERED_WRITER`，而不是 `UNKNOWN_NO_OTHER_WRITERS`。因此即使键盘 opt-in 锁工作正常，现有 scoped/global/stage31 eligibility 仍全部为 0；该开关只提供已接入键盘写者之间的软件互斥，不证明其他 EE、未知 XNU 写者、display 或硬件全局所有权。
+
+## 13. GPU writers and shared registry integration review（2026-12-15）
+
+### 13.1 范围、版本和证据等级
+
+本节是对当前工作树源码的独立复核，不实现锁接入。基线同步后 HEAD 为 `1e626426e5525dafc78be8f3069ecc1459033f33`。定位所用 blob：
+
+| 文件 | git blob |
+| --- | --- |
+| `scripts/YudiGpuPowerProbe.cpp` | `07416a616447eb6645ce31e7e07b318209a1e1b1` |
+| `scripts/YudiGpuClockProbe.cpp` | `5bd0c7d8ab84ac4c953bbebda47dd28f8050c66e` |
+| `scripts/YudiKeyboardProbe.cpp` | `bdae3cb2fd1804ce6774e544a2d746fea42583cc` |
+| `scripts/yudi-gpu/yudi_cx_power.c` | `4574dfe3fd1ff880cfc5349406f1506964bef0ca` |
+| `scripts/yudi-gpu/yudi_icc_lease.c` | `2f42ab66781d09efa7bca23189a6cd41239c2646` |
+| `scripts/yudi-gpu/yudi_icc_lease.h` | `40570f92c204833968ea549ee12d3dacd65961bc` |
+
+以下“源码事实”均指上述版本；“推断”只描述由调用关系得出的冲突/锁顺序风险。未做内核链接、真机并发或硬件实验，因此运行时是否实际重叠、其他 EE 是否同时访问仍为 UNKNOWN。
+
+### 13.2 GPU power 写者：`yudi_gpupwr_probe`
+
+**入口与线程（源码事实）**：
+
+- `scripts/YudiDisplayProbe.cpp:673-695` 的 `yudi_gpu_power_thread()` 调用 `yudi_gpupwr_probe()`；`yudiGpuPowerStart()` 经 `kernel_thread_start` 创建线程，且以 `gpuPowerThreadStarted` 防止本进程重复启动。
+- `YudiGpuPowerProbe.cpp:86-98`：由 `yudi-gpupwr` 启用；stage 1 为只读审计，stage 2/3 才进入 CX vote。stage 3 在 vote 后还执行 CX GDSC enable、`IOSleep(5000)` 和 collapse。
+- 该入口先执行可配置的 `IOSleep(delay * 1000)`（默认 120 s），随后 map GPUCC/RSC。睡眠不是锁内等待，也不能用来保证与键盘或 clock 串行。
+
+**实际 TCS/MMIO 写（源码事实）**：
+
+- `YudiGpuPowerProbe.cpp:18-19`：RSC base `0x17a20000`、size `0x10000`；`100-119` 建立 RSC `YudiMmio`。
+- `115-116` 只打印 TCS0–2 初态；`129` 调用 `yudi_rsc_find_active_tcs()`，`136` 调用 `yudi_rsc_send_single()`。
+- `yudi_cx_power.h:26-46`：TCS offset `0xd00`、stride `672`（`0x2a0`）、CMD stride `20`（`0x14`）、ACTIVE TCS count `3`；命令字地址 `0x30000`、data `6`（日志称 hlvl=6/vlvl=0x180）。
+- `yudi_cx_power.c:26-40`：扫描 **TCS0、1、2**，只检查 CONTROL 的 TRIGGER/AMC_ENABLE 位和 CMD_ENABLE；首个看似 idle 的 TCS 被选中。没有 owner、lease、`tcs_in_use` 或软件 registry 查询。
+- `42-80`：仅使用 **command 0**，依次写 WAIT_COMPLETE、MSGID `0x10108`、ADDR、DATA、CMD_ENABLE=1、CONTROL=AMC_ENABLE，再写 AMC_ENABLE|TRIGGER；随后最多 `5000 × 100 µs`（约 500 ms）轮询 CMD_STATUS 的 COMPLETE bit。
+- 成功时 `71-74` 清 CMD_ENABLE、WAIT_COMPLETE，向 `RSC offset 0xd00 + IRQ_CLEAR(0x08)` 写 `1u << tcs`，并将 CONTROL 写 0；随后返回 0。
+- 超时返回 `-5`，**不执行上述 cleanup**；注释明确“Timeout leaves registers untouched for postmortem”。`YudiGpuPowerProbe.cpp:137-139` 只记录 `vote-timeout` 和 rc，然后 goto out、释放 mapping；没有 retained lease、TCS quarantine 或统一失败登记。
+
+**结论**：GPU power stage 2/3 是 **apps RSC `0x17a20000` + DRV2 + TCS0–2 + command 0 的真实单命令写者**。它与键盘 TCS0–2 扫描及未来 ICC 的 TCS 选择属于同一冲突域；`0x30000` 也与键盘 LDO 地址不同，但 Linux `check_for_req_inflight()` 的同 ADDR 检查只是额外保护，**ADDR 不同并不意味着 TCS 可共享**，因为这里整 TCS 被占用且会写 ENABLE/CONTROL/IRQ_CLEAR。
+
+### 13.3 GPU clock CX vote：必须按 stage 分流，不能统称所有 `yudi-gpuclk`
+
+**共同写路径（源码事实）**：
+
+- `YudiDisplayProbe.cpp:697-715`：`yudi_gpu_clock_thread()` 调用 `yudi_gpuclk_probe()`，由 `yudiGpuClockStart()` 独立 `kernel_thread_start`；与 power 线程没有共同互斥。
+- `YudiGpuClockProbe.cpp:1583-1617`：stage 30、40、29、28、26、25、18、20 在各自分支直接 return，**不会执行后面的 RSC map/CX vote**。
+- `1643-1674`：其余获准进入共同路径的 stage map GPUCC/RSC，并立即调用同一个 `yudi_rsc_find_active_tcs()` + `yudi_rsc_send_single()`；失败即 goto out。每次 `yudi_gpuclk_probe()` 调用至多这一次 CX vote。
+- stage 21/22/23 在 `2285-2305` 调用 `runStage21Context` / `runStage22FirmwareLoad` / `runStage23Prepare`；后两者内部复用 `runStage21Context`，**不会递归调用 `yudi_gpuclk_probe()`，因此不会各自再做一次 RSC vote**。但它们所处的外层 stage 已经做过一次 CX vote。
+
+**按阶段分类**：
+
+| stage | RSC TCS 选择/写？ | 依据 |
+| --- | --- | --- |
+| 1–17、19、21、22、23、24（以及未提前 return 的其他合法值） | **是**，共同前置 CX vote 一次；后续 GPUCC/SMMU/firmware/PDC 行为各不同 | `YudiGpuClockProbe.cpp:1618-1690`、`2285-2312` |
+| 18、20 | **否**，分别在 `1614-1617` 进入离线 dry-run/内存审计并 return | 无共同 RSC map/vote |
+| 25、26、28、29 | **否**，在 `1606-1613` 进入只读 ICC/RSC/BCM audit 并 return | 不调用 `yudi_rsc_find_active_tcs/send_single` |
+| 30（含 `yudi-icc-display=1`） | **否**，`1593-1601` 进入 sessionized sampler 后 return | 只读 sampling |
+| 40 | **否**，`1602-1605` 进入 `yudi_icc_census_run()` 后 return | apps DRV2 只读 census |
+| 27 或 >30 且 !=40 | **否**，参数检查拒绝 | `1588-1591` |
+
+因此，stage25/26/28/29/30/40 的 TCS/CMD snapshot 是只读路径，**不计为 RSC 写者**；但它们可与正在进行的键盘/GPU 事务并发，读到过渡中的 CONTROL/ENABLE/MSGID/ADDR/DATA/STATUS，快照一致性不等于互斥。stage24 虽含只读 PDC/RSC/AO audit，但其外层仍先执行 CX vote，所以应归为写者。
+
+**现有锁/保留状态**：在 `YudiGpuClockProbe.cpp` 的 vote 路径中未见 `IORecursiveLock`、`YudiIccRuntime`、lease 或 retained 记录；它使用与 GPU power 相同的 helper，因此也没有超时后的 TCS quarantine。
+
+### 13.4 并发可能性与冲突范围（推断，未做运行时证明）
+
+- **推断**：`yudi-gpupwr` 与 `yudi-gpuclk` 同时设置时，两个独立线程可能同时执行 find/send；`yudi-kb` 键盘线程由 `YudiDisplayProbe.cpp:1310-1314` 另行启动，也可能与二者重叠。120 s 默认延时相同或相近并不能排除同时扫描。
+- **推断**：两个调用可能同时选中同一个“看似 idle”的 TCS，随后交错写 ADDR/DATA/ENABLE/CONTROL，并互相执行 IRQ_CLEAR/CONTROL=0；仅靠 `find_active_tcs()` 的两次只读检查不能形成原子 selection。
+- **冲突域边界**：只覆盖 apps `0x17a20000` DRV2 的 TCS0–2。不得把 display `0xaf20000`、其他 DRV、PDC/AO 或固定 Linux 的 `drv->lock` 并入同一把锁。其他 EE 是否共享同一 TCS/IRQ_CLEAR 仍 UNKNOWN。
+
+### 13.5 共享 runtime registry 的归属与链接现实
+
+**当前实现（源码事实）**：
+
+- 键盘的 `gRscLock`、`gRscRuntime`、`gRscLeaseOwner` 等是 `YudiKeyboardProbe.cpp:113-122` 的 translation-unit 全局；`keyboardRuntimeInit()` 在 `444-475` 分配自己的 `IORecursiveLock` 并调用 `yudi_il_runtime_init()`。
+- `yudi_icc_lease.c:29-42` 的 runtime 只是保存调用者提供的 `YudiIccRuntimeOps` 和状态；`51-102` 在 acquire 时调用 `ops->lock`，`123-143` 在 release 时调用 `ops->unlock`。**每个 `YudiIccRuntime` 实例有自己的状态；锁是否共享取决于 `ops.context` 是否指向同一把锁。**
+- `scripts/build-yudi-keyboard.py:73-87`：键盘 archive 只编译 `YudiKeyboardProbe.cpp` 与 `yudi_icc_lease.c`，注释明确“lease/runtime object is keyboard-only until other writers opt in”。
+- `scripts/build-yudi-gpu-power-probe.py:125-134`：power archive 只有 `YudiGpuPowerProbe.cpp` 和 `yudi_cx_power.c`。
+- `scripts/build-yudi-gpu-clock-probe.py:99-142`：clock archive 包含 `YudiGpuClockProbe.cpp`、`yudi_cx_power.c` 和 ICC 模型对象，但**不包含 `yudi_icc_lease.c`**，也没有键盘的 `gRscRuntime`。
+
+**为什么各自 static/global 锁无效（结论）**：不同 `.cpp/.c` 中的 `static` 或匿名命名空间锁是不同对象；即使都叫 `gRscLock`，也不会互斥。若 GPU 各自 `IORecursiveLockAlloc()`，得到的是不同锁。若直接 `extern` 键盘的 `gRscRuntime`，则把 GPU 绑定到键盘 archive 的初始化和链接存在性，键盘未链接/未启用时会失败，也会让 owner/session/retained 状态缺乏统一所有者。
+
+**建议的唯一归属（仅设计，不在本轮实现）**：
+
+1. 把**锁对象、唯一 `YudiIccRuntime` 实例、owner 注册表和 retained/TCS blocked 状态**放在独立的 XNU runtime 适配模块，例如未来的 `scripts/yudi-gpu/yudi_rsc_runtime_xnu.cpp`（或等价的 `yudi_icc_lease_xnu.cpp`）；纯状态机 `yudi_icc_lease.c` 保持无 OS 依赖。
+2. 不应继续把唯一实例放在 `YudiKeyboardProbe.cpp`。键盘、GPU power、GPU clock、未来 ICC 都只通过导出的 C 接口访问，例如（仅为接口形状建议）：
+   - `int yudi_rsc_runtime_xnu_init(void);`
+   - `YudiIccRuntime *yudi_rsc_runtime_xnu(void);`（或不暴露指针，提供 acquire/bind/release 包装）
+   - `int yudi_rsc_runtime_acquire(uint32_t owner_id, uint32_t tcs, ...);`
+   - `int yudi_rsc_runtime_bind_tcs(uint32_t tcs);`
+   - `int yudi_rsc_runtime_release(uint32_t owner_id, unsigned cleanup_complete);`
+3. 该适配模块及其 `yudi_icc_lease.o` 必须进入**所有相关候选共用且只链接一次的 archive/object 列表**。若 keyboard、clock 都继续各自打包同一份 `yudi_icc_lease.c`，最终可能出现重复强符号；若只有一方打包，则其他 archive 的 undefined 符号依赖最终链接顺序和 force-load 集合，必须显式验证。
+4. 初始化应在任何 writer 线程启动前完成一次，并用原子状态/一次性入口保证幂等；分配失败时所有需要锁的 TCS 写入口必须拒绝 MMIO 写。不能依赖“键盘 probe 恰好先运行”。
+5. teardown 不在 writer 线程仍可能运行时销毁锁或清零 registry。当前 display 只启动/释放线程引用，没有证据表明会 join 这些 probe 线程；因此在没有全部线程退出和 retained lease 处理前，合理策略是**启动期分配、生命周期保留到 boot 结束**，而不是引入未经验证的 deinit/销毁单例。
+
+**最终链接与符号门**：集成后应检查最终 kernel symbol table，而不仅是各 archive 编译成功：
+
+- `_yudi_rsc_runtime_xnu_*`（若采用该命名）和 `_yudi_il_runtime_*` 应只有一个强定义；
+- `_IORecursiveLockAlloc`、`_IORecursiveLockLock`、`_IORecursiveLockUnlock`、`_IORecursiveLockHaveLock` 的 undefined 引用应由 XNU Kernel.framework 解析；
+- `yudi_icc_lease.o` 不应在最终镜像中出现两份；检查 link map、archive staged 列表、`nm`/`llvm-nm` 的 defined/undefined 符号及重复符号错误；
+- `___stack_chk_fail/___stack_chk_guard` 等按现有 arm64 门处理，不得把 host 测试的 main/stdio 对象带入 kernel archive。
+
+### 13.6 锁顺序与事务边界
+
+**源码事实**：
+
+- GPU power/clock 的 RSC vote helper 内只有 MMIO 读写和 `IODelay` 轮询；未见在该函数内获取 GPUCC、SMMU、BCM voter、I2C/GPIO 或 HID 锁。
+- `yudi_cx_gdsc_enable/collapse` 操作 GPUCC，但不获取上述软件锁；power stage 3 的 5 s sleep 在 vote 返回之后。
+- stage21/22/23 在 vote 后进入 SMMU/firmware 流程；这些函数使用 mapping、SMMU kit 和平台回调，未见与 RSC registry 的嵌套。**调用者（display observer/thread）是否隐式持有其他锁，本轮没有完整证明，记为 UNKNOWN。**
+- 键盘当前实现已在 `powerKeyboardSupplies()` 的 `529` 获取 lease，覆盖扫描、bind、六次写和 cleanup，在 `567` release；`574-575` 的 `IOSleep(20)` 在 release 之后。`566` 的注释明确 GPIO/I2C 在锁外。
+
+**死锁判断（推断）**：若未来路径在持有 GPU workloop、display command gate、I2C/GPIO 或 BCM voter mutex 时再获取同一 RSC lock，而另一路径在 RSC lock 内获取这些对象，就可能形成反向等待。当前已审计的 RSC helper 不主动获取这些对象，因此**未发现现有 RSC 事务内的直接反向加锁证据**；但这不是对 display 调用上下文和未知客户端的全局证明。
+
+**建议的最小临界区**：
+
+- 从 `find_active_tcs()` 扫描前 acquire，覆盖 selection、重新检查、整次 `send_single()`（含 bounded MMIO poll）以及成功 cleanup；在函数返回后立即 release。
+- 不要把 CX GDSC enable/collapse、5 s hold、长 `IOSleep`、GPIO/I2C/HID、用户态等待、日志持久 flush 或后续 SMMU/firmware 阶段纳入 RSC lock。`IODelay(100 µs)` 的 bounded TCS poll 属于事务本身，可以保留；其他长等待必须移到锁外。
+- 对未来 ICC，锁必须覆盖整个 batch 的 selection、全部 command 写入、trigger、poll、generation 前后检查和 cleanup，不能逐命令反复加锁。
+- 超时或 UNKNOWN 时：释放 **mutex** 以便其他非冲突工作不被永久阻塞，但以 `cleanup_complete=0` release 当前 lease，并将已 bind 的 TCS 标记 `RETAINED`/blocked；不得为了恢复“看起来干净”而补写 ENABLE/CONTROL/IRQ_CLEAR 或抢占该 TCS。`find` 返回 `-2` 且尚未选择/写入时，可按无 TCS 事务的干净拒绝释放；若 selection 后状态不明，则按 UNKNOWN 处理。
+
+### 13.7 推荐接入顺序与 scoped 资格
+
+**建议顺序（仅建议，未实施）**：
+
+1. 先建立共享 runtime 适配层和唯一锁/registry，保持默认关闭；把键盘现有 `gRscLock/gRscRuntime` 改为使用该入口，但不改变其事务/超时语义。
+2. 接入 **GPU power** 的 stage2/3 路径：它只有一个 TCS 选择和一条命令，便于用 host fake 验证 acquire→bind→send→cleanup/retain。验证时必须同时禁用 GPU clock 和键盘写者。
+3. 接入 **GPU clock 共同 CX vote 调用点**，而不是逐个 stage 修改；这样所有会到达 `1671-1672` 的 stage 都自动受保护。验证 power 时禁用 clock，验证 clock 时禁用 power/键盘。
+4. 最后接未来真实 ICC batch；其命令更多且有 generation/cleanup，不能复用 `send_single` 的单命令边界。
+
+**能否只先接 power**：可以把它作为隔离的最小验证步骤，但**不能在 clock 仍使用独立路径时宣称 `same_drv_unregistered_writers=0`**。若目标是消除该计数并满足 known-writer scoped，键盘、GPU power、GPU clock 三个已识别同 DRV 写者都必须 `uses_same_lock_entry=1`；未来真实 ICC 发送入口也必须加入。代码提交可以分步，启用并行实验应等三者全部接入后。
+
+**接入前的运行限制**：`yudi-rsc-lock=1` 只对键盘有效。GPU power stage2/3、GPU clock 的 1–17/19/21–24 等共同 CX vote 阶段不应与键盘写阶段依赖该开关并行；stage25/26/28/29/30/40 虽为只读，也不应被当作“已获得一致快照或 owner 证明”。不要为了验证锁而启用危险 GPU stage 或进行设备操作。
+
+**仍使 global ownership / cross-voter order 保持 UNKNOWN 的写者**：
+
+- display 的其他 RPMh/BCM 路径及 `0xaf20000` DRV/voter；
+- 其他 XNU 直接 RSC 写者、recovery/solver/fast-path、PMIC/regulator 客户端；
+- AOSS、固件、其他 EE/OS 或厂商 agent；
+- 未枚举的 IRQ clear/control 访问者。
+
+因此，`known-writer scoped` 只有在**注册表内所有已识别同 DRV 写者**（当前至少键盘、GPU power、GPU clock，以及启用后的 ICC 真发送）都使用同一 lock entry、lease 状态与实际 TCS 一致时才成立；它仍不等于 global ownership、全局跨 voter 顺序或硬件 generation。
