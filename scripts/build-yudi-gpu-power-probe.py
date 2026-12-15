@@ -15,10 +15,83 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build/yudi-gpu-power-probe'
 RECORD = 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json'
 FLAG = '-Wl,-force_load,{tree}/build/yudi-gpu-power-probe/libYudiGpuPowerProbe.a'
+EXPECTED_RUNTIME_SYMBOLS = {
+    '_yudi_rsc_runtime_initialize',
+    '_yudi_rsc_runtime_init_state',
+    '_yudi_rsc_runtime_register_writer',
+    '_yudi_rsc_runtime_acquire',
+    '_yudi_rsc_runtime_bind',
+    '_yudi_rsc_runtime_release',
+    '_yudi_rsc_runtime_abandon_after_release_failure',
+    '_yudi_rsc_runtime_tcs_available',
+    '_yudi_rsc_runtime_snapshot',
+}
+ALLOWED_UNDEFINED_SYMBOLS = {
+    '_IODelay', '_IOLog', '_IOSleep', '_PE_parse_boot_argn',
+    '__ZN14IODeviceMemory9withRangeEyy', '_bootsessionuuid_string',
+    '___stack_chk_fail', '___stack_chk_guard',
+    '_yudi_cx_gdsc_enable', '_yudi_cx_gdsc_collapse',
+    '_yudi_il_parse_session', '_yudi_rsc_cmd_reg',
+    '_yudi_rsc_find_active_tcs', '_yudi_rsc_find_active_tcs_filtered',
+    '_yudi_rsc_send_single', '_yudi_rsc_tcs_reg',
+} | EXPECTED_RUNTIME_SYMBOLS
+FORBIDDEN_SYMBOL_PARTS = (
+    'pthread', 'test_yudi', 'test-iokit', 'yudi_keyboard_host',
+    'yudi_power_host', '__wrap_', '__real_',
+)
 
 
 def fail(message: str) -> None:
     raise SystemExit(f'build-yudi-gpu-power-probe: {message}')
+
+
+def parse_undefined_symbols(stdout: str, returncode: int = 0,
+                            stderr: str = '') -> set[str]:
+    """Parse only real undefined nm rows and require a complete report.
+
+    `llvm-nm -u` prints bare names; other variants print `U name`.  Defined
+    T/t/D/d/B/b/R/r rows are never accepted as evidence of an undefined symbol.
+    """
+    if returncode != 0:
+        raise ValueError(f'llvm-nm failed rc={returncode}: {stderr[-500:]}')
+    if not stdout or not stdout.strip():
+        raise ValueError('empty llvm-nm undefined-symbol report')
+    symbols: set[str] = set()
+    for raw in stdout.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.endswith(':'):
+            raise ValueError(f'archive header is not an undefined row: {line!r}')
+        fields = line.split()
+        if len(fields) == 1:
+            symbol = fields[0]
+        elif len(fields) == 2 and fields[0] == 'U':
+            symbol = fields[1]
+        else:
+            raise ValueError(f'unparseable llvm-nm row: {raw!r}')
+        if not re.fullmatch(r'[A-Za-z_$][A-Za-z0-9_$.]*', symbol):
+            raise ValueError(f'invalid symbol name: {raw!r}')
+        if any(part in symbol for part in FORBIDDEN_SYMBOL_PARTS):
+            raise ValueError(f'forbidden host/test symbol: {symbol}')
+        symbols.add(symbol)
+    missing = EXPECTED_RUNTIME_SYMBOLS - symbols
+    if missing:
+        raise ValueError(f'missing required runtime ABI references: {sorted(missing)}')
+    if '_yudi_il_parse_session' not in symbols:
+        raise ValueError('missing required _yudi_il_parse_session reference')
+    unexpected = symbols - ALLOWED_UNDEFINED_SYMBOLS
+    if unexpected:
+        raise ValueError(f'unexpected power undefined symbols: {sorted(unexpected)}')
+    return symbols
+
+
+def inspect_undefined_symbols(object_path: Path) -> set[str]:
+    if not object_path.is_file():
+        raise ValueError(f'missing object/report: {object_path}')
+    result = subprocess.run(['xcrun', 'llvm-nm', '-u', str(object_path)],
+                            capture_output=True, text=True)
+    return parse_undefined_symbols(result.stdout, result.returncode, result.stderr)
 
 
 def sha256(path: Path) -> str:
@@ -133,39 +206,12 @@ def main() -> int:
     archive = OUT / 'libYudiGpuPowerProbe.a'
     archive.unlink(missing_ok=True)
     subprocess.run(['xcrun', 'ar', 'rcs', str(archive), *map(str, objects)], check=True)
-    # llvm-nm -u prints bare symbol names; some nm variants print a leading U.
-    undefined_lines = subprocess.run(
-        ['xcrun', 'llvm-nm', '-u', str(OUT / 'YudiGpuPowerProbe.o')],
-        check=True, capture_output=True, text=True).stdout.splitlines()
-    undefined_symbols = [line.split()[-1] for line in undefined_lines
-                         if line.split() and not line.endswith(':')]
-    runtime_symbols = [symbol for symbol in undefined_symbols
-                       if symbol.startswith('_yudi_rsc_runtime_')]
-    expected_runtime = {
-        '_yudi_rsc_runtime_initialize',
-        '_yudi_rsc_runtime_init_state',
-        '_yudi_rsc_runtime_register_writer',
-        '_yudi_rsc_runtime_acquire',
-        '_yudi_rsc_runtime_bind',
-        '_yudi_rsc_runtime_release',
-        '_yudi_rsc_runtime_abandon_after_release_failure',
-        '_yudi_rsc_runtime_tcs_available',
-        '_yudi_rsc_runtime_snapshot',
-    }
-    if not set(runtime_symbols) <= expected_runtime:
-        fail(f'unexpected shared runtime symbols: {runtime_symbols}')
-    allowed = {
-        '_IODelay', '_IOLog', '_IOSleep', '_PE_parse_boot_argn',
-        '__ZN14IODeviceMemory9withRangeEyy', '_bootsessionuuid_string',
-        '___stack_chk_fail', '___stack_chk_guard',
-        '_yudi_cx_gdsc_enable', '_yudi_cx_gdsc_collapse',
-        '_yudi_il_parse_session', '_yudi_rsc_cmd_reg',
-        '_yudi_rsc_find_active_tcs', '_yudi_rsc_find_active_tcs_filtered',
-        '_yudi_rsc_send_single', '_yudi_rsc_tcs_reg',
-    } | expected_runtime
-    actual = set(undefined_symbols)
-    if actual - allowed:
-        fail(f'unexpected power undefined symbols: {sorted(actual - allowed)}')
+    try:
+        undefined = inspect_undefined_symbols(OUT / 'YudiGpuPowerProbe.o')
+    except (OSError, ValueError) as error:
+        fail(f'undefined-symbol report rejected: {error}')
+    runtime_symbols = sorted(symbol for symbol in undefined
+                             if symbol.startswith('_yudi_rsc_runtime_'))
     for name in ('yudi_icc_lease.o', 'yudi_rsc_runtime.o',
                  'yudi_rsc_runtime_xnu.o', 'test_yudi_rsc_shared.o'):
         if name in subprocess.run(['xcrun', 'ar', 't', str(archive)],

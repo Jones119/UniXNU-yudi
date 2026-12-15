@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import importlib.util
 import re
 import tomllib
 import unittest
@@ -10,6 +11,14 @@ PROBE = ROOT / 'scripts/YudiGpuPowerProbe.cpp'
 HEADER = ROOT / 'scripts/yudi-gpu/yudi_cx_power.h'
 BUILDER = ROOT / 'scripts/build-yudi-gpu-power-probe.py'
 BOARD = ROOT / 'board.toml'
+SPEC = importlib.util.spec_from_file_location('power_builder', BUILDER)
+power_builder = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(power_builder)
+
+
+def valid_nm_report() -> str:
+    symbols = power_builder.ALLOWED_UNDEFINED_SYMBOLS
+    return ''.join(f'U {symbol}\n' for symbol in sorted(symbols))
 
 
 class GpuPowerGateTests(unittest.TestCase):
@@ -23,8 +32,8 @@ class GpuPowerGateTests(unittest.TestCase):
         text = BUILDER.read_text()
         self.assertIn('libYudiGpuPowerProbe.a', text)
         self.assertIn('--enable-link', text)
-        self.assertIn('undefined_symbols', text)
-        self.assertIn('actual - allowed', text)
+        self.assertIn('parse_undefined_symbols', text)
+        self.assertIn('EXPECTED_RUNTIME_SYMBOLS - symbols', text)
         self.assertNotIn("(ROOT / 'board.toml')", text)
 
     def test_display_weak_hook_and_default_off_start(self):
@@ -61,6 +70,52 @@ class GpuPowerGateTests(unittest.TestCase):
     def test_read_log_filter(self):
         reader = (ROOT / 'scripts/read-yudi-log.py').read_text()
         self.assertIn("'yudi-gpupwr:'", reader)
+
+
+class UndefinedSymbolReportTests(unittest.TestCase):
+    def assert_rejected(self, stdout, **kwargs):
+        with self.assertRaises(ValueError):
+            power_builder.parse_undefined_symbols(stdout, **kwargs)
+
+    def test_empty_or_whitespace_report_fails(self):
+        self.assert_rejected('')
+        self.assert_rejected('  \n\t\n')
+
+    def test_defined_t_rows_cannot_satisfy_undefined_requirements(self):
+        report = valid_nm_report().replace('U ', 'T ')
+        self.assert_rejected(report)
+        only_t = '0000000000000000 T _yudi_rsc_runtime_acquire\n'
+        self.assert_rejected(only_t)
+
+    def test_missing_one_runtime_abi_fails(self):
+        symbol = '_yudi_rsc_runtime_bind'
+        report = valid_nm_report().replace(f'U {symbol}\n', '')
+        self.assert_rejected(report)
+
+    def test_garbage_and_archive_header_fail(self):
+        self.assert_rejected('not-an-nm-row\n')
+        self.assert_rejected('YudiGpuPowerProbe.o:\n' + valid_nm_report())
+
+    def test_nm_failure_and_missing_object_fail(self):
+        self.assert_rejected(valid_nm_report(), returncode=1,
+                             stderr='malformed object')
+        with self.assertRaises(ValueError):
+            power_builder.inspect_undefined_symbols(
+                ROOT / 'build/yudi-gpu-power-probe/does-not-exist.o')
+
+    def test_complete_bare_and_u_prefixed_reports_pass(self):
+        bare = valid_nm_report().replace('U ', '')
+        parsed = power_builder.parse_undefined_symbols(bare)
+        self.assertEqual(parsed, power_builder.ALLOWED_UNDEFINED_SYMBOLS)
+        parsed_u = power_builder.parse_undefined_symbols(valid_nm_report())
+        self.assertEqual(len(parsed_u & power_builder.EXPECTED_RUNTIME_SYMBOLS), 9)
+        self.assertIn('_yudi_il_parse_session', parsed_u)
+
+    def test_host_pthread_and_test_symbols_are_rejected(self):
+        report = valid_nm_report() + 'U pthread_mutex_lock\n'
+        self.assert_rejected(report)
+        report = valid_nm_report() + 'U __wrap_yudi_rsc_runtime_bind\n'
+        self.assert_rejected(report)
 
 
 if __name__ == '__main__':
