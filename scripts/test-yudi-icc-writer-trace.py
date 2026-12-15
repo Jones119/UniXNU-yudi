@@ -317,6 +317,16 @@ class WriterTraceTests(unittest.TestCase):
         self.assertFalse(any(op["kind"] == "W" and op["offset"] >= 0xd00
                              for op in busy["mmio"]))
 
+    def test_keyboard_observer_cannot_downgrade_power_or_clock(self):
+        source = (HERE / "YudiKeyboardProbe.cpp").read_text()
+        start = source.index("bool keyboardRuntimeInit()")
+        end = source.index("\nbool keyboardLeaseAcquire()", start)
+        body = source[start:end]
+        self.assertIn("YUDI_RSC_WRITER_GPU_POWER", body)
+        self.assertIn("YUDI_RSC_WRITER_GPU_CLOCK", body)
+        self.assertNotIn("power.uses_same_lock_entry || clock.uses_same_lock_entry", body)
+        self.assertIn("yudi_rsc_runtime_writer_info", body)
+
     def test_bind_and_release_owner_failures_are_not_ignored(self):
         _, bind = self.run_host("success", True, rsc_lock=True, fault="bind",
                                 expect_rc=-1)

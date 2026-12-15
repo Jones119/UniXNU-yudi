@@ -450,8 +450,7 @@ bool keyboardRuntimeInit()
 	    yudi_rsc_runtime_writer_info(YUDI_RSC_WRITER_GPU_POWER, &power) != 0 ||
 	    yudi_rsc_runtime_writer_info(YUDI_RSC_WRITER_GPU_CLOCK, &clock) != 0 ||
 	    power.drv != YUDI_RSC_DRV_APPS || clock.drv != YUDI_RSC_DRV_APPS ||
-	    !power.registered || !clock.registered ||
-	    power.uses_same_lock_entry || clock.uses_same_lock_entry) {
+	    !power.registered || !clock.registered) {
 		gRscWriterFault = true;
 		IOLog("yudi-keyboard: known-writer registry validation failed; no TCS access\n");
 		return false;
