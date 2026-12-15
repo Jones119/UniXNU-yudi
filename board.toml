@@ -68,6 +68,9 @@ archives = [
   # M1 power input evidence: read-only AOP command-db parser behind
   # yudi-cmddb=1. Not an RPMh provider and no voting/message path.
   "build-yudi-cmddb-probe.py",
+  # Shared apps RSC DRV2 lease/lock runtime. Must precede every keyboard/GPU
+  # consumer; GPU power/clock do not reference it until their own opt-in lands.
+  "build-yudi-rsc-runtime.py",
   # M2 gated CX power experiment: independent archive, yudi-gpupwr=1 audit,
   # =2 one cx.lvl ARC vote, =3 CX GDSC with timed restore. No GX/BCR/GMU.
   "build-yudi-gpu-power-probe.py",

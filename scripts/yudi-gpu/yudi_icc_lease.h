@@ -281,7 +281,8 @@ int yudi_il_runtime_init(YudiIccRuntime *rt, uint32_t lock_domain,
  * the keyboard scan interval; bind_tcs records the selected TCS afterward. */
 int yudi_il_runtime_acquire(YudiIccRuntime *rt,
                             const YudiIccLeaseAcquire *acquire);
-int yudi_il_runtime_bind_tcs(YudiIccRuntime *rt, uint32_t tcs);
+int yudi_il_runtime_bind_tcs(YudiIccRuntime *rt, uint32_t owner_id,
+                             uint32_t tcs);
 
 /* cleanup_complete=1 performs exactly one clean release. 0 releases the
  * mutual-exclusion lock but retains/quarantines the selected TCS and lease. */

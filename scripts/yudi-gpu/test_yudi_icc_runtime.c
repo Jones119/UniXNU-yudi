@@ -100,7 +100,7 @@ static void test_init_and_acquire_release(void)
     assert(lock.locked && lock.lock_calls == 1);
     assert(yudi_il_runtime_acquire(&rt, &a) == YUDI_IL_ERR_RUNTIME_NESTED);
     assert(rt.duplicate_acquire == 1);
-    assert(yudi_il_runtime_bind_tcs(&rt, 0) == YUDI_IL_OK);
+    assert(yudi_il_runtime_bind_tcs(&rt, 1, 0) == YUDI_IL_OK);
     assert(rt.tcs == 0);
     assert(yudi_il_runtime_release(&rt, 1, 1) == YUDI_IL_OK);
     assert(rt.state == YUDI_IL_LEASE_RELEASED);
@@ -155,7 +155,7 @@ static void test_retained_timeout_blocks_tcs_reuse(void)
 
     a = request(2, YUDI_IL_TCS_ANY);
     assert(yudi_il_runtime_acquire(&rt, &a) == YUDI_IL_OK);
-    assert(yudi_il_runtime_bind_tcs(&rt, 0) == YUDI_IL_ERR_RUNTIME_TCS_RETAINED);
+    assert(yudi_il_runtime_bind_tcs(&rt, 2, 0) == YUDI_IL_ERR_RUNTIME_TCS_RETAINED);
     assert(yudi_il_runtime_release(&rt, 2, 1) == YUDI_IL_OK);
     assert(pthread_mutex_destroy(&lock.mutex) == 0);
 }

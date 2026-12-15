@@ -8,7 +8,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build/yudi-keyboard'
 CPP_RECORD = 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json'
-C_RECORD = 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/osfmk/DEVELOPMENT/startup.o.json'
 
 
 def fail(message):
@@ -68,18 +67,16 @@ def compile_source(record, source, output, include):
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     cpp_record = load_record(ROOT / CPP_RECORD)
-    c_record = load_record(ROOT / C_RECORD)
     include = [ROOT / 'scripts']
     sources = [ROOT / 'scripts/YudiKeyboardProbe.cpp', ROOT / 'scripts/GeniI2c.c',
                ROOT / 'scripts/NanosicFrame.h',
-               ROOT / 'scripts/yudi-gpu/yudi_icc_lease.c']
+               ROOT / 'scripts/yudi_rsc_runtime.h']
     # GeniI2c.c is already force-loaded by libYudiBacklight.a; a second copy in
     # this archive would produce duplicate global symbols at the kernel link.
-    # The lease/runtime object is keyboard-only until other writers opt in.
+    # The lease/runtime object lives only in libYudiRscRuntime.a; keyboard must
+    # never carry a second copy that could become a separate singleton.
     objects = [
         compile_source(cpp_record, sources[0], OUT / 'YudiKeyboardProbe.o',
-                       include + [ROOT / 'scripts/yudi-gpu']),
-        compile_source(c_record, sources[3], OUT / 'yudi_icc_lease.o',
                        include + [ROOT / 'scripts/yudi-gpu']),
     ]
     archive = OUT / 'libYudiKeyboard.a'

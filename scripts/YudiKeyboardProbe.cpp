@@ -505,7 +505,7 @@ bool keyboardLeaseBind(unsigned tcs)
 {
 	if (!gRscLockEnabled) return true;
 	if (!gRscLeaseHeld) return false;
-	return yudi_il_runtime_bind_tcs(&gRscRuntime, tcs) == 0;
+	return yudi_il_runtime_bind_tcs(&gRscRuntime, gRscLeaseOwner, tcs) == 0;
 }
 
 void keyboardLeaseRelease(bool cleanupComplete)
