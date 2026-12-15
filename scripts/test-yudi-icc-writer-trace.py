@@ -32,7 +32,8 @@ def build_harness(directory: Path) -> Path:
         raise unittest.SkipTest("clang++ required")
     output = directory / "keyboard-writer-host"
     sources = [HERE / "test_yudi_keyboard_writer_host.cpp",
-               HERE / "YudiKeyboardProbe.cpp", HERE / "GeniI2c.c"]
+               HERE / "YudiKeyboardProbe.cpp", HERE / "GeniI2c.c",
+               HERE / "yudi-gpu/yudi_icc_lease.c"]
     cmd = [clang, "-std=c++17", "-Wall", "-Wextra", "-Werror",
            "-Wno-deprecated-declarations", "-Wno-unused-parameter",
            "-Wno-c99-designator", "-Wno-reorder-init-list",
@@ -40,7 +41,7 @@ def build_harness(directory: Path) -> Path:
            "-I", str(HERE), "-I", str(HERE / "yudi-gpu"),
            "-I", str(HERE / "test-iokit/include"),
            "-I", str(HERE / "yudi-gpu/test-iokit/include"),
-           "-x", "c++", *map(str, sources), "-o", str(output)]
+           "-x", "c++", *map(str, sources), "-pthread", "-o", str(output)]
     proc = subprocess.run(cmd, text=True, capture_output=True)
     if proc.returncode:
         raise AssertionError(proc.stderr)
@@ -57,14 +58,20 @@ class WriterTraceTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.temp.cleanup()
 
-    def run_host(self, mode: str, trace: bool = True, interleave: bool = False):
+    def run_host(self, mode: str, trace: bool = True, interleave: bool = False,
+                 rsc_lock: bool | None = None, all_busy: bool = False,
+                 expect_rc: int = 0):
         env = os.environ.copy()
         if interleave:
             env["YUDI_KB_HOST_INTERLEAVE"] = "1"
+        if rsc_lock is not None:
+            env["YUDI_KB_HOST_LOCK"] = "1" if rsc_lock else "0"
+        if all_busy:
+            env["YUDI_KB_HOST_ALL_BUSY"] = "1"
         proc = subprocess.run([str(self.binary), mode, "1" if trace else "0"],
                               text=True, capture_output=True, timeout=30, env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("HARNESS_RC=0", proc.stderr)
+        self.assertIn(f"HARNESS_RC={expect_rc}", proc.stderr)
         payload = json.loads(proc.stderr.split("HARNESS_JSON=", 1)[1])
         payload["stdout"] = proc.stdout
         return proc, payload
@@ -260,6 +267,41 @@ class WriterTraceTests(unittest.TestCase):
         with self.assertRaises(writer_parser.ParseError):
             writer_parser.parse_log(wrapped["stdout"], expect_six=False,
                                     allow_partial=True)
+
+    def test_rsc_lock_off_on_preserves_mmio_and_releases_once(self):
+        _, off = self.run_host("success", True, rsc_lock=False)
+        _, on = self.run_host("success", True, rsc_lock=True)
+        self.assertEqual(on["mmio"], off["mmio"])
+        self.assertEqual(on["delays"], off["delays"])
+        self.assertEqual(on["legacy"], off["legacy"])
+        self.assertEqual(off["rsc_lock_calls"], 0)
+        self.assertEqual(on["rsc_lock_calls"], 1)
+        self.assertEqual(on["rsc_unlock_calls"], 1)
+        self.assertEqual(on["rsc_locked"], 0)
+        self.assertEqual(on["lease_state"], 4)  # RELEASED
+        self.assertEqual(on["lease_releases"], 1)
+        self.assertEqual(on["lease_retained"], 0)
+
+        _, timeout_off = self.run_host("timeout", True, rsc_lock=False)
+        _, timeout_on = self.run_host("timeout", True, rsc_lock=True)
+        self.assertEqual(timeout_on["mmio"], timeout_off["mmio"])
+        self.assertEqual(timeout_on["delays"], timeout_off["delays"])
+        self.assertEqual(timeout_on["rsc_lock_calls"], 1)
+        self.assertEqual(timeout_on["rsc_unlock_calls"], 1)
+        self.assertEqual(timeout_on["rsc_locked"], 0)
+        self.assertEqual(timeout_on["lease_state"], 7)  # RETAINED
+        self.assertEqual(timeout_on["lease_releases"], 0)
+        self.assertEqual(timeout_on["lease_retained"], 1)
+
+        _, busy = self.run_host("success", True, rsc_lock=True, all_busy=True,
+                                expect_rc=-1)
+        self.assertEqual(busy["rsc_lock_calls"], 1)
+        self.assertEqual(busy["rsc_unlock_calls"], 1)
+        self.assertEqual(busy["lease_state"], 4)
+        self.assertEqual(busy["lease_releases"], 1)
+        self.assertEqual(busy["lease_retained"], 0)
+        self.assertFalse(any(op["kind"] == "W" and op["offset"] >= 0xd00
+                             for op in busy["mmio"]))
 
     def test_success_mmio_sequence_identical_trace_off_on(self):
         off, a = self.run_host("success", False)

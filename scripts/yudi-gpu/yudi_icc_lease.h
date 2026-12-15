@@ -45,9 +45,19 @@ enum {
     YUDI_IL_ERR_LEASE_CONFLICT = -127,
     YUDI_IL_ERR_LOCK = -128,
     YUDI_IL_ERR_UNKNOWN_WRITER = -129,
+    YUDI_IL_ERR_SAME_DRV_UNREGISTERED = -132,
     YUDI_IL_ERR_COMMAND_MISMATCH = -130,
     YUDI_IL_ERR_TRANSACTION = -131,
+    YUDI_IL_ERR_RUNTIME_UNINITIALIZED = -140,
+    YUDI_IL_ERR_RUNTIME_DOMAIN = -141,
+    YUDI_IL_ERR_RUNTIME_NESTED = -142,
+    YUDI_IL_ERR_RUNTIME_OWNER = -143,
+    YUDI_IL_ERR_RUNTIME_RELEASE = -144,
+    YUDI_IL_ERR_RUNTIME_TCS_RETAINED = -145,
 };
+
+#define YUDI_IL_TCS_COUNT 3
+#define YUDI_IL_TCS_ANY 0xFFFFFFFFu
 
 typedef enum {
     YUDI_IL_SCOPE_KNOWN_WRITERS = 1,
@@ -62,6 +72,7 @@ typedef enum {
     YUDI_IL_LEASE_RELEASED = 4,
     YUDI_IL_LEASE_EXPIRED = 5,
     YUDI_IL_LEASE_LOST = 6,
+    YUDI_IL_LEASE_RETAINED = 7,
 } YudiIccLeaseState;
 
 typedef enum {
@@ -167,6 +178,9 @@ typedef struct {
     YudiIccSharedLockState shared_lock_state;
     YudiIccLockEvidence shared_lock_evidence;
     YudiIccUnknownWriters unknown_writers;
+    /* Known XNU writers in this DRV/TCS conflict domain that have not entered
+     * this registry. They are distinct from global unknown EE/other clients. */
+    uint32_t same_drv_unregistered_writers;
 
     YudiIccLeaseCommand commands[YUDI_IL_MAX_COMMANDS];
     uint32_t command_count;
@@ -214,6 +228,66 @@ typedef struct {
     uint64_t current_software_generation;
     unsigned initialized;
 } YudiIccLeaseModel;
+
+/* Platform mutex callbacks. Production supplies IORecursiveLock; host tests
+ * supply pthread. The registry never spins and never allocates a lock here. */
+typedef struct {
+    void *context;
+    void (*lock)(void *context);
+    void (*unlock)(void *context);
+    unsigned (*have_lock)(void *context);
+} YudiIccRuntimeOps;
+
+typedef struct {
+    uint8_t session[YUDI_IL_SESSION_BYTES];
+    uint32_t drv;
+    uint32_t owner_id;
+    uint64_t software_generation;
+    uint64_t transaction_hash;
+    uint32_t tcs;
+    uint64_t now;
+    uint64_t expires_at;
+    unsigned conflicting;
+} YudiIccLeaseAcquire;
+
+typedef struct {
+    unsigned initialized;
+    uint32_t lock_domain;
+    uint32_t drv;
+    YudiIccRuntimeOps ops;
+
+    YudiIccLeaseState state;
+    uint64_t lease_id;
+    uint32_t owner_id;
+    uint32_t tcs;
+    uint8_t session[YUDI_IL_SESSION_BYTES];
+    uint64_t software_generation;
+    uint64_t transaction_hash;
+    uint64_t expires_at;
+
+    unsigned duplicate_acquire;
+    unsigned conflicts;
+    unsigned expired_or_lost;
+    unsigned release_count;
+    unsigned retained_count;
+    unsigned failed_acquire;
+    unsigned tcs_blocked[YUDI_IL_TCS_COUNT];
+} YudiIccRuntime;
+
+int yudi_il_runtime_init(YudiIccRuntime *rt, uint32_t lock_domain,
+                         uint32_t drv, const YudiIccRuntimeOps *ops);
+
+/* On success the platform mutex is held and state=HELD. tcs may be ANY for
+ * the keyboard scan interval; bind_tcs records the selected TCS afterward. */
+int yudi_il_runtime_acquire(YudiIccRuntime *rt,
+                            const YudiIccLeaseAcquire *acquire);
+int yudi_il_runtime_bind_tcs(YudiIccRuntime *rt, uint32_t tcs);
+
+/* cleanup_complete=1 performs exactly one clean release. 0 releases the
+ * mutual-exclusion lock but retains/quarantines the selected TCS and lease. */
+int yudi_il_runtime_release(YudiIccRuntime *rt, uint32_t owner_id,
+                            unsigned cleanup_complete);
+unsigned yudi_il_runtime_tcs_available(const YudiIccRuntime *rt, uint32_t tcs);
 
 int yudi_il_parse_session(const char *text,
                           uint8_t out[YUDI_IL_SESSION_BYTES]);

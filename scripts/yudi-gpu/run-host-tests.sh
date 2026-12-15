@@ -73,6 +73,10 @@ clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -o "$OUT/test-yudi-icc-lease-san"
 "$OUT/test-yudi-icc-lease-san"
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+  -I "$HERE" "$HERE/test_yudi_icc_runtime.c" "$HERE/yudi_icc_lease.c" \
+  -pthread -o "$OUT/test-yudi-icc-runtime-san"
+"$OUT/test-yudi-icc-runtime-san"
+clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -fno-omit-frame-pointer -I "$HERE" \
   "$HERE/test_yudi_session_id.c" "$HERE/yudi_session_id.c" \
   -o "$OUT/test-yudi-session-id-san"

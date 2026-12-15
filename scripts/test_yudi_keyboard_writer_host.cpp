@@ -1,12 +1,16 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /* Host-only keyboard RPMh MMIO recorder. Not XNU and not hardware evidence. */
+#include <cassert>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <pthread.h>
 #include <string>
 #include <vector>
+#include "yudi_icc_lease.h"
+extern "C" const YudiIccRuntime *yudi_keyboard_host_runtime(void);
 
 extern "C" char bootsessionuuid_string[37];
 char bootsessionuuid_string[37] = "123e4567-e89b-12d3-a456-426614174000";
@@ -21,6 +25,31 @@ bool timeout_mode;
 uint32_t reads;
 uint32_t writer_calls, writer_bad_calls;
 uint32_t initial_sequence;
+pthread_mutex_t rsc_lock = PTHREAD_MUTEX_INITIALIZER;
+pthread_t rsc_holder;
+bool rsc_locked;
+uint32_t rsc_lock_calls, rsc_unlock_calls;
+}
+
+extern "C" void yudi_keyboard_host_lock_lock(void *)
+{
+    ++rsc_lock_calls;
+    assert(pthread_mutex_lock(&rsc_lock) == 0);
+    rsc_holder = pthread_self();
+    rsc_locked = true;
+}
+
+extern "C" void yudi_keyboard_host_lock_unlock(void *)
+{
+    assert(rsc_locked);
+    rsc_locked = false;
+    ++rsc_unlock_calls;
+    assert(pthread_mutex_unlock(&rsc_lock) == 0);
+}
+
+extern "C" unsigned yudi_keyboard_host_lock_have(void *)
+{
+    return rsc_locked && pthread_equal(rsc_holder, pthread_self());
 }
 
 extern "C" uint32_t yudi_keyboard_host_initial_sequence(void)
@@ -36,6 +65,11 @@ extern "C" void yudi_keyboard_host_record(char kind, uint32_t offset, uint32_t v
 
 extern "C" uint32_t yudi_keyboard_host_read(uint32_t offset, uint32_t value)
 {
+    if (std::getenv("YUDI_KB_HOST_ALL_BUSY")) {
+        for (unsigned tcs = 0; tcs < 3; ++tcs)
+            if (offset == 0xd00 + tcs * 0x2a0 + 0x14)
+                return value | (1u << 24);
+    }
     if (!timeout_mode && offset == 0xd00 + 0x3c)
         return value | (1u << 16) | (1u << 8);
     return value;
@@ -107,6 +141,8 @@ int main(int argc, char **argv)
     if (!std::strcmp(argv[1], "badsession"))
         std::strcpy(bootsessionuuid_string, "bad");
     setenv("yudi-kb-rpmh-trace", argv[2], 1);
+    if (const char *lock = getenv("YUDI_KB_HOST_LOCK"))
+        setenv("yudi-rsc-lock", lock, 1);
     setenv("YUDI_KB_TEST_MODE", argv[1], 1);
     int rc = yudi_keyboard_writer_test_main();
     if (!std::strcmp(argv[1], "timeout") || !std::strcmp(argv[1], "wrap"))
@@ -127,6 +163,14 @@ int main(int argc, char **argv)
     }
     json += "],\"writer_calls\":" + std::to_string(writer_calls);
     json += ",\"writer_bad_calls\":" + std::to_string(writer_bad_calls);
+    json += ",\"rsc_lock_calls\":" + std::to_string(rsc_lock_calls);
+    json += ",\"rsc_unlock_calls\":" + std::to_string(rsc_unlock_calls);
+    json += ",\"rsc_locked\":" + std::to_string(rsc_locked);
+    const YudiIccRuntime *runtime = yudi_keyboard_host_runtime();
+    json += ",\"lease_state\":" + std::to_string(runtime->state);
+    json += ",\"lease_releases\":" + std::to_string(runtime->release_count);
+    json += ",\"lease_retained\":" + std::to_string(runtime->retained_count);
+    json += ",\"lease_failed\":" + std::to_string(runtime->failed_acquire);
     json += ",\"legacy\":";
     unsigned legacy = 0;
     for (const auto &line : logs)

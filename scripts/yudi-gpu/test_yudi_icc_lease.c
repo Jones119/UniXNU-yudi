@@ -90,6 +90,7 @@ static YudiIccLeaseInput valid_input(void)
     in.shared_lock_state = YUDI_IL_LOCK_OBSERVED;
     in.shared_lock_evidence = YUDI_IL_LOCK_EVIDENCE_RUNTIME_REGISTRY;
     in.unknown_writers = YUDI_IL_UNKNOWN_NO_OTHER_WRITERS;
+    in.same_drv_unregistered_writers = 0;
 
     memcpy(in.commands, keyboard_commands, sizeof(keyboard_commands));
     in.command_count = 6;
@@ -265,6 +266,21 @@ static void test_unknown_writers_are_not_confirmed_absent(void)
     }
 }
 
+static void test_same_drv_unregistered_gpu_writer_still_blocks_scope(void)
+{
+    YudiIccLeaseModel model;
+    YudiIccLeaseInput in = valid_input();
+    YudiIccLeaseResult out;
+    setup_model(&model);
+    /* GPU power and clock CX-vote paths are known same-DRV writers but are
+     * not yet users of this lock entry. */
+    in.same_drv_unregistered_writers = 2;
+    assert(evaluate(&model, &in, &out) ==
+           YUDI_IL_ERR_SAME_DRV_UNREGISTERED);
+    assert(out.scoped_preconditions_met == 0);
+    assert_all_ineligible(&out);
+}
+
 static void test_replay_sequence_generation_session_and_topology(void)
 {
     YudiIccLeaseModel model;
@@ -336,6 +352,7 @@ int main(void)
     test_keyboard_success_without_same_lock_entry_is_not_enough();
     test_global_scope_label_cannot_replace_global_evidence();
     test_unknown_writers_are_not_confirmed_absent();
+    test_same_drv_unregistered_gpu_writer_still_blocks_scope();
     test_replay_sequence_generation_session_and_topology();
     test_command_plan_transport_and_generation_after_match();
     puts("PASS: test_yudi_icc_lease");

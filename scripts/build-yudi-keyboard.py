@@ -71,11 +71,16 @@ def main():
     c_record = load_record(ROOT / C_RECORD)
     include = [ROOT / 'scripts']
     sources = [ROOT / 'scripts/YudiKeyboardProbe.cpp', ROOT / 'scripts/GeniI2c.c',
-               ROOT / 'scripts/NanosicFrame.h']
+               ROOT / 'scripts/NanosicFrame.h',
+               ROOT / 'scripts/yudi-gpu/yudi_icc_lease.c']
     # GeniI2c.c is already force-loaded by libYudiBacklight.a; a second copy in
     # this archive would produce duplicate global symbols at the kernel link.
+    # The lease/runtime object is keyboard-only until other writers opt in.
     objects = [
-        compile_source(cpp_record, sources[0], OUT / 'YudiKeyboardProbe.o', include),
+        compile_source(cpp_record, sources[0], OUT / 'YudiKeyboardProbe.o',
+                       include + [ROOT / 'scripts/yudi-gpu']),
+        compile_source(c_record, sources[3], OUT / 'yudi_icc_lease.o',
+                       include + [ROOT / 'scripts/yudi-gpu']),
     ]
     archive = OUT / 'libYudiKeyboard.a'
     archive.unlink(missing_ok=True)

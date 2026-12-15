@@ -26,6 +26,123 @@ static int uuid_hex(char c)
     return -1;
 }
 
+int yudi_il_runtime_init(YudiIccRuntime *rt, uint32_t lock_domain,
+                         uint32_t drv, const YudiIccRuntimeOps *ops)
+{
+    if (!rt || !ops || !ops->lock || !ops->unlock || !ops->have_lock)
+        return YUDI_IL_ERR_INPUT;
+    il_zero(rt, sizeof(*rt));
+    rt->lock_domain = lock_domain;
+    rt->drv = drv;
+    rt->ops = *ops;
+    rt->state = YUDI_IL_LEASE_UNKNOWN;
+    rt->tcs = YUDI_IL_TCS_ANY;
+    rt->initialized = 1;
+    return YUDI_IL_OK;
+}
+
+static int runtime_session_nonzero(const uint8_t session[YUDI_IL_SESSION_BYTES])
+{
+    uint8_t bits = 0;
+    for (unsigned i = 0; i < YUDI_IL_SESSION_BYTES; ++i) bits |= session[i];
+    return bits != 0;
+}
+
+int yudi_il_runtime_acquire(YudiIccRuntime *rt,
+                            const YudiIccLeaseAcquire *a)
+{
+    if (!rt || !a) return YUDI_IL_ERR_INPUT;
+    if (!rt->initialized) return YUDI_IL_ERR_RUNTIME_UNINITIALIZED;
+    if (a->drv != rt->drv) return YUDI_IL_ERR_RUNTIME_DOMAIN;
+    if (a->owner_id == 0 || !runtime_session_nonzero(a->session) ||
+        a->software_generation == 0)
+        return YUDI_IL_ERR_INPUT;
+    if (a->tcs != YUDI_IL_TCS_ANY && a->tcs >= YUDI_IL_TCS_COUNT)
+        return YUDI_IL_ERR_RUNTIME_DOMAIN;
+
+    /* Detect same-thread recursion before blocking on a non-recursive mutex. */
+    if (rt->ops.have_lock(rt->ops.context)) {
+        ++rt->duplicate_acquire;
+        return YUDI_IL_ERR_RUNTIME_NESTED;
+    }
+    rt->ops.lock(rt->ops.context);
+    if (rt->state == YUDI_IL_LEASE_HELD || rt->ops.have_lock(rt->ops.context) == 0) {
+        rt->ops.unlock(rt->ops.context);
+        ++rt->failed_acquire;
+        return YUDI_IL_ERR_RUNTIME_NESTED;
+    }
+    if (a->conflicting) {
+        ++rt->conflicts;
+        ++rt->failed_acquire;
+        rt->ops.unlock(rt->ops.context);
+        return YUDI_IL_ERR_LEASE_CONFLICT;
+    }
+    if (a->now >= a->expires_at) {
+        ++rt->expired_or_lost;
+        ++rt->failed_acquire;
+        rt->ops.unlock(rt->ops.context);
+        return YUDI_IL_ERR_LEASE;
+    }
+    if (a->tcs != YUDI_IL_TCS_ANY && rt->tcs_blocked[a->tcs]) {
+        ++rt->failed_acquire;
+        rt->ops.unlock(rt->ops.context);
+        return YUDI_IL_ERR_RUNTIME_TCS_RETAINED;
+    }
+
+    ++rt->lease_id;
+    if (rt->lease_id == 0) ++rt->lease_id;
+    rt->state = YUDI_IL_LEASE_HELD;
+    rt->owner_id = a->owner_id;
+    rt->tcs = a->tcs;
+    il_copy(rt->session, a->session, sizeof(rt->session));
+    rt->software_generation = a->software_generation;
+    rt->transaction_hash = a->transaction_hash;
+    rt->expires_at = a->expires_at;
+    return YUDI_IL_OK;
+}
+
+int yudi_il_runtime_bind_tcs(YudiIccRuntime *rt, uint32_t tcs)
+{
+    if (!rt || !rt->initialized || tcs >= YUDI_IL_TCS_COUNT)
+        return YUDI_IL_ERR_RUNTIME_DOMAIN;
+    if (rt->state != YUDI_IL_LEASE_HELD || !rt->ops.have_lock(rt->ops.context))
+        return YUDI_IL_ERR_RUNTIME_OWNER;
+    if (rt->tcs != YUDI_IL_TCS_ANY && rt->tcs != tcs)
+        return YUDI_IL_ERR_RUNTIME_DOMAIN;
+    if (rt->tcs_blocked[tcs]) return YUDI_IL_ERR_RUNTIME_TCS_RETAINED;
+    rt->tcs = tcs;
+    return YUDI_IL_OK;
+}
+
+unsigned yudi_il_runtime_tcs_available(const YudiIccRuntime *rt, uint32_t tcs)
+{
+    if (!rt || tcs >= YUDI_IL_TCS_COUNT) return 0;
+    return !rt->tcs_blocked[tcs];
+}
+
+int yudi_il_runtime_release(YudiIccRuntime *rt, uint32_t owner_id,
+                            unsigned cleanup_complete)
+{
+    uint32_t tcs;
+    if (!rt || !rt->initialized) return YUDI_IL_ERR_RUNTIME_UNINITIALIZED;
+    if (rt->state != YUDI_IL_LEASE_HELD || rt->owner_id != owner_id ||
+        !rt->ops.have_lock(rt->ops.context))
+        return YUDI_IL_ERR_RUNTIME_RELEASE;
+    tcs = rt->tcs;
+    if (cleanup_complete) {
+        rt->state = YUDI_IL_LEASE_RELEASED;
+        ++rt->release_count;
+    } else {
+        rt->state = YUDI_IL_LEASE_RETAINED;
+        ++rt->retained_count;
+        if (tcs < YUDI_IL_TCS_COUNT) rt->tcs_blocked[tcs] = 1;
+    }
+    rt->owner_id = 0;
+    rt->tcs = YUDI_IL_TCS_ANY;
+    rt->ops.unlock(rt->ops.context);
+    return YUDI_IL_OK;
+}
+
 int yudi_il_parse_session(const char *text,
                           uint8_t out[YUDI_IL_SESSION_BYTES])
 {
@@ -227,6 +344,8 @@ int yudi_il_evaluate(YudiIccLeaseModel *model,
         return fail(out, YUDI_IL_ERR_LOCK);
     if (in->unknown_writers != YUDI_IL_UNKNOWN_NO_OTHER_WRITERS)
         return fail(out, YUDI_IL_ERR_UNKNOWN_WRITER);
+    if (in->same_drv_unregistered_writers != 0)
+        return fail(out, YUDI_IL_ERR_SAME_DRV_UNREGISTERED);
 
     if (!commands_match(in, &model->plan))
         return fail(out, YUDI_IL_ERR_COMMAND_MISMATCH);
