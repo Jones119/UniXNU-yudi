@@ -36,6 +36,19 @@ clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -o "$OUT/test-yudi-cx-power-san"
 "$OUT/test-yudi-cx-power-san"
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+  -I "$ROOT/scripts" -I "$HERE" \
+  "$ROOT/scripts/test-yudi-clock-vote.c" "$HERE/yudi_cx_lease.c" \
+  "$HERE/yudi_cx_power.c" "$ROOT/scripts/yudi_rsc_runtime.c" \
+  "$HERE/yudi_icc_lease.c" -pthread \
+  -Wl,--wrap=yudi_rsc_find_active_tcs \
+  -Wl,--wrap=yudi_rsc_find_active_tcs_filtered \
+  -Wl,--wrap=yudi_rsc_send_single \
+  -Wl,--wrap=yudi_rsc_runtime_acquire \
+  -Wl,--wrap=yudi_rsc_runtime_bind \
+  -Wl,--wrap=yudi_rsc_runtime_release \
+  -o "$OUT/test-yudi-clock-vote-san"
+"$OUT/test-yudi-clock-vote-san"
+clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -I "$HERE" "$HERE/test_yudi_icc.c" "$HERE/yudi_icc.c" \
   "$HERE/yudi_cmd_db.c" "$HERE/yudi_cx_power.c" \
   -o "$OUT/test-yudi-icc-san"
@@ -88,6 +101,7 @@ for registration_mode in 0 1 2; do
 done
 python3 "$ROOT/scripts/test-yudi-rsc-runtime-build.py"
 python3 "$ROOT/scripts/test-yudi-gpu-power-probe.py"
+python3 "$ROOT/scripts/test-yudi-gpu-power.py"
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -fno-omit-frame-pointer -I "$HERE" \
   "$HERE/test_yudi_session_id.c" "$HERE/yudi_session_id.c" \
@@ -259,6 +273,10 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
     -Wno-incompatible-sysroot -ffreestanding \
     -I "$ROOT/scripts" -I "$HERE" \
     -c "$HERE/yudi_cx_power.c" -o "$OUT/arm64/yudi_cx_power.o"
+  xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra -Werror \
+    -Wno-incompatible-sysroot -ffreestanding \
+    -I "$ROOT/scripts" -I "$HERE" \
+    -c "$HERE/yudi_cx_lease.c" -o "$OUT/arm64/yudi_cx_lease.o"
   xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra -Werror \
     -Wno-incompatible-sysroot -ffreestanding \
     -I "$HERE" \
@@ -458,6 +476,12 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
     case "$symbol" in
       U|___stack_chk_fail|___stack_chk_guard) ;;
       *) printf 'Unexpected CX power undefined symbol: %s\n' "$symbol" >&2; exit 1 ;;
+    esac
+  done
+  for symbol in $(xcrun llvm-nm -u "$OUT/arm64/yudi_cx_lease.o"); do
+    case "$symbol" in
+      U|_yudi_rsc_runtime_initialize|_yudi_rsc_runtime_register_writer|_yudi_rsc_runtime_acquire|_yudi_rsc_runtime_bind|_yudi_rsc_runtime_release|_yudi_rsc_runtime_abandon_after_release_failure|_yudi_rsc_runtime_tcs_available|_yudi_il_parse_session|_bootsessionuuid_string|_yudi_rsc_find_active_tcs|_yudi_rsc_find_active_tcs_filtered|_yudi_rsc_send_single|___stack_chk_fail|___stack_chk_guard) ;;
+      *) printf 'Unexpected CX lease undefined symbol: %s\n' "$symbol" >&2; exit 1 ;;
     esac
   done
   for symbol in $(xcrun llvm-nm -u "$OUT/arm64/yudi_icc_census.o"); do

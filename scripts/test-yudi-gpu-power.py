@@ -117,6 +117,22 @@ class UndefinedSymbolReportTests(unittest.TestCase):
         report = valid_nm_report() + 'U __wrap_yudi_rsc_runtime_bind\n'
         self.assert_rejected(report)
 
+    def test_archive_headers_do_not_hide_missing_abi(self):
+        # Archive member headers are structural, never symbol rows.
+        report = 'YudiGpuPowerProbe.o:\n' + valid_nm_report()
+        self.assertEqual(
+            power_builder.parse_undefined_symbols(
+                report, allow_archive_headers=True),
+            power_builder.ALLOWED_UNDEFINED_SYMBOLS)
+        with self.assertRaises(ValueError):
+            power_builder.parse_undefined_symbols(
+                'YudiGpuPowerProbe.o:\n', allow_archive_headers=True)
+        with self.assertRaises(ValueError):
+            power_builder.parse_undefined_symbols(
+                report, allow_archive_headers=False)
+        with self.assertRaises(ValueError):
+            power_builder.parse_undefined_symbols('')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

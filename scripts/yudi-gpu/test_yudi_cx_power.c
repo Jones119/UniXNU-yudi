@@ -263,6 +263,22 @@ static void test_cx_clk_dis_wait_rejects_bad_input_and_disarms_on_restore(void)
     assert(state.armed); /* failed cleanup must remain pending */
 }
 
+static void test_clock_stage_classification(void)
+{
+    const int exits[] = {18, 20, 25, 26, 28, 29, 30, 40};
+    for (unsigned stage = 1; stage <= 40; ++stage) {
+        int expected = YUDI_CLOCK_STAGE_COMMON_VOTE;
+        for (size_t i = 0; i < sizeof(exits) / sizeof(exits[0]); ++i)
+            if ((int)stage == exits[i]) expected = exits[i];
+        if (stage == 27 || (stage > 30 && stage != 40))
+            expected = YUDI_CLOCK_STAGE_INVALID;
+        assert(yudi_clock_stage_classify(stage) == expected);
+    }
+    assert(yudi_clock_stage_classify(0) == YUDI_CLOCK_STAGE_INVALID);
+    assert(yudi_clock_stage_classify(41) == YUDI_CLOCK_STAGE_INVALID);
+    assert(yudi_clock_stage_classify(99) == YUDI_CLOCK_STAGE_INVALID);
+}
+
 int main(void)
 {
     test_cx_enable_and_collapse();
@@ -272,6 +288,7 @@ int main(void)
     test_rsc_busy_and_invalid_tcs();
     test_cx_clk_dis_wait_exact_mask_and_enable_sequence();
     test_cx_clk_dis_wait_rejects_bad_input_and_disarms_on_restore();
+    test_clock_stage_classification();
     puts("PASS: yudi CX GDSC/RSC state machine, CLK_DIS_WAIT RMW/restore, busy/timeout fallback");
     return 0;
 }

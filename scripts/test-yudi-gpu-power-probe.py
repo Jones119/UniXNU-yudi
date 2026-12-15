@@ -23,6 +23,7 @@ def build_harness(directory: Path) -> Path:
     sources = [HERE / "test-yudi-power/main.cpp",
                HERE / "YudiGpuPowerProbe.cpp",
                HERE / "yudi-gpu/yudi_cx_power.c",
+               HERE / "yudi-gpu/yudi_cx_lease.c",
                HERE / "yudi_rsc_runtime.c",
                HERE / "yudi-gpu/yudi_icc_lease.c"]
     sanitize = os.environ.get("YUDI_POWER_SANITIZE") == "1"
@@ -93,7 +94,7 @@ class GpuPowerProbeTests(unittest.TestCase):
         self.assertEqual(on["unlock_calls"], 0)
         self.assertEqual(on["init_state"], 0)
         self.assertEqual(on["writes"] if "writes" in on else self.writes(on), [])
-        self.assertEqual(on["unregistered"], 2)
+        self.assertEqual(on["unregistered"], 3)
 
     def test_lock_off_stage2_stage3_timeout_match_saved_baseline(self):
         for name, stage, mode in (("stage2", 2, "success"),
@@ -138,9 +139,11 @@ class GpuPowerProbeTests(unittest.TestCase):
                     self.assertLess(clean, sleep)
                     release_mmio = int(on["events"][clean].split("mmio=")[1].split(":")[0])
                     sleep_mmio = int(on["events"][sleep].split("mmio=")[1].split(":")[0])
-                    self.assertEqual(release_mmio, 47)
+                    # Seven issue writes plus one status read per poll and
+                    # cleanup reads/writes precede release; GDSC writes later.
+                    self.assertEqual(release_mmio, 40)
                     self.assertGreater(sleep_mmio, release_mmio)
-                self.assertEqual(on["unregistered"], 1)
+                self.assertEqual(on["unregistered"], 2)
 
     def test_timeout_retains_tcs_without_extra_cleanup_or_gdsc(self):
         off = self.run_probe(2, False, "timeout", expect_rc=5)

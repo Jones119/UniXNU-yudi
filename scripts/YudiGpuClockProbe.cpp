@@ -51,6 +51,8 @@
 #include "yudi-gpu/yudi_gpu_ahb_variant.h"
 #include "yudi-gpu/yudi_gpu_branch_probe.h"
 #include "yudi-gpu/yudi_gpu_clock.h"
+#include "yudi-gpu/yudi_cx_lease.h"
+#include "yudi_rsc_runtime.h"
 #include "yudi-gpu/yudi_gpu_hub_ahb.h"
 #include "yudi-gpu/yudi_gpu_hub_audit.h"
 #include "yudi-gpu/yudi_gpu_measure.h"
@@ -1580,17 +1582,38 @@ kern_return_t runStage18DryRun(void)
 }
 } // namespace
 
+static int runCommonCxVote(YudiMmio *rsc_io, unsigned *tcs)
+{
+    unsigned lock_arg = 0;
+    const bool lock = PE_parse_boot_argn("yudi-rsc-lock", &lock_arg,
+                                          sizeof(lock_arg)) && lock_arg;
+    const YudiCxLeaseClient client = {
+        YUDI_RSC_WRITER_GPU_CLOCK,
+        {YUDI_RSC_WRITER_KEYBOARD, YUDI_RSC_WRITER_GPU_POWER}, 2,
+        nullptr, nullptr, nullptr, nullptr,
+    };
+    int selected = 0, cleanup = 0;
+    const int rc = yudi_cx_vote_with_lease(rsc_io, tcs, &client, lock,
+                                           &selected, &cleanup);
+    if (rc && lock)
+        IOLog("yudi-gpuclk: CX vote/lease rc=%d selected=%u cleanup=%u\n",
+              rc, selected, cleanup);
+    return rc;
+}
+
 extern "C" kern_return_t yudi_gpuclk_probe(void)
 {
     unsigned stage = 0, delay = 120;
     if (!PE_parse_boot_argn("yudi-gpuclk", &stage, sizeof(stage)) || !stage)
         return KERN_SUCCESS;
-    if ((stage > 30 && stage != 40) || stage == 27) {
+    const int stage_class = yudi_clock_stage_classify(stage);
+    if ((stage > 30 && stage != 40) || stage == 27 || !stage) {
         IOLog("yudi-gpuclk: stage=%u unsupported; 1=GPUCC read, 2=AHB/SMMU gates, 3=GCC/GPLL0 read, 4=A1 transaction, 5=AHB trace, 6=CLK_DIS_WAIT=8 + AHB trace, 7=read-only GMU/GBIF access, 8=read-only GBIF time series, 9=read-only GPUCC/GCC route table, 10=GPUCC measurement v1, 11=measurement v2 (GCC debug CBCR/postdiv), 12=HUB RCG 150 MHz + AHB branch readback, 13=read-only hub BCR/CBCR/RCG audit, 14=stage12 sequence + failure-point hub audit, 15=branch write probe (freq_measure control, memnoc/ahb), 16=GMU/XO RCG rows + 0x911c access-width probe, 17=read-only GMU/HFI preflight, 18=offline memory/SMMU dry-run (no MMIO), 19=read-only GPU SMMU ownership audit, 20=real contiguous page allocation + declared table audit (no SMMU MMIO), 21=reviewed SID5 context+attach (one-shot, retained on failure; no CM3/HFI), 22=stage21 + prealloc/payload load and TCM readback (no prepare/CM3 release/HFI), 23=stage22 + HFI/log init and prepare register readback (CM3 stays reset; no HFI INIT), 24=read-only PDC/RSC/AO prerequisite audit (no firmware/SMMU/prepare/CM3/HFI/ICC/AOP), 25=read-only ICC command-db/topology/BCM/QoS/RSC audit (no RPMh/CX/CM3/HFI), 26=read-only full DRV2 TCS history/shared-voter audit (no RPMh writes/echo/CM3/HFI), 28=read-only missing BCM aux and ACTIVE TCS0-2 time series (no writes/echo), 29=read-only all18 apps BCM aux plus full configured DRV2 TCS snapshot (no writes/echo/owner claim), 30=sessionized read-only apps plus yudi-icc-display=1 optional display RSC sampling (no writes/echo/commit), 31=CM3/FW_INIT only, 32=HFI INIT plus matching ACK, 33+=EXEC/CP/ring/fence, 40=independent yudi-icc-census-v1 apps DRV2 read-only snapshot (no display/floor/write phases)\n", stage);
         return KERN_INVALID_ARGUMENT;
     }
     PE_parse_boot_argn("yudi-gpuclk-delay", &delay, sizeof(delay));
     if (stage == 30) {
+        if (stage_class != YUDI_CLOCK_STAGE_EXIT_30) return KERN_FAILURE;
         unsigned include_display = 0;
         PE_parse_boot_argn("yudi-icc-display", &include_display,
                             sizeof(include_display));
@@ -1600,21 +1623,32 @@ extern "C" kern_return_t yudi_gpuclk_probe(void)
         return sample_rc == 0 ? KERN_SUCCESS : KERN_FAILURE;
     }
     if (stage == 40) {
+        if (stage_class != YUDI_CLOCK_STAGE_EXIT_40) return KERN_FAILURE;
         const int census_rc = yudi_icc_census_run();
         return census_rc == 0 ? KERN_SUCCESS : KERN_FAILURE;
     }
     if (stage == 29)
         return runStage29FullIccEvidence();
-    if (stage == 28)
+    if (stage == 28) {
+        if (stage_class != YUDI_CLOCK_STAGE_EXIT_28) return KERN_FAILURE;
         return runStage28AuxAndTcsSeries();
-    if (stage == 26)
+    }
+    if (stage == 26) {
+        if (stage_class != YUDI_CLOCK_STAGE_EXIT_26) return KERN_FAILURE;
         return runStage26RscHistoryAudit();
-    if (stage == 25)
+    }
+    if (stage == 25) {
+        if (stage_class != YUDI_CLOCK_STAGE_EXIT_25) return KERN_FAILURE;
         return runStage25IccAudit();
-    if (stage == 18)
+    }
+    if (stage == 18) {
+        if (stage_class != YUDI_CLOCK_STAGE_EXIT_18) return KERN_FAILURE;
         return runStage18DryRun();
-    if (stage == 20)
+    }
+    if (stage == 20) {
+        if (stage_class != YUDI_CLOCK_STAGE_EXIT_20) return KERN_FAILURE;
         return runStage20MemoryAudit();
+    }
     IOLog("yudi-gpuclk: stage=%u delay=%us; CX power then %s\n",
           stage, delay,
           stage == 2 ? "AHB/SMMU gates" :
@@ -1668,8 +1702,7 @@ extern "C" kern_return_t yudi_gpuclk_probe(void)
     bool variant_keep_cx = false;
     int ahb_state = 0, smmu_state = 0;
     bool ahb_changed = false, smmu_changed = false;
-    int rc = yudi_rsc_find_active_tcs(&rsc_io, &tcs);
-    if (!rc) rc = yudi_rsc_send_single(&rsc_io, tcs, YUDI_CX_CMD_DB_ADDR, YUDI_CX_HLVL_180);
+    int rc = runCommonCxVote(&rsc_io, &tcs);
     IOLog("yudi-gpuclk: CX vote rc=%d tcs=%u\n", rc, tcs);
     if (rc) goto out;
 

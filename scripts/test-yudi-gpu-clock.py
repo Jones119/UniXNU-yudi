@@ -14,6 +14,45 @@ DISPLAY = ROOT / 'scripts/YudiDisplayProbe.cpp'
 BOARD = ROOT / 'board.toml'
 
 
+class ClockSharedVoteContractTests(unittest.TestCase):
+    def test_early_exit_stages_precede_mapping_and_common_vote(self):
+        text = SOURCE.read_text()
+        entry = text.index('extern "C" kern_return_t yudi_gpuclk_probe(void)')
+        mapping = text.index('YudiMmio cc_io = ops(&cc)', entry)
+        vote = text.index('runCommonCxVote(&rsc_io, &tcs)', entry)
+        self.assertLess(mapping, vote)
+        for stage in (18, 20, 25, 26, 28, 29, 30, 40):
+            position = text.index(f'if (stage == {stage})', entry)
+            self.assertLess(position, mapping, stage)
+        self.assertIn('yudi_clock_stage_classify(stage)', text)
+        self.assertIn('stage == 27', text)
+        self.assertIn('stage > 30 && stage != 40', text)
+
+    def test_common_vote_is_single_and_lock_off_keeps_legacy_path(self):
+        text = SOURCE.read_text()
+        self.assertEqual(text.count('runCommonCxVote(&rsc_io, &tcs)'), 1)
+        helper = (ROOT / 'scripts/yudi-gpu/yudi_cx_lease.c').read_text()
+        self.assertIn('if (!lock_enabled)', helper)
+        self.assertIn('yudi_rsc_find_active_tcs(rsc, tcs)', helper)
+        self.assertIn('yudi_rsc_send_single', helper)
+        self.assertIn('YUDI_IL_PURPOSE_BOOT_LOCAL_MUTEX', helper)
+        self.assertIn('yudi_rsc_find_active_tcs_filtered', helper)
+        self.assertIn('yudi_rsc_runtime_bind', helper)
+        self.assertIn('clean ? 1u : 0u', helper)
+        self.assertNotIn('yudi_il_evaluate', helper)
+        self.assertNotIn('memcpy', helper)
+
+    def test_clock_archive_does_not_repack_runtime(self):
+        builder = (ROOT / 'scripts/build-yudi-gpu-clock-probe.py').read_text()
+        self.assertIn('yudi_cx_lease.c', builder)
+        self.assertIn('expected_lease', builder)
+        self.assertIn('unexpected CX lease symbols', builder)
+        self.assertIn('invalid CX lease nm row', builder)
+        self.assertIn('must not repack', builder)
+        self.assertNotIn("'yudi-gpu/yudi_icc_lease.c'", builder)
+        self.assertNotIn("'scripts/yudi_rsc_runtime.c'", builder)
+
+
 class ClockProbeTests(unittest.TestCase):
     def test_only_verified_offsets_and_no_direct_clock_write(self):
         text = SOURCE.read_text()

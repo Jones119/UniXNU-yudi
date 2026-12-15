@@ -118,9 +118,10 @@ int yudi_rsc_runtime_writer_info(uint32_t writer_id, YudiRscWriterInfo *out)
 uint32_t yudi_rsc_runtime_same_drv_unregistered_count(void)
 {
     uint32_t count = 0;
-    /* GPU power and clock are known same-DRV writers but have not entered the
-     * shared lock entry. ICC and keyboard do not participate in this count. */
-    for (uint32_t id = YUDI_RSC_WRITER_GPU_POWER;
+    /* Keyboard, GPU power and GPU clock are the three known same-DRV writers
+     * in this boot.  ICC is counted by its future real transport registration,
+     * not by this boot-local writer census. */
+    for (uint32_t id = YUDI_RSC_WRITER_KEYBOARD;
          id <= YUDI_RSC_WRITER_GPU_CLOCK; ++id) {
         const uint32_t state =
             __atomic_load_n(&g_writer_states[id - 1], __ATOMIC_ACQUIRE);

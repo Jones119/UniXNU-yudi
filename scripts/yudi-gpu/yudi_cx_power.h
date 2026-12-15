@@ -59,6 +59,23 @@ typedef struct {
 uint32_t yudi_rsc_tcs_reg(unsigned tcs, uint32_t reg);
 uint32_t yudi_rsc_cmd_reg(unsigned tcs, unsigned command, uint32_t reg);
 
+/* Single source of truth for clock-probe control-flow classification. */
+enum {
+    YUDI_CLOCK_STAGE_INVALID = -1,
+    YUDI_CLOCK_STAGE_COMMON_VOTE = 0,
+    YUDI_CLOCK_STAGE_EXIT_18 = 18,
+    YUDI_CLOCK_STAGE_EXIT_20 = 20,
+    YUDI_CLOCK_STAGE_EXIT_25 = 25,
+    YUDI_CLOCK_STAGE_EXIT_26 = 26,
+    YUDI_CLOCK_STAGE_EXIT_28 = 28,
+    YUDI_CLOCK_STAGE_EXIT_29 = 29,
+    YUDI_CLOCK_STAGE_EXIT_30 = 30,
+    YUDI_CLOCK_STAGE_EXIT_40 = 40,
+};
+/* Invalid: 0, 27, >30 except 40.  Early-exit values return before mapping or
+ * CX vote.  Every other accepted stage uses the one common CX vote. */
+int yudi_clock_stage_classify(unsigned stage);
+
 /* Optional software-quarantine filter for lock-on writers.  available()
  * returns nonzero when the TCS is not RETAINED/blocked.  The hardware idle
  * criteria are identical to yudi_rsc_find_active_tcs(). */

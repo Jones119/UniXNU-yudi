@@ -31,6 +31,7 @@ ALLOWED_UNDEFINED_SYMBOLS = {
     '__ZN14IODeviceMemory9withRangeEyy', '_bootsessionuuid_string',
     '___stack_chk_fail', '___stack_chk_guard',
     '_yudi_cx_gdsc_enable', '_yudi_cx_gdsc_collapse',
+    '_yudi_cx_vote_with_lease',
     '_yudi_il_parse_session', '_yudi_rsc_cmd_reg',
     '_yudi_rsc_find_active_tcs', '_yudi_rsc_find_active_tcs_filtered',
     '_yudi_rsc_send_single', '_yudi_rsc_tcs_reg',
@@ -45,8 +46,22 @@ def fail(message: str) -> None:
     raise SystemExit(f'build-yudi-gpu-power-probe: {message}')
 
 
+def validate_undefined_symbols(symbols: set[str]) -> set[str]:
+    missing = EXPECTED_RUNTIME_SYMBOLS - symbols
+    if missing:
+        raise ValueError(
+            f'missing required runtime ABI references: {sorted(missing)}')
+    if '_yudi_il_parse_session' not in symbols:
+        raise ValueError('missing required _yudi_il_parse_session reference')
+    unexpected = symbols - ALLOWED_UNDEFINED_SYMBOLS
+    if unexpected:
+        raise ValueError(f'unexpected power undefined symbols: {sorted(unexpected)}')
+    return symbols
+
+
 def parse_undefined_symbols(stdout: str, returncode: int = 0,
-                            stderr: str = '') -> set[str]:
+                            stderr: str = '',
+                            allow_archive_headers: bool = False) -> set[str]:
     """Parse only real undefined nm rows and require a complete report.
 
     `llvm-nm -u` prints bare names; other variants print `U name`.  Defined
@@ -62,6 +77,8 @@ def parse_undefined_symbols(stdout: str, returncode: int = 0,
         if not line:
             continue
         if line.endswith(':'):
+            if allow_archive_headers and re.fullmatch(r'[^\s:]+\.o:', line):
+                continue
             raise ValueError(f'archive header is not an undefined row: {line!r}')
         fields = line.split()
         if len(fields) == 1:
@@ -75,23 +92,18 @@ def parse_undefined_symbols(stdout: str, returncode: int = 0,
         if any(part in symbol for part in FORBIDDEN_SYMBOL_PARTS):
             raise ValueError(f'forbidden host/test symbol: {symbol}')
         symbols.add(symbol)
-    missing = EXPECTED_RUNTIME_SYMBOLS - symbols
-    if missing:
-        raise ValueError(f'missing required runtime ABI references: {sorted(missing)}')
-    if '_yudi_il_parse_session' not in symbols:
-        raise ValueError('missing required _yudi_il_parse_session reference')
-    unexpected = symbols - ALLOWED_UNDEFINED_SYMBOLS
-    if unexpected:
-        raise ValueError(f'unexpected power undefined symbols: {sorted(unexpected)}')
-    return symbols
+    return validate_undefined_symbols(symbols)
 
 
-def inspect_undefined_symbols(object_path: Path) -> set[str]:
+def inspect_undefined_symbols(object_path: Path,
+                              allow_archive_headers: bool = False) -> set[str]:
     if not object_path.is_file():
         raise ValueError(f'missing object/report: {object_path}')
     result = subprocess.run(['xcrun', 'llvm-nm', '-u', str(object_path)],
                             capture_output=True, text=True)
-    return parse_undefined_symbols(result.stdout, result.returncode, result.stderr)
+    return parse_undefined_symbols(
+        result.stdout, result.returncode, result.stderr,
+        allow_archive_headers=allow_archive_headers)
 
 
 def sha256(path: Path) -> str:
@@ -197,7 +209,8 @@ def main() -> int:
     record = json.loads(record_path.read_text().strip().rstrip(','))
     OUT.mkdir(parents=True, exist_ok=True)
     sources = [ROOT / 'scripts/YudiGpuPowerProbe.cpp',
-               ROOT / 'scripts/yudi-gpu/yudi_cx_power.c']
+               ROOT / 'scripts/yudi-gpu/yudi_cx_power.c',
+               ROOT / 'scripts/yudi-gpu/yudi_cx_lease.c']
     objects = []
     for source in sources:
         output = OUT / (source.stem + '.o')
@@ -207,7 +220,10 @@ def main() -> int:
     archive.unlink(missing_ok=True)
     subprocess.run(['xcrun', 'ar', 'rcs', str(archive), *map(str, objects)], check=True)
     try:
-        undefined = inspect_undefined_symbols(OUT / 'YudiGpuPowerProbe.o')
+        # Inspect the actual archive so runtime references moved into the CX
+        # helper still count, while an empty/missing whole report always fails.
+        undefined = inspect_undefined_symbols(archive,
+                                              allow_archive_headers=True)
     except (OSError, ValueError) as error:
         fail(f'undefined-symbol report rejected: {error}')
     runtime_symbols = sorted(symbol for symbol in undefined

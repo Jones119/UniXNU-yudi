@@ -14,6 +14,19 @@ static void wr(const YudiMmio *io, uint32_t offset, uint32_t value)
     io->write(io->ctx, offset, value);
 }
 
+int yudi_clock_stage_classify(unsigned stage)
+{
+    if (!stage || stage == 27 || (stage > 30 && stage != 40))
+        return YUDI_CLOCK_STAGE_INVALID;
+    switch (stage) {
+    case 18: case 20: case 25: case 26:
+    case 28: case 29: case 30: case 40:
+        return (int)stage;
+    default:
+        return YUDI_CLOCK_STAGE_COMMON_VOTE;
+    }
+}
+
 uint32_t yudi_rsc_tcs_reg(unsigned tcs, uint32_t reg)
 {
     return YUDI_RSC_TCS_OFFSET + tcs * YUDI_RSC_TCS_STRIDE + reg;

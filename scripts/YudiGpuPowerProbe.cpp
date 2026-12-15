@@ -10,7 +10,7 @@
 #include <pexpert/pexpert.h>
 #include <stdint.h>
 
-#include "yudi-gpu/yudi_cx_power.h"
+#include "yudi-gpu/yudi_cx_lease.h"
 #include "yudi_rsc_runtime.h"
 #ifdef YUDI_POWER_WRITER_HOST
 extern "C" uint32_t yudi_power_host_read(uint32_t base, uint32_t offset,
@@ -91,11 +91,17 @@ YudiMmio operations(Mapping *mapping)
     return io;
 }
 
-extern "C" char bootsessionuuid_string[37];
-
-unsigned rscTcsAvailable(void *, unsigned tcs)
+void powerSelectedLog(void *, unsigned tcs)
 {
-    return yudi_rsc_runtime_tcs_available(tcs);
+    IOLog("yudi-gpupwr: selected tcs=%u; write cx.lvl addr=%05x hlvl=%u (vlvl=0x180)\n",
+          tcs, YUDI_CX_CMD_DB_ADDR, YUDI_CX_HLVL_180);
+}
+
+void powerReleaseLog(void *, unsigned cleanup, int rc)
+{
+    if (rc)
+        IOLog("yudi-gpupwr: RSC release rc=%d cleanup=%u; GDSC blocked\n",
+              rc, cleanup);
 }
 
 void logTcs(const char *phase, const Mapping *rsc, unsigned tcs)
@@ -153,99 +159,38 @@ extern "C" kern_return_t yudi_gpupwr_probe(void)
         return KERN_SUCCESS;
     }
 
-    bool rscLock = false, acquired = false, selected = false;
-    bool cleanupComplete = false, leaseReleased = false;
+    bool rscLock = false;
     unsigned tcs = 99;
     uint32_t original = 0;
     unsigned lockArg = 0;
     PE_parse_boot_argn("yudi-rsc-lock", &lockArg, sizeof(lockArg));
     rscLock = lockArg != 0;
-    int rc = 0;
-    if (rscLock) {
-        rc = yudi_rsc_runtime_initialize();
-        if (!rc)
-            rc = yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_POWER,
-                                                  YUDI_RSC_DRV_APPS, 1);
-        if (rc) {
-            IOLog("yudi-gpupwr: shared RSC init/register rc=%d state=%u; no TCS access\n",
-                  rc, yudi_rsc_runtime_init_state());
-            goto out;
-        }
-        /* Clock remains a known same-DRV writer outside this lock entry.  Its
-         * registration must not lower an already upgraded state. */
-        if (!rc)
-            rc = yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_CLOCK,
-                                                  YUDI_RSC_DRV_APPS, 0);
-        if (rc) {
-            IOLog("yudi-gpupwr: known-writer registry rc=%d; no TCS access\n", rc);
-            goto out;
-        }
-        YudiIccLeaseAcquire acquire = {};
-        acquire.purpose = YUDI_IL_PURPOSE_BOOT_LOCAL_MUTEX;
-        acquire.drv = YUDI_RSC_DRV_APPS;
-        acquire.owner_id = YUDI_RSC_WRITER_GPU_POWER;
-        acquire.software_generation = 1;
-        acquire.tcs = YUDI_IL_TCS_ANY;
-        acquire.now = 0;
-        acquire.expires_at = UINT64_MAX;
-        /* No authenticated plan/transaction hash exists for this single MMIO
-         * experiment; keep it zero, matching the keyboard lease binding. */
-        acquire.transaction_hash = 0;
-        rc = yudi_il_parse_session(bootsessionuuid_string, acquire.session);
-        if (!rc) rc = yudi_rsc_runtime_acquire(&acquire);
-        if (rc) {
-            IOLog("yudi-gpupwr: RSC acquire/session rc=%d; no TCS scan/write\n", rc);
-            goto out;
-        }
-        acquired = true;
-    }
-
-    rc = rscLock ? yudi_rsc_find_active_tcs_filtered(&rsc_io, &tcs,
-                                                     rscTcsAvailable, nullptr)
-                 : yudi_rsc_find_active_tcs(&rsc_io, &tcs);
-    if (rc) {
+    const YudiCxLeaseClient client = {
+        YUDI_RSC_WRITER_GPU_POWER,
+        {YUDI_RSC_WRITER_GPU_CLOCK, 0}, 1,
+        powerSelectedLog, nullptr, powerReleaseLog, nullptr,
+    };
+    int selected = 0, cleanupComplete = 0;
+    int rc = yudi_cx_vote_with_lease(&rsc_io, &tcs, &client, rscLock,
+                                     &selected, &cleanupComplete);
+    if (rc && !rscLock && !selected)
         IOLog("yudi-gpupwr: no idle ACTIVE TCS rc=%d; CX vote not sent\n", rc);
-        goto release_out;
+    if (rc && rscLock) {
+        const YudiIccRuntime *rt = yudi_rsc_runtime_snapshot();
+        IOLog("yudi-gpupwr: CX vote/lease rc=%d selected=%u cleanup=%u "
+              "init=%u state=%u retained=%u; later GDSC blocked on failure\n",
+              rc, selected, cleanupComplete, yudi_rsc_runtime_init_state(),
+              rt ? rt->state : 0, rt ? rt->retained_count : 0);
     }
-    selected = true;
-    if (rscLock) {
-        rc = yudi_rsc_runtime_bind(YUDI_RSC_WRITER_GPU_POWER, tcs);
-        if (rc) {
-            IOLog("yudi-gpupwr: RSC bind tcs=%u rc=%d; no command write\n", tcs, rc);
-            goto release_out;
-        }
-    }
-    IOLog("yudi-gpupwr: selected tcs=%u; write cx.lvl addr=%05x hlvl=%u (vlvl=0x180)\n",
-          tcs, YUDI_CX_CMD_DB_ADDR, YUDI_CX_HLVL_180);
-    rc = yudi_rsc_send_single(&rsc_io, tcs, YUDI_CX_CMD_DB_ADDR, YUDI_CX_HLVL_180);
-    cleanupComplete = rc == 0;
-    logTcs(rc ? "vote-timeout" : "vote-complete", &rsc, tcs);
-    IOLog("yudi-gpupwr: CX ARC vote rc=%d\n", rc);
-
-release_out:
-    if (rscLock && acquired && !leaseReleased) {
-        const bool releaseClean = !selected || cleanupComplete;
-        const int releaseRc = yudi_rsc_runtime_release(
-            YUDI_RSC_WRITER_GPU_POWER, releaseClean ? 1u : 0u);
-        leaseReleased = releaseRc == 0;
-        if (releaseRc) {
-            const int abandonRc = yudi_rsc_runtime_abandon_after_release_failure(
-                YUDI_RSC_WRITER_GPU_POWER);
-            const YudiIccRuntime *rt = yudi_rsc_runtime_snapshot();
-            IOLog("yudi-gpupwr: RSC release rc=%d abandon=%d selected=%u cleanup=%u "
-                  "state=%u; GDSC and further writes blocked\n", releaseRc, abandonRc,
-                  selected, cleanupComplete, rt ? rt->state : 0);
-            rc = releaseRc;
-        } else if (selected && !cleanupComplete) {
-            const YudiIccRuntime *rt = yudi_rsc_runtime_snapshot();
-            IOLog("yudi-gpupwr: vote incomplete; lease retained tcs=%u blocked=%u "
-                  "retained=%u; no cleanup retry or GDSC\n", tcs,
-                  tcs < 3 && rt ? rt->tcs_blocked[tcs] : 0,
-                  rt ? rt->retained_count : 0);
-        }
+    if (selected) {
+        if (!rscLock)
+            IOLog("yudi-gpupwr: selected tcs=%u; write cx.lvl addr=%05x hlvl=%u (vlvl=0x180)\n",
+                  tcs, YUDI_CX_CMD_DB_ADDR, YUDI_CX_HLVL_180);
+        logTcs(rc ? "vote-timeout" : "vote-complete", &rsc, tcs);
+        IOLog("yudi-gpupwr: CX ARC vote rc=%d\n", rc);
     }
     /* All mappings and long sleeps below run without the RSC mutex. */
-    if (rc || stage == 2 || (rscLock && !leaseReleased)) goto out;
+    if (rc || stage == 2) goto out;
 
     rc = yudi_cx_gdsc_enable(&cc_io, &original);
     IOLog("yudi-gpupwr: CX GDSC enable rc=%d original=%08x now_gdscr=%08x hw_ctrl=%08x\n",

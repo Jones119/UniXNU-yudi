@@ -220,12 +220,12 @@ static int registration_race_main(unsigned mode)
         /* Observer-first startup (keyboard init) before power upgrade. */
         assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_POWER, 2, 0) == 0);
         assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_CLOCK, 2, 0) == 0);
-        assert(yudi_rsc_runtime_same_drv_unregistered_count() == 2);
+        assert(yudi_rsc_runtime_same_drv_unregistered_count() == 3);
     } else if (mode == 2) {
         /* Power-first upgrade followed by a late keyboard observer. */
         assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_POWER, 2, 1) == 0);
         assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_POWER, 2, 0) == 0);
-        assert(yudi_rsc_runtime_same_drv_unregistered_count() == 1);
+        assert(yudi_rsc_runtime_same_drv_unregistered_count() == 2);
     }
     for (uintptr_t i = 0; i < thread_count; ++i)
         assert(pthread_create(&threads[i], NULL, register_writer_main,
@@ -241,9 +241,11 @@ static int registration_race_main(unsigned mode)
     assert(reg_errors == 0);
     assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_POWER, 2, 0) == 0);
     assert_power_observed(1, 1);
-    /* Power=1, clock=0 (or still unregistered): exactly one missing writer. */
-    assert(yudi_rsc_runtime_same_drv_unregistered_count() == 1);
+    /* Power=1; keyboard and clock still need their own SAME=1 registration. */
+    assert(yudi_rsc_runtime_same_drv_unregistered_count() == 2);
     assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_CLOCK, 2, 0) == 0);
+    assert(yudi_rsc_runtime_same_drv_unregistered_count() == 2);
+    assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_KEYBOARD, 2, 1) == 0);
     assert(yudi_rsc_runtime_same_drv_unregistered_count() == 1);
     assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_CLOCK, 2, 1) == 0);
     assert(yudi_rsc_runtime_same_drv_unregistered_count() == 0);
@@ -267,6 +269,7 @@ static int shared_main(void)
     assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_KEYBOARD, 2, 1) == 0);
     assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_POWER, 2, 0) == 0);
     assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_CLOCK, 2, 0) == 0);
+    /* Keyboard is SAME=1; power and clock remain observer-only. */
     assert(yudi_rsc_runtime_same_drv_unregistered_count() == 2);
 
     /* Repeated init/registration must not clear counters or reallocate. */

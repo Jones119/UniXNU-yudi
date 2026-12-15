@@ -130,8 +130,9 @@ extern "C" int __wrap_yudi_rsc_runtime_bind(uint32_t owner, uint32_t tcs)
 extern "C" int __real_yudi_rsc_runtime_release(uint32_t owner, unsigned complete);
 extern "C" int __wrap_yudi_rsc_runtime_release(uint32_t owner, unsigned complete)
 {
+    const int rc = __real_yudi_rsc_runtime_release(owner, complete);
     event(complete ? "release-clean" : "release-retain");
-    return __real_yudi_rsc_runtime_release(owner, complete);
+    return rc;
 }
 extern "C" int __real_yudi_rsc_runtime_acquire(const YudiIccLeaseAcquire *a);
 extern "C" int __real_yudi_rsc_runtime_register_writer(uint32_t id, uint32_t drv,
