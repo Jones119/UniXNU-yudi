@@ -556,6 +556,7 @@ int yudi_irs_begin(YudiIccReleaseSource *source)
     return YUDI_IRS_OK;
 }
 
+#if defined(YUDI_IRS_TRUSTED_PLATFORM)
 int yudi_irs_attach_snapshot_source(YudiIccReleaseSource *source,
                                     const YudiIccReleaseSnapshotOps *ops)
 {
@@ -569,11 +570,13 @@ int yudi_irs_attach_snapshot_source(YudiIccReleaseSource *source,
     slot->provider_attached = 1;
     return YUDI_IRS_OK;
 }
+#endif
 
 static int plan_valid(const YudiIccReleasePlanSource *plan)
 {
     if (!plan) return 0;
     if (!irs_any_nonzero(plan->boot_session, YUDI_IRS_SESSION_BYTES)) return 0;
+    if (plan->domain != YUDI_IRS_DOMAIN_APPS) return 0;
     if (plan->tcs >= YUDI_IL_TCS_COUNT) return 0;
     if (plan->drv != YUDI_RSC_DRV_APPS) return 0;
     if (!plan->topology_revision || !plan->cmd_db_revision ||

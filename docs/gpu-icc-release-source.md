@@ -1,6 +1,6 @@
 # ICC/transport release evidence 认证来源与绑定格式（S0）
 
-日期：2026-12-16
+日期：2026-12-17
 
 范围：`scripts/yudi-gpu/yudi_icc_release_source.*`、`yudi_icc_lease.*` 的 TCS quarantine、host 负例、共享 runner 与 mutation harness。
 不包含：CM3 release、真实 RPMh send、GMU/HFI、SMMU/CP、Metal、DTS/board、eligibility/stage gate 生产逻辑。
@@ -15,12 +15,13 @@ stage31 的 expected/observed 合同要求来源分离与非零值，但不认�
 - fake transport 或软件 ledger 冒充真实 RPMh 完成；
 - partial / retained / unknown 被当作 COMPLETE。
 
-关键变化（针对 S4 B1）：
+关键变化（针对 S4 B1 / M2）：
 
 - `YudiIccReleaseSource` 只是 handle（`magic/slot/cookie`）。权威状态、每 source 私钥 secret、release authorization 位全部在模块私有 static slot 中，按 `(slot, cookie)` 查找。
 - expected/binding seal 包含私有 secret；公开结构里的 `authority_seal`、`observation_serial`、全部 binding 字段不足以重算 seal。
 - binding 校验先与私有保存的 emission 做整结构逐字节比较，再重算 seal。
 - `release_ready()` 只认私有 `release_authorized` 位；`authenticated`、`host_only` 等公开字段仅诊断，不能授权。本轮没有任何 API 能置位，因此恒为 0。
+- provider attach 只在定义 `YUDI_IRS_TRUSTED_PLATFORM` 的平台镜像中编译。普通调用方只 include 头文件时没有 `yudi_irs_attach_snapshot_source()` 声明/符号；`install_plan()` 返回 `YUDI_IRS_ERR_SOURCE`。这是集成/API 门控，不是硬件 attestation。
 
 ## 2. 字段来源
 
@@ -30,6 +31,7 @@ stage31 的 expected/observed 合同要求来源分离与非零值，但不认�
 | `topology_hash` / `cmd_db_hash` | 本模块对 provider 快照字节做 SHA-256 | 调用方直接给 hash、空/全零/空指针快照、revision 为 0 |
 | `plan_hash` | 本模块对冻结计划做规范小端序列化后 SHA-256 | 空命令、全零命令、命令 TCS/slot 不符 |
 | `tcs` | provider 快照 | `ANY`、越界（必须 `< YUDI_IL_TCS_COUNT`） |
+| `domain` | provider 快照 | 非 `YUDI_IRS_DOMAIN_APPS`（0） |
 | `drv` | provider 快照 | 非 `YUDI_RSC_DRV_APPS` |
 | `software_ledger_generation` | provider 快照 + 每次 read | 0、read 的 ledger/observed 不一致 |
 | `minimum_read_sequence` | 本 boot 第一次只读观测 | 0、回退、重复、跨 session |
@@ -39,7 +41,7 @@ stage31 的 expected/observed 合同要求来源分离与非零值，但不认�
 | `transport/cleanup/ddr_state` | 本模块调用 adapter 后的分类 | 调用方构造、矛盾声明、partial/unknown、generation 变化 |
 | `authenticated` / readiness | 私有 authorization 位；本轮不可达 | fake/host adapter、任何公开字段 |
 
-`install_plan()` 不再接受调用方字节或 “platform” 标志。它调用 `yudi_irs_attach_snapshot_source()` 注册的 provider，由模块自己取快照、算 hash。session 也来自该 provider。
+`install_plan()` 不接受调用方字节或 “platform” 标志。它调用受 `YUDI_IRS_TRUSTED_PLATFORM` 门控的 provider attach 路径；模块自己取快照、算 hash。session 也来自该 provider。普通构建没有 attach API，因此不能挂载任意字节。
 
 plan 序列化：`domain, drv, tcs, topology_revision, cmd_db_revision, command_count` 各 4 B，随后每条命令 `tcs, slot, msgid, address, data` 各 4 B，全部小端，最多 16 条。
 
@@ -96,7 +98,8 @@ retained binding 仍带 seal 输出用于诊断，但 `yudi_irs_release_ready()`
 
 - SHA-256 已知向量；hash 必须由字节重算；
 - 未 attach provider 安装、provider 失败、空/全零/零 revision/零命令/全零命令/命令 TCS 不符；
-- TCS `ANY`/`7`、非 APPS DRV、零 session 被拒；
+- TCS `ANY`/`7`、非 APPS DRV、非 APPS domain、零 session 被拒；
+- 普通（未定义 `YUDI_IRS_TRUSTED_PLATFORM`）构建没有 attach 声明，`install_plan()` 返回 `YUDI_IRS_ERR_SOURCE`；runner 另有“引用 attach 必须编译失败”的负例；
 - 二次 begin、cookie 伪造、跨 source generation、跨 session expected/binding；
 - read sequence 0/重复/回退、ledger/observed 不一致；
 - runtime 未初始化、错误 purpose、RETAINED、零 lease/owner、TCS/DRV/session/generation 不符、零/无关 transaction hash、无限过期、now=0、TCS 已 block；
@@ -104,6 +107,7 @@ retained binding 仍带 seal 输出用于诊断，但 `yudi_irs_release_ready()`
 - fake backend 完整结果仍 `authenticated=0`、`release_ready=0`；
 - 旧 B1 复现：改 `authenticated=1; host_only=0` 后 validate 失败且 readiness=0；
 - 全零 binding、seal=0、hash 篡改、跨 source binding；
+- expected ABI/字段/跨 session 篡改被拒；
 - partial、cleanup 失败、UNKNOWN、矛盾声明、generation 变化全部 retained；
 - retained 后新 source + 新 runtime + 新 lease 同 TCS 被拒，adapter 只调用一次；
 - `REAL_RPMH` adapter 注册返回 `YUDI_IRS_ERR_UNSUPPORTED`；
@@ -111,13 +115,15 @@ retained binding 仍带 seal 输出用于诊断，但 `yudi_irs_release_ready()`
 
 每个用例在 fork 子进程运行，避免 boot-lifetime slot/TCS block 串扰。
 
-运行：
+运行（真实 clang 19.1.7）：
 
 ```sh
-scripts/yudi-gpu/run-icc-release-tests.sh
+CC=clang scripts/yudi-gpu/run-icc-release-tests.sh
 ```
 
-runner 先做 sanitizer 自检：ASan 堆溢出与 UBSan 有符号溢出必须真正报错，否则直接失败，杜绝“编译了 -fsanitize 但没链接 runtime”的假通过。
+runner 先做 sanitizer 自检：ASan 堆溢出与 UBSan 有符号溢出必须真正报错，否则直接失败。自检与主 CFLAGS 均带 `-fno-sanitize-recover=all`，UBSan 探针运行时再加 `UBSAN_OPTIONS=halt_on_error=1`。本次真实 clang 19.1.7：`sanitizer self-check: PASS`、`trusted-attach gate: PASS`、17/17 case PASS，rc=0。
+
+共享 `run-host-tests.sh` 在本沙箱因缺少 `../UniXNU` 主源码和 GMU 固件在入口返回 2，无法完整执行；其 ICC 步骤就是上面的 runner，已单独通过。需在有完整检出与固件的环境重跑整链。
 
 mutation：
 
@@ -125,13 +131,17 @@ mutation：
 CC=clang scripts/yudi-gpu/mutate-yudi-icc-release-source.py
 ```
 
-本机（无 clang，使用 zig cc）结果：23/23 killed，0 survived，0 not applied。M04/M12/M13/M14/M21/M22/M23 对应 S4 存活类别分别覆盖 revision、ledger/observed、writer registered、writer DRV、TCS quarantine、公开授权位、私有 binding 比较。
+真实 clang 19.1.7 结果：29/29 killed，0 survived，0 not applied。覆盖 plan/domain/TCS/DRV、read sequence、ledger、writer、lease、retained/quarantine、私有 authorization、binding/expected 私有比较与 seal、handle cookie、expected ABI/session。
 
-## 8. 未闭合风险
+## 8. 未闭合风险与明确记录
 
 1. GMU v2 release check 目前只比较 revision/generation，不比较 plan/topology/cmd-db hash；需要 S1/协调者跨线接线。
 2. 真实 RPMh adapter 不存在；任何 `authenticated=1` 都未实现。
-3. 同进程同权限代码仍可 attach 假 provider 或直接读写模块 static 内存；本模块能拒绝调用方字段、自报标志与未绑定状态，但不能在没有安全启动锚点的情况下证明内存所有权。provider 只保证“由模块调用”，不是硬件 attestation。
+3. 同进程同权限代码若在带 `YUDI_IRS_TRUSTED_PLATFORM` 的构建里 attach 假 provider，仍可提供任意字节；该宏是集成门控，不是硬件 attestation。普通构建没有 attach 符号。
 4. `other_writers_state` 固定 `PRESENT`：共享 registry 只覆盖已知 XNU 写者。
 5. 未做内核最终链接唯一性、archive 打包与真机验证；host PASS 不是 DIRECT 证据。
 6. 本模块尚未加入任何 package/archive。
+7. handle 是 bearer capability：逐字节复制会共享同一私有 slot，模块无法区分副本与原件。
+8. secret 由私有 cookie/session/slot 确定性派生；权威防线是私有 emission 的逐字节比较，secret 只是纵深防御，不是熵源或硬件根信任。
+9. 固定 `YUDI_IRS_MAX_SOURCES=8`，无 release API；超过容量返回 `YUDI_IRS_ERR_STATE`。生产按每 boot 一个 collector source 设计，host 用例逐 case fork。
+10. 静态状态无内部锁；平台必须串行调用，并发调用不在契约内。

@@ -184,6 +184,52 @@ MUTATIONS = [
         "        return YUDI_IRS_ERR_SEAL;\n",
         "",
     ),
+    (
+        "M24",
+        "accept non-apps domain",
+        "    if (plan->domain != YUDI_IRS_DOMAIN_APPS) return 0;\n",
+        "",
+    ),
+    (
+        "M25",
+        "accept zero lease owner",
+        "    if (!runtime->lease_id || !runtime->owner_id) return 0;\n",
+        "    if (!runtime->lease_id) return 0;\n",
+    ),
+    (
+        "M26",
+        "skip expected private comparison and seal",
+        "    if (!slot->expected_emitted ||\n"
+        "        !irs_same(expected, &slot->expected, sizeof(*expected)))\n"
+        "        return YUDI_IRS_ERR_SEAL;\n"
+        "    if (!expected->authority_seal ||\n"
+        "        expected->authority_seal != irs_expected_seal(slot, expected))\n"
+        "        return YUDI_IRS_ERR_SEAL;\n",
+        "",
+    ),
+    (
+        "M27",
+        "accept wrong handle cookie",
+        "    if (!slot->used || slot->cookie != source->cookie) return NULL;\n",
+        "    if (!slot->used) return NULL;\n",
+    ),
+    (
+        "M28",
+        "skip expected session check",
+        "    if (!irs_same(expected->boot_session, slot->boot_session,\n"
+        "                  sizeof(expected->boot_session)) ||\n"
+        "        expected->boot_session_generation != slot->boot_session_generation)\n"
+        "        return YUDI_IRS_ERR_SESSION;\n",
+        "",
+    ),
+    (
+        "M29",
+        "skip expected ABI check",
+        "    if (expected->struct_version != YUDI_IRS_VERSION ||\n"
+        "        expected->struct_size != sizeof(*expected))\n"
+        "        return YUDI_IRS_ERR_INPUT;\n",
+        "",
+    ),
 ]
 
 
@@ -219,7 +265,8 @@ def main():
                 handle.write(source.replace(old, new, 1))
             binary = os.path.join(work, "test")
             build = run([
-                compiler, "-std=c11", "-O0", "-I", work,
+                compiler, "-std=c11", "-O0", "-DYUDI_IRS_TRUSTED_PLATFORM",
+                "-I", work,
                 os.path.join(work, "test_yudi_icc_release_source.c"),
                 source_path,
                 os.path.join(work, "yudi_icc_lease.c"),

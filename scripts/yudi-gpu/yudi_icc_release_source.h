@@ -14,9 +14,12 @@
  *     private storage keyed by (slot, cookie). Editing public handle fields or
  *     output binding fields never changes a decision.
  *   - plan/topology/cmd-db hashes are computed here from snapshot bytes
- *     returned by a source-attached provider. install_plan() takes no
- *     caller-supplied bytes or "platform" flag, so arbitrary caller data
- *     cannot be labelled PLATFORM_SNAPSHOT.
+ *     returned by the trusted platform provider. Provider attachment is
+ *     compiled only when the platform image defines YUDI_IRS_TRUSTED_PLATFORM;
+ *     the ordinary public surface has no attach API. A caller that merely
+ *     includes this header cannot mount its own bytes, and install_plan()
+ *     then fails with YUDI_IRS_ERR_SOURCE. This is an integration/API gate,
+ *     not hardware attestation.
  *   - expected/binding seals include the private per-source secret. Values in
  *     public structs are insufficient to recompute a seal.
  *   - binding validation compares the supplied struct byte-for-byte with the
@@ -27,6 +30,20 @@
  *   - only the host fake adapter is registrable. Real RPMh registration
  *     returns YUDI_IRS_ERR_UNSUPPORTED, so every binding this round remains
  *     unauthenticated and release_ready() stays 0.
+ *
+ * Explicit limitations:
+ *   - The handle is a bearer capability. Copying it byte-for-byte shares the
+ *     same private slot; the module cannot distinguish copies from the
+ *     original caller.
+ *   - The per-source secret is deterministically derived from module-private
+ *     state and the provider session. The authoritative seal check is the
+ *     private byte-for-byte emission comparison; the secret is defence in
+ *     depth, not an entropy or hardware root of trust.
+ *   - The module has fixed capacity (YUDI_IRS_MAX_SOURCES) and no release API.
+ *     A boot that begins more sources gets YUDI_IRS_ERR_STATE. Production
+ *     expects one collector source per boot; host tests fork per case.
+ *   - Static state has no internal locking. The platform must serialize all
+ *     calls; concurrent callers are outside the contract.
  *
  * Known cross-ownership dependency: the production lease layer currently
  * refuses YUDI_IL_PURPOSE_ICC_TRANSPORT_EVIDENCE in yudi_il_runtime_acquire()
@@ -57,6 +74,7 @@ extern "C" {
 #define YUDI_IRS_MAX_TIMEOUT_US 10000000u
 #define YUDI_IRS_MAX_SOURCES 8u
 #define YUDI_IRS_MAGIC 0x59495253u /* "YIRS" */
+#define YUDI_IRS_DOMAIN_APPS 0u
 
 enum {
     YUDI_IRS_OK = 0,
@@ -130,7 +148,7 @@ typedef enum {
 /* Snapshot provider output. Pointers are read once during install_plan and not
  * retained. There is deliberately no source-kind field: the module invokes the
  * provider itself, so a caller cannot label arbitrary bytes as a platform
- * snapshot. */
+ * snapshot. domain must be YUDI_IRS_DOMAIN_APPS. */
 typedef struct {
     uint8_t boot_session[YUDI_IRS_SESSION_BYTES];
     uint32_t domain;
@@ -293,10 +311,14 @@ int yudi_irs_digest(const void *bytes, size_t length,
  * begun once; re-begin is rejected. */
 int yudi_irs_begin(YudiIccReleaseSource *source);
 
-/* Attach the platform snapshot provider before install. The provider is
+/* Attach the trusted platform snapshot provider before install. This
+ * declaration exists only in images built with YUDI_IRS_TRUSTED_PLATFORM; the
+ * ordinary public header exposes no provider-attachment path. The provider is
  * invoked by install_plan(); install_plan() itself accepts no bytes. */
+#if defined(YUDI_IRS_TRUSTED_PLATFORM)
 int yudi_irs_attach_snapshot_source(YudiIccReleaseSource *source,
                                     const YudiIccReleaseSnapshotOps *ops);
+#endif
 
 /* Invoke the attached provider, validate its snapshot, compute the three
  * hashes and freeze the plan. Allowed once, before the first read. */

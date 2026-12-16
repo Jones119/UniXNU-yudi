@@ -284,6 +284,10 @@ static void test_install_provider_and_plan(void)
     g_plan.drv = 9;
     assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_TOPOLOGY);
     make_plan(topology_bytes, sizeof(topology_bytes));
+    /* The collector only accepts the apps RSC domain. */
+    g_plan.domain = 1;
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_TOPOLOGY);
+    make_plan(topology_bytes, sizeof(topology_bytes));
 
     g_plan.topology_revision = 0;
     assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_TOPOLOGY);
