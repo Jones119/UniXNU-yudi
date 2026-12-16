@@ -1933,7 +1933,7 @@ census decoder 的 current evidence 不再只凭同 session+tcs/slot 提升：`o
 本轮新增的主机不变量：
 
 - BO 新增 `dma_active` 与 `yudi_gpu_bo_set_dma_active()`。RB 首次 MMIO 写、ring words clean 后及 WPTR 写尝试都会保留相关 BO；ring 已提交后的 fence/idle 超时同样保留。active 时 `unmap/release` 返回 `STATE` 且不调用后端。只有显式 quiesce/reset 所有者可清除 active；poisoned BO 不允许借清除 active 绕过保留。独立 fence 轮询不自行标记 DMA，也不解除 ring/platform 已设置的保留。
-- `yudi_gpu_ring_init()` 是首次编程前的显式初始化；`program()` 不再清零已 programmed/poisoned/timeout-latched 的实例，避免抹掉诊断或重写 RPTR/WPTR。
+- `yudi_gpu_ring_init()` 只接受真正未使用的对象；已 initialized/programmed/poisoned/inflight/timeout/fault 或有提交历史的实例返回 `STATE` 且不清零。`program()` 同样拒绝这些状态以及 `dma_active/poisoned` 的 ring/fence BO，避免换一个 ring 对象重用仍被设备持有的映射。只有显式 quiesce/reset-owner 的新对象路径可以开始新生命周期；普通 init/program 不能解除故障。`fault_count` 饱和于 `UINT32_MAX`，首个 fault status 保持 sticky。
 - `idle()` 超时锁存 `timeout_latched/inflight`，禁止后续 submit/WPTR rewrite/reprogram；fence 等待超时由探针显式调用 `yudi_gpu_ring_note_timeout()` 转发同一锁存（fence 没有 ring 反向指针）。后续只读 idle 若证明 `RPTR==next`，可清除该锁存，但不会自动清除各 BO 的 `dma_active`。
 - 新增 `yudi_gpu_ring_note_fault()` 作为平台 SMMU/CP fault 证据入口：保存首个 fault status、累计 count，并 poison/latch/inflight；不执行 MMIO、unmap、撤页表或 reset。
 - 回归覆盖：fence 超时保留、RPTR 越界、WPTR 越界、BO/IOVA alias、active DMA 禁止释放、WPTR 失败后重复提交/重复 program 冻结、idle 超时禁止重试提交、SMMU fault 后保留且零新增 MMIO/unmap/free。

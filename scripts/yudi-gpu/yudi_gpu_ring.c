@@ -150,9 +150,19 @@ int yudi_gpu_ring_read_rptr(YudiGpuRing *ring, uint32_t *rptr)
     return YUDI_GPU_RING_OK;
 }
 
-void yudi_gpu_ring_init(YudiGpuRing *ring)
+int yudi_gpu_ring_init(YudiGpuRing *ring)
 {
-    if (ring) zero_bytes(ring, sizeof(*ring));
+    if (!ring) return YUDI_GPU_RING_INVALID;
+    /* A zero-initialized legacy object has initialized==0 and is accepted
+     * once.  Once init/program has touched it, later init cannot erase a
+     * fault, timeout, in-flight transaction or retention evidence. */
+    if (ring->initialized || ring->programmed || ring->poisoned ||
+        ring->inflight || ring->timeout_latched || ring->fault_count ||
+        ring->submissions || ring->next || ring->last_fence)
+        return YUDI_GPU_RING_STATE;
+    zero_bytes(ring, sizeof(*ring));
+    ring->initialized = 1;
+    return YUDI_GPU_RING_OK;
 }
 
 int yudi_gpu_ring_program(YudiGpuRing *ring, const YudiGpuRegOps *regs,
@@ -168,9 +178,8 @@ int yudi_gpu_ring_program(YudiGpuRing *ring, const YudiGpuRegOps *regs,
     /* Never erase a retained/failed/in-flight instance by reprogramming it.
      * A fresh YudiGpuRing (or an explicit platform reset path) is required. */
     if (ring->programmed || ring->poisoned || ring->inflight ||
-        ring->timeout_latched)
+        ring->timeout_latched || ring->fault_count)
         return YUDI_GPU_RING_STATE;
-    zero_bytes(ring, sizeof(*ring));
     if (!regs || !regs->read_reg || !regs->write_reg || !config ||
         !ring_bo || !fence_bo)
         return YUDI_GPU_RING_INVALID;
@@ -178,6 +187,12 @@ int yudi_gpu_ring_program(YudiGpuRing *ring, const YudiGpuRegOps *regs,
         return YUDI_GPU_RING_INVALID;
     if (bo_memory_alias(ring_bo, fence_bo))
         return YUDI_GPU_RING_ALIAS;
+    /* A retained BO cannot be repurposed by a replacement ring object. */
+    if (ring_bo->dma_active || fence_bo->dma_active ||
+        ring_bo->poisoned || fence_bo->poisoned)
+        return YUDI_GPU_RING_STATE;
+    zero_bytes(ring, sizeof(*ring));
+    ring->initialized = 1;
 
     ring->regs = regs;
     ring->ring_bo = ring_bo;
@@ -396,7 +411,7 @@ int yudi_gpu_ring_note_fault(YudiGpuRing *ring, uint32_t fault_status)
 {
     if (!ring || !ring->programmed) return YUDI_GPU_RING_STATE;
     if (ring->fault_count == 0) ring->fault_status = fault_status;
-    ++ring->fault_count;
+    if (ring->fault_count != UINT32_MAX) ++ring->fault_count;
     ring->poisoned = 1;
     ring->inflight = 1;
     ring->timeout_latched = 1;

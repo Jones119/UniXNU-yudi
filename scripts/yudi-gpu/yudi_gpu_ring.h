@@ -84,6 +84,7 @@ typedef struct {
     uint32_t rptr_shadow;
     uint32_t last_fence;
     uint32_t submissions;
+    unsigned initialized;
     unsigned programmed;
     unsigned poisoned;
     /* A submission may still be in flight.  Set after WPTR publication;
@@ -100,9 +101,10 @@ typedef struct {
     unsigned uses_register_rptr;
 } YudiGpuRing;
 
-/* Zero-initialize an instance before its first program() call.  program()
- * refuses to overwrite an already programmed, poisoned or timed-out ring. */
-void yudi_gpu_ring_init(YudiGpuRing *ring);
+/* Zero-initialize a fresh instance before its first program() call.  Calling
+ * init on an initialized/used/retained instance returns STATE without clearing
+ * it; only an explicit platform reset-owner teardown may replace the object. */
+int yudi_gpu_ring_init(YudiGpuRing *ring);
 
 /* Validate and program CP_RB_BASE/CNTL/RPTR_ADDR/WPTR (and optional scratch),
  * publish a zeroed fence page and read the initial read pointer.  The caller

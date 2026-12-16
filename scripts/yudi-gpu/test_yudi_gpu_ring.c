@@ -43,7 +43,9 @@ static int setup(YudiGpuBo *ring_bo, YudiGpuBo *fence_bo, YudiGpuRing *ring,
 
     default_config(config);
     config->rb_rptr = rb_rptr;
-    yudi_gpu_ring_init(ring);
+    /* Test setup starts a fresh object/scenario; it is not fault recovery. */
+    memset(ring, 0, sizeof(*ring));
+    CHECK(yudi_gpu_ring_init(ring) == YUDI_GPU_RING_OK);
     if (yudi_gpu_bo_alloc(ring_bo, ops, 8192, 8192,
                           YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) !=
         YUDI_GPU_BO_OK)
@@ -256,7 +258,10 @@ static void test_alias_rejection(void)
     /* Programming retains both BOs until an explicit quiesce owner clears
      * DMA ownership; the alias cases therefore use a fresh ring object. */
     rops = ring.regs;
-    yudi_gpu_ring_init(&ring);
+    /* Use a structurally fresh ring object for each alias classification;
+     * this is not a fault/active recovery operation. */
+    memset(&ring, 0, sizeof(ring));
+    CHECK(yudi_gpu_ring_init(&ring) == YUDI_GPU_RING_OK);
     *fake_bo_word(&ring_bo, 0) = 0xdeadbeefu;
 
     /* Same BO must be rejected before the fence page is zeroed. */
@@ -558,6 +563,67 @@ static void test_smmu_fault_latches_retention(void)
     CHECK(mem.unmap_calls == 0 && mem.free_calls == 0);
 }
 
+static void test_reinit_and_active_bo_cannot_bypass_retention(void)
+{
+    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuRing ring, replacement;
+    YudiGpuRingConfig config;
+    uint32_t seq = 0;
+    unsigned writes;
+
+    /* Faulted instance: init and replacement-ring programming are blocked. */
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
+          YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_submit_words(&ring, (const uint32_t[]){1, 2}, 2,
+                                     &seq) == YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_note_fault(&ring, 0xabcdef01u) == YUDI_GPU_RING_OK);
+    writes = regs.writes;
+    CHECK(yudi_gpu_ring_init(&ring) == YUDI_GPU_RING_STATE);
+    CHECK(ring.poisoned && ring.fault_status == 0xabcdef01u &&
+          ring.fault_count == 1 && ring.programmed);
+    memset(&replacement, 0, sizeof(replacement));
+    CHECK(yudi_gpu_ring_init(&replacement) == YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_program(&replacement, &regs.ops, &ring_bo, &fence_bo,
+                                &config) == YUDI_GPU_RING_STATE);
+    CHECK(regs.writes == writes && !replacement.programmed);
+
+    /* Timeout latch likewise survives an attempted reinit. */
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
+          YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_submit_words(&ring, (const uint32_t[]){1, 2}, 2,
+                                     &seq) == YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_note_timeout(&ring) == YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_init(&ring) == YUDI_GPU_RING_STATE);
+    CHECK(ring.timeout_latched && ring.inflight && ring.programmed);
+
+    /* WPTR failure poisons the ring and cannot be cleared by init. */
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
+          YUDI_GPU_RING_OK);
+    regs.fail_write_at = regs.writes + 1;
+    CHECK(yudi_gpu_ring_submit_words(&ring, (const uint32_t[]){1, 2}, 2,
+                                     &seq) == YUDI_GPU_RING_IO);
+    CHECK(yudi_gpu_ring_init(&ring) == YUDI_GPU_RING_STATE);
+    CHECK(ring.poisoned && ring.programmed);
+
+    /* A fresh ring also cannot reuse an actively retained BO. */
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
+          YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_bo_set_dma_active(&ring_bo, 1) == YUDI_GPU_BO_OK);
+    memset(&replacement, 0, sizeof(replacement));
+    CHECK(yudi_gpu_ring_init(&replacement) == YUDI_GPU_RING_OK);
+    writes = regs.writes;
+    CHECK(yudi_gpu_ring_program(&replacement, &regs.ops, &ring_bo, &fence_bo,
+                                &config) == YUDI_GPU_RING_STATE);
+    CHECK(regs.writes == writes && !replacement.programmed);
+
+    /* Saturating the fault count preserves the first status. */
+    CHECK(yudi_gpu_ring_note_fault(&ring, 0xdeadbeefu) == YUDI_GPU_RING_OK);
+    ring.fault_count = UINT32_MAX;
+    CHECK(yudi_gpu_ring_note_fault(&ring, 0x12345678u) == YUDI_GPU_RING_OK);
+    CHECK(ring.fault_count == UINT32_MAX &&
+          ring.fault_status == 0xdeadbeefu);
+}
+
 int main(void)
 {
     test_program_and_submit();
@@ -568,6 +634,7 @@ int main(void)
     test_idle_timeout_latches_inflight();
     test_fence_timeout_latches_ring();
     test_smmu_fault_latches_retention();
+    test_reinit_and_active_bo_cannot_bypass_retention();
     test_invalid_program();
     test_alias_rejection();
     test_pm4_vectors();
