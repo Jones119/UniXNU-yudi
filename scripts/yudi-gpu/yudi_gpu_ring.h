@@ -86,8 +86,23 @@ typedef struct {
     uint32_t submissions;
     unsigned programmed;
     unsigned poisoned;
+    /* A submission may still be in flight.  Set after WPTR publication;
+     * cleared only by an RPTR==next idle proof or an explicit reset-owner
+     * action, never by fence value alone. */
+    unsigned inflight;
+    /* Idle timed out: consumption is unknown.  Polling idle may prove drain,
+     * but new submissions/WPTR rewrites are refused until then. */
+    unsigned timeout_latched;
+    /* First platform fault status is preserved for the evidence log; later
+     * reports only increment fault_count. */
+    uint32_t fault_status;
+    uint32_t fault_count;
     unsigned uses_register_rptr;
 } YudiGpuRing;
+
+/* Zero-initialize an instance before its first program() call.  program()
+ * refuses to overwrite an already programmed, poisoned or timed-out ring. */
+void yudi_gpu_ring_init(YudiGpuRing *ring);
 
 /* Validate and program CP_RB_BASE/CNTL/RPTR_ADDR/WPTR (and optional scratch),
  * publish a zeroed fence page and read the initial read pointer.  The caller
@@ -108,7 +123,9 @@ int yudi_gpu_ring_submit_words_unfenced(YudiGpuRing *ring,
                                         uint32_t word_count,
                                         uint32_t *fence);
 
-/* Append a CP_INDIRECT_BUFFER packet plus a timestamp fence. */
+/* Append a CP_INDIRECT_BUFFER packet plus a timestamp fence.  The caller must
+ * mark the IB BO dma_active before submission because only its IOVA is known;
+ * ring idle/fence completion does not clear that ownership. */
 int yudi_gpu_ring_submit_ib(YudiGpuRing *ring, uint64_t ib_iova,
                             uint32_t ib_dwords, uint32_t *fence);
 
@@ -120,9 +137,20 @@ int yudi_gpu_ring_write_wptr(YudiGpuRing *ring, uint32_t wptr);
 
 /* Poll RPTR == WPTR (the CP consumed every submitted word).  This is a
  * consumption proof, not a completion proof; use the timestamp fence for
- * completion.  Timeout is not poison. */
+ * completion.  A timeout latches timeout_latched/inflight and blocks new
+ * submissions; a later idle call may still prove drain and clear both. */
 int yudi_gpu_ring_idle(YudiGpuRing *ring, const YudiFenceClock *clock,
                        uint32_t timeout_us);
+
+/* Forward a fence/completion timeout observed by the caller.  The fence has
+ * no ring back-pointer, so this is explicit; it latches the same unknown-
+ * consumption state as yudi_gpu_ring_idle() timeout without poisoning. */
+int yudi_gpu_ring_note_timeout(YudiGpuRing *ring);
+
+/* Report a platform SMMU/CP fault after the platform layer has read its
+ * evidence.  This performs no MMIO, unmap, page-table or reset operation.
+ * The first status is sticky and every report increments fault_count. */
+int yudi_gpu_ring_note_fault(YudiGpuRing *ring, uint32_t fault_status);
 
 /* Thin IRQ adapter.  It never programs a mask and never poisons the ring. */
 int yudi_gpu_ring_irq_wait(YudiGpuRing *ring, uint32_t irq_mask,

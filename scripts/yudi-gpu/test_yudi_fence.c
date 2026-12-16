@@ -46,6 +46,9 @@ static void test_complete_and_timeout(void)
     CHECK(fence.timeouts == 1);
     CHECK(observed == 0);
     CHECK(mem.cache_invalidate >= 3);
+    /* Fence polling alone does not own submission/DMA state.  The ring or
+     * platform layer must mark the page active before submission. */
+    CHECK(!page.dma_active);
 
     *fake_bo_word(&page, 4) = 5;
     fake_clock_init(&clock, 10);
@@ -54,6 +57,9 @@ static void test_complete_and_timeout(void)
     CHECK(observed == 5);
     CHECK(fence.waits == 2);
     CHECK(!fence.poisoned);
+    CHECK(!page.dma_active);
+    CHECK(yudi_gpu_bo_release(&page) == YUDI_GPU_BO_OK);
+    CHECK(mem.free_calls == 1);
 }
 
 static void test_wrap_and_observe(void)

@@ -104,7 +104,7 @@ int yudi_gpu_bo_map(YudiGpuBo *bo, uint64_t iova)
 int yudi_gpu_bo_unmap(YudiGpuBo *bo)
 {
     if (!bo || !bo->allocated) return YUDI_GPU_BO_STATE;
-    if (bo->poisoned) return YUDI_GPU_BO_STATE;
+    if (bo->poisoned || bo->dma_active) return YUDI_GPU_BO_STATE;
     if (!bo->mapped) return YUDI_GPU_BO_STATE;
 
     if (bo->ops->unmap(bo->ops->cookie, &bo->allocation, bo->iova,
@@ -136,10 +136,19 @@ int yudi_gpu_bo_cache_sync(YudiGpuBo *bo, uint64_t offset, uint64_t bytes,
     return YUDI_GPU_BO_OK;
 }
 
+int yudi_gpu_bo_set_dma_active(YudiGpuBo *bo, unsigned active)
+{
+    if (!bo || !bo->allocated) return YUDI_GPU_BO_STATE;
+    if (bo->poisoned && !active) return YUDI_GPU_BO_STATE;
+    if (active && !bo->mapped) return YUDI_GPU_BO_STATE;
+    bo->dma_active = active ? 1u : 0u;
+    return YUDI_GPU_BO_OK;
+}
+
 int yudi_gpu_bo_release(YudiGpuBo *bo)
 {
     if (!bo || !bo->allocated) return YUDI_GPU_BO_STATE;
-    if (bo->poisoned) return YUDI_GPU_BO_STATE;
+    if (bo->poisoned || bo->dma_active) return YUDI_GPU_BO_STATE;
 
     if (bo->mapped && yudi_gpu_bo_unmap(bo) != YUDI_GPU_BO_OK)
         return YUDI_GPU_BO_STATE;

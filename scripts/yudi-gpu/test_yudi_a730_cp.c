@@ -43,6 +43,7 @@ static int setup(YudiGpuBo *ring_bo, YudiGpuBo *fence_bo, YudiGpuRing *ring)
     YudiGpuRingConfig config;
 
     ring_config(&config);
+    yudi_gpu_ring_init(ring);
     if (yudi_gpu_bo_alloc(ring_bo, ops, 8192, 8192,
                           YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) !=
         YUDI_GPU_BO_OK)

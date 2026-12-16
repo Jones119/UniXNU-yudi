@@ -43,6 +43,7 @@ static int setup(YudiGpuBo *ring_bo, YudiGpuBo *fence_bo, YudiGpuRing *ring,
 
     default_config(config);
     config->rb_rptr = rb_rptr;
+    yudi_gpu_ring_init(ring);
     if (yudi_gpu_bo_alloc(ring_bo, ops, 8192, 8192,
                           YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) !=
         YUDI_GPU_BO_OK)
@@ -252,7 +253,10 @@ static void test_alias_rejection(void)
 
     CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
           YUDI_GPU_RING_OK);
+    /* Programming retains both BOs until an explicit quiesce owner clears
+     * DMA ownership; the alias cases therefore use a fresh ring object. */
     rops = ring.regs;
+    yudi_gpu_ring_init(&ring);
     *fake_bo_word(&ring_bo, 0) = 0xdeadbeefu;
 
     /* Same BO must be rejected before the fence page is zeroed. */
@@ -339,6 +343,7 @@ static void test_known_ib_chain(void)
     memcpy(ib_bo.allocation.cpu, known, sizeof(known));
     CHECK(yudi_gpu_bo_cache_sync(&ib_bo, 0, sizeof(known),
                                  YUDI_GPU_CACHE_CLEAN) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_set_dma_active(&ib_bo, 1) == YUDI_GPU_BO_OK);
 
     CHECK(yudi_gpu_ring_submit_ib(&ring, ib_bo.iova, 2, &seq) ==
           YUDI_GPU_RING_OK);
@@ -357,11 +362,200 @@ static void test_known_ib_chain(void)
           YUDI_FENCE_COMPLETE);
     CHECK(observed == seq);
 
+    /* The ring only receives the IB IOVA, so the caller owns IB BO retention
+     * explicitly.  Fence completion alone does not clear it. */
+    CHECK(ib_bo.dma_active);
+    CHECK(yudi_gpu_bo_release(&ib_bo) == YUDI_GPU_BO_STATE);
+
     regs.words[0x806] = ring.next;
     fake_clock_init(&clock, 1);
     CHECK(yudi_gpu_ring_idle(&ring, &clock.ops, 100) == YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_bo_set_dma_active(&ib_bo, 0) == YUDI_GPU_BO_OK);
     CHECK(yudi_gpu_bo_unmap(&ib_bo) == YUDI_GPU_BO_OK);
     CHECK(yudi_gpu_bo_release(&ib_bo) == YUDI_GPU_BO_OK);
+}
+
+static void test_failure_retention_and_duplicate_submit(void)
+{
+    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuRing ring;
+    YudiGpuRingConfig config;
+    uint32_t seq = 0, rptr = 0;
+    uint32_t words[2] = { 0x70100001u, 0xdeadbeefu };
+    unsigned writes_after_failure;
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
+          YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_bo_set_dma_active(&ring_bo, 1) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_set_dma_active(&fence_bo, 1) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_unmap(&ring_bo) == YUDI_GPU_BO_STATE);
+    CHECK(yudi_gpu_bo_release(&ring_bo) == YUDI_GPU_BO_STATE);
+    CHECK(yudi_gpu_bo_release(&fence_bo) == YUDI_GPU_BO_STATE);
+    CHECK(mem.free_calls == 0 && mem.unmap_calls == 0);
+
+    /* First submission advances WPTR and marks the stream active. */
+    CHECK(yudi_gpu_ring_submit_words(&ring, words, 2, &seq) ==
+          YUDI_GPU_RING_OK);
+    CHECK(seq == 1 && ring.submissions == 1 && ring.next == 7);
+    CHECK(regs.words[0x807] == 7);
+
+    /* A WPTR I/O failure is sticky: no duplicate packet may be appended and
+     * no second WPTR write may be attempted after the failure. */
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
+          YUDI_GPU_RING_OK);
+    regs.fail_write_at = regs.writes + 1;
+    CHECK(yudi_gpu_ring_submit_words(&ring, words, 2, &seq) ==
+          YUDI_GPU_RING_IO);
+    CHECK(ring.poisoned && seq == 0 && ring.submissions == 0);
+    writes_after_failure = regs.writes;
+    CHECK(yudi_gpu_ring_submit_words(&ring, words, 2, &seq) ==
+          YUDI_GPU_RING_STATE);
+    CHECK(yudi_gpu_ring_submit_ib(&ring, 0x30000000u, 4, &seq) ==
+          YUDI_GPU_RING_STATE);
+    CHECK(yudi_gpu_ring_write_wptr(&ring, ring.next) ==
+          YUDI_GPU_RING_STATE);
+    CHECK(regs.writes == writes_after_failure);
+
+    /* Reprogramming the same poisoned instance cannot erase the retained
+     * diagnostics or silently issue another RPTR/WPTR initialization. */
+    CHECK(yudi_gpu_ring_program(&ring, &regs.ops, &ring_bo, &fence_bo,
+                                 &config) == YUDI_GPU_RING_STATE);
+    CHECK(ring.poisoned && ring.programmed);
+    CHECK(ring_bo.mapped && fence_bo.mapped);
+    CHECK(yudi_gpu_bo_unmap(&ring_bo) == YUDI_GPU_BO_STATE);
+    CHECK(yudi_gpu_bo_release(&ring_bo) == YUDI_GPU_BO_STATE);
+    CHECK(yudi_gpu_bo_release(&fence_bo) == YUDI_GPU_BO_STATE);
+    CHECK(mem.free_calls == 0);
+
+    /* Invalid RPTR is also sticky and leaves the last WPTR untouched. */
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
+          YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_submit_words(&ring, words, 2, &seq) ==
+          YUDI_GPU_RING_OK);
+    regs.words[0x806] = 2048;
+    writes_after_failure = regs.writes;
+    CHECK(yudi_gpu_ring_read_rptr(&ring, &rptr) == YUDI_GPU_RING_IO);
+    CHECK(ring.poisoned);
+    CHECK(yudi_gpu_ring_submit_words(&ring, words, 2, &seq) ==
+          YUDI_GPU_RING_STATE);
+    CHECK(yudi_gpu_ring_program(&ring, &regs.ops, &ring_bo, &fence_bo,
+                                 &config) == YUDI_GPU_RING_STATE);
+    CHECK(regs.writes == writes_after_failure);
+    CHECK(regs.words[0x807] == 7);
+    CHECK(ring.rptr_shadow == 0);
+}
+
+static void test_idle_timeout_latches_inflight(void)
+{
+    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuRing ring;
+    YudiGpuRingConfig config;
+    FakeClock clock;
+    uint32_t seq = 0;
+    unsigned writes;
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
+          YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_submit_ib(&ring, 0x30000000u, 4, &seq) ==
+          YUDI_GPU_RING_OK);
+    fake_clock_init(&clock, 10);
+    CHECK(yudi_gpu_ring_idle(&ring, &clock.ops, 25) ==
+          YUDI_GPU_RING_TIMEOUT);
+    CHECK(!ring.poisoned && ring.inflight);
+    CHECK(yudi_gpu_bo_release(&ring_bo) == YUDI_GPU_BO_STATE);
+    CHECK(yudi_gpu_bo_release(&fence_bo) == YUDI_GPU_BO_STATE);
+
+    /* Timeout must not permit a second submission while consumption is
+     * unknown, nor clear/reprogram WPTR. */
+    writes = regs.writes;
+    CHECK(yudi_gpu_ring_submit_ib(&ring, 0x30001000u, 4, &seq) ==
+          YUDI_GPU_RING_STATE);
+    CHECK(yudi_gpu_ring_program(&ring, &regs.ops, &ring_bo, &fence_bo,
+                                 &config) == YUDI_GPU_RING_STATE);
+    CHECK(regs.writes == writes);
+
+    /* RPTR reaching WPTR proves consumption and clears inflight only at the
+     * ring layer.  BO DMA-active ownership still requires explicit quiesce. */
+    regs.words[0x806] = ring.next;
+    fake_clock_init(&clock, 1);
+    CHECK(yudi_gpu_ring_idle(&ring, &clock.ops, 100) == YUDI_GPU_RING_OK);
+    CHECK(!ring.inflight);
+}
+
+static void test_fence_timeout_latches_ring(void)
+{
+    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuRing ring;
+    YudiGpuRingConfig config;
+    YudiFence fence;
+    FakeClock clock;
+    uint32_t seq = 0, observed = 0;
+    unsigned writes;
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
+          YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_submit_ib(&ring, 0x30000000u, 4, &seq) ==
+          YUDI_GPU_RING_OK);
+    CHECK(yudi_fence_init(&fence, &fence_bo, 4) == YUDI_GPU_BO_OK);
+    CHECK(yudi_fence_arm(&fence, seq) == YUDI_GPU_BO_OK);
+    fake_clock_init(&clock, 10);
+    CHECK(yudi_fence_wait(&fence, &clock.ops, 25, &observed) ==
+          YUDI_FENCE_TIMEOUT);
+
+    /* Fence has no ring back-pointer; the probe must forward completion
+     * timeout before attempting any retry. */
+    CHECK(yudi_gpu_ring_note_timeout(&ring) == YUDI_GPU_RING_OK);
+    CHECK(ring.timeout_latched && ring.inflight && !ring.poisoned);
+    writes = regs.writes;
+    CHECK(yudi_gpu_ring_submit_ib(&ring, 0x30001000u, 4, &seq) ==
+          YUDI_GPU_RING_STATE);
+    CHECK(yudi_gpu_ring_program(&ring, &regs.ops, &ring_bo, &fence_bo,
+                                 &config) == YUDI_GPU_RING_STATE);
+    CHECK(regs.writes == writes);
+    CHECK(yudi_gpu_bo_release(&ring_bo) == YUDI_GPU_BO_STATE);
+    CHECK(yudi_gpu_bo_release(&fence_bo) == YUDI_GPU_BO_STATE);
+
+    regs.words[0x806] = ring.next;
+    fake_clock_init(&clock, 1);
+    CHECK(yudi_gpu_ring_idle(&ring, &clock.ops, 100) == YUDI_GPU_RING_OK);
+    CHECK(!ring.timeout_latched && !ring.inflight);
+}
+
+static void test_smmu_fault_latches_retention(void)
+{
+    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuRing ring;
+    YudiGpuRingConfig config;
+    uint32_t seq = 0;
+    unsigned writes;
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
+          YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_submit_ib(&ring, 0x30000000u, 4, &seq) ==
+          YUDI_GPU_RING_OK);
+    writes = regs.writes;
+
+    /* Platform SMMU fault evidence is reported without performing any MMIO
+     * write, unmap or page-table teardown. */
+    CHECK(yudi_gpu_ring_note_fault(&ring, 0xdeadbeefu) ==
+          YUDI_GPU_RING_OK);
+    CHECK(ring.poisoned && ring.inflight && ring.timeout_latched);
+    CHECK(ring.fault_status == 0xdeadbeefu && ring.fault_count == 1);
+    CHECK(ring_bo.dma_active && fence_bo.dma_active);
+
+    CHECK(yudi_gpu_ring_note_fault(&ring, 0x12345678u) ==
+          YUDI_GPU_RING_OK);
+    CHECK(ring.fault_status == 0xdeadbeefu && ring.fault_count == 2);
+    CHECK(yudi_gpu_ring_submit_ib(&ring, 0x30001000u, 4, &seq) ==
+          YUDI_GPU_RING_STATE);
+    CHECK(yudi_gpu_ring_idle(&ring, 0, 0) == YUDI_GPU_RING_STATE);
+    CHECK(yudi_gpu_ring_program(&ring, &regs.ops, &ring_bo, &fence_bo,
+                                 &config) == YUDI_GPU_RING_STATE);
+    CHECK(regs.writes == writes);
+    CHECK(yudi_gpu_bo_unmap(&ring_bo) == YUDI_GPU_BO_STATE);
+    CHECK(yudi_gpu_bo_release(&ring_bo) == YUDI_GPU_BO_STATE);
+    CHECK(yudi_gpu_bo_release(&fence_bo) == YUDI_GPU_BO_STATE);
+    CHECK(mem.unmap_calls == 0 && mem.free_calls == 0);
 }
 
 int main(void)
@@ -370,6 +564,10 @@ int main(void)
     test_wrap_and_capacity();
     test_rptr_sources_and_errors();
     test_idle_and_irq();
+    test_failure_retention_and_duplicate_submit();
+    test_idle_timeout_latches_inflight();
+    test_fence_timeout_latches_ring();
+    test_smmu_fault_latches_retention();
     test_invalid_program();
     test_alias_rejection();
     test_pm4_vectors();
