@@ -35,19 +35,8 @@ clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -I "$HERE" "$HERE/test_yudi_cx_power.c" "$HERE/yudi_cx_power.c" \
   -o "$OUT/test-yudi-cx-power-san"
 "$OUT/test-yudi-cx-power-san"
-clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
-  -I "$ROOT/scripts" -I "$HERE" \
-  "$ROOT/scripts/test-yudi-clock-vote.c" "$HERE/yudi_cx_lease.c" \
-  "$HERE/yudi_cx_power.c" "$ROOT/scripts/yudi_rsc_runtime.c" \
-  "$HERE/yudi_icc_lease.c" -pthread \
-  -Wl,--wrap=yudi_rsc_find_active_tcs \
-  -Wl,--wrap=yudi_rsc_find_active_tcs_filtered \
-  -Wl,--wrap=yudi_rsc_send_single \
-  -Wl,--wrap=yudi_rsc_runtime_acquire \
-  -Wl,--wrap=yudi_rsc_runtime_bind \
-  -Wl,--wrap=yudi_rsc_runtime_release \
-  -o "$OUT/test-yudi-clock-vote-san"
-"$OUT/test-yudi-clock-vote-san"
+YUDI_GPU_BUILD="$OUT" CC=${CC:-clang} \
+  bash "$HERE/run-clock-vote-test.sh"
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -I "$HERE" "$HERE/test_yudi_icc.c" "$HERE/yudi_icc.c" \
   "$HERE/yudi_cmd_db.c" "$HERE/yudi_cx_power.c" \
