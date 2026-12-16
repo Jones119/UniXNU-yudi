@@ -1,20 +1,32 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /* A730 command-processor start over the abstract ring.
  *
- * Each call resets *cp before doing anything, so done/poisoned/fence/writes
- * never leak from a previous attempt.  This module is not a GPU power, reset
- * or firmware driver.  The caller must already have completed the yudi
- * GMU/HFI path, powered GX/core clocks, released the CP reset, loaded and
- * verified a730_sqe.fw at the real IOVA and hold exclusive MMIO.  The module
- * only writes CP_SQE_INSTR_BASE (or checks it), optionally writes CP_SQE_CNTL
- * and submits CP_THREAD_CONTROL plus CP_ME_INIT through the ring.  The default
- * returns a timestamp fence that proves the CP consumed the words; it does not
- * prove the microcode is healthy.  Setting config.fenced to zero submits the
- * same words without a fence, for first bring-up where event writes are not
- * yet trusted; the caller then proves consumption with yudi_gpu_ring_idle.
+ * A call validates its inputs first and only then initializes *cp, so a
+ * refused call (including fence == NULL) leaves poisoned/done/fence/writes
+ * untouched.  Starting is a one-shot lifecycle: a fresh zero object is accepted
+ * once, and a poisoned or completed object is refused until an independent
+ * reset owner calls yudi_a730_cp_reset() with the generation it observed.  A
+ * plain memset() erases magic/generation, so the object can no longer show that
+ * its evidence belongs to it: like the ring and the adapter, this module keeps
+ * the issued generation for the object address in a live table, so a wiped (or
+ * freshly zeroed) object at a live address is refused until the reset owner
+ * retires the generation it observed.  An object holding foreign bytes is
+ * refused outright instead of being adopted.  The ring record is kept as well,
+ * so a second start also needs a new ring lifecycle.
  *
- * Because the reset clears poison, retrying after a failed attempt is only
- * safe once the caller has restored the ring and MMIO preconditions; the
+ * This module is not a GPU power, reset or firmware driver.  The caller must
+ * already have completed the yudi GMU/HFI path, powered GX/core clocks,
+ * released the CP reset, loaded and verified a730_sqe.fw at the real IOVA and
+ * hold exclusive MMIO.  The module only writes CP_SQE_INSTR_BASE (or checks
+ * it), optionally writes CP_SQE_CNTL and submits CP_THREAD_CONTROL plus
+ * CP_ME_INIT through the ring.  The default returns a timestamp fence that
+ * proves the CP consumed the words; it does not prove the microcode is
+ * healthy.  Setting config.fenced to zero submits the same words without a
+ * fence, for first bring-up where event writes are not yet trusted; the caller
+ * then proves consumption with yudi_gpu_ring_idle.
+ *
+ * Because only a reset owner clears the poison, retrying after a failed attempt
+ * requires that owner to have restored the ring and MMIO preconditions; the
  * module cannot verify that on its own.
  *
  * Defaults below are A7XX-family reference values from the pinned Adreno740
@@ -31,6 +43,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+#define YUDI_A730_CP_MAGIC UINT32_C(0x59414350) /* "YACP" */
 
 /* Reference dword offsets, A7XX family.  See the header comment above.
  * yudi-t-oss 202c7eaa479bdee197467e5e9c044a0d07234bf6:
@@ -137,6 +151,11 @@ typedef struct {
     uint32_t writes;
     unsigned done;
     unsigned poisoned;
+    /* Lifecycle guard: nonzero only for an object this module owns.  A
+     * memset() zero across a start attempt removes it, which is exactly the
+     * unowned-restart condition the reset-owner rule forbids. */
+    uint32_t magic;
+    uint32_t generation;
 } YudiA730Cp;
 
 typedef enum {
@@ -159,11 +178,26 @@ typedef struct {
 void yudi_a730_cp_config_init(YudiA730CpConfig *config, uint64_t sqe_iova,
                               uint64_t pwrup_iova);
 
-/* Reset *cp, program/verify SQE base, submit CP init and return the timestamp
- * fence.  The ring must already be programmed and the CP must be idle/reset. */
+/* Start the CP once.  Every argument is validated before *cp or any register is
+ * touched: INVALID (bad arguments/config/fence) and STATE (unprogrammed,
+ * poisoned or already-used ring, poisoned/done/foreign CP object) leave the
+ * object and its poison/fault evidence exactly as they were.  The ring must
+ * already be programmed, the CP idle/reset, and the ring must not have carried
+ * an earlier CP start in this lifecycle. */
 int yudi_a730_cp_init(YudiA730Cp *cp, const YudiGpuRegOps *regs,
                       YudiGpuRing *ring, const YudiA730CpConfig *config,
                       uint32_t *fence);
+
+/* Lifecycle generation of a started/poisoned object; zero for a fresh or
+ * memset object.  Read-only. */
+uint32_t yudi_a730_cp_generation(const YudiA730Cp *cp);
+
+/* Clear done/poison/writes and return the object to the fresh state.  Reserved
+ * for an independent reset owner that has stopped the CP and restored the ring;
+ * generation must match the value this module issued for the address, so a
+ * wiped object can still be released while a guessed or stale generation
+ * cannot.  Performs no MMIO. */
+int yudi_a730_cp_reset(YudiA730Cp *cp, uint32_t generation);
 
 /* Testable and reviewable A730-vs-A740 difference table. */
 const YudiA730A740Diff *yudi_a730_a740_diff(unsigned *count);

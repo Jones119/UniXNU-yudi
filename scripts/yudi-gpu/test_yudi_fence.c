@@ -18,6 +18,9 @@ static FakeMem mem;
 static int setup(YudiGpuBo *page, YudiFence *fence)
 {
     const YudiGpuMemOps *ops = fake_mem_init(&mem);
+    /* A fresh scenario: the fake arena is reset above, so the object must be
+     * cleared before its first alloc (alloc never overwrites a live lease). */
+    memset(page, 0, sizeof(*page));
     if (yudi_gpu_bo_alloc(page, ops, 4096, 0,
                           YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) !=
         YUDI_GPU_BO_OK)
@@ -29,7 +32,7 @@ static int setup(YudiGpuBo *page, YudiFence *fence)
 
 static void test_complete_and_timeout(void)
 {
-    YudiGpuBo page;
+    YudiGpuBo page = {0};
     YudiFence fence;
     FakeClock clock;
     uint32_t observed = 0;
@@ -64,7 +67,7 @@ static void test_complete_and_timeout(void)
 
 static void test_wrap_and_observe(void)
 {
-    YudiGpuBo page;
+    YudiGpuBo page = {0};
     YudiFence fence;
     FakeClock clock;
     uint32_t observed = 0;
@@ -93,7 +96,7 @@ static void test_wrap_and_observe(void)
 
 static void test_zero_timeout_single_read(void)
 {
-    YudiGpuBo page;
+    YudiGpuBo page = {0};
     YudiFence fence;
     FakeClock clock;
     uint32_t observed = 0;
@@ -138,12 +141,13 @@ static void test_zero_timeout_single_read(void)
 
 static void test_poison_and_arguments(void)
 {
-    YudiGpuBo page;
+    YudiGpuBo page = {0};
     YudiFence fence;
     FakeClock clock;
     uint32_t observed = 0;
-    YudiGpuBo unmapped;
+    YudiGpuBo unmapped = {0};
 
+    memset(&unmapped, 0, sizeof(unmapped));
     CHECK(setup(&page, &fence) == YUDI_GPU_BO_OK);
     CHECK(yudi_fence_init(&fence, &page, 2) == YUDI_GPU_BO_INVALID);
     CHECK(yudi_fence_init(&fence, &page, 0) == YUDI_GPU_BO_OK);
