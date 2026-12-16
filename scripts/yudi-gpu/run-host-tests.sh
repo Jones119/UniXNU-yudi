@@ -99,6 +99,9 @@ clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 for registration_mode in 0 1 2; do
   "$OUT/test-yudi-rsc-shared-san" registration-race "$registration_mode"
 done
+# S0 ICC/transport release-source provenance, seal and retained negative
+# cases.  Own script so integration cannot silently skip it.
+YUDI_GPU_BUILD="$OUT" bash "$HERE/run-icc-release-tests.sh"
 python3 "$ROOT/scripts/test-yudi-rsc-runtime-build.py"
 python3 "$ROOT/scripts/test-yudi-gpu-power-probe.py"
 python3 "$ROOT/scripts/test-yudi-gpu-power.py"
