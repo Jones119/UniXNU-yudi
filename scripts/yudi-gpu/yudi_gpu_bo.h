@@ -88,6 +88,9 @@ typedef struct {
     unsigned allocated;
     unsigned mapped;
     unsigned poisoned;
+    /* Set by the submission/owner while the device may still read or write
+     * this BO.  Unlike poisoned, this is a normal retention condition. */
+    unsigned dma_active;
 } YudiGpuBo;
 
 /* Allocate backing and hold it unmapped.  align==0 means one page; otherwise
@@ -115,6 +118,11 @@ int yudi_gpu_bo_unmap(YudiGpuBo *bo);
 /* Publish or acquire a subrange.  The BO must be mapped. */
 int yudi_gpu_bo_cache_sync(YudiGpuBo *bo, uint64_t offset, uint64_t bytes,
                            YudiGpuCacheOp op);
+
+/* Record explicit device-DMA ownership.  Submission sets it; only the layer
+ * that proves quiescence/reset may clear it.  Clearing after a cache/unmap
+ * failure is refused because the mapping remains poisoned. */
+int yudi_gpu_bo_set_dma_active(YudiGpuBo *bo, unsigned active);
 
 /* Unmap (if needed) and free.  A poisoned BO is refused. */
 int yudi_gpu_bo_release(YudiGpuBo *bo);

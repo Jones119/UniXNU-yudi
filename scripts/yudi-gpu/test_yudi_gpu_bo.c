@@ -272,12 +272,56 @@ static void test_alignment_limits_and_arena(void)
     CHECK(!bo.allocated);
 }
 
+static void test_active_dma_retention(void)
+{
+    YudiGpuBo bo;
+    const YudiGpuMemOps *ops = fake_mem_init(&mem);
+
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 0,
+                            YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) ==
+          YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_map(&bo, 0x10000000u) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_set_dma_active(&bo, 1) == YUDI_GPU_BO_OK);
+    CHECK(bo.dma_active);
+
+    /* Active DMA is a retention condition, not an I/O failure: do not poison
+     * the BO, but refuse both explicit unmap and release. */
+    CHECK(yudi_gpu_bo_unmap(&bo) == YUDI_GPU_BO_STATE);
+    CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_STATE);
+    CHECK(bo.mapped && bo.allocated && !bo.poisoned);
+    CHECK(mem.unmap_calls == 0 && mem.free_calls == 0);
+
+    /* Duplicate activation is idempotent.  Only an explicit quiesce/reset
+     * owner may clear it; fence completion alone must not do so. */
+    CHECK(yudi_gpu_bo_set_dma_active(&bo, 1) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_set_dma_active(&bo, 0) == YUDI_GPU_BO_OK);
+    CHECK(!bo.dma_active);
+    CHECK(yudi_gpu_bo_unmap(&bo) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_OK);
+    CHECK(mem.free_calls == 1);
+
+    /* A failed cache operation also retains the BO and cannot be cleared by
+     * merely clearing the active flag. */
+    ops = fake_mem_init(&mem);
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 0, YUDI_GPU_BO_READ) ==
+          YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_map(&bo, 0x20000000u) == YUDI_GPU_BO_OK);
+    mem.fail_cache_at = 1;
+    CHECK(yudi_gpu_bo_cache_sync(&bo, 0, 4, YUDI_GPU_CACHE_CLEAN) ==
+          YUDI_GPU_BO_IO);
+    mem.fail_cache_at = 0;
+    CHECK(yudi_gpu_bo_set_dma_active(&bo, 0) == YUDI_GPU_BO_STATE);
+    CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_STATE);
+    CHECK(mem.free_calls == 0);
+}
+
 int main(void)
 {
     test_lifecycle();
     test_range();
     test_invalid_arguments();
     test_alignment_limits_and_arena();
+    test_active_dma_retention();
     test_backend_failures();
 
     if (failures) {

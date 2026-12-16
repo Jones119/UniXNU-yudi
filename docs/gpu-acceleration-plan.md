@@ -1916,6 +1916,65 @@ census decoder 的 current evidence 不再只凭同 session+tcs/slot 提升：`o
 
 快照中没有键盘 LDO12/LDO13 的 `0x42e00/0x41500` 命令字；display voter1 有 6 个同名同地址 BCM 静态候选（MC0/SH1/SH0/ACV/MM1/MM0），但实际窗口是 apps DRV2 voter0，且未访问 display RSC `0xaf20000`，因此不能归给 display。同一日志在 census 之后另有 6 条键盘 RPMh 写应答（约 226.892s，晚于 census 最后记录约 196.877s），只能作为后续键盘活动上下文，不能回推此前 TCS0 保留字的 owner、selection 或 generation。owner、RSC generation、freshness、unified lock、cross-voter order、cleanup、completion、floor 与 DDR complete 仍为 UNKNOWN；`commit_eligible=0` 和三个 allowed=0 不变。R11 的硬件结论仍仅限 stage40 实际执行、apps DRV2 只读采集、持久日志保存与 recovery 读取；主数据区独立 CRC32=`0x21afd427` 与报告计算值一致，但主日志头存储 CRC=0，且没有刷后 vendor_boot_b 回读哈希或运行时内核 digest。
 
+### 4.7.45 EXEC stage33 负例硬化与 platform adapter 边界（2026-12-16，host-only，hardware_tested=false）
+
+本节是 §4.7.42 的实现盘点和增量，不替代 S0 对该节的集成编辑，也不表示已进入 CP/EXEC 硬件 stage。基线 `06e1eca5`；本轮只强化平台无关 BO/ring/fence 状态机与主机 fake。
+
+#### A. 已有资产、测试覆盖与未核实语义
+
+| 层 | 已有骨架/主机测试 | 仍未核实或不能声称的内容 |
+| --- | --- | --- |
+| BO | alloc/map/unmap/cache_sync/release、参数与大对齐、后端失败、poisoned 禁止释放、ring/fence IOVA/PA/CPU alias | 真实连续物理池之外的通用分配、CP IOVA 窗口、RW/PRIV/cache/shareability、invalidate 指令与 ordering；真实 fault/quiesce 证据 |
+| fence | arm/wait/observe、32 位回绕、普通/零超时/NULL clock、cache 失败 poison、超时计数 | 真实 EOP event 编码/IRQ、fence 页是否即 scratch/memstore、device 写入顺序；COMPLETE 不等于 CP/全局 idle 或可安全释放 |
+| ring | RB 配置、PM4 type7、words/IB/fenced/unfenced 提交、wrap/capacity、寄存器或 shadow RPTR、idle/IRQ 适配、WPTR/RPTR 越界、写失败、alias、已知 NOP IB | 真实 RB scratch ABI、CP 取指/写回顺序、RPTR 语义、WPTR fenced-write 要求、RBBM/CX idle、故障恢复与多 ring/preemption |
+| CP | SQE base 配置/回读、可选 CNTL、THREAD_CONTROL+ME_INIT、DMS mask、fenced/unfenced init、A730/A740 差异表 | 真实 SQE IOVA、SQE_HALT 清除、power-up list 的 lock/triplet 结构、ZAP/secure 前置、CP protect/BV/APRIV、寄存器权限和完整初始化顺序 |
+| SMMU/GMU | stage20/21 连续池、GMU SID5 attach/FSR/FAR 审计与失败保留；stage22/23 固件/HFI 资产 | 这些是 **GMU 域**，不是 CP 域；没有 CP SID/CB/ASID、IOVA allocator、通用 map/unmap/invalidate 或 fault 路由 |
+
+本轮新增的主机不变量：
+
+- BO 新增 `dma_active` 与 `yudi_gpu_bo_set_dma_active()`。RB 首次 MMIO 写、ring words clean 后及 WPTR 写尝试都会保留相关 BO；ring 已提交后的 fence/idle 超时同样保留。active 时 `unmap/release` 返回 `STATE` 且不调用后端。只有显式 quiesce/reset 所有者可清除 active；poisoned BO 不允许借清除 active 绕过保留。独立 fence 轮询不自行标记 DMA，也不解除 ring/platform 已设置的保留。
+- `yudi_gpu_ring_init()` 只接受真正未使用的对象；已 initialized/programmed/poisoned/inflight/timeout/fault 或有提交历史的实例返回 `STATE` 且不清零。`program()` 同样拒绝这些状态以及 `dma_active/poisoned` 的 ring/fence BO，避免换一个 ring 对象重用仍被设备持有的映射。只有显式 quiesce/reset-owner 的新对象路径可以开始新生命周期；普通 init/program 不能解除故障。`fault_count` 饱和于 `UINT32_MAX`，首个 fault status 保持 sticky。
+- `idle()` 超时锁存 `timeout_latched/inflight`，禁止后续 submit/WPTR rewrite/reprogram；fence 等待超时由探针显式调用 `yudi_gpu_ring_note_timeout()` 转发同一锁存（fence 没有 ring 反向指针）。后续只读 idle 若证明 `RPTR==next`，可清除该锁存，但不会自动清除各 BO 的 `dma_active`。
+- 新增 `yudi_gpu_ring_note_fault()` 作为平台 SMMU/CP fault 证据入口：保存首个 fault status、累计 count，并 poison/latch/inflight；不执行 MMIO、unmap、撤页表或 reset。
+- 回归覆盖：fence 超时保留、RPTR 越界、WPTR 越界、BO/IOVA alias、active DMA 禁止释放、WPTR 失败后重复提交/重复 program 冻结、idle 超时禁止重试提交、SMMU fault 后保留且零新增 MMIO/unmap/free。
+
+这些状态仍是**软件保留合同**，不能替代硬件证明。尤其是“RPTR==next”只证明 CP 报告消费到该位置，不证明所有 DMA、fence 写、SMMU translation 或全局 idle 已结束。
+
+#### B. stage33 不可被链接符号或 stage21/22 替代的前置
+
+1. **GMU/HFI ready**：需要当前 boot/session 的 HFI INIT/ACK 与 GMU 心跳/电源状态；stage22 仅装载、stage23 仅 prepare、archive 中存在 `_yudi_hfi_*` 或符号 defined 都不算 ready。
+2. **CP SMMU domain**：必须有独立于 GMU SID5 的 SID/SMR、CB、ASID、TTBR/输入输出宽度、IOVA 窗口、RW/PRIV/cache 属性、fault/IRQ 归属和保留策略；stage21 attach 成功不能外推到 CP。
+3. **GX/GPUCC/reset**：需要当前 session 的 GX 电源、GPUCC 时钟、CP reset 释放与 CX/GX vote 证据；链接 `yudi_cx_*` 或 read-only clock 表不等于这些条件成立。
+4. **ZAP/secure mode**：必须确认 yudi 是否要求 ZAP 认证/secure CP 上下文、由谁加载与验证、失败如何保留；未确认前不得以非 secure ME_INIT 替代或跳过。
+5. **BO 地址/cache coherent**：真实后端必须证明 ring/fence/IB/SQE/power-up 的 IOVA、长度、对齐、32/64 位可达性、RW 权限、CPU clean/invalidate 与 device ordering；`dma-coherent` FDT 属性和通用 `2^48` API 上界都不是完整证据。
+6. **SQE/PM4/CP 事实**：SQE 固件大小/跳过 4 B header/哈希已核实，但真实加载 IOVA、SQE_HALT 清除、power-up list 布局、CP 寄存器窗口和 opcode/事件字段必须在当前平台可用且经白名单核对。
+7. **fence 证据**：必须确认实际 event、timestamp 地址、32 位回绕、写可见性和 IRQ/轮询路径；fake 中“设备代写”不能作为真机 completion。
+
+#### C. 下一块最小 platform/adapter 边界（尚未实现）
+
+只实现 `YudiGpuMemOps` 的真实薄适配与只读平台证据，不实现 `yudi_exec33_probe`、不提交 IB、不写 CP/reset：
+
+1. 复用 stage20/21 的连续物理池与 descriptor 生命周期，提供 `alloc/free`；若只能支持固定池，就在能力位中明确“fixed contiguous only”，不得伪装成通用 allocator。
+2. 在 CP domain 证据闭合前，`map/unmap` 应返回 `YUDI_GPU_BO_STATE`/未支持错误并记录 `smmu_cp=blocked`，**不得借用 GMU ops**。证据闭合后，由 cookie 绑定唯一 CP domain/IOVA allocator，并校验窗口和权限。
+3. `cache_sync` 先实现可审计的 CPU clean 与 device→CPU invalidate；若 XNU 没有安全 API，则明确 UNKNOWN 并阻止 fence/RPTR-shadow 轮询，而不是空操作返回成功。
+4. 增加只读 `platform_status` 采集：GMU/HFI、GX/reset、CP SMMU、ZAP、SQE、fault 与 quiesce；任何一项 missing/unknown 都使 adapter 保持 disabled。
+5. 资源保留由平台层持有 descriptor、mapping、页表/CB 和 fault 记录；BO/ring 只负责拒绝释放与提交，不自动调用 unmap/free。
+
+建议的结构化字段（仍使用 `yudi-exec33-v1`，本阶段只允许 `phase=adapter-audit`）：
+
+```text
+yudi-exec33-v1 gate stage=33 phase=adapter_audit enabled=0 reason=<missing>
+yudi-exec33-v1 prereq gmu=<state> hfi=<state> smmu_cp=<state> gx=<state> reset=<state> zap=<state> coherent=<state> sqe=<state> pm4=<state>
+yudi-exec33-v1 mem backend=<fixed-contiguous|iommu|fake> domain=<id> iova_window=<lo-hi> alloc_rc=... map_rc=... cache_clean=... cache_invalidate=...
+yudi-exec33-v1 retain bo=<role> iova=... bytes=... dma_active=... poisoned=... mappings=retained reason=...
+yudi-exec33-v1 fault domain=cp fsr=... far=... sid=... cb=... asid=... first_status=... count=... action=read_only_retain
+yudi-exec33-v1 summary rc=<nonzero> phase=adapter_audit eligible=0 submissions=0 mmio_writes=0
+```
+
+在上述 adapter 的 host fake 测试、真实只读证据和 S0 门控审查完成前，**下一步不是生成 CP/IB 候选**，而是提交“能力矩阵 + 固定池/cache 适配 + CP domain blocked 日志”的最小补丁。
+
+未来 stage33 强符号集合在 §4.7.42.H 基础上还应包含 `_yudi_gpu_bo_set_dma_active`、`_yudi_gpu_ring_init`、`_yudi_gpu_ring_note_timeout` 和 `_yudi_gpu_ring_note_fault`；当前 gmu-clock-link-only 候选同样不要求这些符号。
+
 ### 4.8 模块日志开关与降噪（2026-12-08）
 
 D1D23DE3 的 19,088 行 stream 中，`yudi-vflush` 为 17,188 行（约 90%），SPI 报告/扫描细节次之。为避免下一阶段日志被覆盖，新增统一运行期开关：
