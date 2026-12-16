@@ -7,9 +7,12 @@
  * once, and a poisoned or completed object is refused until an independent
  * reset owner calls yudi_a730_cp_reset() with the generation it observed.  A
  * plain memset() erases magic/generation, so the object can no longer show that
- * its evidence belongs to it: the restart is then refused because the ring
- * already records a CP start for this lifecycle, and an object holding foreign
- * bytes is refused outright instead of being adopted.
+ * its evidence belongs to it: like the ring and the adapter, this module keeps
+ * the issued generation for the object address in a live table, so a wiped (or
+ * freshly zeroed) object at a live address is refused until the reset owner
+ * retires the generation it observed.  An object holding foreign bytes is
+ * refused outright instead of being adopted.  The ring record is kept as well,
+ * so a second start also needs a new ring lifecycle.
  *
  * This module is not a GPU power, reset or firmware driver.  The caller must
  * already have completed the yudi GMU/HFI path, powered GX/core clocks,
@@ -191,7 +194,9 @@ uint32_t yudi_a730_cp_generation(const YudiA730Cp *cp);
 
 /* Clear done/poison/writes and return the object to the fresh state.  Reserved
  * for an independent reset owner that has stopped the CP and restored the ring;
- * generation must match the live object.  Performs no MMIO. */
+ * generation must match the value this module issued for the address, so a
+ * wiped object can still be released while a guessed or stale generation
+ * cannot.  Performs no MMIO. */
 int yudi_a730_cp_reset(YudiA730Cp *cp, uint32_t generation);
 
 /* Testable and reviewable A730-vs-A740 difference table. */

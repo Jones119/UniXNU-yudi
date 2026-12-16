@@ -49,6 +49,18 @@ static void ring_recycle(YudiGpuRing *ring)
     memset(ring, 0, sizeof(*ring));
 }
 
+/* A test scenario recycle is a reset-owner teardown: retire the generation this
+ * module issued, then clear the bytes.  The live table cannot be reached by
+ * memset(), so this is the only way to reuse an address for a new lifecycle. */
+static void cp_recycle(YudiA730Cp *cp)
+{
+    uint32_t generation = yudi_a730_cp_generation(cp);
+
+    if (generation)
+        CHECK(yudi_a730_cp_reset(cp, generation) == YUDI_A730_CP_OK);
+    memset(cp, 0, sizeof(*cp));
+}
+
 static int setup(YudiGpuBo *ring_bo, YudiGpuBo *fence_bo, YudiGpuRing *ring)
 {
     const YudiGpuMemOps *ops = fake_mem_init(&mem);
@@ -134,6 +146,7 @@ static void test_cp_init(void)
     CHECK(yudi_fence_wait(&fence, &clock.ops, 100, &observed) ==
           YUDI_FENCE_COMPLETE);
     CHECK(observed == seq);
+    cp_recycle(&cp);
     ring_recycle(&ring);
 }
 
@@ -180,14 +193,14 @@ static void test_refused_calls_preserve_evidence(void)
     /* A first attempt fails after writing the SQE base, which poisons the
      * object and leaves writes/fence evidence behind. */
     config.sqe_iova = 0x40000001u;
-    memset(&cp, 0, sizeof(cp));
+    cp_recycle(&cp);
     CHECK(yudi_a730_cp_init(&cp, ring.regs, &ring, &config, &seq) ==
           YUDI_A730_CP_INVALID);
     CHECK(!cp.poisoned && cp.writes == 0);
 
     /* Produce a real poison: a write failure mid-programming. */
     CHECK(setup(&ring_bo, &fence_bo, &ring) == YUDI_GPU_RING_OK);
-    memset(&cp, 0, sizeof(cp));
+    cp_recycle(&cp);
     yudi_a730_cp_config_init(&config, 0x40000000u, 0x40001000u);
     regs.fail_write_at = regs.writes + 1;
     CHECK(yudi_a730_cp_init(&cp, ring.regs, &ring, &config, &seq) ==
@@ -228,6 +241,7 @@ static void test_refused_calls_preserve_evidence(void)
     CHECK(yudi_a730_cp_init(&cp, ring.regs, &ring, &config, &seq) ==
           YUDI_A730_CP_STATE);
     CHECK(!cp.done && !cp.poisoned);
+    cp_recycle(&cp);
     ring_recycle(&ring);
 }
 
@@ -250,7 +264,7 @@ static void test_installed_sqe_and_cntl(void)
     CHECK(seq == 1);
 
     CHECK(setup(&ring_bo, &fence_bo, &ring) == YUDI_GPU_RING_OK);
-    memset(&cp, 0, sizeof(cp));
+    cp_recycle(&cp);
     yudi_a730_cp_config_init(&config, 0x40000000u, 0x40001000u);
     config.sqe_base_programmed = 1;
     regs.words[0x830] = 0x40002000u;
@@ -270,7 +284,7 @@ static void test_installed_sqe_and_cntl(void)
     CHECK(ring.cp_touched);
 
     CHECK(setup(&ring_bo, &fence_bo, &ring) == YUDI_GPU_RING_OK);
-    memset(&cp, 0, sizeof(cp));
+    cp_recycle(&cp);
     yudi_a730_cp_config_init(&config, 0x40000000u, 0x40001000u);
     config.sqe_cntl = 0x808;
     config.sqe_cntl_value = 1;
@@ -278,6 +292,7 @@ static void test_installed_sqe_and_cntl(void)
           YUDI_A730_CP_OK);
     CHECK(regs.words[0x808] == 1);
     CHECK(cp.writes == 13);
+    cp_recycle(&cp);
     ring_recycle(&ring);
 }
 
@@ -298,13 +313,14 @@ static void test_dms_mask(void)
     CHECK(cp.me_init_mask == 0x94b);
 
     CHECK(setup(&ring_bo, &fence_bo, &ring) == YUDI_GPU_RING_OK);
-    memset(&cp, 0, sizeof(cp));
+    cp_recycle(&cp);
     yudi_a730_cp_config_init(&config, 0x40000000u, 0x40001000u);
     config.dms_enabled = 1;
     CHECK(yudi_a730_cp_init(&cp, ring.regs, &ring, &config, &seq) ==
           YUDI_A730_CP_OK);
     CHECK(*fake_bo_word(&ring_bo, 12) == 0x14b);
     CHECK(cp.me_init_mask == 0x14b);
+    cp_recycle(&cp);
     ring_recycle(&ring);
 }
 
@@ -329,6 +345,7 @@ static void test_unfenced_init(void)
     regs.words[0x806] = 10;
     fake_clock_init(&clock, 1);
     CHECK(yudi_gpu_ring_idle(&ring, &clock.ops, 100) == YUDI_GPU_RING_OK);
+    cp_recycle(&cp);
     ring_recycle(&ring);
 }
 
@@ -354,7 +371,7 @@ static void test_failures(void)
           YUDI_A730_CP_STATE);
 
     CHECK(setup(&ring_bo, &fence_bo, &ring) == YUDI_GPU_RING_OK);
-    memset(&cp, 0, sizeof(cp));
+    cp_recycle(&cp);
     yudi_a730_cp_config_init(&config, 0x40000000u, 0x40001000u);
     regs.fail_write_at = regs.writes + 1;
     CHECK(yudi_a730_cp_init(&cp, ring.regs, &ring, &config, &seq) ==
@@ -365,7 +382,7 @@ static void test_failures(void)
     regs.fail_write_at = 0;
 
     CHECK(setup(&ring_bo, &fence_bo, &ring) == YUDI_GPU_RING_OK);
-    memset(&cp, 0, sizeof(cp));
+    cp_recycle(&cp);
     yudi_a730_cp_config_init(&config, 0x40000000u, 0x40001000u);
     regs.fail_write_at = regs.writes + 3;
     CHECK(yudi_a730_cp_init(&cp, ring.regs, &ring, &config, &seq) ==
@@ -374,7 +391,72 @@ static void test_failures(void)
     CHECK(ring.poisoned);
     CHECK(ring.submissions == 0);
     regs.fail_write_at = 0;
+    cp_recycle(&cp);
     ring_recycle(&unprogrammed);
+    ring_recycle(&ring);
+}
+
+/* M-1: memset(cp) plus a brand-new ring and new BOs must not buy a second
+ * start.  The live table keeps the issued generation for the address, so the
+ * wiped object is a lost owner, not a fresh one, and SQE_INSTR_BASE is not
+ * rewritten.  Only the reset owner, presenting the issued generation, releases
+ * the address. */
+static void test_memset_cannot_restart(void)
+{
+    YudiGpuBo ring_bo = {0}, fence_bo = {0};
+    YudiGpuBo new_ring_bo = {0}, new_fence_bo = {0};
+    YudiGpuRing ring;
+    YudiGpuRing fresh_ring;
+    YudiA730CpConfig config;
+    YudiA730Cp cp = {0};
+    uint32_t seq = 0;
+    uint32_t generation;
+    unsigned writes, reads;
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring) == YUDI_GPU_RING_OK);
+    yudi_a730_cp_config_init(&config, 0x40000000u, 0x40001000u);
+    CHECK(yudi_a730_cp_init(&cp, ring.regs, &ring, &config, &seq) ==
+          YUDI_A730_CP_OK);
+    CHECK(cp.done && cp.writes == 12);
+    generation = yudi_a730_cp_generation(&cp);
+    CHECK(generation != 0);
+    CHECK(regs.words[0x830] == 0x40000000u);
+
+    /* Wipe the object and prepare a different ring with different BOs. */
+    memset(&cp, 0, sizeof(cp));
+    CHECK(yudi_a730_cp_generation(&cp) == 0);
+    CHECK(setup(&new_ring_bo, &new_fence_bo, &fresh_ring) ==
+          YUDI_GPU_RING_OK);
+    regs.words[0x830] = 0xdeadbeefu;
+    writes = regs.writes;
+    reads = regs.reads;
+    seq = 0xdeadbeefu;
+
+    CHECK(yudi_a730_cp_init(&cp, fresh_ring.regs, &fresh_ring, &config,
+                            &seq) == YUDI_A730_CP_STATE);
+    CHECK(seq == 0);
+    CHECK(regs.writes == writes && regs.reads == reads);
+    CHECK(regs.words[0x830] == 0xdeadbeefu);
+    CHECK(!cp.done && !cp.poisoned && cp.writes == 0);
+    /* The new ring was not dragged into a start it cannot own either. */
+    CHECK(!fresh_ring.cp_touched && fresh_ring.submissions == 0);
+
+    /* A guessed or stale generation cannot release the address. */
+    CHECK(yudi_a730_cp_reset(&cp, 0) == YUDI_A730_CP_STATE);
+    CHECK(yudi_a730_cp_reset(&cp, generation + 1u) == YUDI_A730_CP_STATE);
+    CHECK(yudi_a730_cp_init(&cp, fresh_ring.regs, &fresh_ring, &config,
+                            &seq) == YUDI_A730_CP_STATE);
+
+    /* The owner that observed the generation can retire the wiped object. */
+    CHECK(yudi_a730_cp_reset(&cp, generation) == YUDI_A730_CP_OK);
+    CHECK(yudi_a730_cp_generation(&cp) == 0);
+    CHECK(yudi_a730_cp_init(&cp, fresh_ring.regs, &fresh_ring, &config,
+                            &seq) == YUDI_A730_CP_OK);
+    CHECK(cp.done && seq == 1 && fresh_ring.cp_touched);
+    CHECK(yudi_a730_cp_generation(&cp) != generation);
+
+    cp_recycle(&cp);
+    ring_recycle(&fresh_ring);
     ring_recycle(&ring);
 }
 
@@ -436,6 +518,7 @@ int main(void)
     test_dms_mask();
     test_unfenced_init();
     test_failures();
+    test_memset_cannot_restart();
     test_difference_table();
 
     if (failures) {

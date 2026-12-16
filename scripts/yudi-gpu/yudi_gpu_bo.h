@@ -166,7 +166,14 @@ int yudi_gpu_bo_bind_owner(YudiGpuBo *bo, uint32_t owner);
 int yudi_gpu_bo_map(YudiGpuBo *bo, uint64_t iova);
 
 /* Owner path for the same mapping.  owner must equal bo->map_owner and no
- * lease was ever claimed when owner is YUDI_GPU_BO_OWNER_NONE. */
+ * lease was ever claimed when owner is YUDI_GPU_BO_OWNER_NONE.
+ *
+ * owner is self-attested: this module only compares it with the claim recorded
+ * at bind time, so a caller that knows the reserved value can present it.  It
+ * separates "the owner that bound this lease" from "any caller", and the
+ * mismatch is counted in map_refused; it is not a privilege boundary.  Only the
+ * line that called yudi_gpu_bo_bind_owner() may map, and a real boundary needs
+ * process separation this host model does not have. */
 int yudi_gpu_bo_map_owned(YudiGpuBo *bo, uint64_t iova, uint32_t owner);
 
 /* Unmap.  This is the legal exit for any mapping, including one made through
@@ -184,7 +191,12 @@ int yudi_gpu_bo_set_dma_active(YudiGpuBo *bo, unsigned active);
 
 /* Clear dma_active with an independent reset-owner proof.  The proof must name
  * this lease generation, carry a nonzero evidence id and be of kind
- * YUDI_GPU_BO_QUIESCE_RESET_OWNER.  A poisoned lease stays retained. */
+ * YUDI_GPU_BO_QUIESCE_RESET_OWNER.  A poisoned lease stays retained.
+ *
+ * The evidence id is self-attested: the module checks the shape and the lease
+ * binding, not that the device really stopped.  A stale proof is rejected by
+ * the generation, and dma_active stays set on refusal.  Only a reset owner that
+ * performed the quiesce may present one. */
 int yudi_gpu_bo_clear_dma_active(YudiGpuBo *bo, const YudiGpuBoQuiesce *proof);
 
 /* Unmap (if needed) and free.  A poisoned or DMA-active BO is refused.  This

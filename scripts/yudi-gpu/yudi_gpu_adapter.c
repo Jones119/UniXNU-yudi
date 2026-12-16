@@ -290,11 +290,10 @@ int yudi_gpu_adapter_idle(YudiGpuAdapter *adapter, YudiGpuRing *ring,
 
     if (!adapter || !ring) return YUDI_GPU_ADAPTER_INVALID;
     if (!adapter->initialized) return YUDI_GPU_ADAPTER_STATE;
+    /* A wiped or foreign ring carries no lifecycle this adapter can trust: the
+     * ring module must have issued the generation the object carries. */
+    if (!yudi_gpu_ring_live(ring)) return YUDI_GPU_ADAPTER_STATE;
     if (!ring->programmed) return YUDI_GPU_ADAPTER_STATE;
-    /* A wiped or foreign ring carries no lifecycle this adapter can trust. */
-    if (ring->magic != YUDI_GPU_RING_MAGIC ||
-        yudi_gpu_ring_generation(ring) == 0)
-        return YUDI_GPU_ADAPTER_STATE;
     if (!ring->uses_register_rptr) {
         /* Both halves are required: a declared platform capability and the
          * evidence id bound on the ring.  Either one alone is a claim. */
@@ -348,8 +347,11 @@ static void audit_registry(const YudiGpuAdapter *adapter,
             ++out->owned_stale;
             continue;
         }
+        /* Every entry whose object still exists reports its refusals, even when
+         * the lease was bypassed, reallocated on another backend or retired:
+         * dropping them there would hide mapping attempts the adapter blocked. */
+        out->public_map_refusals += bo->map_refused;
         if (bo->allocated && bo->ops == adapter->mem) {
-            out->public_map_refusals += bo->map_refused;
             if (bo->lease_tag != adapter->owned[i].lease_tag) {
                 ++out->owned_tag_mismatch;
                 continue;

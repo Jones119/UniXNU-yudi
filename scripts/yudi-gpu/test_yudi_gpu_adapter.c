@@ -593,17 +593,37 @@ static void test_bypass_release_then_realloc(void)
     CHECK(yudi_gpu_bo_map(&bo, 0x10000000u) == YUDI_GPU_BO_OK);
     CHECK(bo.map_owner == YUDI_GPU_BO_OWNER_NONE);
 
+    /* Audit while the stale entry still exists: the object is live but carries
+     * another generation, so it is a tag mismatch and not an owned BO. */
+    CHECK(yudi_gpu_adapter_audit(&adapter, 0, &bo, 0, &audit) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(audit.owned_tag_mismatch == 1);
+    CHECK(audit.owned_bos == 0 && audit.owned_stale == 0);
+    CHECK(audit.public_map_refusals == 0);
+
+    /* A refused public map on the reused lease must keep reaching the audit
+     * even though the entry is bypassed: the adapter blocked it, so it is
+     * counted instead of disappearing with the stale generation. */
+    CHECK(yudi_gpu_bo_unmap(&bo) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_bind_owner(&bo, YUDI_GPU_BO_OWNER_ADAPTER) ==
+          YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_map(&bo, 0x10000000u) == YUDI_GPU_BO_STATE);
+    CHECK(bo.map_refused == 1);
+    CHECK(yudi_gpu_adapter_audit(&adapter, 0, &bo, 0, &audit) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(audit.owned_tag_mismatch == 1 && audit.public_map_refusals == 1);
+
     /* adapter_free sees the object but a foreign generation: STATE, no backend
      * free, and the live second lease is untouched. */
     CHECK(yudi_gpu_adapter_free(&adapter, &bo) == YUDI_GPU_ADAPTER_STATE);
     CHECK(mem.free_calls == frees);
-    CHECK(bo.allocated && bo.mapped && bo.lease_tag == lease2);
+    CHECK(bo.allocated && !bo.mapped && bo.lease_tag == lease2);
     CHECK(adapter.frees == 0 && adapter.owned_count == 0);
     CHECK(yudi_gpu_adapter_audit(&adapter, 0, &bo, 0, &audit) ==
           YUDI_GPU_ADAPTER_OK);
     CHECK(audit.owned_bos == 0 && audit.owned_stale == 0);
     CHECK(audit.bypass_frees == 1);
-    CHECK(audit.public_map_refusals == 0);
+    CHECK(audit.owned_tag_mismatch == 0);
 
     /* The reused object cannot be adopted by the adapter either: the adapter
      * never registered this lease, and alloc refuses a live object. */
@@ -630,7 +650,6 @@ static void test_bypass_release_then_realloc(void)
     }
 
     /* Release the leaked second lease directly; the adapter never owned it. */
-    CHECK(yudi_gpu_bo_unmap(&bo) == YUDI_GPU_BO_OK);
     CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_OK);
     adapter_recycle(&adapter);
 }
@@ -1071,6 +1090,20 @@ static void test_adapter_idle_gate(void)
               YUDI_GPU_ADAPTER_STATE);
         (void)generation;
     }
+
+    /* Ownership, not self-description: another object carrying a live ring's
+     * magic and generation is not a ring this module issued at that address. */
+    ops = setup_ring(&ring_bo, &fence_bo, &ring, 0x806);
+    CHECK(ops != 0);
+    adapter_init(&adapter, ops, 0);
+    CHECK(yudi_gpu_ring_live(&ring));
+    {
+        YudiGpuRing borrowed = ring;
+        CHECK(!yudi_gpu_ring_live(&borrowed));
+        CHECK(yudi_gpu_adapter_idle(&adapter, &borrowed, &clock.ops, 1) ==
+              YUDI_GPU_ADAPTER_STATE);
+        CHECK(adapter.idle_blocked == 0);
+    }
     adapter_recycle(&adapter);
 }
 
@@ -1124,6 +1157,41 @@ static void test_adapter_lifecycle_guard(void)
     adapter_recycle(&adapter);
 }
 
+/* The live table is fixed at 32 slots and never evicts: a 33rd lifecycle is
+ * refused outright, and an issued slot can only be released by retiring the
+ * generation this module handed out. */
+static void test_live_table_capacity(void)
+{
+    YudiGpuAdapter adapters[32];
+    YudiGpuAdapter extra;
+    uint32_t generation;
+    const YudiGpuMemOps *ops = fake_mem_init(&mem);
+
+    memset(adapters, 0, sizeof(adapters));
+    memset(&extra, 0, sizeof(extra));
+    for (unsigned i = 0; i < 32; ++i)
+        CHECK(yudi_gpu_adapter_init(&adapters[i], ops, 0) ==
+              YUDI_GPU_ADAPTER_OK);
+    CHECK(yudi_gpu_adapter_init(&extra, ops, 0) == YUDI_GPU_ADAPTER_STATE);
+    CHECK(extra.initialized == 0);
+    /* The refused object was not adopted, and the issued ones still own their
+     * slots: nothing was evicted to make room. */
+    for (unsigned i = 0; i < 32; ++i)
+        CHECK(yudi_gpu_adapter_generation(&adapters[i]) != 0);
+
+    generation = yudi_gpu_adapter_generation(&adapters[0]);
+    CHECK(yudi_gpu_adapter_retire(&adapters[0], generation + 1u) ==
+          YUDI_GPU_ADAPTER_STATE);
+    CHECK(yudi_gpu_adapter_init(&extra, ops, 0) == YUDI_GPU_ADAPTER_STATE);
+    CHECK(yudi_gpu_adapter_retire(&adapters[0], generation) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(yudi_gpu_adapter_generation(&adapters[0]) == 0);
+    CHECK(yudi_gpu_adapter_init(&extra, ops, 0) == YUDI_GPU_ADAPTER_OK);
+
+    for (unsigned i = 1; i < 32; ++i) adapter_recycle(&adapters[i]);
+    adapter_recycle(&extra);
+}
+
 int main(void)
 {
     test_init_contract();
@@ -1146,6 +1214,7 @@ int main(void)
     test_adapter_lifecycle_guard();
     test_audit_is_read_only();
     test_block_reasons();
+    test_live_table_capacity();
 
     if (failures) {
         printf("test-yudi-gpu-adapter: %d failure(s)\n", failures);

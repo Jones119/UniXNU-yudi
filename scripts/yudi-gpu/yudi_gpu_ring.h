@@ -191,7 +191,16 @@ int yudi_gpu_ring_idle(YudiGpuRing *ring, const YudiFenceClock *clock,
 
 /* Bind the invalidation evidence behind a shadow read pointer.  evidence_id
  * must be nonzero; the call only records the owner's claim and performs no
- * cache maintenance.  Register-read rings already carry PROOF_REGISTER_RPTR. */
+ * cache maintenance.  Register-read rings already carry PROOF_REGISTER_RPTR.
+ *
+ * evidence_id is self-attested: this module cannot check that an invalidate
+ * really happened, so the value is only as good as the caller's line.  It is a
+ * distinct type of claim from a register read, it is reported as
+ * PROOF_DEVICE_INVALIDATE in the audit instead of PROOF_REGISTER_RPTR, and it is
+ * bound to one lifecycle generation.  A capability token is deliberately not
+ * used: in plain C any token is equally forgeable, so the real boundary is
+ * process/privilege separation, which this host model cannot express.  Only the
+ * platform owner that performed the maintenance may bind it. */
 int yudi_gpu_ring_bind_invalidate(YudiGpuRing *ring, uint32_t evidence_id);
 
 /* Forward a fence/completion timeout observed by the caller.  The fence has
@@ -211,6 +220,12 @@ int yudi_gpu_ring_irq_wait(YudiGpuRing *ring, uint32_t irq_mask,
 /* Lifecycle generation of a registered ring; zero when the object holds no
  * live lease.  Read-only. */
 uint32_t yudi_gpu_ring_generation(const YudiGpuRing *ring);
+
+/* Nonzero only when this module issued the generation the object carries for
+ * that address, and the object still carries it.  It answers "is this ring a
+ * ring module lifecycle", not "is it idle" and not "is it mine": a consumer
+ * that needs ownership must also bound the object itself.  Read-only. */
+int yudi_gpu_ring_live(const YudiGpuRing *ring);
 
 /* Retire a ring.  Reserved for an independent reset owner that has proven the
  * CP quiescent: generation must match the value this module issued for the

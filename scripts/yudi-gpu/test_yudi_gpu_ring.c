@@ -833,6 +833,37 @@ static void test_released_backing_is_refused(void)
     ring_recycle(&ring);
 }
 
+/* The live table is fixed at 32 slots and never evicts: init on a 33rd address
+ * is refused, every issued slot stays live, and freeing one admits exactly one
+ * more.  init alone needs no BO, so this does not depend on the fake arena. */
+static void test_live_table_capacity(void)
+{
+    YudiGpuRing rings[32];
+    YudiGpuRing extra;
+    uint32_t generation;
+
+    memset(rings, 0, sizeof(rings));
+    memset(&extra, 0, sizeof(extra));
+    for (unsigned i = 0; i < 32; ++i)
+        CHECK(yudi_gpu_ring_init(&rings[i]) == YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_init(&extra) == YUDI_GPU_RING_STATE);
+    for (unsigned i = 0; i < 32; ++i) CHECK(yudi_gpu_ring_live(&rings[i]));
+    CHECK(!yudi_gpu_ring_live(&extra));
+
+    generation = yudi_gpu_ring_generation(&rings[0]);
+    CHECK(generation != 0);
+    CHECK(yudi_gpu_ring_retire(&rings[0], generation + 1u) ==
+          YUDI_GPU_RING_STATE);
+    CHECK(yudi_gpu_ring_init(&extra) == YUDI_GPU_RING_STATE);
+    CHECK(yudi_gpu_ring_retire(&rings[0], generation) == YUDI_GPU_RING_OK);
+    CHECK(!yudi_gpu_ring_live(&rings[0]));
+    CHECK(yudi_gpu_ring_init(&extra) == YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_live(&extra));
+
+    for (unsigned i = 1; i < 32; ++i) ring_recycle(&rings[i]);
+    ring_recycle(&extra);
+}
+
 int main(void)
 {
     test_program_and_submit();
@@ -853,6 +884,7 @@ int main(void)
     test_lifecycle_generation_guard();
     test_retire_starts_a_new_lifecycle();
     test_released_backing_is_refused();
+    test_live_table_capacity();
 
     if (failures) {
         printf("test-yudi-gpu-ring: %d failure(s)\n", failures);

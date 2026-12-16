@@ -559,6 +559,19 @@ uint32_t yudi_gpu_ring_generation(const YudiGpuRing *ring)
     return ring->generation;
 }
 
+int yudi_gpu_ring_live(const YudiGpuRing *ring)
+{
+    int slot;
+
+    if (!ring) return 0;
+    slot = ring_slot_find(ring);
+    if (slot < 0) return 0;
+    /* Ownership, not just self-description: the object must carry exactly the
+     * generation this module issued for that address. */
+    return ring->magic == YUDI_GPU_RING_MAGIC && ring->generation != 0 &&
+           ring->generation == ring_live[slot].generation;
+}
+
 int yudi_gpu_ring_retire(YudiGpuRing *ring, uint32_t generation)
 {
     int slot;
