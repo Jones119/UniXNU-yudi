@@ -219,6 +219,9 @@ static void test_invalid_program(void)
     const YudiGpuRegOps *rops = fake_regs_init(&regs);
 
     default_config(&config);
+    /* program() requires a zero-initialized fresh instance; an uninitialized
+     * local would make the rejection depend on stack garbage. */
+    memset(&ring, 0, sizeof(ring));
     CHECK(yudi_gpu_bo_alloc(&ring_bo, ops, 8192, 8192,
                             YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) ==
           YUDI_GPU_BO_OK);
