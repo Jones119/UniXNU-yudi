@@ -110,28 +110,49 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
   if command -v "${CROSS_CC%% *}" >/dev/null 2>&1; then
     ARCH="$OUT/arm64"
     mkdir -p "$ARCH"
+    NORMAL_OBJ="$ARCH/yudi_icc_release_source.o"
+    TRUSTED_OBJ="$ARCH/yudi_icc_release_source-trusted.o"
     "$CROSS_CC" -target "$TARGET" -std=c11 -O2 -Wall -Wextra -Werror \
       -Wno-incompatible-sysroot -ffreestanding \
       -I "$HERE" -I "$ROOT/scripts" \
-      -c "$HERE/yudi_icc_release_source.c" -o "$ARCH/yudi_icc_release_source.o"
+      -c "$HERE/yudi_icc_release_source.c" -o "$NORMAL_OBJ"
+    "$CROSS_CC" -target "$TARGET" -std=c11 -O2 -Wall -Wextra -Werror \
+      -Wno-incompatible-sysroot -ffreestanding -DYUDI_IRS_TRUSTED_PLATFORM \
+      -I "$HERE" -I "$ROOT/scripts" \
+      -c "$HERE/yudi_icc_release_source.c" -o "$TRUSTED_OBJ"
     if command -v file >/dev/null 2>&1; then
-      file "$ARCH/yudi_icc_release_source.o"
+      file "$NORMAL_OBJ" "$TRUSTED_OBJ"
     fi
-    # The ordinary arm64 object must not export the trusted attach path.
-    NM=${NM:-nm}
-    if command -v "$NM" >/dev/null 2>&1; then
-      if ! arm64_symbols=$("$NM" -g "$ARCH/yudi_icc_release_source.o"); then
-        echo "arm64 attach-symbol gate: FAIL ($NM could not read object)" >&2
-        exit 1
+
+    # GNU nm cannot read Mach-O. Prefer llvm-nm (including versioned names),
+    # verify it actually parses the object, and only then accept NM.
+    nm_candidates=()
+    if [ -n "${NM:-}" ]; then nm_candidates+=("$NM"); fi
+    nm_candidates+=(llvm-nm llvm-nm-19 nm /usr/lib/llvm-*/bin/llvm-nm)
+    NM_BIN=
+    for candidate in "${nm_candidates[@]}"; do
+      if command -v "$candidate" >/dev/null 2>&1 &&
+          "$candidate" -g "$NORMAL_OBJ" >/dev/null 2>&1; then
+        NM_BIN=$candidate
+        break
       fi
-      if grep -q 'yudi_irs_attach_snapshot_source' <<<"$arm64_symbols"; then
-        echo "arm64 attach-symbol gate: FAIL (attach exported without trusted macro)" >&2
-        exit 1
-      fi
-      echo "arm64 attach-symbol gate: PASS"
-    else
-      printf 'SKIP: arm64 attach-symbol gate (%s not found)\n' "$NM" >&2
+    done
+    if [ -z "$NM_BIN" ]; then
+      echo "arm64 attach-symbol gate: FAIL (no Mach-O capable nm; set NM=llvm-nm)" >&2
+      exit 1
     fi
+
+    normal_symbols=$("$NM_BIN" -g "$NORMAL_OBJ")
+    if grep -q 'yudi_irs_attach_snapshot_source' <<<"$normal_symbols"; then
+      echo "arm64 attach-symbol gate: FAIL (attach exported without trusted macro)" >&2
+      exit 1
+    fi
+    trusted_symbols=$("$NM_BIN" -g "$TRUSTED_OBJ")
+    if ! grep -q 'yudi_irs_attach_snapshot_source' <<<"$trusted_symbols"; then
+      echo "arm64 attach-symbol gate: FAIL (trusted object lost attach)" >&2
+      exit 1
+    fi
+    echo "arm64 attach-symbol gate: PASS ($NM_BIN; normal absent, trusted present)"
   else
     printf 'SKIP: arm64 object check (%s not found)\n' "$CROSS_CC" >&2
   fi
