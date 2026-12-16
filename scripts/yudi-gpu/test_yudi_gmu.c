@@ -775,6 +775,7 @@ static void test_ddr_commit_rejected_is_retryable(void)
 static void test_stage31_release_evidence_gate(void)
 {
     YudiGmuReleaseEvidence ev;
+    YudiGmuReleaseExpected want;
     YudiGmuResult r;
     YudiGmuDevice d;
     YudiGmuOps o;
@@ -785,25 +786,28 @@ static void test_stage31_release_evidence_gate(void)
     yudi_gmu_init(&d);
     memset(&r, 0, sizeof(r));
     memset(&ev, 0, sizeof(ev));
+    memset(&want, 0, sizeof(want));
 
     /* Missing evidence is a retryable prerequisite, never a release. */
-    CHECK(yudi_gmu_start_stage31(&d, &o, &ev, 1, &r) == YUDI_GMU_PREREQUISITE);
+    CHECK(yudi_gmu_start_stage31(&d, &o, &want, &ev, 1, &r) == YUDI_GMU_PREREQUISITE);
     CHECK(f.writes == 0 && d.poisoned == 0);
     CHECK(r.release_blocked == 1 && r.release_reason == YUDI_GMU_BLOCK_ABI);
 
     ev.struct_version = YUDI_GMU_RELEASE_EVIDENCE_VERSION;
     ev.evidence_size = sizeof(ev);
     ev.session_id = 0x1234;
-    ev.expected_session_id = ev.session_id;
     ev.boot_session_generation = 7;
-    ev.expected_boot_session_generation = 7;
     ev.read_sequence = 42;
     ev.software_ledger_generation = 9;
     ev.observed_software_generation = 9;
     ev.topology_revision = 0xabc;
-    ev.expected_topology_revision = ev.topology_revision;
     ev.lease_id = 0x55;
-    ev.writer_registry_state = YUDI_GMU_EVIDENCE_CURRENT;
+    want.session_id = ev.session_id;
+    want.boot_session_generation = ev.boot_session_generation;
+    want.minimum_read_sequence = 42;
+    want.software_ledger_generation = 9;
+    want.topology_revision = 0xabc;
+    ev.writer_registry_state = YUDI_GMU_EVIDENCE_VERIFIED;
     ev.tcs_lease_state = YUDI_GMU_EVIDENCE_LEASED;
     ev.ddr_state = YUDI_GMU_DDR_STATE_COMPLETE;
     ev.transport_state = YUDI_GMU_TRANSPORT_COMPLETE;
@@ -815,12 +819,12 @@ static void test_stage31_release_evidence_gate(void)
     ev.clock_reset_state = YUDI_GMU_EVIDENCE_STATIC_ONLY;
     ev.smmu_state = YUDI_GMU_EVIDENCE_STATIC_ONLY;
     ev.firmware_prealloc_state = YUDI_GMU_EVIDENCE_HOST_ONLY;
-    ev.memory_session_state = YUDI_GMU_EVIDENCE_CURRENT;
+    ev.memory_session_state = YUDI_GMU_EVIDENCE_VERIFIED;
 
     /* The model above is explicitly not hardware-complete. */
-    CHECK(yudi_gmu_release_evidence_check(&ev, NULL) ==
+    CHECK(yudi_gmu_release_evidence_check(&want, &ev, NULL) ==
           YUDI_GMU_BLOCK_HARDWARE_PRECONDITIONS);
-    CHECK(yudi_gmu_start_stage31(&d, &o, &ev, 1, &r) ==
+    CHECK(yudi_gmu_start_stage31(&d, &o, &want, &ev, 1, &r) ==
           YUDI_GMU_PREREQUISITE);
     CHECK(f.writes == 0 && d.poisoned == 0 && r.cm3_release_attempted == 0);
 
@@ -829,11 +833,11 @@ static void test_stage31_release_evidence_gate(void)
     ev.clock_reset_state = YUDI_GMU_EVIDENCE_VERIFIED;
     ev.smmu_state = YUDI_GMU_EVIDENCE_VERIFIED;
     ev.firmware_prealloc_state = YUDI_GMU_EVIDENCE_VERIFIED;
-    CHECK(yudi_gmu_release_evidence_check(&ev, NULL) == YUDI_GMU_BLOCK_NONE);
+    CHECK(yudi_gmu_release_evidence_check(&want, &ev, NULL) == YUDI_GMU_BLOCK_NONE);
 
     /* The pure gate does not touch MMIO. Missing prepared/loaded state remains
      * an ordinary ordering error even with complete platform evidence. */
-    CHECK(yudi_gmu_start_stage31(&d, &o, &ev, 1, &r) == YUDI_GMU_INVALID);
+    CHECK(yudi_gmu_start_stage31(&d, &o, &want, &ev, 1, &r) == YUDI_GMU_INVALID);
     CHECK(f.writes == 0 && r.cm3_release_attempted == 0);
 }
 
@@ -848,18 +852,22 @@ static void test_stage31_evidence_faults_block_release(void)
         C_FW_HOST_ONLY, C_MEMORY_OLD, C_COUNT
     };
     YudiGmuReleaseEvidence base;
+    YudiGmuReleaseExpected want = {
+        .session_id = 1,
+        .boot_session_generation = 1,
+        .minimum_read_sequence = 10,
+        .software_ledger_generation = 4,
+        .topology_revision = 8,
+    };
     memset(&base, 0, sizeof(base));
     base.struct_version = YUDI_GMU_RELEASE_EVIDENCE_VERSION;
     base.evidence_size = sizeof(base);
     base.session_id = 1;
-    base.expected_session_id = 1;
     base.boot_session_generation = 1;
-    base.expected_boot_session_generation = 1;
     base.read_sequence = 10;
     base.software_ledger_generation = 4;
     base.observed_software_generation = 4;
     base.topology_revision = 8;
-    base.expected_topology_revision = 8;
     base.lease_id = 2;
     base.writer_registry_state = YUDI_GMU_EVIDENCE_VERIFIED;
     base.tcs_lease_state = YUDI_GMU_EVIDENCE_LEASED;
@@ -907,7 +915,7 @@ static void test_stage31_evidence_faults_block_release(void)
             reason = YUDI_GMU_BLOCK_SESSION; poison = 0; break;
         case C_SEQ_OLD:
             ev.read_sequence = 9;
-            ev.minimum_read_sequence = 10;
+            want.minimum_read_sequence = 10;
             reason = YUDI_GMU_BLOCK_SESSION; poison = 0; break;
         case C_REGISTRY_UNKNOWN:
             ev.writer_registry_state = YUDI_GMU_EVIDENCE_UNKNOWN;
@@ -943,7 +951,7 @@ static void test_stage31_evidence_faults_block_release(void)
         else if (poison)
             expected_status = YUDI_GMU_IO;
         YudiGmuStatus recommended = YUDI_GMU_OK;
-        CHECK(yudi_gmu_release_evidence_check(&ev, &recommended) == reason);
+        CHECK(yudi_gmu_release_evidence_check(&want, &ev, &recommended) == reason);
         CHECK(recommended == expected_status);
 
         Fake f;
@@ -953,7 +961,7 @@ static void test_stage31_evidence_faults_block_release(void)
         YudiGmuResult r;
         yudi_gmu_init(&d);
         memset(&r, 0, sizeof(r));
-        CHECK(yudi_gmu_start_stage31(&d, &o, &ev, 1, &r) == expected_status);
+        CHECK(yudi_gmu_start_stage31(&d, &o, &want, &ev, 1, &r) == expected_status);
         CHECK(d.poisoned == poison);
         CHECK(f.writes == 0 && r.cm3_release_attempted == 0);
         CHECK(r.release_blocked == 1 && r.release_reason == reason);
@@ -962,17 +970,84 @@ static void test_stage31_evidence_faults_block_release(void)
     /* Invalid ABI/session fields are rejected without dereferencing MMIO. */
     YudiGmuReleaseEvidence bad = base;
     bad.struct_version++;
-    CHECK(yudi_gmu_release_evidence_check(&bad, NULL) == YUDI_GMU_BLOCK_ABI);
+    CHECK(yudi_gmu_release_evidence_check(&want, &bad, NULL) == YUDI_GMU_BLOCK_ABI);
     bad = base; bad.evidence_size--;
-    CHECK(yudi_gmu_release_evidence_check(&bad, NULL) == YUDI_GMU_BLOCK_ABI);
+    CHECK(yudi_gmu_release_evidence_check(&want, &bad, NULL) == YUDI_GMU_BLOCK_ABI);
     bad = base; bad.session_id = 0;
-    CHECK(yudi_gmu_release_evidence_check(&bad, NULL) == YUDI_GMU_BLOCK_SESSION);
-    bad = base; bad.expected_topology_revision++;
-    CHECK(yudi_gmu_release_evidence_check(&bad, NULL) ==
+    CHECK(yudi_gmu_release_evidence_check(&want, &bad, NULL) == YUDI_GMU_BLOCK_SESSION);
+    bad = base; bad.topology_revision++;
+    CHECK(yudi_gmu_release_evidence_check(&want, &bad, NULL) ==
           YUDI_GMU_BLOCK_GENERATION);
     bad = base; bad.lease_id = 0;
-    CHECK(yudi_gmu_release_evidence_check(&bad, NULL) == YUDI_GMU_BLOCK_WRITERS);
-    CHECK(yudi_gmu_release_evidence_check(NULL, NULL) == YUDI_GMU_BLOCK_ABI);
+    CHECK(yudi_gmu_release_evidence_check(&want, &bad, NULL) == YUDI_GMU_BLOCK_WRITERS);
+    CHECK(yudi_gmu_release_evidence_check(&want, NULL, NULL) == YUDI_GMU_BLOCK_ABI);
+}
+
+static YudiGmuReleaseEvidence complete_release_evidence(void);
+
+static void test_stage31_zero_and_current_evidence_rejected(void)
+{
+    YudiGmuReleaseEvidence ev;
+    YudiGmuReleaseExpected want = {
+        .session_id = 9,
+        .boot_session_generation = 4,
+        .minimum_read_sequence = 7,
+        .software_ledger_generation = 3,
+        .topology_revision = 12,
+    };
+    YudiGmuReleaseEvidence base = complete_release_evidence();
+
+    /* Start from the fully valid release model and vary one field at a time. */
+    base.session_id = 9;
+    base.boot_session_generation = 4;
+    base.read_sequence = 7;
+    base.software_ledger_generation = base.observed_software_generation = 3;
+    base.generation_before = base.generation_after = 3;
+    base.topology_revision = 12;
+
+    struct Case { const char *name; uint32_t reason; int generation; } cases[] = {
+        {"zero_read_sequence", YUDI_GMU_BLOCK_SESSION, 0},
+        {"zero_ledger", YUDI_GMU_BLOCK_GENERATION, 1},
+        {"zero_observed", YUDI_GMU_BLOCK_GENERATION, 2},
+        {"zero_before", YUDI_GMU_BLOCK_GENERATION, 3},
+        {"zero_after", YUDI_GMU_BLOCK_GENERATION, 4},
+        {"zero_topology", YUDI_GMU_BLOCK_GENERATION, 5},
+        {"current_registry", YUDI_GMU_BLOCK_WRITERS, 6},
+        {"current_memory", YUDI_GMU_BLOCK_SESSION, 7},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        ev = base;
+        switch (i) {
+        case 0: ev.read_sequence = 0; break;
+        case 1: ev.software_ledger_generation = 0; break;
+        case 2: ev.observed_software_generation = 0; break;
+        case 3: ev.generation_before = 0; break;
+        case 4: ev.generation_after = 0; break;
+        case 5: ev.topology_revision = 0; break;
+        case 6: ev.writer_registry_state = YUDI_GMU_EVIDENCE_CURRENT; break;
+        case 7: ev.memory_session_state = YUDI_GMU_EVIDENCE_CURRENT; break;
+        }
+        CHECK(yudi_gmu_release_evidence_check(&want, &ev, NULL) == cases[i].reason);
+    }
+    CHECK(yudi_gmu_release_evidence_check(NULL, &base, NULL) ==
+          YUDI_GMU_BLOCK_SESSION);
+    want.minimum_read_sequence = 0;
+    CHECK(yudi_gmu_release_evidence_check(&want, &base, NULL) ==
+          YUDI_GMU_BLOCK_SESSION);
+    want.minimum_read_sequence = 7;
+
+    /* A manually prepared but not firmware-loaded device cannot release. */
+    Fake f;
+    init(&f);
+    YudiGmuOps o = ops(&f);
+    YudiGmuDevice d;
+    YudiGmuResult r;
+    yudi_gmu_init(&d);
+    d.prepared = 1;
+    d.firmware_loaded = 0;
+    CHECK(yudi_gmu_start_stage31(&d, &o, &want, &base, 1, &r) ==
+          YUDI_GMU_INVALID);
+    CHECK(f.writes == 0 && r.cm3_release_attempted == 0);
 }
 
 static YudiGmuReleaseEvidence complete_release_evidence(void)
@@ -981,13 +1056,12 @@ static YudiGmuReleaseEvidence complete_release_evidence(void)
     memset(&ev, 0, sizeof(ev));
     ev.struct_version = YUDI_GMU_RELEASE_EVIDENCE_VERSION;
     ev.evidence_size = sizeof(ev);
-    ev.session_id = ev.expected_session_id = 0x5151;
-    ev.boot_session_generation = ev.expected_boot_session_generation = 3;
+    ev.session_id = 0x5151;
+    ev.boot_session_generation = 3;
     ev.read_sequence = 20;
-    ev.minimum_read_sequence = 20;
     ev.software_ledger_generation = ev.observed_software_generation = 11;
     ev.generation_before = ev.generation_after = 11;
-    ev.topology_revision = ev.expected_topology_revision = 0x20261216;
+    ev.topology_revision = 0x20261216;
     ev.lease_id = 0x77;
     ev.writer_registry_state = YUDI_GMU_EVIDENCE_VERIFIED;
     ev.tcs_lease_state = YUDI_GMU_EVIDENCE_LEASED;
@@ -1006,6 +1080,13 @@ static YudiGmuReleaseEvidence complete_release_evidence(void)
 static void test_stage31_release_success_and_poison_retry(void)
 {
     YudiGmuReleaseEvidence ev = complete_release_evidence();
+    YudiGmuReleaseExpected want = {
+        .session_id = 0x5151,
+        .boot_session_generation = 3,
+        .minimum_read_sequence = 20,
+        .software_ledger_generation = 11,
+        .topology_revision = 0x20261216,
+    };
     Fake f;
     init(&f);
     YudiGmuOps o = ops(&f);
@@ -1017,13 +1098,13 @@ static void test_stage31_release_success_and_poison_retry(void)
     prepare_checked(&f, &d, &c, &r);
     unsigned before = f.writes;
 
-    CHECK(yudi_gmu_start_stage31(&d, &o, &ev, 1, &r) == YUDI_GMU_OK);
+    CHECK(yudi_gmu_start_stage31(&d, &o, &want, &ev, 1, &r) == YUDI_GMU_OK);
     check_only_cm3_release_since(&f, before);
     CHECK(r.cm3_release_attempted == 1 && r.release_blocked == 0);
     CHECK(r.fw_init_result == 0x100 && d.fw_ready == 1 && d.hfi_ready == 0);
     CHECK(f.regs[W_GMU][YUDI_GMU_HFI_CTRL_INIT] == 0);
     unsigned after = f.writes;
-    CHECK(yudi_gmu_start_stage31(&d, &o, &ev, 1, &r) == YUDI_GMU_OK);
+    CHECK(yudi_gmu_start_stage31(&d, &o, &want, &ev, 1, &r) == YUDI_GMU_OK);
     CHECK(f.writes == after);
 
     /* A fresh session with no FW_INIT completion times out, poisons and cannot
@@ -1034,11 +1115,11 @@ static void test_stage31_release_success_and_poison_retry(void)
     d.firmware_loaded = 1;
     prepare_checked(&f, &d, &c, &r);
     before = f.writes;
-    CHECK(yudi_gmu_start_stage31(&d, &o, &ev, 2, &r) == YUDI_GMU_TIMEOUT);
+    CHECK(yudi_gmu_start_stage31(&d, &o, &want, &ev, 2, &r) == YUDI_GMU_TIMEOUT);
     CHECK(d.poisoned == 1 && d.fw_ready == 0 && r.polls == 2);
     CHECK(r.cm3_release_attempted == 1 && r.release_blocked == 0);
     after = f.writes;
-    CHECK(yudi_gmu_start_stage31(&d, &o, &ev, 1, &r) == YUDI_GMU_POISONED);
+    CHECK(yudi_gmu_start_stage31(&d, &o, &want, &ev, 1, &r) == YUDI_GMU_POISONED);
     CHECK(f.writes == after && r.cm3_release_attempted == 0);
     CHECK(f.regs[W_GMU][YUDI_GMU_HFI_CTRL_INIT] == 0);
 }
@@ -1083,6 +1164,7 @@ int main(int argc, char **argv)
     test_ddr_commit_rejected_is_retryable();
     test_stage31_release_evidence_gate();
     test_stage31_evidence_faults_block_release();
+    test_stage31_zero_and_current_evidence_rejected();
     test_stage31_release_success_and_poison_retry();
     test_io_failure_and_bounds();
     test_firmware(argc == 2 ? argv[1] : NULL);

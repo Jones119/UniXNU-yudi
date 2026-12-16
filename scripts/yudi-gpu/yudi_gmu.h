@@ -202,28 +202,37 @@ enum {
     YUDI_GMU_BLOCK_FIRMWARE = 1u << 8
 };
 
-#define YUDI_GMU_RELEASE_EVIDENCE_VERSION 1u
+#define YUDI_GMU_RELEASE_EVIDENCE_VERSION 2u
+
+/* Independent expected/high-water values owned by the platform ledger and
+ * topology snapshot, not copied from the release-evidence observation.  All
+ * fields must be nonzero.  A future authenticated collector must bind these
+ * to their source hashes and monotonic ledger; this struct alone is not proof
+ * of authenticity. */
+typedef struct {
+    uint64_t session_id;
+    uint64_t boot_session_generation;
+    uint64_t minimum_read_sequence;
+    uint64_t software_ledger_generation;
+    uint64_t topology_revision;
+} YudiGmuReleaseExpected;
 
 /* Stage31 platform evidence, collected and owned by the caller. This module
- * never invent values and never performs ICC/RPMh/SMMU operations. VERIFIED
- * means direct evidence for the current boot/session; CURRENT means a fresh
- * software observation but not necessarily hardware completion. HOST_ONLY and
- * STATIC_ONLY can never authorize CM3 release. */
+ * never invents values and never performs ICC/RPMh/SMMU operations. VERIFIED
+ * means direct evidence for the current boot/session; CURRENT is deliberately
+ * insufficient for writer-registry and memory-session release evidence.
+ * HOST_ONLY and STATIC_ONLY can never authorize CM3 release. */
 typedef struct {
     uint32_t struct_version;
     uint32_t evidence_size;
 
     uint64_t session_id;
-    uint64_t expected_session_id;
     uint64_t boot_session_generation;
-    uint64_t expected_boot_session_generation;
     uint64_t read_sequence;
-    uint64_t minimum_read_sequence;
 
     uint64_t software_ledger_generation;
     uint64_t observed_software_generation;
     uint64_t topology_revision;
-    uint64_t expected_topology_revision;
     uint64_t lease_id;
 
     uint32_t writer_registry_state; /* YudiGmuEvidenceState */
@@ -297,7 +306,8 @@ YudiGmuStatus yudi_gmu_start(YudiGmuDevice *, const YudiGmuOps *,
  * optionally receives the recommended start result: REJECTED and unproven
  * post-submit states poison, stale/missing pre-submit evidence does not.
  * Stage31 callers must use yudi_gmu_start_stage31(), not yudi_gmu_start(). */
-uint32_t yudi_gmu_release_evidence_check(const YudiGmuReleaseEvidence *,
+uint32_t yudi_gmu_release_evidence_check(const YudiGmuReleaseExpected *,
+                                          const YudiGmuReleaseEvidence *,
                                           YudiGmuStatus *out_status);
 
 /* Same release/FW_INIT state machine as yudi_gmu_start(), but the DDR/RPMh
@@ -306,6 +316,7 @@ uint32_t yudi_gmu_release_evidence_check(const YudiGmuReleaseEvidence *,
  * is sent. Blocked evidence produces no CM3 write; post-submit uncertainty
  * poisons the device. On success only then is CM3_SYSRESET written once. */
 YudiGmuStatus yudi_gmu_start_stage31(YudiGmuDevice *, const YudiGmuOps *,
+                                     const YudiGmuReleaseExpected *,
                                      const YudiGmuReleaseEvidence *,
                                      unsigned poll_count, YudiGmuResult *);
 

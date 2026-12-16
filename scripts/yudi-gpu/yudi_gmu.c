@@ -400,7 +400,8 @@ YudiGmuStatus yudi_gmu_load_firmware(YudiGmuDevice *d, const YudiGmuOps *ops,
     return YUDI_GMU_OK;
 }
 
-uint32_t yudi_gmu_release_evidence_check(const YudiGmuReleaseEvidence *ev,
+uint32_t yudi_gmu_release_evidence_check(const YudiGmuReleaseExpected *want,
+                                          const YudiGmuReleaseEvidence *ev,
                                           YudiGmuStatus *out_status)
 {
     YudiGmuStatus status = YUDI_GMU_PREREQUISITE;
@@ -411,25 +412,32 @@ uint32_t yudi_gmu_release_evidence_check(const YudiGmuReleaseEvidence *ev,
         reason = YUDI_GMU_BLOCK_ABI;
         goto done;
     }
-    if (!ev->session_id || ev->session_id != ev->expected_session_id ||
-        !ev->boot_session_generation ||
-        ev->boot_session_generation != ev->expected_boot_session_generation ||
-        ev->read_sequence < ev->minimum_read_sequence ||
-        (ev->memory_session_state != YUDI_GMU_EVIDENCE_CURRENT &&
-         ev->memory_session_state != YUDI_GMU_EVIDENCE_VERIFIED)) {
+    if (!want || !want->session_id || !want->boot_session_generation ||
+        !want->minimum_read_sequence) {
         reason = YUDI_GMU_BLOCK_SESSION;
         goto done;
     }
-    if (ev->observed_software_generation != ev->software_ledger_generation ||
+    if (!ev->session_id || ev->session_id != want->session_id ||
+        !ev->boot_session_generation ||
+        ev->boot_session_generation != want->boot_session_generation ||
+        !ev->read_sequence || ev->read_sequence < want->minimum_read_sequence ||
+        ev->memory_session_state != YUDI_GMU_EVIDENCE_VERIFIED) {
+        reason = YUDI_GMU_BLOCK_SESSION;
+        goto done;
+    }
+    if (!ev->software_ledger_generation ||
+        !ev->observed_software_generation || !ev->generation_before ||
+        !ev->generation_after || !ev->topology_revision ||
+        ev->observed_software_generation != ev->software_ledger_generation ||
+        ev->software_ledger_generation != want->software_ledger_generation ||
         ev->generation_before != ev->software_ledger_generation ||
         ev->generation_after != ev->generation_before ||
-        ev->topology_revision != ev->expected_topology_revision) {
+        ev->topology_revision != want->topology_revision) {
         reason = YUDI_GMU_BLOCK_GENERATION;
         status = YUDI_GMU_IO;
         goto done;
     }
-    if (ev->writer_registry_state != YUDI_GMU_EVIDENCE_CURRENT &&
-        ev->writer_registry_state != YUDI_GMU_EVIDENCE_VERIFIED) {
+    if (ev->writer_registry_state != YUDI_GMU_EVIDENCE_VERIFIED) {
         reason = YUDI_GMU_BLOCK_WRITERS;
         goto done;
     }
@@ -502,11 +510,13 @@ static YudiGmuStatus release_and_wait_fw_init(YudiGmuDevice *d,
 }
 
 YudiGmuStatus yudi_gmu_start_stage31(YudiGmuDevice *d, const YudiGmuOps *ops,
+                                     const YudiGmuReleaseExpected *want,
                                      const YudiGmuReleaseEvidence *ev,
                                      unsigned poll_count, YudiGmuResult *r)
 {
     YudiGmuStatus evidence_status = YUDI_GMU_PREREQUISITE;
-    uint32_t reason = yudi_gmu_release_evidence_check(ev, &evidence_status);
+    uint32_t reason = yudi_gmu_release_evidence_check(want, ev,
+                                                        &evidence_status);
 
     if (!d || d->magic != GMU_DEVICE_MAGIC) return YUDI_GMU_INVALID;
     if (r) {
@@ -526,10 +536,10 @@ YudiGmuStatus yudi_gmu_start_stage31(YudiGmuDevice *d, const YudiGmuOps *ops,
         return evidence_status;
     }
     if (d->poisoned) return YUDI_GMU_POISONED;
-    if (d->fw_ready) return YUDI_GMU_OK;
-    if (!d->prepared || !poll_count || poll_count > 1000 ||
-        !valid_ops(ops, false))
+    if (!d->prepared || !d->firmware_loaded || !poll_count ||
+        poll_count > 1000 || !valid_ops(ops, false))
         return YUDI_GMU_INVALID;
+    if (d->fw_ready) return YUDI_GMU_OK;
 
     struct StartRead { uint32_t reg, expected, value; };
     struct StartRead reads[] = {

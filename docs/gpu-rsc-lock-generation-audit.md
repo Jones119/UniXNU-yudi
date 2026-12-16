@@ -509,13 +509,18 @@ before/after software generation, final lease state/retained flag
 新增纯证据 API：
 
 ```c
+/* schema v2: expected values come from separate platform-owned snapshots. */
 uint32_t yudi_gmu_release_evidence_check(
+    const YudiGmuReleaseExpected *want,
     const YudiGmuReleaseEvidence *ev, YudiGmuStatus *out_status);
 YudiGmuStatus yudi_gmu_start_stage31(
     YudiGmuDevice *, const YudiGmuOps *,
-    const YudiGmuReleaseEvidence *, unsigned poll_count,
+    const YudiGmuReleaseExpected *want,
+    const YudiGmuReleaseEvidence *ev, unsigned poll_count,
     YudiGmuResult *);
 ```
+
+v2 要求 expected/session/generation/read-sequence/lease 非零，ledger 与 topology 必须和独立 `want` 相等；memory session 与 writer registry 只接受 `VERIFIED`，不再接受 `CURRENT`。这封住零初始化和同一结构内自比，但**不认证 `want` 的真实来源**。真实 collector 仍须绑定独立 ledger/topology hash、单调序号和当前 boot session。
 
 阻塞位：`ABI`、`SESSION`、`WRITERS`、`DDR`、`TRANSPORT`、`CLEANUP`、`GENERATION`、`HARDWARE_PRECONDITIONS`、`FIRMWARE`。
 
