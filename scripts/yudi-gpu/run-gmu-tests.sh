@@ -8,14 +8,30 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
+OUT=${YUDI_GPU_BUILD:-$ROOT/build/yudi-gpu-host}/gmu
+CC=${CC:-clang}
+
+# Stage31 evidence-source binding and the gmu31 record printer depend only on
+# yudi_gmu.h, so they run before the UniXNU checkout/firmware requirement.
+mkdir -p "$OUT"
+LOCAL_FLAGS=(-std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+  -fno-omit-frame-pointer -I "$HERE")
+
+"$CC" "${LOCAL_FLAGS[@]}" -o "$OUT/test-yudi-gmu-evidence-source" \
+  "$HERE/test_yudi_gmu_evidence_source.c" "$HERE/yudi_gmu_evidence_source.c"
+"$OUT/test-yudi-gmu-evidence-source"
+
+"$CC" "${LOCAL_FLAGS[@]}" -o "$OUT/test-yudi-gmu-log31" \
+  "$HERE/test_yudi_gmu_log31.c" "$HERE/yudi_gmu_log31.c" \
+  "$HERE/yudi_gmu_evidence_source.c"
+"$OUT/test-yudi-gmu-log31"
+
 if [ -z "${UNIXNU:-}" ]; then
   for candidate in "$ROOT/../UniXNU" "$ROOT/../../UniXNU"; do
     if [ -d "$candidate/kits/AdrenoFirmware" ]; then UNIXNU=$candidate; break; fi
   done
 fi
 : "${UNIXNU:?set UNIXNU to the UniXNU checkout}"
-OUT=${YUDI_GPU_BUILD:-$ROOT/build/yudi-gpu-host}/gmu
-CC=${CC:-clang}
 
 FW=${YUDI_GMU_FW:-}
 if [ -z "$FW" ]; then
@@ -51,13 +67,14 @@ HOST_FLAGS=(-std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 
 if [ "${YUDI_GMU_ARM64:-1}" = 1 ]; then
   mkdir -p "$OUT/arm64"
-  for src in yudi_gmu yudi_hfi; do
+  for src in yudi_gmu yudi_hfi yudi_gmu_evidence_source yudi_gmu_log31; do
     xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra -Werror \
       -Wno-incompatible-sysroot -ffreestanding \
       -I "$HERE" -I "$UNIXNU/kits/AdrenoFirmware" \
       -c "$HERE/$src.c" -o "$OUT/arm64/$src.o"
   done
-  file "$OUT/arm64/yudi_gmu.o" "$OUT/arm64/yudi_hfi.o"
+  file "$OUT/arm64/yudi_gmu.o" "$OUT/arm64/yudi_hfi.o" \
+    "$OUT/arm64/yudi_gmu_evidence_source.o" "$OUT/arm64/yudi_gmu_log31.o"
 fi
 
 echo "PASS: isolated yudi GMU/HFI suite"
