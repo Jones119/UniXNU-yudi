@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
+/* Host-only negative tests; forked children isolate boot-lifetime state. */
+#define _POSIX_C_SOURCE 200809L
 /*
  * Host negative tests for the ICC/transport release-source binding.
  *
- * These tests prove provenance and fail-closed behaviour only.  A passing
+ * These tests prove provenance and fail-closed behaviour only. A passing
  * fake-adapter run is HOST evidence; it never authenticates a real transport
  * and never makes a release ready.
  */
@@ -10,7 +12,10 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
+#include "yudi_icc_lease.h"
 #include "yudi_icc_release_source.h"
 
 static const uint8_t session[YUDI_IRS_SESSION_BYTES] = {
@@ -29,6 +34,19 @@ static const uint8_t cmd_db_bytes[12] = {
     0x43, 0x4d, 0x44, 0x42, 0x09, 0x01, 0x00, 0x03,
     0x81, 0x00, 0x00, 0x2a,
 };
+
+static YudiIccReleasePlanSource g_plan;
+static int g_provider_rc;
+static unsigned g_provider_calls;
+
+static int provider_snapshot(void *ctx, YudiIccReleasePlanSource *out)
+{
+    (void)ctx;
+    ++g_provider_calls;
+    if (g_provider_rc) return g_provider_rc;
+    *out = g_plan;
+    return 0;
+}
 
 typedef struct {
     unsigned calls;
@@ -76,71 +94,98 @@ static void fake_init(FakeAdapter *fake)
     fake->cleanup_complete = 1;
 }
 
-static void make_plan(YudiIccReleasePlanSource *plan, const uint8_t *topology,
-                      uint32_t topology_len)
+static void make_plan(const uint8_t *topology, uint32_t topology_len)
 {
-    memset(plan, 0, sizeof(*plan));
-    plan->source_kind = YUDI_IRS_SOURCE_PLATFORM_SNAPSHOT;
-    plan->domain = 0;
-    plan->drv = YUDI_RSC_DRV_APPS;
-    plan->tcs = 1;
-    plan->topology_revision = 41;
-    plan->cmd_db_revision = 9;
-    plan->topology_snapshot = topology;
-    plan->topology_bytes = topology_len;
-    plan->cmd_db_snapshot = cmd_db_bytes;
-    plan->cmd_db_bytes = sizeof(cmd_db_bytes);
-    plan->software_ledger_generation = 77;
-    plan->command_count = 2;
-    plan->commands[0].tcs = 1;
-    plan->commands[0].slot = 0;
-    plan->commands[0].msgid = 0x10108;
-    plan->commands[0].address = 0x12e00;
-    plan->commands[0].data = 0x180;
-    plan->commands[1].tcs = 1;
-    plan->commands[1].slot = 0;
-    plan->commands[1].msgid = 0x10108;
-    plan->commands[1].address = 0x12e08;
-    plan->commands[1].data = 3;
+    memset(&g_plan, 0, sizeof(g_plan));
+    memcpy(g_plan.boot_session, session, YUDI_IRS_SESSION_BYTES);
+    g_plan.domain = 0;
+    g_plan.drv = YUDI_RSC_DRV_APPS;
+    g_plan.tcs = 1;
+    g_plan.topology_revision = 41;
+    g_plan.cmd_db_revision = 9;
+    g_plan.topology_snapshot = topology;
+    g_plan.topology_bytes = topology_len;
+    g_plan.cmd_db_snapshot = cmd_db_bytes;
+    g_plan.cmd_db_bytes = sizeof(cmd_db_bytes);
+    g_plan.software_ledger_generation = 77;
+    g_plan.command_count = 2;
+    g_plan.commands[0].tcs = 1;
+    g_plan.commands[0].slot = 0;
+    g_plan.commands[0].msgid = 0x10108;
+    g_plan.commands[0].address = 0x12e00;
+    g_plan.commands[0].data = 0x180;
+    g_plan.commands[1].tcs = 1;
+    g_plan.commands[1].slot = 0;
+    g_plan.commands[1].msgid = 0x10108;
+    g_plan.commands[1].address = 0x12e08;
+    g_plan.commands[1].data = 3;
+}
+
+static void attach_provider(YudiIccReleaseSource *source)
+{
+    YudiIccReleaseSnapshotOps ops;
+    memset(&ops, 0, sizeof(ops));
+    ops.snapshot = provider_snapshot;
+    ops.ctx = NULL;
+    assert(yudi_irs_attach_snapshot_source(source, &ops) == YUDI_IRS_OK);
+}
+
+static void begin_with_provider(YudiIccReleaseSource *source)
+{
+    memset(source, 0, sizeof(*source));
+    assert(yudi_irs_begin(source) == YUDI_IRS_OK);
+    attach_provider(source);
 }
 
 static void setup_source(YudiIccReleaseSource *source)
 {
-    YudiIccReleasePlanSource plan;
-    memset(source, 0, sizeof(*source));
-    assert(yudi_irs_begin(source, session) == YUDI_IRS_OK);
-    make_plan(&plan, topology_bytes, sizeof(topology_bytes));
-    assert(yudi_irs_install_plan(source, &plan) == YUDI_IRS_OK);
+    begin_with_provider(source);
+    make_plan(topology_bytes, sizeof(topology_bytes));
+    assert(yudi_irs_install_plan(source) == YUDI_IRS_OK);
     assert(yudi_irs_observe_read(source, 100, 77, 77) == YUDI_IRS_OK);
 }
 
-static void make_writers(YudiRscRegistrySnapshot *writers)
+static void diagnostics(const YudiIccReleaseSource *source,
+                        YudiIccReleaseDiagnostics *out)
 {
+    assert(yudi_irs_diagnostics(source, out) == YUDI_IRS_OK);
+}
+
+static void make_writers(const YudiIccReleaseSource *source,
+                         YudiRscRegistrySnapshot *writers)
+{
+    YudiIccReleaseDiagnostics d;
+    diagnostics(source, &d);
     memset(writers, 0, sizeof(*writers));
     writers->init_state = YUDI_RSC_RUNTIME_READY;
     writers->unregistered_known_writers = 0;
     for (unsigned i = 0; i < 3; ++i) {
         writers->writers[i].registered = 1;
         writers->writers[i].same_lock = 1;
-        writers->writers[i].drv = YUDI_RSC_DRV_APPS;
+        writers->writers[i].drv = d.drv;
     }
 }
 
-static void make_runtime(const YudiIccReleaseSource *source,
+static void make_runtime(const YudiIccReleaseSource *source, uint64_t lease_id,
                          YudiIccRuntime *runtime)
 {
+    YudiIccReleaseDiagnostics d;
+    uint64_t transaction;
+    diagnostics(source, &d);
+    assert(yudi_irs_transaction_hash(source, lease_id, &transaction) ==
+           YUDI_IRS_OK);
     memset(runtime, 0, sizeof(*runtime));
     runtime->initialized = 1;
     runtime->purpose = YUDI_IL_PURPOSE_ICC_TRANSPORT_EVIDENCE;
     runtime->lock_domain = YUDI_RSC_LOCK_DOMAIN_APPS;
-    runtime->drv = source->drv;
+    runtime->drv = d.drv;
     runtime->state = YUDI_IL_LEASE_HELD;
-    runtime->lease_id = 0x1234;
+    runtime->lease_id = lease_id;
     runtime->owner_id = 7;
-    runtime->tcs = source->tcs;
-    memcpy(runtime->session, source->boot_session, YUDI_IRS_SESSION_BYTES);
-    runtime->software_generation = source->software_ledger_generation;
-    runtime->transaction_hash = 0x99;
+    runtime->tcs = d.tcs;
+    memcpy(runtime->session, session, YUDI_IRS_SESSION_BYTES);
+    runtime->software_generation = d.software_ledger_generation;
+    runtime->transaction_hash = transaction;
     runtime->expires_at = 10000;
 }
 
@@ -177,106 +222,144 @@ static void test_digest_vectors(void)
 static void test_begin(void)
 {
     YudiIccReleaseSource first, second;
-    assert(yudi_irs_begin(NULL, session) == YUDI_IRS_ERR_INPUT);
+    YudiIccReleaseDiagnostics a, b;
+    assert(yudi_irs_begin(NULL) == YUDI_IRS_ERR_INPUT);
     memset(&first, 0, sizeof(first));
-    assert(yudi_irs_begin(&first, NULL) == YUDI_IRS_ERR_INPUT);
-    {
-        uint8_t zero[YUDI_IRS_SESSION_BYTES] = {0};
-        assert(yudi_irs_begin(&first, zero) == YUDI_IRS_ERR_SESSION);
-    }
-    assert(yudi_irs_begin(&first, session) == YUDI_IRS_OK);
-    assert(first.boot_session_generation != 0);
-    assert(yudi_irs_begin(&first, session) == YUDI_IRS_ERR_STATE);
+    assert(yudi_irs_begin(&first) == YUDI_IRS_OK);
+    assert(first.magic == YUDI_IRS_MAGIC && first.initialized == 1);
+    assert(yudi_irs_begin(&first) == YUDI_IRS_ERR_STATE);
     memset(&second, 0, sizeof(second));
-    assert(yudi_irs_begin(&second, session) == YUDI_IRS_OK);
-    assert(second.boot_session_generation != first.boot_session_generation);
+    assert(yudi_irs_begin(&second) == YUDI_IRS_OK);
+    diagnostics(&first, &a);
+    diagnostics(&second, &b);
+    assert(a.boot_session_generation != 0 && b.boot_session_generation != 0);
+    assert(a.boot_session_generation != b.boot_session_generation);
+    /* A forged handle with the right slot but the wrong cookie is rejected. */
+    first.cookie ^= 1u;
+    assert(yudi_irs_install_plan(&first) == YUDI_IRS_ERR_STATE);
 }
 
-static void test_install_rejects(void)
+static void test_install_provider_and_plan(void)
 {
     YudiIccReleaseSource source;
-    YudiIccReleasePlanSource plan;
+    YudiIccReleaseSnapshotOps ops;
+    YudiIccReleaseDiagnostics d;
     uint8_t zeros[16] = {0};
     uint8_t zero_hash[YUDI_IRS_HASH_BYTES] = {0};
     uint8_t other_topology[16];
+    uint8_t expect_topology[YUDI_IRS_HASH_BYTES];
+    uint8_t expect_cmd_db[YUDI_IRS_HASH_BYTES];
 
     memset(&source, 0, sizeof(source));
-    make_plan(&plan, topology_bytes, sizeof(topology_bytes));
-    assert(yudi_irs_install_plan(&source, &plan) == YUDI_IRS_ERR_STATE);
+    assert(yudi_irs_begin(&source) == YUDI_IRS_OK);
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_SOURCE);
+    diagnostics(&source, &d);
+    assert(d.rejected_caller_sources == 1);
 
-    assert(yudi_irs_begin(&source, session) == YUDI_IRS_OK);
-    plan.source_kind = YUDI_IRS_SOURCE_CALLER_COPY;
-    assert(yudi_irs_install_plan(&source, &plan) == YUDI_IRS_ERR_SOURCE);
-    assert(source.rejected_caller_sources == 1);
+    memset(&ops, 0, sizeof(ops));
+    ops.snapshot = provider_snapshot;
+    assert(yudi_irs_attach_snapshot_source(&source, NULL) ==
+           YUDI_IRS_ERR_INPUT);
+    assert(yudi_irs_attach_snapshot_source(&source, &ops) == YUDI_IRS_OK);
+    assert(yudi_irs_attach_snapshot_source(&source, &ops) ==
+           YUDI_IRS_ERR_STATE);
 
-    plan.source_kind = YUDI_IRS_SOURCE_PLATFORM_SNAPSHOT;
-    plan.topology_snapshot = zeros;
-    assert(yudi_irs_install_plan(&source, &plan) != YUDI_IRS_OK);
-    plan.topology_snapshot = topology_bytes;
-    plan.topology_bytes = 0;
-    assert(yudi_irs_install_plan(&source, &plan) != YUDI_IRS_OK);
-    plan.topology_bytes = sizeof(topology_bytes);
-    plan.topology_revision = 0;
-    assert(yudi_irs_install_plan(&source, &plan) == YUDI_IRS_ERR_TOPOLOGY);
-    plan.topology_revision = 41;
-    plan.command_count = 0;
-    assert(yudi_irs_install_plan(&source, &plan) == YUDI_IRS_ERR_INPUT);
-    plan.command_count = 2;
-    plan.commands[0].tcs = 2;
-    assert(yudi_irs_install_plan(&source, &plan) == YUDI_IRS_ERR_INPUT);
-    plan.commands[0].tcs = 1;
-    plan.commands[0].msgid = 0;
-    plan.commands[0].address = 0;
-    plan.commands[0].data = 0;
-    assert(yudi_irs_install_plan(&source, &plan) == YUDI_IRS_ERR_INPUT);
-    make_plan(&plan, topology_bytes, sizeof(topology_bytes));
+    make_plan(topology_bytes, sizeof(topology_bytes));
+    g_provider_rc = -1;
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_SOURCE);
+    g_provider_rc = 0;
 
-    assert(yudi_irs_install_plan(&source, &plan) == YUDI_IRS_OK);
-    {
-        uint8_t topology_hash[YUDI_IRS_HASH_BYTES];
-        uint8_t cmd_db_hash[YUDI_IRS_HASH_BYTES];
-        assert(yudi_irs_digest(topology_bytes, sizeof(topology_bytes),
-                               topology_hash) == YUDI_IRS_OK);
-        assert(yudi_irs_digest(cmd_db_bytes, sizeof(cmd_db_bytes),
-                               cmd_db_hash) == YUDI_IRS_OK);
-        assert(memcmp(source.topology_hash, topology_hash,
-                      sizeof(topology_hash)) == 0);
-        assert(memcmp(source.cmd_db_hash, cmd_db_hash,
-                      sizeof(cmd_db_hash)) == 0);
-        assert(memcmp(source.topology_hash, zero_hash,
-                      sizeof(zero_hash)) != 0);
-        assert(memcmp(source.cmd_db_hash, zero_hash, sizeof(zero_hash)) != 0);
-        assert(memcmp(source.plan_hash, zero_hash, sizeof(zero_hash)) != 0);
-    }
+    /* TCS must be concrete and in range. ANY and 7 are rejected even when the
+     * commands agree with the bad TCS value. */
+    g_plan.tcs = YUDI_IL_TCS_ANY;
+    g_plan.commands[0].tcs = g_plan.tcs;
+    g_plan.commands[1].tcs = g_plan.tcs;
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_TOPOLOGY);
+    g_plan.tcs = 7;
+    g_plan.commands[0].tcs = g_plan.tcs;
+    g_plan.commands[1].tcs = g_plan.tcs;
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_TOPOLOGY);
+    make_plan(topology_bytes, sizeof(topology_bytes));
+    /* Only the apps DRV is supported by this collector. */
+    g_plan.drv = 9;
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_TOPOLOGY);
+    make_plan(topology_bytes, sizeof(topology_bytes));
+
+    g_plan.topology_revision = 0;
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_TOPOLOGY);
+    make_plan(topology_bytes, sizeof(topology_bytes));
+    memset(g_plan.boot_session, 0, YUDI_IRS_SESSION_BYTES);
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_TOPOLOGY);
+    make_plan(topology_bytes, sizeof(topology_bytes));
+    g_plan.cmd_db_revision = 0;
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_TOPOLOGY);
+    make_plan(topology_bytes, sizeof(topology_bytes));
+    g_plan.software_ledger_generation = 0;
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_TOPOLOGY);
+    make_plan(topology_bytes, sizeof(topology_bytes));
+
+    g_plan.command_count = 0;
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_TOPOLOGY);
+    make_plan(topology_bytes, sizeof(topology_bytes));
+    g_plan.topology_snapshot = NULL;
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_TOPOLOGY);
+    make_plan(topology_bytes, sizeof(topology_bytes));
+    g_plan.topology_bytes = 0;
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_TOPOLOGY);
+    make_plan(zeros, sizeof(zeros));
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_TOPOLOGY);
+    make_plan(topology_bytes, sizeof(topology_bytes));
+    g_plan.cmd_db_snapshot = NULL;
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_TOPOLOGY);
+    make_plan(topology_bytes, sizeof(topology_bytes));
+    g_plan.cmd_db_snapshot = zeros;
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_TOPOLOGY);
+    make_plan(topology_bytes, sizeof(topology_bytes));
+
+    g_plan.commands[0].tcs = 2;
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_TOPOLOGY);
+    make_plan(topology_bytes, sizeof(topology_bytes));
+    g_plan.commands[0].msgid = 0;
+    g_plan.commands[0].address = 0;
+    g_plan.commands[0].data = 0;
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_TOPOLOGY);
+    make_plan(topology_bytes, sizeof(topology_bytes));
+
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_OK);
+    diagnostics(&source, &d);
+    assert(d.plan_installed == 1 && d.tcs == 1);
+    assert(d.drv == YUDI_RSC_DRV_APPS);
+    assert(d.topology_revision == 41 && d.cmd_db_revision == 9);
+    assert(yudi_irs_digest(topology_bytes, sizeof(topology_bytes),
+                           expect_topology) == YUDI_IRS_OK);
+    assert(yudi_irs_digest(cmd_db_bytes, sizeof(cmd_db_bytes),
+                           expect_cmd_db) == YUDI_IRS_OK);
+    assert(memcmp(d.topology_hash, expect_topology,
+                  sizeof(expect_topology)) == 0);
+    assert(memcmp(d.cmd_db_hash, expect_cmd_db, sizeof(expect_cmd_db)) == 0);
+    assert(memcmp(d.plan_hash, zero_hash, sizeof(zero_hash)) != 0);
+    assert(memcmp(d.topology_hash, zero_hash, sizeof(zero_hash)) != 0);
+    assert(memcmp(d.cmd_db_hash, zero_hash, sizeof(zero_hash)) != 0);
+    assert(d.authority_seal != 0);
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_STATE);
 
     memcpy(other_topology, topology_bytes, sizeof(other_topology));
     other_topology[0] ^= 0xffu;
-    make_plan(&plan, other_topology, sizeof(other_topology));
-    assert(yudi_irs_install_plan(&source, &plan) == YUDI_IRS_OK);
-    {
-        uint8_t old_hash[YUDI_IRS_HASH_BYTES];
-        assert(yudi_irs_digest(topology_bytes, sizeof(topology_bytes),
-                               old_hash) == YUDI_IRS_OK);
-        assert(memcmp(source.topology_hash, old_hash, sizeof(old_hash)) != 0);
-    }
-
     assert(yudi_irs_observe_read(&source, 5, 77, 77) == YUDI_IRS_OK);
-    make_plan(&plan, topology_bytes, sizeof(topology_bytes));
-    assert(yudi_irs_install_plan(&source, &plan) == YUDI_IRS_ERR_STATE);
+    make_plan(other_topology, sizeof(other_topology));
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_ERR_STATE);
 }
 
 static void test_read_and_expected(void)
 {
     YudiIccReleaseSource source, other;
-    YudiIccReleasePlanSource plan;
     YudiIccReleaseExpected expected, copied;
+    YudiIccReleaseDiagnostics d;
 
-    memset(&source, 0, sizeof(source));
-    assert(yudi_irs_begin(&source, session) == YUDI_IRS_OK);
-    make_plan(&plan, topology_bytes, sizeof(topology_bytes));
-    assert(yudi_irs_install_plan(&source, &plan) == YUDI_IRS_OK);
+    begin_with_provider(&source);
+    make_plan(topology_bytes, sizeof(topology_bytes));
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_OK);
     assert(yudi_irs_expected(&source, &expected) == YUDI_IRS_ERR_STATE);
-
     assert(yudi_irs_observe_read(&source, 0, 77, 77) ==
            YUDI_IRS_ERR_SEQUENCE);
     assert(yudi_irs_observe_read(&source, 10, 0, 0) ==
@@ -293,16 +376,17 @@ static void test_read_and_expected(void)
     assert(yudi_irs_observe_read(&source, 11, 77, 77) == YUDI_IRS_OK);
 
     assert(yudi_irs_expected(&source, &expected) == YUDI_IRS_OK);
+    diagnostics(&source, &d);
     assert(expected.struct_version == YUDI_IRS_VERSION);
     assert(expected.minimum_read_sequence == 10);
     assert(expected.software_ledger_generation == 77);
     assert(expected.topology_revision == 41);
     assert(expected.cmd_db_revision == 9);
-    assert(memcmp(expected.topology_hash, source.topology_hash,
+    assert(memcmp(expected.topology_hash, d.topology_hash,
                   YUDI_IRS_HASH_BYTES) == 0);
-    assert(memcmp(expected.plan_hash, source.plan_hash,
-                  YUDI_IRS_HASH_BYTES) == 0);
+    assert(memcmp(expected.plan_hash, d.plan_hash, YUDI_IRS_HASH_BYTES) == 0);
     assert(expected.authority_seal != 0);
+    assert(d.expected_emitted == 1);
     assert(yudi_irs_expected_validate(&source, &expected) == YUDI_IRS_OK);
 
     memset(&copied, 0, sizeof(copied));
@@ -318,11 +402,14 @@ static void test_read_and_expected(void)
            YUDI_IRS_ERR_SEAL);
 
     memset(&other, 0, sizeof(other));
-    assert(yudi_irs_begin(&other, session) == YUDI_IRS_OK);
-    make_plan(&plan, topology_bytes, sizeof(topology_bytes));
-    assert(yudi_irs_install_plan(&other, &plan) == YUDI_IRS_OK);
+    assert(yudi_irs_begin(&other) == YUDI_IRS_OK);
+    attach_provider(&other);
+    make_plan(topology_bytes, sizeof(topology_bytes));
+    memcpy(g_plan.boot_session, other_session, YUDI_IRS_SESSION_BYTES);
+    assert(yudi_irs_install_plan(&other) == YUDI_IRS_OK);
     assert(yudi_irs_observe_read(&other, 10, 77, 77) == YUDI_IRS_OK);
-    assert(yudi_irs_expected_validate(&other, &expected) != YUDI_IRS_OK);
+    assert(yudi_irs_expected_validate(&other, &expected) ==
+           YUDI_IRS_ERR_SESSION);
 }
 
 static void test_attach(void)
@@ -332,8 +419,9 @@ static void test_attach(void)
     FakeAdapter fake;
 
     memset(&source, 0, sizeof(source));
+    assert(yudi_irs_attach_transport(&source, NULL) == YUDI_IRS_ERR_STATE);
+    assert(yudi_irs_begin(&source) == YUDI_IRS_OK);
     assert(yudi_irs_attach_transport(&source, NULL) == YUDI_IRS_ERR_INPUT);
-    assert(yudi_irs_begin(&source, session) == YUDI_IRS_OK);
     fake_init(&fake);
     memset(&ops, 0, sizeof(ops));
     ops.backend = YUDI_IRS_BACKEND_REAL_RPMH;
@@ -360,8 +448,8 @@ static void test_execute_preconditions(void)
     FakeAdapter fake;
 
     setup_source(&source);
-    make_writers(&writers);
-    make_runtime(&source, &runtime);
+    make_writers(&source, &writers);
+    make_runtime(&source, 0x1234, &runtime);
     fake_init(&fake);
 
     assert(yudi_irs_execute(&source, &runtime, &writers, 5000, 1000,
@@ -387,6 +475,10 @@ static void test_execute_preconditions(void)
                                 &binding) == YUDI_IRS_ERR_WRITERS);
         partial = writers;
         partial.writers[1].same_lock = 0;
+        assert(yudi_irs_execute(&source, &runtime, &partial, 5000, 1000,
+                                &binding) == YUDI_IRS_ERR_WRITERS);
+        partial = writers;
+        partial.writers[2].registered = 0;
         assert(yudi_irs_execute(&source, &runtime, &partial, 5000, 1000,
                                 &binding) == YUDI_IRS_ERR_WRITERS);
         partial = writers;
@@ -438,7 +530,15 @@ static void test_execute_preconditions(void)
         assert(yudi_irs_execute(&source, &bad, &writers, 5000, 1000,
                                 &binding) == YUDI_IRS_ERR_RUNTIME);
         bad = runtime;
+        bad.transaction_hash ^= 1u;
+        assert(yudi_irs_execute(&source, &bad, &writers, 5000, 1000,
+                                &binding) == YUDI_IRS_ERR_RUNTIME);
+        bad = runtime;
         bad.expires_at = UINT64_MAX;
+        assert(yudi_irs_execute(&source, &bad, &writers, 5000, 1000,
+                                &binding) == YUDI_IRS_ERR_RUNTIME);
+        bad = runtime;
+        bad.tcs_blocked[bad.tcs] = 1;
         assert(yudi_irs_execute(&source, &bad, &writers, 5000, 1000,
                                 &binding) == YUDI_IRS_ERR_RUNTIME);
     }
@@ -460,11 +560,12 @@ static void test_complete_fake_is_not_ready(void)
     YudiRscRegistrySnapshot writers;
     YudiIccRuntime runtime;
     YudiIccReleaseBinding binding, tampered;
+    YudiIccReleaseDiagnostics d;
     FakeAdapter fake;
 
     setup_source(&source);
-    make_writers(&writers);
-    make_runtime(&source, &runtime);
+    make_writers(&source, &writers);
+    make_runtime(&source, 0x1234, &runtime);
     fake_init(&fake);
     attach_fake(&source, &fake);
 
@@ -489,6 +590,8 @@ static void test_complete_fake_is_not_ready(void)
     assert(binding.binding_seal != 0);
     assert(yudi_irs_binding_validate(&source, &binding) == YUDI_IRS_OK);
     assert(yudi_irs_release_ready(&source, &binding) == 0);
+    diagnostics(&source, &d);
+    assert(d.release_authorized == 0 && d.binding_emitted == 1);
 
     assert(yudi_irs_execute(&source, &runtime, &writers, 5000, 1000,
                             &tampered) == YUDI_IRS_ERR_STATE);
@@ -501,20 +604,18 @@ static void test_complete_fake_is_not_ready(void)
     tampered.binding_seal = 0;
     assert(yudi_irs_binding_validate(&source, &tampered) ==
            YUDI_IRS_ERR_SEAL);
+    /* The previous blocker: flipping the public authorization fields and
+     * keeping the seal must not validate or authorize. */
     tampered = binding;
     tampered.authenticated = 1;
+    tampered.host_only = 0;
     assert(yudi_irs_binding_validate(&source, &tampered) ==
            YUDI_IRS_ERR_SEAL);
+    assert(yudi_irs_release_ready(&source, &tampered) == 0);
     tampered = binding;
     tampered.plan_hash[7] ^= 0x40u;
     assert(yudi_irs_binding_validate(&source, &tampered) ==
            YUDI_IRS_ERR_SEAL);
-    tampered = binding;
-    tampered.transport_state = YUDI_IRS_TRANSPORT_COMPLETE;
-    tampered.retained = 0;
-    tampered.cleanup_state = YUDI_IRS_CLEANUP_COMPLETE;
-    assert(yudi_irs_binding_validate(&source, &tampered) == YUDI_IRS_OK);
-    tampered.authenticated = 1;
     assert(yudi_irs_release_ready(&source, &tampered) == 0);
 }
 
@@ -527,8 +628,8 @@ static void test_rejected_is_clean_and_final(void)
     FakeAdapter fake;
 
     setup_source(&source);
-    make_writers(&writers);
-    make_runtime(&source, &runtime);
+    make_writers(&source, &writers);
+    make_runtime(&source, 0x1234, &runtime);
     fake_init(&fake);
     fake.rc = -3;
     fake.submission = YUDI_IRS_SUBMISSION_NOT_SUBMITTED;
@@ -551,34 +652,45 @@ static void test_rejected_is_clean_and_final(void)
     assert(fake.calls == 1);
 }
 
-static void test_partial_and_retained(void)
+static void test_partial_retained_blocks_new_source(void)
 {
-    YudiIccReleaseSource source;
+    YudiIccReleaseSource first, second;
     YudiRscRegistrySnapshot writers;
-    YudiIccRuntime runtime;
+    YudiIccRuntime runtime, second_runtime;
     YudiIccReleaseBinding binding;
-    FakeAdapter fake;
+    YudiIccReleaseDiagnostics d;
+    FakeAdapter fake, fake_second;
 
-    setup_source(&source);
-    make_writers(&writers);
-    make_runtime(&source, &runtime);
+    setup_source(&first);
+    make_writers(&first, &writers);
+    make_runtime(&first, 0x1234, &runtime);
     fake_init(&fake);
     fake.complete = 0;
     fake.cleanup_complete = 0;
-    attach_fake(&source, &fake);
+    attach_fake(&first, &fake);
 
-    assert(yudi_irs_execute(&source, &runtime, &writers, 5000, 1000,
+    assert(yudi_irs_execute(&first, &runtime, &writers, 5000, 1000,
                             &binding) == YUDI_IRS_ERR_RETAINED);
-    assert(binding.retained == 1);
-    assert(binding.partial_seen == 1);
+    assert(binding.retained == 1 && binding.partial_seen == 1);
     assert(binding.transport_state == YUDI_IRS_TRANSPORT_PARTIAL);
     assert(binding.ddr_state == YUDI_IRS_DDR_UNKNOWN);
     assert(binding.cleanup_state == YUDI_IRS_CLEANUP_RETAINED);
-    assert(yudi_irs_binding_validate(&source, &binding) == YUDI_IRS_OK);
-    assert(yudi_irs_release_ready(&source, &binding) == 0);
-    assert(source.tcs_blocked == 1);
-    assert(yudi_irs_execute(&source, &runtime, &writers, 5000, 1000,
+    assert(runtime.tcs_blocked[runtime.tcs] == 1);
+    diagnostics(&first, &d);
+    assert(d.tcs_blocked == 1 && d.retained == 1);
+    assert(yudi_irs_execute(&first, &runtime, &writers, 5000, 1000,
                             &binding) == YUDI_IRS_ERR_RETAINED);
+    assert(fake.calls == 1);
+
+    /* A new source with a new runtime and lease for the same TCS must not be
+     * able to retry after the retained outcome. */
+    setup_source(&second);
+    make_runtime(&second, 0x5678, &second_runtime);
+    fake_init(&fake_second);
+    attach_fake(&second, &fake_second);
+    assert(yudi_irs_execute(&second, &second_runtime, &writers, 5000, 1000,
+                            &binding) == YUDI_IRS_ERR_RUNTIME);
+    assert(fake_second.calls == 0);
     assert(fake.calls == 1);
 }
 
@@ -591,8 +703,8 @@ static void test_cleanup_failure(void)
     FakeAdapter fake;
 
     setup_source(&source);
-    make_writers(&writers);
-    make_runtime(&source, &runtime);
+    make_writers(&source, &writers);
+    make_runtime(&source, 0x1234, &runtime);
     fake_init(&fake);
     fake.cleanup_complete = 0;
     fake.cleanup_rc = -9;
@@ -600,14 +712,13 @@ static void test_cleanup_failure(void)
 
     assert(yudi_irs_execute(&source, &runtime, &writers, 5000, 1000,
                             &binding) == YUDI_IRS_ERR_RETAINED);
-    assert(binding.retained == 1);
-    assert(binding.partial_seen == 0);
+    assert(binding.retained == 1 && binding.partial_seen == 0);
     assert(binding.cleanup_state == YUDI_IRS_CLEANUP_FAILED);
     assert(binding.transport_state == YUDI_IRS_TRANSPORT_RETAINED);
     assert(yudi_irs_release_ready(&source, &binding) == 0);
 }
 
-static void test_unknown_and_contradiction(void)
+static void test_unknown_result(void)
 {
     YudiIccReleaseSource source;
     YudiRscRegistrySnapshot writers;
@@ -616,9 +727,8 @@ static void test_unknown_and_contradiction(void)
     FakeAdapter fake;
 
     setup_source(&source);
-    make_writers(&writers);
-    make_runtime(&source, &runtime);
-    fake_init(&fake);
+    make_writers(&source, &writers);
+    make_runtime(&source, 0x1234, &runtime);
     memset(&fake, 0, sizeof(fake)); /* submission stays UNKNOWN */
     attach_fake(&source, &fake);
     assert(yudi_irs_execute(&source, &runtime, &writers, 5000, 1000,
@@ -626,9 +736,19 @@ static void test_unknown_and_contradiction(void)
     assert(binding.transport_state == YUDI_IRS_TRANSPORT_UNKNOWN);
     assert(binding.retained == 1);
     assert(yudi_irs_release_ready(&source, &binding) == 0);
+}
+
+static void test_contradiction(void)
+{
+    YudiIccReleaseSource source;
+    YudiRscRegistrySnapshot writers;
+    YudiIccRuntime runtime;
+    YudiIccReleaseBinding binding;
+    FakeAdapter fake;
 
     setup_source(&source);
-    make_runtime(&source, &runtime);
+    make_writers(&source, &writers);
+    make_runtime(&source, 0x1234, &runtime);
     fake_init(&fake);
     fake.submission = YUDI_IRS_SUBMISSION_NOT_SUBMITTED;
     fake.complete = 1; /* contradiction: claims complete after no submission */
@@ -637,9 +757,19 @@ static void test_unknown_and_contradiction(void)
                             &binding) == YUDI_IRS_ERR_RETAINED);
     assert(binding.transport_state == YUDI_IRS_TRANSPORT_UNKNOWN);
     assert(binding.retained == 1);
+}
+
+static void test_adapter_failure_claim(void)
+{
+    YudiIccReleaseSource source;
+    YudiRscRegistrySnapshot writers;
+    YudiIccRuntime runtime;
+    YudiIccReleaseBinding binding;
+    FakeAdapter fake;
 
     setup_source(&source);
-    make_runtime(&source, &runtime);
+    make_writers(&source, &writers);
+    make_runtime(&source, 0x1234, &runtime);
     fake_init(&fake);
     fake.rc = -1; /* adapter failed but claims complete */
     attach_fake(&source, &fake);
@@ -658,8 +788,8 @@ static void test_generation_change(void)
     FakeAdapter fake;
 
     setup_source(&source);
-    make_writers(&writers);
-    make_runtime(&source, &runtime);
+    make_writers(&source, &writers);
+    make_runtime(&source, 0x1234, &runtime);
     fake_init(&fake);
     fake.generation_delta = 1;
     attach_fake(&source, &fake);
@@ -681,8 +811,8 @@ static void test_cross_source_binding(void)
     FakeAdapter fake;
 
     setup_source(&first);
-    make_writers(&writers);
-    make_runtime(&first, &runtime);
+    make_writers(&first, &writers);
+    make_runtime(&first, 0x1234, &runtime);
     fake_init(&fake);
     attach_fake(&first, &fake);
     assert(yudi_irs_execute(&first, &runtime, &writers, 5000, 1000,
@@ -690,32 +820,125 @@ static void test_cross_source_binding(void)
     assert(yudi_irs_binding_validate(&first, &binding) == YUDI_IRS_OK);
 
     memset(&second, 0, sizeof(second));
-    assert(yudi_irs_begin(&second, session) == YUDI_IRS_OK);
+    assert(yudi_irs_begin(&second) == YUDI_IRS_OK);
     assert(yudi_irs_binding_validate(&second, &binding) != YUDI_IRS_OK);
+    assert(yudi_irs_release_ready(&second, &binding) == 0);
+}
 
-    {
-        YudiIccRuntime lease;
-        make_runtime(&second, &lease);
-        assert(yudi_irs_execute(&second, &lease, &writers, 5000, 1000,
-                                &binding) == YUDI_IRS_ERR_STATE);
+static void dummy_lock(void *ctx) { (void)ctx; }
+static void dummy_unlock(void *ctx) { (void)ctx; }
+static unsigned dummy_have_lock(void *ctx) { (void)ctx; return 0; }
+
+static void test_production_lease_unreachable(void)
+{
+    YudiIccRuntime runtime;
+    YudiIccRuntimeOps ops;
+    YudiIccLeaseAcquire acquire;
+    memset(&ops, 0, sizeof(ops));
+    ops.lock = dummy_lock;
+    ops.unlock = dummy_unlock;
+    ops.have_lock = dummy_have_lock;
+    assert(yudi_il_runtime_init(&runtime,
+                                YUDI_IL_PURPOSE_ICC_TRANSPORT_EVIDENCE,
+                                YUDI_RSC_LOCK_DOMAIN_APPS,
+                                YUDI_RSC_DRV_APPS, &ops) == YUDI_IL_OK);
+    memset(&acquire, 0, sizeof(acquire));
+    memcpy(acquire.session, session, YUDI_IRS_SESSION_BYTES);
+    acquire.purpose = YUDI_IL_PURPOSE_ICC_TRANSPORT_EVIDENCE;
+    acquire.drv = YUDI_RSC_DRV_APPS;
+    acquire.owner_id = 1;
+    acquire.software_generation = 77;
+    acquire.transaction_hash = 0x1234;
+    acquire.tcs = 1;
+    acquire.now = 0;
+    acquire.expires_at = 100;
+    /* Production still refuses the ICC purpose; this module cannot bypass it. */
+    assert(yudi_il_runtime_acquire(&runtime, &acquire) ==
+           YUDI_IL_ERR_UNSUPPORTED_TRANSPORT);
+}
+
+static void test_transaction_binding(void)
+{
+    YudiIccReleaseSource source;
+    YudiRscRegistrySnapshot writers;
+    YudiIccRuntime runtime;
+    YudiIccReleaseBinding binding;
+    uint64_t transaction;
+    FakeAdapter fake;
+
+    setup_source(&source);
+    make_writers(&source, &writers);
+    make_runtime(&source, 0x1234, &runtime);
+    fake_init(&fake);
+    attach_fake(&source, &fake);
+
+    assert(yudi_irs_transaction_hash(&source, 0, &transaction) ==
+           YUDI_IRS_ERR_INPUT);
+    assert(yudi_irs_transaction_hash(&source, 0x9999, &transaction) ==
+           YUDI_IRS_OK);
+    assert(transaction != runtime.transaction_hash);
+    runtime.transaction_hash = transaction;
+    assert(yudi_irs_execute(&source, &runtime, &writers, 5000, 1000,
+                            &binding) == YUDI_IRS_ERR_RUNTIME);
+    assert(fake.calls == 0);
+    make_runtime(&source, 0x9999, &runtime);
+    assert(yudi_irs_execute(&source, &runtime, &writers, 5000, 1000,
+                            &binding) == YUDI_IRS_OK);
+    assert(fake.calls == 1);
+}
+
+typedef void (*TestFn)(void);
+
+/* Each case runs in a child so boot-lifetime module state (slots, retained
+ * TCS quarantine) cannot leak into the next case. */
+static int run_test(const char *name, TestFn fn)
+{
+    pid_t pid = fork();
+    int status = 0;
+    if (pid == 0) {
+        fn();
+        _exit(0);
     }
+    assert(pid > 0);
+    assert(waitpid(pid, &status, 0) == pid);
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        fprintf(stderr, "FAIL: %s\n", name);
+        return 1;
+    }
+    printf("PASS: %s\n", name);
+    return 0;
 }
 
 int main(void)
 {
-    test_digest_vectors();
-    test_begin();
-    test_install_rejects();
-    test_read_and_expected();
-    test_attach();
-    test_execute_preconditions();
-    test_complete_fake_is_not_ready();
-    test_rejected_is_clean_and_final();
-    test_partial_and_retained();
-    test_cleanup_failure();
-    test_unknown_and_contradiction();
-    test_generation_change();
-    test_cross_source_binding();
+    int failed = 0;
+    failed += run_test("digest-vectors", test_digest_vectors);
+    failed += run_test("begin", test_begin);
+    failed += run_test("install-provider-and-plan",
+                       test_install_provider_and_plan);
+    failed += run_test("read-and-expected", test_read_and_expected);
+    failed += run_test("attach", test_attach);
+    failed += run_test("execute-preconditions", test_execute_preconditions);
+    failed += run_test("complete-fake-not-ready",
+                       test_complete_fake_is_not_ready);
+    failed += run_test("rejected-clean-final",
+                       test_rejected_is_clean_and_final);
+    failed += run_test("partial-retained-blocks-new-source",
+                       test_partial_retained_blocks_new_source);
+    failed += run_test("cleanup-failure", test_cleanup_failure);
+    failed += run_test("unknown-result", test_unknown_result);
+    failed += run_test("contradiction", test_contradiction);
+    failed += run_test("adapter-failure-claim", test_adapter_failure_claim);
+    failed += run_test("generation-change", test_generation_change);
+    failed += run_test("cross-source-binding", test_cross_source_binding);
+    failed += run_test("production-lease-unreachable",
+                       test_production_lease_unreachable);
+    failed += run_test("transaction-binding", test_transaction_binding);
+    if (failed) {
+        fprintf(stderr, "icc release-source host negative tests: %d FAILED\n",
+                failed);
+        return 1;
+    }
     printf("icc release-source host negative tests: PASS\n");
     return 0;
 }

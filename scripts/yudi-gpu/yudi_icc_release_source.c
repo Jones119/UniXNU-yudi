@@ -1,16 +1,76 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
- * ICC/transport release-source binding.  No MMIO, RPMh, SMMU/CP or CM3 access.
- * See the header for the provenance rules this file enforces.
+ * ICC/transport release-source binding. No MMIO, RPMh, SMMU/CP or CM3 access.
+ * Authoritative state, per-source secrets and the release authorization bit
+ * are module-private; the public handle cannot authorize anything.
  */
 #include "yudi_icc_release_source.h"
 
 #define YUDI_IRS_WRITER_OBSERVATIONS 3u
 
-/* Module-assigned boot generation.  Begins are single-threaded boot-time
- * operations; this counter prevents one source from validating another
- * source's binding even when both use the same plan and session text. */
+typedef struct {
+    unsigned used;
+    uint64_t cookie;
+    uint8_t secret[YUDI_IRS_HASH_BYTES];
+
+    uint8_t boot_session[YUDI_IRS_SESSION_BYTES];
+    uint64_t boot_session_generation;
+
+    uint32_t provider_attached;
+    YudiIccReleaseSnapshotOps provider;
+
+    uint32_t plan_installed;
+    uint32_t domain;
+    uint32_t drv;
+    uint32_t tcs;
+    uint32_t topology_revision;
+    uint32_t cmd_db_revision;
+    uint64_t software_ledger_generation;
+    YudiIccLeaseCommand commands[YUDI_IRS_MAX_COMMANDS];
+    uint32_t command_count;
+    uint8_t plan_hash[YUDI_IRS_HASH_BYTES];
+    uint8_t topology_hash[YUDI_IRS_HASH_BYTES];
+    uint8_t cmd_db_hash[YUDI_IRS_HASH_BYTES];
+    uint64_t authority_seal;
+
+    uint32_t read_seen;
+    uint64_t first_read_sequence;
+    uint64_t last_read_sequence;
+    uint64_t observed_software_generation;
+
+    uint32_t transport_attached;
+    YudiIccReleaseTransportOps transport;
+
+    uint32_t execute_started;
+    uint32_t execute_finished;
+    uint32_t retained;
+    uint32_t tcs_blocked;
+    uint64_t observation_serial;
+    YudiIccReleaseExecuteResult last_result;
+
+    uint32_t expected_emitted;
+    YudiIccReleaseExpected expected;
+    uint32_t binding_emitted;
+    YudiIccReleaseBinding binding;
+
+    /* Never set by any public API in this round. */
+    uint32_t release_authorized;
+
+    uint32_t rejected_caller_sources;
+    uint32_t rejected_seals;
+} IrsSlot;
+
+typedef struct {
+    uint32_t drv;
+    uint32_t tcs;
+} IrsBlockedTcs;
+
+static IrsSlot g_irs_slots[YUDI_IRS_MAX_SOURCES];
+static IrsBlockedTcs g_irs_blocked[YUDI_IRS_MAX_SOURCES];
+static unsigned g_irs_blocked_count;
+static uint64_t g_irs_cookie;
 static uint64_t g_irs_boot_generation;
+static uint32_t g_irs_provider_calls;
 
 static void irs_zero(void *destination, unsigned bytes)
 {
@@ -25,18 +85,20 @@ static void irs_copy(void *destination, const void *source, unsigned bytes)
     for (unsigned i = 0; i < bytes; ++i) d[i] = s[i];
 }
 
+static unsigned irs_same(const void *a, const void *b, unsigned bytes)
+{
+    const unsigned char *pa = (const unsigned char *)a;
+    const unsigned char *pb = (const unsigned char *)b;
+    unsigned char diff = 0;
+    for (unsigned i = 0; i < bytes; ++i) diff |= (unsigned char)(pa[i] ^ pb[i]);
+    return diff == 0;
+}
+
 static unsigned irs_any_nonzero(const uint8_t *bytes, size_t length)
 {
     uint8_t bits = 0;
     for (size_t i = 0; i < length; ++i) bits |= bytes[i];
     return bits != 0;
-}
-
-static unsigned irs_same(const uint8_t *a, const uint8_t *b, size_t length)
-{
-    uint8_t diff = 0;
-    for (size_t i = 0; i < length; ++i) diff |= (uint8_t)(a[i] ^ b[i]);
-    return diff == 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -262,14 +324,15 @@ static int irs_plan_digest(const YudiIccReleasePlanSource *plan,
     return yudi_irs_digest(serialized, w.len, out);
 }
 
-static uint64_t irs_authority_seal(const YudiIccReleaseSource *s)
+static uint64_t irs_authority_seal(const IrsSlot *s)
 {
-    uint8_t serialized[256];
+    uint8_t serialized[320];
     IrsWriter w;
     w.buf = serialized;
     w.cap = sizeof(serialized);
     w.len = 0;
     w.ok = 1;
+    iw_bytes(&w, s->secret, sizeof(s->secret));
     iw_bytes(&w, s->boot_session, sizeof(s->boot_session));
     iw_u64(&w, s->boot_session_generation);
     iw_u32(&w, s->domain);
@@ -327,7 +390,7 @@ static void iw_binding_fields(IrsWriter *w,
     iw_u32(w, b->command_count);
 }
 
-static uint64_t irs_binding_seal(const YudiIccReleaseSource *s,
+static uint64_t irs_binding_seal(const IrsSlot *s,
                                  const YudiIccReleaseBinding *b)
 {
     uint8_t serialized[512];
@@ -336,21 +399,23 @@ static uint64_t irs_binding_seal(const YudiIccReleaseSource *s,
     w.cap = sizeof(serialized);
     w.len = 0;
     w.ok = 1;
+    iw_bytes(&w, s->secret, sizeof(s->secret));
     iw_u64(&w, s->authority_seal);
     iw_u64(&w, s->observation_serial);
     iw_binding_fields(&w, b);
     return w.ok ? irs_seal_from(serialized, w.len) : 0;
 }
 
-static uint64_t irs_expected_seal(const YudiIccReleaseSource *s,
+static uint64_t irs_expected_seal(const IrsSlot *s,
                                   const YudiIccReleaseExpected *e)
 {
-    uint8_t serialized[256];
+    uint8_t serialized[320];
     IrsWriter w;
     w.buf = serialized;
     w.cap = sizeof(serialized);
     w.len = 0;
     w.ok = 1;
+    iw_bytes(&w, s->secret, sizeof(s->secret));
     iw_u64(&w, s->authority_seal);
     iw_u32(&w, e->struct_version);
     iw_u32(&w, e->struct_size);
@@ -366,31 +431,152 @@ static uint64_t irs_expected_seal(const YudiIccReleaseSource *s,
     return w.ok ? irs_seal_from(serialized, w.len) : 0;
 }
 
+static int irs_plan_transaction(const IrsSlot *s, uint64_t lease_id,
+                                uint64_t *out)
+{
+    uint8_t serialized[192];
+    IrsWriter w;
+    if (!out || !lease_id) return YUDI_IRS_ERR_INPUT;
+    w.buf = serialized;
+    w.cap = sizeof(serialized);
+    w.len = 0;
+    w.ok = 1;
+    iw_bytes(&w, s->secret, sizeof(s->secret));
+    iw_u64(&w, s->authority_seal);
+    iw_bytes(&w, s->plan_hash, sizeof(s->plan_hash));
+    iw_u32(&w, s->domain);
+    iw_u32(&w, s->drv);
+    iw_u32(&w, s->tcs);
+    iw_u64(&w, s->software_ledger_generation);
+    iw_u64(&w, lease_id);
+    if (!w.ok) return YUDI_IRS_ERR_STATE;
+    *out = irs_seal_from(serialized, w.len);
+    return YUDI_IRS_OK;
+}
+
 /* ------------------------------------------------------------------ */
-/* Public state machine.                                              */
+/* Private slot and boot-state lookup.                                */
 /* ------------------------------------------------------------------ */
 
-int yudi_irs_begin(YudiIccReleaseSource *source,
-                   const uint8_t boot_session[YUDI_IRS_SESSION_BYTES])
+static IrsSlot *irs_slot(const YudiIccReleaseSource *source)
 {
+    IrsSlot *slot;
+    if (!source || source->magic != YUDI_IRS_MAGIC ||
+        source->slot >= YUDI_IRS_MAX_SOURCES)
+        return NULL;
+    slot = &g_irs_slots[source->slot];
+    if (!slot->used || slot->cookie != source->cookie) return NULL;
+    return slot;
+}
+
+static unsigned irs_tcs_blocked(uint32_t drv, uint32_t tcs)
+{
+    for (unsigned i = 0; i < g_irs_blocked_count; ++i) {
+        if (g_irs_blocked[i].drv == drv && g_irs_blocked[i].tcs == tcs)
+            return 1;
+    }
+    return 0;
+}
+
+static void irs_block_tcs(uint32_t drv, uint32_t tcs)
+{
+    if (irs_tcs_blocked(drv, tcs)) return;
+    if (g_irs_blocked_count >= YUDI_IRS_MAX_SOURCES) return;
+    g_irs_blocked[g_irs_blocked_count].drv = drv;
+    g_irs_blocked[g_irs_blocked_count].tcs = tcs;
+    ++g_irs_blocked_count;
+}
+
+static uint64_t irs_next_cookie(const IrsSlot *slot)
+{
+    uint8_t material[8 + 8];
+    IrsWriter w;
+    uint8_t digest[YUDI_IRS_HASH_BYTES];
+    uint64_t value = 0;
+    w.buf = material;
+    w.cap = sizeof(material);
+    w.len = 0;
+    w.ok = 1;
+    g_irs_cookie += 0x9e3779b97f4a7c15ull;
+    iw_u64(&w, g_irs_cookie);
+    iw_u64(&w, (uint64_t)(uintptr_t)slot);
+    if (!w.ok) return 0;
+    (void)yudi_irs_digest(material, w.len, digest);
+    for (unsigned i = 0; i < 8; ++i) value |= (uint64_t)digest[i] << (i * 8u);
+    return value ? value : 1u;
+}
+
+static void irs_make_secret(IrsSlot *slot, const uint8_t *session)
+{
+    uint8_t material[8 + 16 + 8 + 8];
+    IrsWriter w;
+    w.buf = material;
+    w.cap = sizeof(material);
+    w.len = 0;
+    w.ok = 1;
+    iw_u64(&w, slot->cookie);
+    iw_bytes(&w, session, YUDI_IRS_SESSION_BYTES);
+    iw_u64(&w, (uint64_t)(uintptr_t)slot);
+    iw_u64(&w, g_irs_cookie);
+    if (w.ok) (void)yudi_irs_digest(material, w.len, slot->secret);
+}
+
+int yudi_irs_begin(YudiIccReleaseSource *source)
+{
+    unsigned index;
+    IrsSlot *slot = NULL;
     uint64_t generation;
-    if (!source || !boot_session) return YUDI_IRS_ERR_INPUT;
+
+    if (!source) return YUDI_IRS_ERR_INPUT;
     if (source->magic == YUDI_IRS_MAGIC) return YUDI_IRS_ERR_STATE;
-    if (!irs_any_nonzero(boot_session, YUDI_IRS_SESSION_BYTES))
-        return YUDI_IRS_ERR_SESSION;
-    irs_zero(source, sizeof(*source));
-    irs_copy(source->boot_session, boot_session, sizeof(source->boot_session));
+    for (index = 0; index < YUDI_IRS_MAX_SOURCES; ++index) {
+        if (!g_irs_slots[index].used) {
+            slot = &g_irs_slots[index];
+            break;
+        }
+    }
+    if (!slot) return YUDI_IRS_ERR_STATE;
+
+    irs_zero(slot, sizeof(*slot));
+    slot->used = 1;
     generation = ++g_irs_boot_generation;
     if (!generation) generation = ++g_irs_boot_generation;
-    source->boot_session_generation = generation;
+    slot->boot_session_generation = generation;
+    slot->cookie = irs_next_cookie(slot);
+    if (!slot->cookie) {
+        slot->used = 0;
+        return YUDI_IRS_ERR_STATE;
+    }
+
+    irs_zero(source, sizeof(*source));
     source->magic = YUDI_IRS_MAGIC;
     source->initialized = 1;
+    source->slot = index;
+    source->cookie = slot->cookie;
+    return YUDI_IRS_OK;
+}
+
+int yudi_irs_attach_snapshot_source(YudiIccReleaseSource *source,
+                                    const YudiIccReleaseSnapshotOps *ops)
+{
+    IrsSlot *slot = irs_slot(source);
+    if (!slot) return YUDI_IRS_ERR_STATE;
+    if (!ops || !ops->snapshot) return YUDI_IRS_ERR_INPUT;
+    if (slot->provider_attached || slot->plan_installed ||
+        slot->read_seen || slot->execute_started)
+        return YUDI_IRS_ERR_STATE;
+    slot->provider = *ops;
+    slot->provider_attached = 1;
     return YUDI_IRS_OK;
 }
 
 static int plan_valid(const YudiIccReleasePlanSource *plan)
 {
-    if (!plan || !plan->topology_revision || !plan->cmd_db_revision ||
+    if (!plan) return 0;
+    if (!irs_any_nonzero(plan->boot_session, YUDI_IRS_SESSION_BYTES)) return 0;
+    if (plan->tcs >= YUDI_IL_TCS_COUNT) return 0;
+    if (plan->drv != YUDI_RSC_DRV_APPS) return 0;
+    if (!plan->topology_revision || !plan->cmd_db_revision ||
         !plan->software_ledger_generation)
         return 0;
     if (plan->command_count == 0 ||
@@ -410,32 +596,38 @@ static int plan_valid(const YudiIccReleasePlanSource *plan)
     return 1;
 }
 
-int yudi_irs_install_plan(YudiIccReleaseSource *source,
-                          const YudiIccReleasePlanSource *plan)
+int yudi_irs_install_plan(YudiIccReleaseSource *source)
 {
+    IrsSlot *slot = irs_slot(source);
+    YudiIccReleasePlanSource plan;
     uint8_t plan_hash[YUDI_IRS_HASH_BYTES];
     uint8_t topology_hash[YUDI_IRS_HASH_BYTES];
     uint8_t cmd_db_hash[YUDI_IRS_HASH_BYTES];
-    if (!source || !plan) return YUDI_IRS_ERR_INPUT;
-    if (source->magic != YUDI_IRS_MAGIC || !source->initialized)
-        return YUDI_IRS_ERR_STATE;
-    if (source->read_seen || source->execute_started)
-        return YUDI_IRS_ERR_STATE;
-    if (plan->source_kind != YUDI_IRS_SOURCE_PLATFORM_SNAPSHOT) {
-        if (plan->source_kind == YUDI_IRS_SOURCE_CALLER_COPY)
-            ++source->rejected_caller_sources;
+    int rc;
+
+    if (!slot) return YUDI_IRS_ERR_STATE;
+    if (!slot->provider_attached) {
+        ++slot->rejected_caller_sources;
         return YUDI_IRS_ERR_SOURCE;
     }
-    if (!plan_valid(plan)) {
-        if (!plan->topology_revision || !plan->cmd_db_revision ||
-            !plan->topology_snapshot || !plan->cmd_db_snapshot)
-            return YUDI_IRS_ERR_TOPOLOGY;
-        return YUDI_IRS_ERR_INPUT;
+    if (slot->plan_installed || slot->read_seen || slot->execute_started)
+        return YUDI_IRS_ERR_STATE;
+
+    irs_zero(&plan, sizeof(plan));
+    ++g_irs_provider_calls;
+    rc = slot->provider.snapshot(slot->provider.ctx, &plan);
+    if (rc) {
+        ++slot->rejected_caller_sources;
+        return YUDI_IRS_ERR_SOURCE;
     }
-    if (irs_plan_digest(plan, plan_hash) != YUDI_IRS_OK ||
-        yudi_irs_digest(plan->topology_snapshot, plan->topology_bytes,
+    if (!plan_valid(&plan)) {
+        ++slot->rejected_caller_sources;
+        return YUDI_IRS_ERR_TOPOLOGY;
+    }
+    if (irs_plan_digest(&plan, plan_hash) != YUDI_IRS_OK ||
+        yudi_irs_digest(plan.topology_snapshot, plan.topology_bytes,
                         topology_hash) != YUDI_IRS_OK ||
-        yudi_irs_digest(plan->cmd_db_snapshot, plan->cmd_db_bytes,
+        yudi_irs_digest(plan.cmd_db_snapshot, plan.cmd_db_bytes,
                         cmd_db_hash) != YUDI_IRS_OK)
         return YUDI_IRS_ERR_INPUT;
     if (!irs_any_nonzero(plan_hash, sizeof(plan_hash)) ||
@@ -443,69 +635,76 @@ int yudi_irs_install_plan(YudiIccReleaseSource *source,
         !irs_any_nonzero(cmd_db_hash, sizeof(cmd_db_hash)))
         return YUDI_IRS_ERR_TOPOLOGY;
 
-    source->domain = plan->domain;
-    source->drv = plan->drv;
-    source->tcs = plan->tcs;
-    source->topology_revision = plan->topology_revision;
-    source->cmd_db_revision = plan->cmd_db_revision;
-    source->software_ledger_generation = plan->software_ledger_generation;
-    source->command_count = plan->command_count;
-    irs_copy(source->commands, plan->commands,
-             (unsigned)(sizeof(plan->commands[0]) * plan->command_count));
-    irs_copy(source->plan_hash, plan_hash, sizeof(plan_hash));
-    irs_copy(source->topology_hash, topology_hash, sizeof(topology_hash));
-    irs_copy(source->cmd_db_hash, cmd_db_hash, sizeof(cmd_db_hash));
-    source->authority_seal = irs_authority_seal(source);
-    source->plan_installed = 1;
-    return source->authority_seal ? YUDI_IRS_OK : YUDI_IRS_ERR_TOPOLOGY;
+    slot->domain = plan.domain;
+    slot->drv = plan.drv;
+    slot->tcs = plan.tcs;
+    irs_copy(slot->boot_session, plan.boot_session,
+             sizeof(slot->boot_session));
+    irs_make_secret(slot, slot->boot_session);
+    if (!irs_any_nonzero(slot->secret, sizeof(slot->secret)))
+        return YUDI_IRS_ERR_SESSION;
+    slot->topology_revision = plan.topology_revision;
+    slot->cmd_db_revision = plan.cmd_db_revision;
+    slot->software_ledger_generation = plan.software_ledger_generation;
+    slot->command_count = plan.command_count;
+    irs_copy(slot->commands, plan.commands,
+             (unsigned)(sizeof(plan.commands[0]) * plan.command_count));
+    irs_copy(slot->plan_hash, plan_hash, sizeof(plan_hash));
+    irs_copy(slot->topology_hash, topology_hash, sizeof(topology_hash));
+    irs_copy(slot->cmd_db_hash, cmd_db_hash, sizeof(cmd_db_hash));
+    slot->authority_seal = irs_authority_seal(slot);
+    slot->plan_installed = 1;
+    return slot->authority_seal ? YUDI_IRS_OK : YUDI_IRS_ERR_TOPOLOGY;
 }
 
 int yudi_irs_observe_read(YudiIccReleaseSource *source, uint64_t sequence,
                           uint64_t ledger_generation,
                           uint64_t observed_generation)
 {
-    if (!source) return YUDI_IRS_ERR_INPUT;
-    if (source->magic != YUDI_IRS_MAGIC || !source->plan_installed)
+    IrsSlot *slot = irs_slot(source);
+    if (!slot) return YUDI_IRS_ERR_STATE;
+    if (!slot->plan_installed || slot->execute_started)
         return YUDI_IRS_ERR_STATE;
-    if (source->execute_started) return YUDI_IRS_ERR_STATE;
     if (!ledger_generation || ledger_generation != observed_generation ||
-        ledger_generation != source->software_ledger_generation)
+        ledger_generation != slot->software_ledger_generation)
         return YUDI_IRS_ERR_GENERATION;
     if (!sequence) return YUDI_IRS_ERR_SEQUENCE;
-    if (source->read_seen && sequence <= source->last_read_sequence)
+    if (slot->read_seen && sequence <= slot->last_read_sequence)
         return YUDI_IRS_ERR_SEQUENCE;
-    if (!source->read_seen) source->first_read_sequence = sequence;
-    source->last_read_sequence = sequence;
-    source->observed_software_generation = observed_generation;
-    source->read_seen = 1;
+    if (!slot->read_seen) slot->first_read_sequence = sequence;
+    slot->last_read_sequence = sequence;
+    slot->observed_software_generation = observed_generation;
+    slot->read_seen = 1;
     return YUDI_IRS_OK;
 }
 
 int yudi_irs_expected(const YudiIccReleaseSource *source,
                       YudiIccReleaseExpected *out)
 {
+    IrsSlot *slot = irs_slot(source);
     YudiIccReleaseExpected expected;
-    if (!source || !out) return YUDI_IRS_ERR_INPUT;
-    if (source->magic != YUDI_IRS_MAGIC || !source->plan_installed ||
-        !source->read_seen)
+    if (!slot || !out) return YUDI_IRS_ERR_INPUT;
+    if (!slot->plan_installed || !slot->read_seen)
         return YUDI_IRS_ERR_STATE;
     irs_zero(&expected, sizeof(expected));
     expected.struct_version = YUDI_IRS_VERSION;
     expected.struct_size = (uint32_t)sizeof(expected);
-    irs_copy(expected.boot_session, source->boot_session,
+    irs_copy(expected.boot_session, slot->boot_session,
              sizeof(expected.boot_session));
-    expected.boot_session_generation = source->boot_session_generation;
-    expected.minimum_read_sequence = source->first_read_sequence;
-    expected.software_ledger_generation = source->software_ledger_generation;
-    expected.topology_revision = source->topology_revision;
-    expected.cmd_db_revision = source->cmd_db_revision;
-    irs_copy(expected.plan_hash, source->plan_hash, sizeof(expected.plan_hash));
-    irs_copy(expected.topology_hash, source->topology_hash,
+    expected.boot_session_generation = slot->boot_session_generation;
+    expected.minimum_read_sequence = slot->first_read_sequence;
+    expected.software_ledger_generation = slot->software_ledger_generation;
+    expected.topology_revision = slot->topology_revision;
+    expected.cmd_db_revision = slot->cmd_db_revision;
+    irs_copy(expected.plan_hash, slot->plan_hash, sizeof(expected.plan_hash));
+    irs_copy(expected.topology_hash, slot->topology_hash,
              sizeof(expected.topology_hash));
-    irs_copy(expected.cmd_db_hash, source->cmd_db_hash,
+    irs_copy(expected.cmd_db_hash, slot->cmd_db_hash,
              sizeof(expected.cmd_db_hash));
-    expected.authority_seal = irs_expected_seal(source, &expected);
+    expected.authority_seal = irs_expected_seal(slot, &expected);
     if (!expected.authority_seal) return YUDI_IRS_ERR_SEAL;
+    irs_copy(&slot->expected, &expected, sizeof(expected));
+    slot->expected_emitted = 1;
     irs_copy(out, &expected, sizeof(expected));
     return YUDI_IRS_OK;
 }
@@ -513,40 +712,53 @@ int yudi_irs_expected(const YudiIccReleaseSource *source,
 int yudi_irs_expected_validate(const YudiIccReleaseSource *source,
                                const YudiIccReleaseExpected *expected)
 {
-    if (!source || !expected) return YUDI_IRS_ERR_INPUT;
-    if (source->magic != YUDI_IRS_MAGIC || !source->plan_installed)
-        return YUDI_IRS_ERR_STATE;
+    IrsSlot *slot = irs_slot(source);
+    if (!slot || !expected) return YUDI_IRS_ERR_INPUT;
+    if (!slot->plan_installed) return YUDI_IRS_ERR_STATE;
     if (expected->struct_version != YUDI_IRS_VERSION ||
         expected->struct_size != sizeof(*expected))
         return YUDI_IRS_ERR_INPUT;
-    if (!irs_same(expected->boot_session, source->boot_session,
+    if (!irs_same(expected->boot_session, slot->boot_session,
                   sizeof(expected->boot_session)) ||
-        expected->boot_session_generation != source->boot_session_generation)
+        expected->boot_session_generation != slot->boot_session_generation)
         return YUDI_IRS_ERR_SESSION;
+    if (!slot->expected_emitted ||
+        !irs_same(expected, &slot->expected, sizeof(*expected)))
+        return YUDI_IRS_ERR_SEAL;
     if (!expected->authority_seal ||
-        expected->authority_seal != irs_expected_seal(source, expected))
+        expected->authority_seal != irs_expected_seal(slot, expected))
         return YUDI_IRS_ERR_SEAL;
     return YUDI_IRS_OK;
+}
+
+int yudi_irs_transaction_hash(const YudiIccReleaseSource *source,
+                              uint64_t lease_id, uint64_t *out)
+{
+    IrsSlot *slot = irs_slot(source);
+    if (!slot || !out || !lease_id) return YUDI_IRS_ERR_INPUT;
+    if (!slot->plan_installed) return YUDI_IRS_ERR_STATE;
+    return irs_plan_transaction(slot, lease_id, out);
 }
 
 int yudi_irs_attach_transport(YudiIccReleaseSource *source,
                               const YudiIccReleaseTransportOps *ops)
 {
-    if (!source || !ops) return YUDI_IRS_ERR_INPUT;
-    if (source->magic != YUDI_IRS_MAGIC || !source->initialized)
-        return YUDI_IRS_ERR_STATE;
-    if (source->transport_attached || source->execute_started)
+    IrsSlot *slot = irs_slot(source);
+    if (!slot) return YUDI_IRS_ERR_STATE;
+    if (!ops) return YUDI_IRS_ERR_INPUT;
+    if (slot->transport_attached || slot->execute_started)
         return YUDI_IRS_ERR_STATE;
     if (ops->backend == YUDI_IRS_BACKEND_REAL_RPMH)
         return YUDI_IRS_ERR_UNSUPPORTED;
     if (ops->backend != YUDI_IRS_BACKEND_FAKE_HOST || !ops->execute)
         return YUDI_IRS_ERR_INPUT;
-    source->transport = *ops;
-    source->transport_attached = 1;
+    slot->transport = *ops;
+    slot->transport_attached = 1;
     return YUDI_IRS_OK;
 }
 
-static int writers_current(const YudiRscRegistrySnapshot *writers)
+static int writers_current(const IrsSlot *slot,
+                           const YudiRscRegistrySnapshot *writers)
 {
     if (!writers) return 0;
     if (writers->init_state != YUDI_RSC_RUNTIME_READY ||
@@ -555,26 +767,34 @@ static int writers_current(const YudiRscRegistrySnapshot *writers)
     for (unsigned i = 0; i < YUDI_IRS_WRITER_OBSERVATIONS; ++i) {
         if (!writers->writers[i].registered || !writers->writers[i].same_lock)
             return 0;
-        if (writers->writers[i].drv != YUDI_RSC_DRV_APPS) return 0;
+        if (writers->writers[i].drv != slot->drv) return 0;
     }
     return 1;
 }
 
-static int lease_current(const YudiIccReleaseSource *source,
-                         const YudiIccRuntime *runtime, uint64_t now)
+static int lease_current(const IrsSlot *slot, const YudiIccRuntime *runtime,
+                         uint64_t now)
 {
+    uint64_t transaction;
     if (!runtime) return 0;
     if (!runtime->initialized ||
         runtime->purpose != YUDI_IL_PURPOSE_ICC_TRANSPORT_EVIDENCE)
         return 0;
     if (runtime->state != YUDI_IL_LEASE_HELD) return 0;
     if (!runtime->lease_id || !runtime->owner_id) return 0;
-    if (runtime->drv != source->drv || runtime->tcs != source->tcs) return 0;
-    if (!irs_same(runtime->session, source->boot_session,
+    if (runtime->drv != slot->drv || runtime->tcs != slot->tcs) return 0;
+    if (runtime->tcs >= YUDI_IL_TCS_COUNT ||
+        runtime->tcs_blocked[runtime->tcs])
+        return 0;
+    if (irs_tcs_blocked(slot->drv, slot->tcs)) return 0;
+    if (!irs_same(runtime->session, slot->boot_session,
                   sizeof(runtime->session)))
         return 0;
-    if (runtime->software_generation != source->software_ledger_generation ||
-        !runtime->transaction_hash)
+    if (runtime->software_generation != slot->software_ledger_generation)
+        return 0;
+    if (irs_plan_transaction(slot, runtime->lease_id, &transaction) !=
+            YUDI_IRS_OK ||
+        runtime->transaction_hash != transaction)
         return 0;
     if (!now || !runtime->expires_at || runtime->expires_at == UINT64_MAX ||
         now >= runtime->expires_at)
@@ -582,7 +802,7 @@ static int lease_current(const YudiIccReleaseSource *source,
     return 1;
 }
 
-static void arrived_binding(const YudiIccReleaseSource *source,
+static void arrived_binding(const IrsSlot *slot,
                             const YudiIccRuntime *runtime,
                             const YudiRscRegistrySnapshot *writers,
                             const YudiIccReleaseExecuteResult *result,
@@ -594,29 +814,29 @@ static void arrived_binding(const YudiIccReleaseSource *source,
     irs_zero(b, sizeof(*b));
     b->struct_version = YUDI_IRS_VERSION;
     b->struct_size = (uint32_t)sizeof(*b);
-    irs_copy(b->boot_session, source->boot_session, sizeof(b->boot_session));
-    b->boot_session_generation = source->boot_session_generation;
-    b->read_sequence = source->last_read_sequence;
-    b->software_ledger_generation = source->software_ledger_generation;
-    b->observed_software_generation = source->observed_software_generation;
+    irs_copy(b->boot_session, slot->boot_session, sizeof(b->boot_session));
+    b->boot_session_generation = slot->boot_session_generation;
+    b->read_sequence = slot->last_read_sequence;
+    b->software_ledger_generation = slot->software_ledger_generation;
+    b->observed_software_generation = slot->observed_software_generation;
     b->generation_before = runtime->software_generation;
     b->generation_after = result->generation_after;
-    b->topology_revision = source->topology_revision;
-    b->cmd_db_revision = source->cmd_db_revision;
-    irs_copy(b->plan_hash, source->plan_hash, sizeof(b->plan_hash));
-    irs_copy(b->topology_hash, source->topology_hash, sizeof(b->topology_hash));
-    irs_copy(b->cmd_db_hash, source->cmd_db_hash, sizeof(b->cmd_db_hash));
+    b->topology_revision = slot->topology_revision;
+    b->cmd_db_revision = slot->cmd_db_revision;
+    irs_copy(b->plan_hash, slot->plan_hash, sizeof(b->plan_hash));
+    irs_copy(b->topology_hash, slot->topology_hash, sizeof(b->topology_hash));
+    irs_copy(b->cmd_db_hash, slot->cmd_db_hash, sizeof(b->cmd_db_hash));
     b->lease_id = runtime->lease_id;
     b->owner_id = runtime->owner_id;
-    b->tcs = source->tcs;
-    b->domain = source->domain;
-    b->drv = source->drv;
+    b->tcs = slot->tcs;
+    b->domain = slot->domain;
+    b->drv = slot->drv;
     b->lease_state = (uint32_t)runtime->state;
     b->transport_state = transport_state;
     b->ddr_state = ddr_state;
     b->cleanup_state = cleanup_state;
     b->source_kind = YUDI_IRS_SOURCE_PLATFORM_SNAPSHOT;
-    b->backend = source->transport.backend;
+    b->backend = slot->transport.backend;
     b->submission = result->submission;
     b->writer_registry_verified = 1;
     b->same_drv_unregistered_writers = writers->unregistered_known_writers;
@@ -625,16 +845,16 @@ static void arrived_binding(const YudiIccReleaseSource *source,
     b->other_writers_state = YUDI_IRS_OTHER_WRITERS_PRESENT;
     b->global_owner = 0;
     b->cross_voter_order = 0;
-    /* No authenticated transport adapter exists in this round. */
+    /* Diagnostic only. Readiness uses slot->release_authorized. */
     b->authenticated = 0;
-    b->host_only = source->transport.backend == YUDI_IRS_BACKEND_FAKE_HOST;
+    b->host_only = slot->transport.backend == YUDI_IRS_BACKEND_FAKE_HOST;
     b->retained = retained ? 1u : 0u;
     b->partial_seen = partial_seen ? 1u : 0u;
     b->generation_changed = generation_changed ? 1u : 0u;
-    b->command_count = source->command_count;
+    b->command_count = slot->command_count;
 }
 
-static int classify(const YudiIccReleaseSource *source,
+static int classify(const IrsSlot *slot,
                     const YudiIccReleaseExecuteResult *result,
                     int adapter_rc, uint32_t *transport_state,
                     uint32_t *ddr_state, uint32_t *cleanup_state,
@@ -650,7 +870,7 @@ static int classify(const YudiIccReleaseSource *source,
                            cleanup_ok && adapter_rc == 0;
     unsigned generation_known = result->generation_after != 0;
     unsigned generation_ok =
-        result->generation_after == source->software_ledger_generation;
+        result->generation_after == slot->software_ledger_generation;
     unsigned protocol = submission > YUDI_IRS_SUBMISSION_SUBMITTED;
 
     *retained = 0;
@@ -711,10 +931,11 @@ static int classify(const YudiIccReleaseSource *source,
 }
 
 int yudi_irs_execute(YudiIccReleaseSource *source,
-                     const YudiIccRuntime *lease_runtime,
+                     YudiIccRuntime *lease_runtime,
                      const YudiRscRegistrySnapshot *writers, uint64_t now,
                      uint32_t timeout_us, YudiIccReleaseBinding *out)
 {
+    IrsSlot *slot = irs_slot(source);
     YudiIccReleaseExecute request;
     YudiIccReleaseExecuteResult result;
     YudiIccReleaseBinding binding;
@@ -723,59 +944,62 @@ int yudi_irs_execute(YudiIccReleaseSource *source,
     int adapter_rc;
     int rc;
 
-    if (!source || !lease_runtime || !writers || !out)
+    if (!slot || !lease_runtime || !writers || !out)
         return YUDI_IRS_ERR_INPUT;
     irs_zero(out, sizeof(*out));
-    if (source->magic != YUDI_IRS_MAGIC || !source->initialized ||
-        !source->plan_installed || !source->read_seen ||
-        !source->transport_attached)
+    if (!slot->plan_installed || !slot->read_seen ||
+        !slot->transport_attached)
         return YUDI_IRS_ERR_STATE;
-    if (source->retained) return YUDI_IRS_ERR_RETAINED;
-    if (source->execute_started) return YUDI_IRS_ERR_STATE;
-    if (!writers_current(writers)) return YUDI_IRS_ERR_WRITERS;
-    if (!lease_current(source, lease_runtime, now))
+    if (slot->retained) return YUDI_IRS_ERR_RETAINED;
+    if (slot->execute_started) return YUDI_IRS_ERR_STATE;
+    if (!writers_current(slot, writers)) return YUDI_IRS_ERR_WRITERS;
+    if (!lease_current(slot, lease_runtime, now))
         return YUDI_IRS_ERR_RUNTIME;
     if (!timeout_us || timeout_us > YUDI_IRS_MAX_TIMEOUT_US)
         return YUDI_IRS_ERR_INPUT;
 
-    source->execute_started = 1;
-    ++source->observation_serial;
+    slot->execute_started = 1;
+    ++slot->observation_serial;
 
     irs_zero(&request, sizeof(request));
     request.timeout_us = timeout_us;
-    request.tcs = source->tcs;
-    request.command_count = source->command_count;
-    request.commands = source->commands;
-    irs_copy(request.plan_hash, source->plan_hash, sizeof(request.plan_hash));
+    request.tcs = slot->tcs;
+    request.command_count = slot->command_count;
+    request.commands = slot->commands;
+    irs_copy(request.plan_hash, slot->plan_hash, sizeof(request.plan_hash));
     request.lease_id = lease_runtime->lease_id;
     request.owner_id = lease_runtime->owner_id;
-    request.software_ledger_generation = source->software_ledger_generation;
-    request.read_sequence = source->last_read_sequence;
+    request.software_ledger_generation = slot->software_ledger_generation;
+    request.read_sequence = slot->last_read_sequence;
     request.generation_before = lease_runtime->software_generation;
 
     irs_zero(&result, sizeof(result));
-    adapter_rc = source->transport.execute(source->transport.ctx, &request,
-                                           &result);
-    source->last_result = result;
+    adapter_rc = slot->transport.execute(slot->transport.ctx, &request,
+                                         &result);
+    slot->last_result = result;
 
-    if (classify(source, &result, adapter_rc, &transport_state, &ddr_state,
+    if (classify(slot, &result, adapter_rc, &transport_state, &ddr_state,
                  &cleanup_state, &retained, &partial_seen,
                  &generation_changed) != YUDI_IRS_OK)
         return YUDI_IRS_ERR_STATE;
 
     if (retained) {
-        source->retained = 1;
-        source->tcs_blocked = 1;
+        slot->retained = 1;
+        slot->tcs_blocked = 1;
+        irs_block_tcs(slot->drv, slot->tcs);
+        (void)yudi_il_runtime_quarantine_tcs(lease_runtime, slot->tcs);
     }
-    source->execute_finished = 1;
+    slot->execute_finished = 1;
+    /* No current adapter can authorize a release. */
+    slot->release_authorized = 0;
 
-    arrived_binding(source, lease_runtime, writers, &result, transport_state,
+    arrived_binding(slot, lease_runtime, writers, &result, transport_state,
                     ddr_state, cleanup_state, retained, partial_seen,
                     generation_changed, &binding);
-    binding.binding_seal = irs_binding_seal(source, &binding);
+    binding.binding_seal = irs_binding_seal(slot, &binding);
     if (!binding.binding_seal) return YUDI_IRS_ERR_SEAL;
-    irs_copy(&source->binding, &binding, sizeof(binding));
-    source->binding_emitted = 1;
+    irs_copy(&slot->binding, &binding, sizeof(binding));
+    slot->binding_emitted = 1;
     irs_copy(out, &binding, sizeof(binding));
 
     rc = YUDI_IRS_OK;
@@ -786,19 +1010,24 @@ int yudi_irs_execute(YudiIccReleaseSource *source,
 int yudi_irs_binding_validate(const YudiIccReleaseSource *source,
                               const YudiIccReleaseBinding *binding)
 {
-    if (!source || !binding) return YUDI_IRS_ERR_INPUT;
-    if (source->magic != YUDI_IRS_MAGIC || !source->plan_installed ||
-        !source->binding_emitted || !source->execute_finished)
+    IrsSlot *slot = irs_slot(source);
+    if (!slot || !binding) return YUDI_IRS_ERR_INPUT;
+    if (!slot->plan_installed || !slot->binding_emitted ||
+        !slot->execute_finished)
         return YUDI_IRS_ERR_STATE;
     if (binding->struct_version != YUDI_IRS_VERSION ||
         binding->struct_size != sizeof(*binding))
         return YUDI_IRS_ERR_INPUT;
-    if (!irs_same(binding->boot_session, source->boot_session,
+    if (!irs_same(binding->boot_session, slot->boot_session,
                   sizeof(binding->boot_session)) ||
-        binding->boot_session_generation != source->boot_session_generation)
+        binding->boot_session_generation != slot->boot_session_generation)
         return YUDI_IRS_ERR_SESSION;
+    if (!irs_same(binding, &slot->binding, sizeof(*binding))) {
+        ++slot->rejected_seals;
+        return YUDI_IRS_ERR_SEAL;
+    }
     if (!binding->binding_seal ||
-        binding->binding_seal != irs_binding_seal(source, binding))
+        binding->binding_seal != irs_binding_seal(slot, binding))
         return YUDI_IRS_ERR_SEAL;
     return YUDI_IRS_OK;
 }
@@ -806,10 +1035,13 @@ int yudi_irs_binding_validate(const YudiIccReleaseSource *source,
 unsigned yudi_irs_release_ready(const YudiIccReleaseSource *source,
                                 const YudiIccReleaseBinding *binding)
 {
-    if (!source || !binding) return 0;
+    IrsSlot *slot = irs_slot(source);
+    if (!slot || !binding) return 0;
+    /* Private authorization is never set by any API in this round. Public
+     * binding fields cannot substitute for it. */
+    if (!slot->release_authorized) return 0;
     if (yudi_irs_binding_validate(source, binding) != YUDI_IRS_OK) return 0;
-    return binding->authenticated == 1 && binding->host_only == 0 &&
-                   binding->transport_state == YUDI_IRS_TRANSPORT_COMPLETE &&
+    return binding->transport_state == YUDI_IRS_TRANSPORT_COMPLETE &&
                    binding->ddr_state == YUDI_IRS_DDR_COMPLETE &&
                    binding->cleanup_state == YUDI_IRS_CLEANUP_COMPLETE &&
                    !binding->retained && !binding->partial_seen &&
@@ -819,4 +1051,37 @@ unsigned yudi_irs_release_ready(const YudiIccReleaseSource *source,
                    binding->generation_after == binding->generation_before
                ? 1u
                : 0u;
+}
+
+int yudi_irs_diagnostics(const YudiIccReleaseSource *source,
+                         YudiIccReleaseDiagnostics *out)
+{
+    IrsSlot *slot = irs_slot(source);
+    if (!slot || !out) return YUDI_IRS_ERR_INPUT;
+    irs_zero(out, sizeof(*out));
+    out->plan_installed = slot->plan_installed;
+    out->read_seen = slot->read_seen;
+    out->retained = slot->retained;
+    out->tcs_blocked = slot->tcs_blocked;
+    out->expected_emitted = slot->expected_emitted;
+    out->binding_emitted = slot->binding_emitted;
+    out->release_authorized = slot->release_authorized;
+    out->rejected_caller_sources = slot->rejected_caller_sources;
+    out->rejected_seals = slot->rejected_seals;
+    out->provider_calls = g_irs_provider_calls;
+    out->boot_session_generation = slot->boot_session_generation;
+    out->first_read_sequence = slot->first_read_sequence;
+    out->last_read_sequence = slot->last_read_sequence;
+    out->authority_seal = slot->authority_seal;
+    out->domain = slot->domain;
+    out->drv = slot->drv;
+    out->tcs = slot->tcs;
+    out->topology_revision = slot->topology_revision;
+    out->cmd_db_revision = slot->cmd_db_revision;
+    out->software_ledger_generation = slot->software_ledger_generation;
+    irs_copy(out->plan_hash, slot->plan_hash, sizeof(out->plan_hash));
+    irs_copy(out->topology_hash, slot->topology_hash,
+             sizeof(out->topology_hash));
+    irs_copy(out->cmd_db_hash, slot->cmd_db_hash, sizeof(out->cmd_db_hash));
+    return YUDI_IRS_OK;
 }

@@ -13,8 +13,40 @@ CC=${CC:-clang}
 CFLAGS=(-std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined
         -fno-omit-frame-pointer -I "$HERE" -I "$ROOT/scripts")
 
+# Sanitizer self-checks: a compiler that accepts -fsanitize but does not link
+# or report must fail the suite rather than silently run uninstrumented.
+ASAN_PROBE="$OUT/asan-probe.c"
+UBSAN_PROBE="$OUT/ubsan-probe.c"
+cat > "$ASAN_PROBE" <<'EOF'
+#include <stdlib.h>
+int main(void) { char *p = (char *)malloc(4); p[5] = 1; free(p); return 0; }
+EOF
+cat > "$UBSAN_PROBE" <<'EOF'
+#include <stdio.h>
+int main(void) { int x = 2147483647; x += 1; printf("%d\n", x); return 0; }
+EOF
+if ! "$CC" -fsanitize=address "$ASAN_PROBE" -o "$OUT/asan-probe" >/dev/null 2>&1; then
+  echo "ASan self-check: FAIL (cannot link -fsanitize=address)" >&2
+  exit 1
+fi
+if "$OUT/asan-probe" >/dev/null 2>&1; then
+  echo "ASan self-check: FAIL (heap overflow was not reported)" >&2
+  exit 1
+fi
+if ! "$CC" -fsanitize=undefined "$UBSAN_PROBE" -o "$OUT/ubsan-probe" >/dev/null 2>&1; then
+  echo "UBSan self-check: FAIL (cannot link -fsanitize=undefined)" >&2
+  exit 1
+fi
+if "$OUT/ubsan-probe" >/dev/null 2>&1; then
+  echo "UBSan self-check: FAIL (signed overflow was not reported)" >&2
+  exit 1
+fi
+rm -f "$ASAN_PROBE" "$UBSAN_PROBE" "$OUT/asan-probe" "$OUT/ubsan-probe"
+echo "sanitizer self-check: PASS"
+
 "$CC" "${CFLAGS[@]}" test_yudi_icc_release_source.c \
-  yudi_icc_release_source.c -o "$OUT/test-yudi-icc-release-source"
+  yudi_icc_release_source.c yudi_icc_lease.c \
+  -o "$OUT/test-yudi-icc-release-source"
 "$OUT/test-yudi-icc-release-source"
 
 if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then

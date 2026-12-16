@@ -158,6 +158,14 @@ int yudi_il_runtime_release(YudiIccRuntime *rt, uint32_t owner_id,
     return YUDI_IL_OK;
 }
 
+int yudi_il_runtime_quarantine_tcs(YudiIccRuntime *rt, uint32_t tcs)
+{
+    if (!rt || !rt->initialized || tcs >= YUDI_IL_TCS_COUNT)
+        return YUDI_IL_ERR_RUNTIME_DOMAIN;
+    rt->tcs_blocked[tcs] = 1;
+    return YUDI_IL_OK;
+}
+
 int yudi_il_parse_session(const char *text,
                           uint8_t out[YUDI_IL_SESSION_BYTES])
 {

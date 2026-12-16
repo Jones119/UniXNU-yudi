@@ -8,23 +8,30 @@
  * It performs no MMIO, no RPMh send, no SMMU/CP operation and no CM3 write. It
  * does not change any eligibility or stage gate.
  *
- * Source rules (all mechanically enforced here):
- *   - plan_hash, topology_hash and cmd_db_hash are computed from the snapshot
- *     bytes installed in this module.  There is deliberately no API field for
- *     a caller-supplied hash.
- *   - the expected side is sealed from a platform snapshot installed here.
- *   - the observed side exists only as the adapter result of a call this
- *     module makes itself.  There is no API that accepts a caller-built
- *     observation, so a struct copied from the expected side has no live
- *     observation.
- *   - every emitted binding carries a seal over the authority seal, the
- *     module-owned observation serial and every field.  An all-zero, caller
- *     filled, copied or edited binding fails validation even when it is
- *     field-for-field equal to the expected side.
- *   - the only registrable adapter class in this round is the host fake.
- *     Real RPMh registration returns YUDI_IRS_ERR_UNSUPPORTED, therefore
- *     `authenticated` and release readiness remain 0 for every binding this
- *     module can currently produce.
+ * Trust model:
+ *   - YudiIccReleaseSource is only a handle. All authoritative state, the
+ *     per-source secret and the release authorization bit live in module
+ *     private storage keyed by (slot, cookie). Editing public handle fields or
+ *     output binding fields never changes a decision.
+ *   - plan/topology/cmd-db hashes are computed here from snapshot bytes
+ *     returned by a source-attached provider. install_plan() takes no
+ *     caller-supplied bytes or "platform" flag, so arbitrary caller data
+ *     cannot be labelled PLATFORM_SNAPSHOT.
+ *   - expected/binding seals include the private per-source secret. Values in
+ *     public structs are insufficient to recompute a seal.
+ *   - binding validation compares the supplied struct byte-for-byte with the
+ *     privately stored emission before checking the seal.
+ *   - release readiness requires a private authorization bit that no current
+ *     API can set. `authenticated`, `host_only` and other binding fields are
+ *     diagnostic only and never authorize a release.
+ *   - only the host fake adapter is registrable. Real RPMh registration
+ *     returns YUDI_IRS_ERR_UNSUPPORTED, so every binding this round remains
+ *     unauthenticated and release_ready() stays 0.
+ *
+ * Known cross-ownership dependency: the production lease layer currently
+ * refuses YUDI_IL_PURPOSE_ICC_TRANSPORT_EVIDENCE in yudi_il_runtime_acquire()
+ * (YUDI_IL_ERR_UNSUPPORTED_TRANSPORT). A real collector cannot run on device
+ * until the lease/runtime owners add that path. This module cannot bypass it.
  *
  * The numeric transport/cleanup/DDR state values intentionally match the
  * stage31 GMU enums so a future collector can map by value without this module
@@ -48,6 +55,7 @@ extern "C" {
 #define YUDI_IRS_HASH_BYTES 32
 #define YUDI_IRS_MAX_COMMANDS 16
 #define YUDI_IRS_MAX_TIMEOUT_US 10000000u
+#define YUDI_IRS_MAX_SOURCES 8u
 #define YUDI_IRS_MAGIC 0x59495253u /* "YIRS" */
 
 enum {
@@ -68,19 +76,16 @@ enum {
 
 typedef enum {
     YUDI_IRS_SOURCE_NONE = 0,
-    /* The only accepted origin: bytes captured by the platform read-only
-     * topology/cmd-db path in this boot. */
+    /* Diagnostic value only; the install API has no caller-supplied kind. */
     YUDI_IRS_SOURCE_PLATFORM_SNAPSHOT = 1,
-    /* Caller-assembled or memcpy'd snapshot.  Always rejected. */
-    YUDI_IRS_SOURCE_CALLER_COPY = 2,
 } YudiIccReleaseSourceKind;
 
 typedef enum {
     YUDI_IRS_BACKEND_NONE = 0,
-    /* Host/fake adapter.  May exercise the state machine, never authorizes a
+    /* Host/fake adapter. May exercise the state machine, never authorizes a
      * release. */
     YUDI_IRS_BACKEND_FAKE_HOST = 1,
-    /* Reserved for a future real transport.  Registration is refused for now. */
+    /* Reserved for a future real transport. Registration is refused for now. */
     YUDI_IRS_BACKEND_REAL_RPMH = 2,
 } YudiIccReleaseBackend;
 
@@ -122,10 +127,12 @@ typedef enum {
     YUDI_IRS_OTHER_WRITERS_PRESENT = 2,
 } YudiIccReleaseOtherWriters;
 
-/* Install input.  Pointers are read once during install_plan; they are not
- * retained.  source_kind must be PLATFORM_SNAPSHOT. */
+/* Snapshot provider output. Pointers are read once during install_plan and not
+ * retained. There is deliberately no source-kind field: the module invokes the
+ * provider itself, so a caller cannot label arbitrary bytes as a platform
+ * snapshot. */
 typedef struct {
-    uint32_t source_kind;
+    uint8_t boot_session[YUDI_IRS_SESSION_BYTES];
     uint32_t domain;
     uint32_t drv;
     uint32_t tcs;
@@ -140,7 +147,21 @@ typedef struct {
     uint32_t command_count;
 } YudiIccReleasePlanSource;
 
-/* Expected-side contribution to stage31 release evidence.  Every hash is
+typedef struct {
+    int (*snapshot)(void *ctx, YudiIccReleasePlanSource *out);
+    void *ctx;
+} YudiIccReleaseSnapshotOps;
+
+/* Handle only. All authoritative state is private to the module. */
+typedef struct {
+    uint32_t magic;
+    uint32_t initialized;
+    uint32_t slot;
+    uint32_t reserved;
+    uint64_t cookie;
+} YudiIccReleaseSource;
+
+/* Expected-side contribution to stage31 release evidence. Every hash is
  * module-computed, never supplied by the caller. */
 typedef struct {
     uint32_t struct_version;
@@ -157,7 +178,8 @@ typedef struct {
     uint64_t authority_seal;
 } YudiIccReleaseExpected;
 
-/* Observed/bound evidence.  Produced only by yudi_irs_execute(). */
+/* Observed/bound evidence. Produced only by yudi_irs_execute(). `authenticated`
+ * is diagnostic; readiness uses private state and never this field. */
 typedef struct {
     uint32_t struct_version;
     uint32_t struct_size;
@@ -200,7 +222,7 @@ typedef struct {
     uint64_t binding_seal;
 } YudiIccReleaseBinding;
 
-/* Request handed to the transport adapter.  plan_hash was computed by this
+/* Request handed to the transport adapter. plan_hash was computed by this
  * module; the adapter must not derive or alter plan identity. */
 typedef struct {
     uint32_t timeout_us;
@@ -215,7 +237,7 @@ typedef struct {
     uint64_t generation_before;
 } YudiIccReleaseExecute;
 
-/* Adapter output.  Zero-initialized by this module before the call.  Leaving
+/* Adapter output. Zero-initialized by this module before the call. Leaving
  * submission as UNKNOWN means "may have been written". */
 typedef struct {
     uint32_t submission;
@@ -234,104 +256,99 @@ typedef struct {
     void *ctx;
 } YudiIccReleaseTransportOps;
 
+/* Diagnostics only. These values never authorize a transport or release. */
 typedef struct {
-    uint32_t magic;
-    uint32_t initialized;
-
-    uint8_t boot_session[YUDI_IRS_SESSION_BYTES];
-    uint64_t boot_session_generation;
-
     uint32_t plan_installed;
+    uint32_t read_seen;
+    uint32_t retained;
+    uint32_t tcs_blocked;
+    uint32_t expected_emitted;
+    uint32_t binding_emitted;
+    uint32_t release_authorized;
+    uint32_t rejected_caller_sources;
+    uint32_t rejected_seals;
+    uint32_t provider_calls;
+    uint64_t boot_session_generation;
+    uint64_t first_read_sequence;
+    uint64_t last_read_sequence;
+    uint64_t authority_seal;
     uint32_t domain;
     uint32_t drv;
     uint32_t tcs;
     uint32_t topology_revision;
     uint32_t cmd_db_revision;
     uint64_t software_ledger_generation;
-    YudiIccLeaseCommand commands[YUDI_IRS_MAX_COMMANDS];
-    uint32_t command_count;
     uint8_t plan_hash[YUDI_IRS_HASH_BYTES];
     uint8_t topology_hash[YUDI_IRS_HASH_BYTES];
     uint8_t cmd_db_hash[YUDI_IRS_HASH_BYTES];
-    uint64_t authority_seal;
+} YudiIccReleaseDiagnostics;
 
-    uint32_t read_seen;
-    uint64_t first_read_sequence;
-    uint64_t last_read_sequence;
-    uint64_t observed_software_generation;
-
-    uint32_t transport_attached;
-    YudiIccReleaseTransportOps transport;
-
-    uint32_t execute_started;
-    uint32_t execute_finished;
-    uint32_t retained;
-    uint32_t tcs_blocked;
-    uint64_t observation_serial;
-    YudiIccReleaseExecuteResult last_result;
-
-    uint32_t binding_emitted;
-    YudiIccReleaseBinding binding;
-
-    /* Diagnostics only. */
-    uint32_t rejected_caller_sources;
-    uint32_t rejected_seals;
-} YudiIccReleaseSource;
-
-/* Deterministic SHA-256 over a byte range.  Exposed so host tests can prove
+/* Deterministic SHA-256 over a byte range. Exposed so host tests can prove
  * that the topology/cmd-db hashes are recomputed from bytes, not copied. */
 int yudi_irs_digest(const void *bytes, size_t length,
                     uint8_t out[YUDI_IRS_HASH_BYTES]);
 
-/* Begin one boot session.  A source may be begun once; re-begin is rejected.
- * boot_session_generation is module-assigned and increases per begun source. */
-int yudi_irs_begin(YudiIccReleaseSource *source,
-                   const uint8_t boot_session[YUDI_IRS_SESSION_BYTES]);
+/* Allocate one boot-session handle. The boot session itself comes from the
+ * snapshot provider at install time, not from the caller. A handle may be
+ * begun once; re-begin is rejected. */
+int yudi_irs_begin(YudiIccReleaseSource *source);
 
-/* Install the platform topology/cmd-db/plan snapshot.  Allowed only after
- * begin and before the first read.  Re-install replaces the authority but
- * cannot revive a source that already observed a read or ran a transport. */
-int yudi_irs_install_plan(YudiIccReleaseSource *source,
-                          const YudiIccReleasePlanSource *plan);
+/* Attach the platform snapshot provider before install. The provider is
+ * invoked by install_plan(); install_plan() itself accepts no bytes. */
+int yudi_irs_attach_snapshot_source(YudiIccReleaseSource *source,
+                                    const YudiIccReleaseSnapshotOps *ops);
 
-/* Record one read-only observation.  sequence must be new and monotonically
+/* Invoke the attached provider, validate its snapshot, compute the three
+ * hashes and freeze the plan. Allowed once, before the first read. */
+int yudi_irs_install_plan(YudiIccReleaseSource *source);
+
+/* Record one read-only observation. sequence must be new and monotonically
  * increasing for this boot; ledger and observed generations must equal the
  * installed authority generation. */
 int yudi_irs_observe_read(YudiIccReleaseSource *source, uint64_t sequence,
                           uint64_t ledger_generation,
                           uint64_t observed_generation);
 
-/* Emit the sealed expected side.  Requires an installed plan and at least one
+/* Emit the sealed expected side. Requires an installed plan and at least one
  * read; minimum_read_sequence is the first observed sequence. */
 int yudi_irs_expected(const YudiIccReleaseSource *source,
                       YudiIccReleaseExpected *out);
 int yudi_irs_expected_validate(const YudiIccReleaseSource *source,
                                const YudiIccReleaseExpected *expected);
 
-/* Attach the transport adapter.  Only the host fake is registrable in this
+/* Compute the lease transaction hash bound to this plan. The lease acquirer
+ * must call this after install_plan() and put the value in
+ * YudiIccLeaseAcquire.transaction_hash; execute rejects unrelated values. */
+int yudi_irs_transaction_hash(const YudiIccReleaseSource *source,
+                              uint64_t lease_id, uint64_t *out);
+
+/* Attach the transport adapter. Only the host fake is registrable in this
  * round; REAL_RPMH is refused with YUDI_IRS_ERR_UNSUPPORTED. */
 int yudi_irs_attach_transport(YudiIccReleaseSource *source,
                               const YudiIccReleaseTransportOps *ops);
 
-/* Validate the boot-session/sequence/ledger/lease/TCS and known-writer
+/* Validate boot-session/sequence/ledger/lease/TCS and known-writer
  * preconditions, invoke the attached adapter exactly once, classify the
- * outcome (including partial/retained), and emit a sealed binding.  The
- * binding is emitted for retained outcomes too, but the return code is
- * YUDI_IRS_ERR_RETAINED and release readiness is 0.  No retry is possible. */
+ * outcome (including partial/retained), and emit a sealed binding. Retained
+ * outcomes also quarantine the TCS in the runtime and in module-private boot
+ * state; the return code is YUDI_IRS_ERR_RETAINED and no retry is possible. */
 int yudi_irs_execute(YudiIccReleaseSource *source,
-                     const YudiIccRuntime *lease_runtime,
+                     YudiIccRuntime *lease_runtime,
                      const YudiRscRegistrySnapshot *writers, uint64_t now,
                      uint32_t timeout_us, YudiIccReleaseBinding *out);
 
-/* Recompute and compare the binding seal.  Rejects zeroed, caller-filled,
- * copied, edited and cross-source bindings. */
+/* Compare against the privately stored emission and reseal. Rejects zeroed,
+ * caller-filled, copied, edited and cross-source bindings. */
 int yudi_irs_binding_validate(const YudiIccReleaseSource *source,
                               const YudiIccReleaseBinding *binding);
 
-/* 1 only if the binding validates and every direct-evidence precondition is
- * met.  Always 0 in this round because `authenticated` is never set. */
+/* 1 only if the binding validates and the private release authorization bit is
+ * set. Always 0 in this round; no API can set that bit. */
 unsigned yudi_irs_release_ready(const YudiIccReleaseSource *source,
                                 const YudiIccReleaseBinding *binding);
+
+int yudi_irs_diagnostics(const YudiIccReleaseSource *source,
+                         YudiIccReleaseDiagnostics *out);
 
 #ifdef __cplusplus
 }

@@ -307,6 +307,11 @@ int yudi_il_runtime_bind_tcs(YudiIccRuntime *rt, uint32_t owner_id,
  * mutual-exclusion lock but retains/quarantines the selected TCS and lease. */
 int yudi_il_runtime_release(YudiIccRuntime *rt, uint32_t owner_id,
                             unsigned cleanup_complete);
+/* Fail-closed TCS quarantine after a transport may have written. Idempotent;
+ * does not release the lease, clear other TCS state or perform cleanup. Future
+ * acquires of this TCS on the runtime are rejected with
+ * YUDI_IL_ERR_RUNTIME_TCS_RETAINED. */
+int yudi_il_runtime_quarantine_tcs(YudiIccRuntime *rt, uint32_t tcs);
 unsigned yudi_il_runtime_tcs_available(const YudiIccRuntime *rt, uint32_t tcs);
 
 int yudi_il_parse_session(const char *text,
