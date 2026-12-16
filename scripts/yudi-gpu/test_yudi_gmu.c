@@ -801,6 +801,7 @@ static void test_stage31_release_evidence_gate(void)
     ev.software_ledger_generation = 9;
     ev.observed_software_generation = 9;
     ev.topology_revision = 0xabc;
+    ev.expected_topology_revision = ev.topology_revision;
     ev.lease_id = 0x55;
     ev.writer_registry_state = YUDI_GMU_EVIDENCE_CURRENT;
     ev.tcs_lease_state = YUDI_GMU_EVIDENCE_LEASED;
@@ -858,6 +859,7 @@ static void test_stage31_evidence_faults_block_release(void)
     base.software_ledger_generation = 4;
     base.observed_software_generation = 4;
     base.topology_revision = 8;
+    base.expected_topology_revision = 8;
     base.lease_id = 2;
     base.writer_registry_state = YUDI_GMU_EVIDENCE_VERIFIED;
     base.tcs_lease_state = YUDI_GMU_EVIDENCE_LEASED;
@@ -965,6 +967,9 @@ static void test_stage31_evidence_faults_block_release(void)
     CHECK(yudi_gmu_release_evidence_check(&bad, NULL) == YUDI_GMU_BLOCK_ABI);
     bad = base; bad.session_id = 0;
     CHECK(yudi_gmu_release_evidence_check(&bad, NULL) == YUDI_GMU_BLOCK_SESSION);
+    bad = base; bad.expected_topology_revision++;
+    CHECK(yudi_gmu_release_evidence_check(&bad, NULL) ==
+          YUDI_GMU_BLOCK_GENERATION);
     bad = base; bad.lease_id = 0;
     CHECK(yudi_gmu_release_evidence_check(&bad, NULL) == YUDI_GMU_BLOCK_WRITERS);
     CHECK(yudi_gmu_release_evidence_check(NULL, NULL) == YUDI_GMU_BLOCK_ABI);
@@ -982,7 +987,7 @@ static YudiGmuReleaseEvidence complete_release_evidence(void)
     ev.minimum_read_sequence = 20;
     ev.software_ledger_generation = ev.observed_software_generation = 11;
     ev.generation_before = ev.generation_after = 11;
-    ev.topology_revision = 0x20261216;
+    ev.topology_revision = ev.expected_topology_revision = 0x20261216;
     ev.lease_id = 0x77;
     ev.writer_registry_state = YUDI_GMU_EVIDENCE_VERIFIED;
     ev.tcs_lease_state = YUDI_GMU_EVIDENCE_LEASED;

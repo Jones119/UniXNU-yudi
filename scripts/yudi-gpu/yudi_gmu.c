@@ -422,7 +422,8 @@ uint32_t yudi_gmu_release_evidence_check(const YudiGmuReleaseEvidence *ev,
     }
     if (ev->observed_software_generation != ev->software_ledger_generation ||
         ev->generation_before != ev->software_ledger_generation ||
-        ev->generation_after != ev->generation_before) {
+        ev->generation_after != ev->generation_before ||
+        ev->topology_revision != ev->expected_topology_revision) {
         reason = YUDI_GMU_BLOCK_GENERATION;
         status = YUDI_GMU_IO;
         goto done;

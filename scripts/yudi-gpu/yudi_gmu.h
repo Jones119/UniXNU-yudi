@@ -223,6 +223,7 @@ typedef struct {
     uint64_t software_ledger_generation;
     uint64_t observed_software_generation;
     uint64_t topology_revision;
+    uint64_t expected_topology_revision;
     uint64_t lease_id;
 
     uint32_t writer_registry_state; /* YudiGmuEvidenceState */
