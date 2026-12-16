@@ -4,14 +4,14 @@ UniXNU:   /home/gaojie/work/UniXNU-Yudi/UniXNU
 build:    /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/build/yudi-gpu-host/adreno-metal
 log:      /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/reports/run-results.txt (record)
 component: yudi/a730-metal-transport @ 2b49dd4 (patch target b25e48e..2b49dd4)
-date:     2026-12-13T19:34:12+08:00
+date:     2026-12-16T20:50:28+08:00
 
 -- 0. component patch reproduces its declared HEAD tree --
 patch:      /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/patches/adreno-metal-yudi-a730.patch
 patch sha256: 9169951e0148589a629c2b1f08c198e85b1615b22969def5b09f4b4ac4ef837d
 base:       b25e48e51dfdf4b3889ede6e701ab7dd59929a03 (tree d3c891f0a056ddad9fe6ba4a27cc62a66dad7ca6)
 component:  2b49dd4ffc129786895416a426a147bfd9624cd7 (tree 0d8176f014562a2bb876667a8fccc99a9b7edb67)
-date:       2026-12-13T19:34:12+08:00
+date:       2026-12-16T20:50:28+08:00
 准备工作区（分离头指针 b25e48e）
 $ git -C <tmp> apply --check /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/patches/adreno-metal-yudi-a730.patch
 APPLY_CHECK_OK
@@ -36,6 +36,9 @@ GAP  Note (method 18): implemented only in AGXDeviceUserClient::runTimed before 
 GAP  GetDeviceInfo (method 15): core + AGX/tunnel implemented; absent from NativeAdrenoService's 14-entry direct table, so that service rejects selector 15
 GAP  BoImport (method 16): AGX wrapper calls core_->importBo; NativeAdrenoUserClient::dispatch has an explicit unsupported case, so mailbox/direct NativeAdrenoGpuClient paths cannot import
 PASS abi-contract: no core mismatch; gaps are reported above and in metal/reports/missing-selectors-structures.md
+PASS evidence-ledger: 4 claim classes; all hardware/Metal/IOSurface success flags false
+PASS evidence-wording: no IOGPU-running, Metal-submit, IOSurface-import or desktop-GPU success claim
+PASS evidence-boundaries: offline/static/fake/arm64 evidence remains labelled as such
 
 -- 2. chip profile + frontend fake transport --
 PASS chip-profile: yudi A730v3 gen7-4-0 chip=0x07030002 GMEM=2MiB hbb=16 UBWC=4.0 pwr=13/11

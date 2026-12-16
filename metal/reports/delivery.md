@@ -2,7 +2,7 @@
 
 - 日期：2026-12-13
 - 设备工作树：`/home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal`
-- 设备基线：`gpu-metal` 从 `896d1d33` 起步；METAL-5 轮次 ff-only 到 `b36cfb15`；HostImport 复核轮次已 ff-only 到 `e46dd21ad989fb88e3739d69eaa45a714c9b1a03`（未 rebase、未合并其他分支）
+- 设备基线：`gpu-metal` 从 `896d1d33` 起步；METAL-5 轮次 ff-only 到 `b36cfb15`；HostImport 上下文轮次到 `e46dd21a`；2026-12-16 已按指定目标 ff-only 到 `06e1eca5c85f9b251b0a9cdeb64cfb590b5c73a5`（未 rebase、未合并其他分支）
 - 组件基线：`AdrenoMetal` @ `b25e48e51dfdf4b3889ede6e701ab7dd59929a03`（tree `d3c891f0a056ddad9fe6ba4a27cc62a66dad7ca6`）
 - 组件分支/实际 HEAD：`yudi/a730-metal-transport` @ `2b49dd4ffc129786895416a426a147bfd9624cd7`（tree `0d8176f014562a2bb876667a8fccc99a9b7edb67`；`fe40dda` 仅为中间提交，不是最终 pin）
 - 组件 patch：[adreno-metal-yudi-a730.patch](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/patches/adreno-metal-yudi-a730.patch)
@@ -18,6 +18,7 @@
 | Chip profile | [chip-profile-yudi-a730v3.json](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/reports/chip-profile-yudi-a730v3.json) | A730v3 / gen7-4-0 / chip 0x07030002 / GMEM 2 MiB / hbb 16 / UBWC 4.0 / FD725（expected） |
 | 前端 fake transport 验证 | [fake_transport_test.cpp](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/components/AdrenoMetal/tests/fake_transport_test.cpp) | 真实 `NativeAdrenoClient` + 镜像前端 tunnel/`runTest`，含失败路径 |
 | ABI 静态检查 | [check_abi_contract.py](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/tests/check_abi_contract.py) | 解析 ABI 头、两张内核 dispatch 表、size switch、tunnel magic、源码 hash；区分 AGX wrapper 与核心 dispatch |
+| 证据边界检查 | [check_evidence_boundaries.py](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/tests/check_evidence_boundaries.py) / [evidence-boundaries.json](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/reports/evidence-boundaries.json) | 固定 IOGPU/Metal/IOSurface/呈现/硬件能力为未验证，防止单个 query、metadata-only、fake 或 arm64 probe 被过度解释 |
 | Patch 树一致性 | [verify_patch_tree.sh](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/tests/verify_patch_tree.sh) | 临时 detached worktree：`b25e48e` + patch → tree 必须等于 `2b49dd4`；退出时删除临时 worktree |
 | 统一测试入口 | [run-metal-tests.sh](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/run-metal-tests.sh) | 仅本 worktree；不接集成会话前可直接运行 |
 | 本轮真实输出 | [run-results.txt](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/reports/run-results.txt) | `rc=0`，完整 PASS/GAP 行 |
@@ -42,6 +43,8 @@
 - `metal/reports/run-results.txt`
 - `metal/reports/delivery.md`
 - `metal/tests/check_abi_contract.py`
+- `metal/tests/check_evidence_boundaries.py`
+- `metal/reports/evidence-boundaries.json`
 - `metal/tests/verify_patch_tree.sh`
 - `metal/patches/adreno-metal-yudi-a730.patch`
 - `components/AdrenoMetal/`：组件独立 worktree（不是设备仓库内容）
@@ -87,7 +90,8 @@ cd /home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal
 - 邮箱路径（`Gpu::mailboxMethod`）未在 host 模拟；本轮覆盖 tunnel 路径。
 - 四个 GAP 的完整阻塞矩阵见 [METAL-5](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/reports/missing-selectors-structures.md#35-adreno-user-client-wire-契约缺口metal-5)：均不阻塞当前 E1/E2；17/18/16 只阻塞各自对应的优先级、诊断、外部内存子项；15 的 yudi 真值是 Turnip 初始化的硬前置。
 - 未修改共享 `Adreno740`；本轮对它的结论是静态阅读，不是内核路径执行证明。
-- **Query `NativeAdrenoParamsHostImport` 一致性：未修复，owner 决策 OPEN（2026-12-13 复核）**。核心 `query()/dispatch()` 无 task/入口上下文；AGX、mailbox、`NativeAdrenoGpuClient` 外层各自有连接上下文。决策单 A（核心 dispatch 能力）/B（当前连接 task 级能力，推荐 B）、最小改动位置和测试计划见 [专项复核与 owner 决策单](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/reports/missing-selectors-structures.md#352-query-nativeadrenoparamshostimport-专项复核2026-12-13未修复)。本轮未改 Query、未改 `AdrenoMetal`、未新增 fake 假设测试；组件仍为 `2b49dd4`，patch 与 SHA-256 不变。
+- **Query `NativeAdrenoParamsHostImport`：推荐 B，待唯一跨 owner 批准（2026-12-16）**。核心 `query()/dispatch()` 无 task/入口上下文；`current_task()` 只在 AGX 外部方法 wrapper 可用，`importTask` 只完成调用者页面 pin，`vm_` 仅在后续 BoMap 使用。建议把该位定义为“当前连接可为 calling task 执行 BoImport”：核心/mailbox/独立 service 默认清零，AGX Query 成功后按 wrapper 能力置位。最小修改涉及 `Adreno740` 的 `NativeAdrenoUserClient.cpp`、`NativeAdrenoPublish.cpp`、`NativeAdrenoService.cpp` 与 `tests/test_userclient.cpp`，**本轮未获修改授权，未实施**。详见 [决策单](file:///home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal/metal/reports/missing-selectors-structures.md#352-query-nativeadrenoparamshostimport-专项复核2026-12-13未修复)。组件仍为 `2b49dd4`，patch 与 SHA-256 不变。
+- **证据边界机器检查**：`metal/reports/evidence-boundaries.json` 与 `metal/tests/check_evidence_boundaries.py` 固定四类离线证据；IOGPU 运行、Metal 提交、IOSurface 导入、呈现和硬件能力标志均为 `false`。单个 Vulkan query/device、metadata-only ABI、fake transport 或 arm64 probe 不得解释为这些能力已验证。
 
 ## 6. 需要集成会话合并的公共改动
 

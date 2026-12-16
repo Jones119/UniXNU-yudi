@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "updated": "2026-12-16",
+  "scope": "S3 Metal/IOGPU offline evidence ledger. A true in a verified field requires new target evidence and an explicit evidence reference; static source, fake transport, metadata-only class inspection and compile probes are insufficient.",
+  "claims": [
+    {
+      "id": "EB-QI",
+      "subject": "NativeAdrenoParamsHostImport and Query/device capability bits",
+      "allowed_interpretation": "Wire flag semantics and source-level path differences; Turnip consumes the bit when exposing host import.",
+      "not_evidence_for": [
+        "BoImport success on any connection",
+        "IOSurface or caller-page pinning/mapping",
+        "VK_EXT_external_memory_host operation on yudi",
+        "Metal rendering, GPU execution or presentation"
+      ],
+      "gpu_execution_verified": false,
+      "metal_submission_verified": false,
+      "presentation_verified": false,
+      "iosurface_import_verified": false,
+      "hardware_capability_verified": false,
+      "reports": [
+        "metal/reports/delivery.md",
+        "metal/reports/missing-selectors-structures.md"
+      ]
+    },
+    {
+      "id": "EB-META",
+      "subject": "IOGPU provider/user-client/start metadata-only ABI evidence",
+      "allowed_interpretation": "Class extents, vtables, slots and start contract from committed analysis inputs or prior class-construction observations.",
+      "not_evidence_for": [
+        "a qualified original IOGPU provider/user-client instance",
+        "normal system authorization or device publication",
+        "Metal device creation, command submission or desktop acceleration",
+        "Adreno execution"
+      ],
+      "gpu_execution_verified": false,
+      "metal_submission_verified": false,
+      "presentation_verified": false,
+      "iosurface_import_verified": false,
+      "hardware_capability_verified": false,
+      "reports": [
+        "metal/reports/delivery.md",
+        "metal/reports/21h461-iogpu-abi.md"
+      ]
+    },
+    {
+      "id": "EB-VK",
+      "subject": "One Vulkan physical-device/query result or Turnip profile constant",
+      "allowed_interpretation": "Expected FD725/A730 profile and wire facts; a single successful Query would prove only that record's transport and values at that moment.",
+      "not_evidence_for": [
+        "physical-device memory properties or GMEM/UBWC read-back",
+        "pipeline compilation or command execution",
+        "IOSurface import or drawable handoff",
+        "frame presentation or desktop GPU acceleration"
+      ],
+      "gpu_execution_verified": false,
+      "metal_submission_verified": false,
+      "presentation_verified": false,
+      "iosurface_import_verified": false,
+      "hardware_capability_verified": false,
+      "reports": [
+        "metal/reports/delivery.md",
+        "metal/reports/chip-profile-yudi-a730v3.json"
+      ]
+    },
+    {
+      "id": "EB-FAKE",
+      "subject": "Fake transport, mirrored frontend sequence and arm64 probe compilation",
+      "allowed_interpretation": "Fixed-size records, malformed-call handling, frontend sequence and arm64 Mach-O compile of the profile header.",
+      "not_evidence_for": [
+        "the real kernel AGX/mailbox/direct paths",
+        "CP/GMU/fence execution",
+        "IOGPU start or Metal rendering",
+        "IOSurface import or display presentation"
+      ],
+      "gpu_execution_verified": false,
+      "metal_submission_verified": false,
+      "presentation_verified": false,
+      "iosurface_import_verified": false,
+      "hardware_capability_verified": false,
+      "reports": [
+        "metal/reports/delivery.md"
+      ]
+    }
+  ]
+}
