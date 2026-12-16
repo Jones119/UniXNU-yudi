@@ -5,10 +5,59 @@
 #define YUDI_GPU_RING_SLACK_WORDS 8u
 #define YUDI_GPU_RING_SPIN_LIMIT 1000000u
 
+/* Addresses of rings that still own a lifecycle, with the generation this
+ * module issued.  memset() cannot reach the table, so a wiped object at a live
+ * address cannot be re-initialized or reprogrammed, and the generation cannot
+ * be reset to zero by the caller.  Only a reset owner that presents the issued
+ * generation can retire the slot. */
+#define YUDI_GPU_RING_MAX_LIVE 32u
+
+typedef struct {
+    YudiGpuRing *ring;
+    uint32_t generation;
+} RingLiveEntry;
+
+static RingLiveEntry ring_live[YUDI_GPU_RING_MAX_LIVE];
+static uint32_t ring_lifecycle_counter;
+
 static void zero_bytes(void *p, size_t n)
 {
     uint8_t *b = (uint8_t *)p;
     for (size_t i = 0; i < n; ++i) b[i] = 0;
+}
+
+static int ring_slot_find(const YudiGpuRing *ring)
+{
+    for (unsigned i = 0; i < YUDI_GPU_RING_MAX_LIVE; ++i)
+        if (ring_live[i].ring == ring) return (int)i;
+    return -1;
+}
+
+static int ring_slot_free(void)
+{
+    for (unsigned i = 0; i < YUDI_GPU_RING_MAX_LIVE; ++i)
+        if (!ring_live[i].ring) return (int)i;
+    return -1;
+}
+
+static uint32_t ring_next_generation(void)
+{
+    ++ring_lifecycle_counter;
+    if (ring_lifecycle_counter == 0) ++ring_lifecycle_counter;
+    return ring_lifecycle_counter;
+}
+
+/* Both BOs must still be the live backing this ring was programmed against.
+ * A release/realloc of the object clears allocation.cpu, and writing through
+ * that pointer would fault; the ring is retained instead. */
+static int ring_bo_usable(const YudiGpuBo *bo)
+{
+    return bo && bo->allocated && bo->mapped && !bo->poisoned;
+}
+
+static int ring_backing_usable(const YudiGpuRing *ring)
+{
+    return ring_bo_usable(ring->ring_bo) && ring_bo_usable(ring->fence_bo);
 }
 
 static int is_power_of_two(uint32_t value)
@@ -121,6 +170,10 @@ int yudi_gpu_ring_read_rptr(YudiGpuRing *ring, uint32_t *rptr)
     if (!ring || !rptr) return YUDI_GPU_RING_INVALID;
     if (!ring->programmed || ring->poisoned || !ring->regs)
         return YUDI_GPU_RING_STATE;
+    if (!ring_backing_usable(ring)) {
+        ring->poisoned = 1;
+        return YUDI_GPU_RING_STATE;
+    }
     dwords = ring->config.ring_bytes / 4u;
 
     if (ring->uses_register_rptr) {
@@ -152,16 +205,29 @@ int yudi_gpu_ring_read_rptr(YudiGpuRing *ring, uint32_t *rptr)
 
 int yudi_gpu_ring_init(YudiGpuRing *ring)
 {
+    int slot;
+
     if (!ring) return YUDI_GPU_RING_INVALID;
+    /* A live lifecycle at this address survives memset, so re-initializing it
+     * would silently drop the retained fault/timeout/in-flight evidence. */
+    if (ring_slot_find(ring) >= 0) return YUDI_GPU_RING_STATE;
     /* A zero-initialized legacy object has initialized==0 and is accepted
      * once.  Once init/program has touched it, later init cannot erase a
      * fault, timeout, in-flight transaction or retention evidence. */
     if (ring->initialized || ring->programmed || ring->poisoned ||
         ring->inflight || ring->timeout_latched || ring->fault_count ||
-        ring->submissions || ring->next || ring->last_fence)
+        ring->submissions || ring->next || ring->last_fence ||
+        ring->magic || ring->generation)
         return YUDI_GPU_RING_STATE;
+    slot = ring_slot_free();
+    if (slot < 0) return YUDI_GPU_RING_STATE;
+
     zero_bytes(ring, sizeof(*ring));
     ring->initialized = 1;
+    ring->magic = YUDI_GPU_RING_MAGIC;
+    ring->generation = ring_next_generation();
+    ring_live[slot].ring = ring;
+    ring_live[slot].generation = ring->generation;
     return YUDI_GPU_RING_OK;
 }
 
@@ -173,6 +239,8 @@ int yudi_gpu_ring_program(YudiGpuRing *ring, const YudiGpuRegOps *regs,
     uint32_t writes[12];
     uint32_t rptr = 0;
     uint32_t i;
+    uint32_t generation;
+    int slot;
 
     if (!ring) return YUDI_GPU_RING_INVALID;
     /* Never erase a retained/failed/in-flight instance by reprogramming it.
@@ -180,6 +248,21 @@ int yudi_gpu_ring_program(YudiGpuRing *ring, const YudiGpuRegOps *regs,
     if (ring->programmed || ring->poisoned || ring->inflight ||
         ring->timeout_latched || ring->fault_count)
         return YUDI_GPU_RING_STATE;
+    slot = ring_slot_find(ring);
+    if (slot >= 0) {
+        /* Wiping a live object clears magic/generation while the module still
+         * tracks the address; that is an unowned restart, not a fresh object. */
+        if (ring->magic != YUDI_GPU_RING_MAGIC || ring->generation == 0)
+            return YUDI_GPU_RING_STATE;
+        generation = ring->generation;
+    } else {
+        if (ring->magic || ring->generation || ring->submissions ||
+            ring->next || ring->last_fence)
+            return YUDI_GPU_RING_STATE;
+        slot = ring_slot_free();
+        if (slot < 0) return YUDI_GPU_RING_STATE;
+        generation = 0;
+    }
     if (!regs || !regs->read_reg || !regs->write_reg || !config ||
         !ring_bo || !fence_bo)
         return YUDI_GPU_RING_INVALID;
@@ -193,12 +276,21 @@ int yudi_gpu_ring_program(YudiGpuRing *ring, const YudiGpuRegOps *regs,
         return YUDI_GPU_RING_STATE;
     zero_bytes(ring, sizeof(*ring));
     ring->initialized = 1;
+    ring->magic = YUDI_GPU_RING_MAGIC;
+    ring->generation = generation ? generation : ring_next_generation();
+    ring_live[slot].ring = ring;
+    ring_live[slot].generation = ring->generation;
 
     ring->regs = regs;
     ring->ring_bo = ring_bo;
     ring->fence_bo = fence_bo;
     ring->config = *config;
     ring->uses_register_rptr = config->rb_rptr != 0;
+    /* A register read is a direct observation; a shadow dword is not until an
+     * owner binds invalidation evidence. */
+    ring->consumption_proof = ring->uses_register_rptr
+                                  ? YUDI_GPU_RING_PROOF_REGISTER_RPTR
+                                  : YUDI_GPU_RING_PROOF_NONE;
 
     /* The fence page is CPU-written before any register is touched. */
     zero_bytes(fence_bo->allocation.cpu, (size_t)fence_bo->allocation.bytes);
@@ -253,6 +345,10 @@ int yudi_gpu_ring_write_wptr(YudiGpuRing *ring, uint32_t wptr)
     if (!ring->programmed || ring->poisoned || ring->timeout_latched ||
         !ring->regs)
         return YUDI_GPU_RING_STATE;
+    if (!ring_backing_usable(ring)) {
+        ring->poisoned = 1;
+        return YUDI_GPU_RING_STATE;
+    }
     dwords = ring->config.ring_bytes / 4u;
     if (wptr >= dwords) return YUDI_GPU_RING_INVALID;
     if (yudi_gpu_bo_cache_sync(ring->ring_bo, 0,
@@ -278,6 +374,12 @@ static int ring_submit(YudiGpuRing *ring, const uint32_t *words,
     if (!ring->programmed || ring->poisoned || ring->timeout_latched ||
         !ring->regs)
         return YUDI_GPU_RING_STATE;
+    /* The ring stores into BO backing; a released/reallocated BO would be a
+     * NULL or aliased write.  Refuse before touching any word. */
+    if (!ring_backing_usable(ring)) {
+        ring->poisoned = 1;
+        return YUDI_GPU_RING_STATE;
+    }
     if (yudi_gpu_ring_read_rptr(ring, &rptr) != YUDI_GPU_RING_OK)
         return YUDI_GPU_RING_IO;
 
@@ -373,7 +475,19 @@ int yudi_gpu_ring_idle(YudiGpuRing *ring, const YudiFenceClock *clock,
 
     if (!ring) return YUDI_GPU_RING_INVALID;
     if (!ring->programmed || ring->poisoned) return YUDI_GPU_RING_STATE;
+    /* RPTR == next is only evidence of where the CP has consumed when the
+     * observation itself is trustworthy.  A shadow dword read through an
+     * unproven invalidate could be a stale cache line, so clearing the latch
+     * would fabricate drain; refuse instead and keep every retention mark. */
+    if (ring->consumption_proof == YUDI_GPU_RING_PROOF_NONE) {
+        ++ring->idle_blocked;
+        return YUDI_GPU_RING_BLOCKED;
+    }
     if (!clock || !clock->now_us) return YUDI_GPU_RING_INVALID;
+    if (!ring_backing_usable(ring)) {
+        ring->poisoned = 1;
+        return YUDI_GPU_RING_STATE;
+    }
     start = clock->now_us(clock->cookie);
 
     for (unsigned spin = 0; spin < YUDI_GPU_RING_SPIN_LIMIT; ++spin) {
@@ -417,6 +531,57 @@ int yudi_gpu_ring_note_fault(YudiGpuRing *ring, uint32_t fault_status)
     ring->timeout_latched = 1;
     if (ring->ring_bo) ring_retain_bo(ring->ring_bo);
     if (ring->fence_bo) ring_retain_bo(ring->fence_bo);
+    return YUDI_GPU_RING_OK;
+}
+
+int yudi_gpu_ring_bind_invalidate(YudiGpuRing *ring, uint32_t evidence_id)
+{
+    if (!ring) return YUDI_GPU_RING_INVALID;
+    if (ring_slot_find(ring) < 0 || ring->magic != YUDI_GPU_RING_MAGIC)
+        return YUDI_GPU_RING_STATE;
+    if (!ring->programmed) return YUDI_GPU_RING_STATE;
+    if (evidence_id == 0) return YUDI_GPU_RING_INVALID;
+    /* A register read pointer needs no cache maintenance, so there is nothing
+     * to bind; the existing proof already covers idle(). */
+    if (ring->uses_register_rptr) return YUDI_GPU_RING_STATE;
+    if (ring->consumption_proof == YUDI_GPU_RING_PROOF_DEVICE_INVALIDATE) {
+        if (ring->invalidate_evidence == evidence_id) return YUDI_GPU_RING_OK;
+        return YUDI_GPU_RING_STATE;
+    }
+    ring->consumption_proof = YUDI_GPU_RING_PROOF_DEVICE_INVALIDATE;
+    ring->invalidate_evidence = evidence_id;
+    return YUDI_GPU_RING_OK;
+}
+
+uint32_t yudi_gpu_ring_generation(const YudiGpuRing *ring)
+{
+    if (!ring || ring->magic != YUDI_GPU_RING_MAGIC) return 0;
+    return ring->generation;
+}
+
+int yudi_gpu_ring_retire(YudiGpuRing *ring, uint32_t generation)
+{
+    int slot;
+
+    if (!ring) return YUDI_GPU_RING_INVALID;
+    slot = ring_slot_find(ring);
+    if (slot < 0) return YUDI_GPU_RING_STATE;
+    /* The generation is compared against the value this module issued, so a
+     * wiped object can still be retired by the owner that observed it, while a
+     * guessed or stale generation cannot.  A live object must additionally
+     * still carry the matching magic: its bytes were not tampered with. */
+    if (generation == 0 || ring_live[slot].generation != generation)
+        return YUDI_GPU_RING_STATE;
+    if (ring->magic == YUDI_GPU_RING_MAGIC) {
+        if (ring->generation != generation) return YUDI_GPU_RING_STATE;
+    } else if (ring->generation != 0) {
+        return YUDI_GPU_RING_STATE;
+    }
+    /* The reset owner asserts quiescence; this performs no MMIO and no backend
+     * call, and leaves the BO dma_active marks to their own quiesce proof. */
+    zero_bytes(ring, sizeof(*ring));
+    ring_live[slot].ring = 0;
+    ring_live[slot].generation = 0;
     return YUDI_GPU_RING_OK;
 }
 

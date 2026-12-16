@@ -15,6 +15,13 @@
  * Register offsets and packet opcodes live in YudiGpuRingConfig so the A730
  * port can pass values taken from yudi's own gen7 source instead of inheriting
  * the A740 table.
+ *
+ * Lifecycle: an initialized/programmed object occupies a slot in the module's
+ * live table.  A plain memset() zeroes the struct but not the slot, so the
+ * address cannot be re-initialized and the lease generation recorded in
+ * `generation` cannot be forged by wiping it.  Only an independent reset owner
+ * that has quiesced the CP may call yudi_gpu_ring_retire() with the generation
+ * it observed; that is the single path that starts a new lifecycle.
  */
 #ifndef YUDI_GPU_RING_H
 #define YUDI_GPU_RING_H
@@ -28,6 +35,8 @@
 extern "C" {
 #endif
 
+#define YUDI_GPU_RING_MAGIC UINT32_C(0x5947524b) /* "YGRK" */
+
 enum {
     YUDI_GPU_RING_OK = 0,
     YUDI_GPU_RING_INVALID = -1,
@@ -37,7 +46,20 @@ enum {
     YUDI_GPU_RING_TIMEOUT = -5,
     /* ring_bo and fence_bo describe the same or overlapping memory, so
      * programming would zero the ring or its read-pointer shadow. */
-    YUDI_GPU_RING_ALIAS = -6
+    YUDI_GPU_RING_ALIAS = -6,
+    /* The operation was refused before any MMIO because the ring cannot prove
+     * a consumption source.  Not an I/O error; do not retry it as one and do
+     * not treat it as drain. */
+    YUDI_GPU_RING_BLOCKED = -7
+};
+
+/* Where a read-pointer observation comes from.  A register read is a direct
+ * observation; a shadow dword in CPU memory only proves consumption once the
+ * platform has a proven device-to-CPU invalidate. */
+enum {
+    YUDI_GPU_RING_PROOF_NONE = 0,
+    YUDI_GPU_RING_PROOF_REGISTER_RPTR = 1,
+    YUDI_GPU_RING_PROOF_DEVICE_INVALIDATE = 2
 };
 
 #define YUDI_GPU_RING_MIN_BYTES 8192u
@@ -88,8 +110,8 @@ typedef struct {
     unsigned programmed;
     unsigned poisoned;
     /* A submission may still be in flight.  Set after WPTR publication;
-     * cleared only by an RPTR==next idle proof or an explicit reset-owner
-     * action, never by fence value alone. */
+     * cleared only by a proven consumption observation or an explicit
+     * reset-owner action, never by fence value alone. */
     unsigned inflight;
     /* Idle timed out: consumption is unknown.  Polling idle may prove drain,
      * but new submissions/WPTR rewrites are refused until then. */
@@ -99,16 +121,33 @@ typedef struct {
     uint32_t fault_status;
     uint32_t fault_count;
     unsigned uses_register_rptr;
+    /* Lifecycle guard.  magic/generation are written by init/program and are
+     * meaningful only together with the module live table. */
+    uint32_t magic;
+    uint32_t generation;
+    /* YUDI_GPU_RING_PROOF_*: what the read pointer observation is based on.
+     * Always REGISTER_RPTR when rb_rptr is programmed.  A shadow ring stays
+     * NONE until an owner binds a proven invalidate, and until then idle()
+     * refuses to clear the timeout/in-flight latch. */
+    uint32_t consumption_proof;
+    uint32_t invalidate_evidence; /* nonzero id behind PROOF_DEVICE_INVALIDATE */
+    unsigned idle_blocked;        /* idle calls refused for lack of proof */
+    /* Set before the first CP-init register write of this lifecycle.  One CP
+     * start per ring lifecycle; a retry needs a reset-owner retire. */
+    unsigned cp_touched;
 } YudiGpuRing;
 
 /* Zero-initialize a fresh instance before its first program() call.  Calling
- * init on an initialized/used/retained instance returns STATE without clearing
- * it; only an explicit platform reset-owner teardown may replace the object. */
+ * init on an initialized/used/retained instance, or on an address that still
+ * holds a live ring (for example after memset), returns STATE without clearing
+ * anything; only yudi_gpu_ring_retire() may start a new lifecycle. */
 int yudi_gpu_ring_init(YudiGpuRing *ring);
 
 /* Validate and program CP_RB_BASE/CNTL/RPTR_ADDR/WPTR (and optional scratch),
  * publish a zeroed fence page and read the initial read pointer.  The caller
- * must already hold the CP idle/reset and own both mappings. */
+ * must already hold the CP idle/reset and own both mappings.  A programmed ring
+ * is registered in the live table; a memset object at a live address is
+ * refused even though its bytes look fresh. */
 int yudi_gpu_ring_program(YudiGpuRing *ring, const YudiGpuRegOps *regs,
                           YudiGpuBo *ring_bo, YudiGpuBo *fence_bo,
                           const YudiGpuRingConfig *config);
@@ -139,10 +178,21 @@ int yudi_gpu_ring_write_wptr(YudiGpuRing *ring, uint32_t wptr);
 
 /* Poll RPTR == WPTR (the CP consumed every submitted word).  This is a
  * consumption proof, not a completion proof; use the timestamp fence for
- * completion.  A timeout latches timeout_latched/inflight and blocks new
- * submissions; a later idle call may still prove drain and clear both. */
+ * completion.
+ *
+ * The proof source is part of the contract: a register read pointer is a direct
+ * observation, but a shadow dword is unreadable without a proven
+ * device-to-CPU invalidate.  Without a proof the call returns
+ * YUDI_GPU_RING_BLOCKED, performs no MMIO and keeps timeout_latched/inflight.
+ * With a proof a timeout latches both and a later idle may still prove drain and
+ * clear them. */
 int yudi_gpu_ring_idle(YudiGpuRing *ring, const YudiFenceClock *clock,
                        uint32_t timeout_us);
+
+/* Bind the invalidation evidence behind a shadow read pointer.  evidence_id
+ * must be nonzero; the call only records the owner's claim and performs no
+ * cache maintenance.  Register-read rings already carry PROOF_REGISTER_RPTR. */
+int yudi_gpu_ring_bind_invalidate(YudiGpuRing *ring, uint32_t evidence_id);
 
 /* Forward a fence/completion timeout observed by the caller.  The fence has
  * no ring back-pointer, so this is explicit; it latches the same unknown-
@@ -157,6 +207,19 @@ int yudi_gpu_ring_note_fault(YudiGpuRing *ring, uint32_t fault_status);
 /* Thin IRQ adapter.  It never programs a mask and never poisons the ring. */
 int yudi_gpu_ring_irq_wait(YudiGpuRing *ring, uint32_t irq_mask,
                            uint32_t timeout_us, uint32_t *status);
+
+/* Lifecycle generation of a registered ring; zero when the object holds no
+ * live lease.  Read-only. */
+uint32_t yudi_gpu_ring_generation(const YudiGpuRing *ring);
+
+/* Retire a ring.  Reserved for an independent reset owner that has proven the
+ * CP quiescent: generation must match the value this module issued for the
+ * address, and the call performs no MMIO and no backend operation.  It zeroes
+ * the object and frees the live slot; it does not clear dma_active on the BOs,
+ * which needs its own quiesce proof.  A wiped object may be retired with the
+ * issued generation because the module still remembers it, but a guessed,
+ * stale or zero generation is STATE. */
+int yudi_gpu_ring_retire(YudiGpuRing *ring, uint32_t generation);
 
 /* PM4 type-7 header with the odd-parity fields used by the pinned msm
  * encoder.  Exposed so tests can cross-check every emitted header. */

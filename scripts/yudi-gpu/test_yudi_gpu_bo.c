@@ -53,7 +53,7 @@ static int bad_alloc(void *cookie, uint64_t bytes, uint64_t align,
 
 static void test_lifecycle(void)
 {
-    YudiGpuBo bo;
+    YudiGpuBo bo = {0};
     const YudiGpuMemOps *ops = fake_mem_init(&mem);
 
     CHECK(yudi_gpu_bo_alloc(&bo, ops, 8192, 8192,
@@ -102,7 +102,7 @@ static void test_lifecycle(void)
 
 static void test_range(void)
 {
-    YudiGpuBo bo;
+    YudiGpuBo bo = {0};
     const YudiGpuMemOps *ops = fake_mem_init(&mem);
 
     CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 0, YUDI_GPU_BO_READ) ==
@@ -117,7 +117,7 @@ static void test_range(void)
 
 static void test_invalid_arguments(void)
 {
-    YudiGpuBo bo;
+    YudiGpuBo bo = {0};
     YudiGpuMemOps bad;
     const YudiGpuMemOps *ops = fake_mem_init(&mem);
 
@@ -145,7 +145,7 @@ static void test_invalid_arguments(void)
 
 static void test_backend_failures(void)
 {
-    YudiGpuBo bo;
+    YudiGpuBo bo = {0};
     YudiGpuMemOps bad;
     const YudiGpuMemOps *ops = fake_mem_init(&mem);
 
@@ -178,8 +178,10 @@ static void test_backend_failures(void)
     CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_STATE);
     mem.fail_cache_at = 0;
 
-    /* The arena is reused; reset both backends for the next case. */
+    /* A poisoned lease is retained, so the next case needs a fresh object;
+     * alloc refuses to zero a live lease and the arena is reset too. */
     ops = fake_mem_init(&mem);
+    memset(&bo, 0, sizeof(bo));
     CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 0, YUDI_GPU_BO_READ) ==
           YUDI_GPU_BO_OK);
     CHECK(yudi_gpu_bo_map(&bo, 0x10000000u) == YUDI_GPU_BO_OK);
@@ -190,6 +192,7 @@ static void test_backend_failures(void)
     mem.fail_unmap_at = 0;
 
     ops = fake_mem_init(&mem);
+    memset(&bo, 0, sizeof(bo));
     CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 0, YUDI_GPU_BO_READ) ==
           YUDI_GPU_BO_OK);
     mem.fail_free_at = 1;
@@ -200,7 +203,8 @@ static void test_backend_failures(void)
 
 static void test_alignment_limits_and_arena(void)
 {
-    YudiGpuBo bo;
+    YudiGpuBo bo = {0};
+    YudiGpuBo second = {0};
     YudiGpuMemOps bad;
     const YudiGpuMemOps *ops = fake_mem_init(&mem);
 
@@ -262,19 +266,21 @@ static void test_alignment_limits_and_arena(void)
           YUDI_GPU_BO_IO);
     CHECK(!bo.allocated);
 
-    /* The fixed fake arena reports exhaustion as backend IO, not INVALID. */
+    /* The fixed fake arena reports exhaustion as backend IO, not INVALID.  A
+     * second object is used because a live lease is never overwritten. */
     ops = fake_mem_init(&mem);
     CHECK(yudi_gpu_bo_alloc(&bo, ops, FAKE_MEM_ARENA_BYTES, 4096,
                             YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) ==
           YUDI_GPU_BO_OK);
-    CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 4096, YUDI_GPU_BO_READ) ==
+    CHECK(yudi_gpu_bo_alloc(&second, ops, 4096, 4096, YUDI_GPU_BO_READ) ==
           YUDI_GPU_BO_IO);
-    CHECK(!bo.allocated);
+    CHECK(!second.allocated);
 }
 
 static void test_active_dma_retention(void)
 {
-    YudiGpuBo bo;
+    YudiGpuBo bo = {0};
+    YudiGpuBoQuiesce proof;
     const YudiGpuMemOps *ops = fake_mem_init(&mem);
 
     CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 0,
@@ -291,18 +297,41 @@ static void test_active_dma_retention(void)
     CHECK(bo.mapped && bo.allocated && !bo.poisoned);
     CHECK(mem.unmap_calls == 0 && mem.free_calls == 0);
 
-    /* Duplicate activation is idempotent.  Only an explicit quiesce/reset
-     * owner may clear it; fence completion alone must not do so. */
-    CHECK(yudi_gpu_bo_set_dma_active(&bo, 1) == YUDI_GPU_BO_OK);
-    CHECK(yudi_gpu_bo_set_dma_active(&bo, 0) == YUDI_GPU_BO_OK);
+    /* The plain setter cannot clear device-DMA ownership: that is the exact
+     * step that would free a BO the ring still references. */
+    CHECK(yudi_gpu_bo_set_dma_active(&bo, 0) == YUDI_GPU_BO_STATE);
+    CHECK(bo.dma_active);
+
+    /* A quiesce proof for another lease generation is stale and refused. */
+    memset(&proof, 0, sizeof(proof));
+    proof.owner_kind = YUDI_GPU_BO_QUIESCE_RESET_OWNER;
+    proof.evidence_id = 1;
+    proof.lease_tag = bo.lease_tag + 1u;
+    CHECK(yudi_gpu_bo_clear_dma_active(&bo, &proof) == YUDI_GPU_BO_STATE);
+    CHECK(bo.dma_active);
+
+    /* Missing kind/evidence is INVALID, not a silent clear. */
+    proof.lease_tag = bo.lease_tag;
+    proof.owner_kind = YUDI_GPU_BO_QUIESCE_NONE;
+    CHECK(yudi_gpu_bo_clear_dma_active(&bo, &proof) == YUDI_GPU_BO_INVALID);
+    proof.owner_kind = YUDI_GPU_BO_QUIESCE_RESET_OWNER;
+    proof.evidence_id = 0;
+    CHECK(yudi_gpu_bo_clear_dma_active(&bo, &proof) == YUDI_GPU_BO_INVALID);
+    CHECK(bo.dma_active);
+    CHECK(yudi_gpu_bo_clear_dma_active(&bo, 0) == YUDI_GPU_BO_INVALID);
+
+    /* Only the matching reset-owner proof releases the retention. */
+    proof.evidence_id = 7;
+    CHECK(yudi_gpu_bo_clear_dma_active(&bo, &proof) == YUDI_GPU_BO_OK);
     CHECK(!bo.dma_active);
     CHECK(yudi_gpu_bo_unmap(&bo) == YUDI_GPU_BO_OK);
     CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_OK);
     CHECK(mem.free_calls == 1);
 
-    /* A failed cache operation also retains the BO and cannot be cleared by
-     * merely clearing the active flag. */
+    /* A failed cache operation also retains the BO; a quiesce proof cannot
+     * clear the poison and the lease stays retained. */
     ops = fake_mem_init(&mem);
+    memset(&bo, 0, sizeof(bo));
     CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 0, YUDI_GPU_BO_READ) ==
           YUDI_GPU_BO_OK);
     CHECK(yudi_gpu_bo_map(&bo, 0x20000000u) == YUDI_GPU_BO_OK);
@@ -311,8 +340,89 @@ static void test_active_dma_retention(void)
           YUDI_GPU_BO_IO);
     mem.fail_cache_at = 0;
     CHECK(yudi_gpu_bo_set_dma_active(&bo, 0) == YUDI_GPU_BO_STATE);
+    proof.lease_tag = bo.lease_tag;
+    CHECK(yudi_gpu_bo_clear_dma_active(&bo, &proof) == YUDI_GPU_BO_STATE);
     CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_STATE);
     CHECK(mem.free_calls == 0);
+}
+
+static void test_lease_generation(void)
+{
+    YudiGpuBo bo = {0};
+    uint32_t first;
+    const YudiGpuMemOps *ops = fake_mem_init(&mem);
+
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 0, YUDI_GPU_BO_READ) ==
+          YUDI_GPU_BO_OK);
+    first = bo.lease_tag;
+    CHECK(first != 0);
+    CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_OK);
+    CHECK(bo.lease_tag == 0);
+
+    /* Reusing the object must not reproduce the previous generation. */
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 0, YUDI_GPU_BO_READ) ==
+          YUDI_GPU_BO_OK);
+    CHECK(bo.lease_tag != 0 && bo.lease_tag != first);
+    CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_OK);
+
+    /* Allocating over a live lease is refused without touching it: zeroing it
+     * would orphan the mapping and lose the retained allocation. */
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 0, YUDI_GPU_BO_READ) ==
+          YUDI_GPU_BO_OK);
+    first = bo.lease_tag;
+    CHECK(yudi_gpu_bo_map(&bo, 0x10000000u) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, 8192, 0, YUDI_GPU_BO_READ) ==
+          YUDI_GPU_BO_STATE);
+    CHECK(bo.allocated && bo.mapped && bo.lease_tag == first);
+    CHECK(bo.iova == 0x10000000u && bo.allocation.bytes == 4096);
+    CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_OK);
+}
+
+static void test_map_owner_gate(void)
+{
+    YudiGpuBo bo = {0};
+    const YudiGpuMemOps *ops = fake_mem_init(&mem);
+
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 0,
+                            YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) ==
+          YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_bind_owner(&bo, YUDI_GPU_BO_OWNER_NONE) ==
+          YUDI_GPU_BO_INVALID);
+    CHECK(yudi_gpu_bo_bind_owner(&bo, YUDI_GPU_BO_OWNER_ADAPTER) ==
+          YUDI_GPU_BO_OK);
+    CHECK(bo.map_owner == YUDI_GPU_BO_OWNER_ADAPTER);
+
+    /* An ordinary caller cannot program an IOVA for a claimed lease, and the
+     * refusal is visible without changing the lease. */
+    CHECK(yudi_gpu_bo_map(&bo, 0x10000000u) == YUDI_GPU_BO_STATE);
+    CHECK(!bo.mapped && bo.map_refused == 1 && mem.map_calls == 0);
+    CHECK(yudi_gpu_bo_map(&bo, 0x10000000u) == YUDI_GPU_BO_STATE);
+    CHECK(bo.map_refused == 2 && mem.map_calls == 0);
+
+    /* Only the recorded owner value may map; a wrong owner is refused. */
+    CHECK(yudi_gpu_bo_map_owned(&bo, 0x10000000u, UINT32_C(0x1234)) ==
+          YUDI_GPU_BO_STATE);
+    CHECK(yudi_gpu_bo_map_owned(&bo, 0x10000000u, YUDI_GPU_BO_OWNER_NONE) ==
+          YUDI_GPU_BO_STATE);
+    CHECK(!bo.mapped && mem.map_calls == 0);
+    CHECK(yudi_gpu_bo_map_owned(&bo, 0x10000000u,
+                                YUDI_GPU_BO_OWNER_ADAPTER) == YUDI_GPU_BO_OK);
+    CHECK(bo.mapped && mem.map_calls == 1);
+
+    /* The owner path has a legal exit: unmap then release. */
+    CHECK(yudi_gpu_bo_unmap(&bo) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_OK);
+
+    /* Claiming after a mapping is refused: the claim would retroactively
+     * change the rules for an existing device mapping. */
+    memset(&bo, 0, sizeof(bo));
+    CHECK(yudi_gpu_bo_alloc(&bo, ops, 4096, 0, YUDI_GPU_BO_READ) ==
+          YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_map(&bo, 0x20000000u) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_bind_owner(&bo, YUDI_GPU_BO_OWNER_ADAPTER) ==
+          YUDI_GPU_BO_STATE);
+    CHECK(bo.map_owner == YUDI_GPU_BO_OWNER_NONE);
+    CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_OK);
 }
 
 int main(void)
@@ -322,6 +432,8 @@ int main(void)
     test_invalid_arguments();
     test_alignment_limits_and_arena();
     test_active_dma_retention();
+    test_lease_generation();
+    test_map_owner_gate();
     test_backend_failures();
 
     if (failures) {

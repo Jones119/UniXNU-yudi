@@ -1,6 +1,19 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 #include "yudi_gpu_bo.h"
 
+/* Lease generations are unique per successful alloc.  The host model is
+ * single-threaded and does not allocate, so a plain counter is enough; a real
+ * backend must use its own monotonic source.  Zero is reserved for "no lease".
+ */
+static uint32_t bo_lease_counter;
+
+static uint32_t bo_next_lease_tag(void)
+{
+    ++bo_lease_counter;
+    if (bo_lease_counter == 0) ++bo_lease_counter;
+    return bo_lease_counter;
+}
+
 static void zero_bytes(void *p, size_t n)
 {
     uint8_t *b = (uint8_t *)p;
@@ -37,8 +50,9 @@ int yudi_gpu_bo_alloc(YudiGpuBo *bo, const YudiGpuMemOps *ops, uint64_t bytes,
     const uint64_t requested = bytes;
     int status;
 
+    /* Validate every input before the object is touched: a refused call must
+     * leave a live lease, its generation and any retention evidence intact. */
     if (!bo) return YUDI_GPU_BO_INVALID;
-    zero_bytes(bo, sizeof(*bo));
     if (!ops || !ops->alloc || !ops->free || !ops->map || !ops->unmap ||
         !ops->cache_sync)
         return YUDI_GPU_BO_INVALID;
@@ -51,6 +65,9 @@ int yudi_gpu_bo_alloc(YudiGpuBo *bo, const YudiGpuMemOps *ops, uint64_t bytes,
     if (align < 4 || align > YUDI_GPU_BO_MAX_ALIGN ||
         !is_power_of_two(align))
         return YUDI_GPU_BO_INVALID;
+    /* Zeroing a live lease here would orphan its mapping and lose the retained
+     * allocation; the object must be released first. */
+    if (bo->allocated || bo->ops) return YUDI_GPU_BO_STATE;
 
     zero_bytes(&allocation, sizeof(allocation));
     status = ops->alloc(ops->cookie, requested, align, flags, &allocation);
@@ -70,14 +87,27 @@ int yudi_gpu_bo_alloc(YudiGpuBo *bo, const YudiGpuMemOps *ops, uint64_t bytes,
         return YUDI_GPU_BO_IO;
     }
 
+    zero_bytes(bo, sizeof(*bo));
     bo->ops = ops;
     bo->allocation = allocation;
     bo->flags = flags;
+    bo->lease_tag = bo_next_lease_tag();
     bo->allocated = 1;
     return YUDI_GPU_BO_OK;
 }
 
-int yudi_gpu_bo_map(YudiGpuBo *bo, uint64_t iova)
+int yudi_gpu_bo_bind_owner(YudiGpuBo *bo, uint32_t owner)
+{
+    if (!bo || !bo->allocated || bo->poisoned) return YUDI_GPU_BO_STATE;
+    if (owner == YUDI_GPU_BO_OWNER_NONE) return YUDI_GPU_BO_INVALID;
+    if (bo->mapped) return YUDI_GPU_BO_STATE;
+    if (bo->map_owner != YUDI_GPU_BO_OWNER_NONE && bo->map_owner != owner)
+        return YUDI_GPU_BO_STATE;
+    bo->map_owner = owner;
+    return YUDI_GPU_BO_OK;
+}
+
+static int bo_map(YudiGpuBo *bo, uint64_t iova)
 {
     uint64_t mapped;
     int status;
@@ -99,6 +129,28 @@ int yudi_gpu_bo_map(YudiGpuBo *bo, uint64_t iova)
     bo->mapped_bytes = mapped;
     bo->mapped = 1;
     return YUDI_GPU_BO_OK;
+}
+
+int yudi_gpu_bo_map(YudiGpuBo *bo, uint64_t iova)
+{
+    if (!bo || !bo->allocated || bo->poisoned)
+        return YUDI_GPU_BO_STATE;
+    /* A claimed lease belongs to an owner that has not proven its IOVA domain.
+     * Refuse before the backend sees anything and leave a visible trace. */
+    if (bo->map_owner != YUDI_GPU_BO_OWNER_NONE) {
+        if (bo->map_refused != UINT32_MAX) ++bo->map_refused;
+        return YUDI_GPU_BO_STATE;
+    }
+    return bo_map(bo, iova);
+}
+
+int yudi_gpu_bo_map_owned(YudiGpuBo *bo, uint64_t iova, uint32_t owner)
+{
+    if (!bo || !bo->allocated || bo->poisoned)
+        return YUDI_GPU_BO_STATE;
+    if (owner == YUDI_GPU_BO_OWNER_NONE || owner != bo->map_owner)
+        return YUDI_GPU_BO_STATE;
+    return bo_map(bo, iova);
 }
 
 int yudi_gpu_bo_unmap(YudiGpuBo *bo)
@@ -139,9 +191,26 @@ int yudi_gpu_bo_cache_sync(YudiGpuBo *bo, uint64_t offset, uint64_t bytes,
 int yudi_gpu_bo_set_dma_active(YudiGpuBo *bo, unsigned active)
 {
     if (!bo || !bo->allocated) return YUDI_GPU_BO_STATE;
-    if (bo->poisoned && !active) return YUDI_GPU_BO_STATE;
-    if (active && !bo->mapped) return YUDI_GPU_BO_STATE;
-    bo->dma_active = active ? 1u : 0u;
+    /* Clearing is an owner decision: a plain setter could retire the retention
+     * record of a BO that a ring still references. */
+    if (!active) return YUDI_GPU_BO_STATE;
+    if (bo->poisoned || !bo->mapped) return YUDI_GPU_BO_STATE;
+    bo->dma_active = 1u;
+    return YUDI_GPU_BO_OK;
+}
+
+int yudi_gpu_bo_clear_dma_active(YudiGpuBo *bo, const YudiGpuBoQuiesce *proof)
+{
+    if (!bo || !bo->allocated) return YUDI_GPU_BO_STATE;
+    if (!proof) return YUDI_GPU_BO_INVALID;
+    if (proof->owner_kind != YUDI_GPU_BO_QUIESCE_RESET_OWNER ||
+        proof->evidence_id == 0)
+        return YUDI_GPU_BO_INVALID;
+    /* A proof captured for an earlier lease must not clear this one. */
+    if (proof->lease_tag == 0 || proof->lease_tag != bo->lease_tag)
+        return YUDI_GPU_BO_STATE;
+    if (bo->poisoned) return YUDI_GPU_BO_STATE;
+    bo->dma_active = 0;
     return YUDI_GPU_BO_OK;
 }
 

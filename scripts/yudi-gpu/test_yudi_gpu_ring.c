@@ -35,6 +35,19 @@ static void default_config(YudiGpuRingConfig *config)
     config->fence_irq_bit = 31;
 }
 
+/* A test scenario recycle is a reset-owner teardown: the CP is assumed idle
+ * and the ring is retired before the object is reused at the same address.
+ * Nothing else clears the live-table slot, so this also proves that a plain
+ * memset() cannot restart a lifecycle. */
+static void ring_recycle(YudiGpuRing *ring)
+{
+    uint32_t generation = yudi_gpu_ring_generation(ring);
+
+    if (generation)
+        CHECK(yudi_gpu_ring_retire(ring, generation) == YUDI_GPU_RING_OK);
+    memset(ring, 0, sizeof(*ring));
+}
+
 static int setup(YudiGpuBo *ring_bo, YudiGpuBo *fence_bo, YudiGpuRing *ring,
                  YudiGpuRingConfig *config, uint32_t rb_rptr)
 {
@@ -44,8 +57,12 @@ static int setup(YudiGpuBo *ring_bo, YudiGpuBo *fence_bo, YudiGpuRing *ring,
     default_config(config);
     config->rb_rptr = rb_rptr;
     /* Test setup starts a fresh object/scenario; it is not fault recovery. */
-    memset(ring, 0, sizeof(*ring));
+    ring_recycle(ring);
     CHECK(yudi_gpu_ring_init(ring) == YUDI_GPU_RING_OK);
+    /* A fresh BO object is required before its first alloc: alloc refuses to
+     * zero a live lease, so a recycled stack slot must be cleared explicitly. */
+    memset(ring_bo, 0, sizeof(*ring_bo));
+    memset(fence_bo, 0, sizeof(*fence_bo));
     if (yudi_gpu_bo_alloc(ring_bo, ops, 8192, 8192,
                           YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) !=
         YUDI_GPU_BO_OK)
@@ -63,7 +80,7 @@ static int setup(YudiGpuBo *ring_bo, YudiGpuBo *fence_bo, YudiGpuRing *ring,
 
 static void test_program_and_submit(void)
 {
-    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuBo ring_bo = {0}, fence_bo = {0};
     YudiGpuRing ring;
     YudiGpuRingConfig config;
     YudiFence fence;
@@ -113,11 +130,12 @@ static void test_program_and_submit(void)
     CHECK(*fake_bo_word(&ring_bo, 36) == yudi_gpu_pm4_type7(0x3f, 3));
     CHECK(*fake_bo_word(&ring_bo, 52) == yudi_gpu_pm4_type7(0x46, 4));
     CHECK(*fake_bo_word(&ring_bo, 68) == 2);
+    ring_recycle(&ring);
 }
 
 static void test_wrap_and_capacity(void)
 {
-    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuBo ring_bo = {0}, fence_bo = {0};
     YudiGpuRing ring;
     YudiGpuRingConfig config;
     uint32_t fence_value = 0;
@@ -144,11 +162,12 @@ static void test_wrap_and_capacity(void)
           YUDI_GPU_RING_CAPACITY);
     CHECK(!ring.poisoned);
     CHECK(regs.words[0x807] == 0);
+    ring_recycle(&ring);
 }
 
 static void test_rptr_sources_and_errors(void)
 {
-    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuBo ring_bo = {0}, fence_bo = {0};
     YudiGpuRing ring;
     YudiGpuRingConfig config;
     uint32_t rptr = 0, fence_value = 0;
@@ -177,11 +196,12 @@ static void test_rptr_sources_and_errors(void)
     regs.fail_write_at = 0;
     CHECK(yudi_gpu_ring_submit_ib(&ring, 0x30000000u, 4, &fence_value) ==
           YUDI_GPU_RING_STATE);
+    ring_recycle(&ring);
 }
 
 static void test_idle_and_irq(void)
 {
-    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuBo ring_bo = {0}, fence_bo = {0};
     YudiGpuRing ring;
     YudiGpuRingConfig config;
     FakeClock clock;
@@ -208,20 +228,24 @@ static void test_idle_and_irq(void)
     CHECK(yudi_gpu_ring_irq_wait(&ring, 0x10, 100, &status) ==
           YUDI_GPU_RING_IO);
     CHECK(!ring.poisoned);
+    ring_recycle(&ring);
 }
 
 static void test_invalid_program(void)
 {
-    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuBo ring_bo = {0}, fence_bo = {0};
     YudiGpuRing ring;
     YudiGpuRingConfig config;
     const YudiGpuMemOps *ops = fake_mem_init(&mem);
     const YudiGpuRegOps *rops = fake_regs_init(&regs);
 
     default_config(&config);
-    /* program() requires a zero-initialized fresh instance; an uninitialized
-     * local would make the rejection depend on stack garbage. */
-    memset(&ring, 0, sizeof(ring));
+    /* program() accepts a zero-initialized object that never held a lifecycle;
+     * an uninitialized local would make the rejection depend on stack garbage.
+     * ring_recycle() retires any previous lifecycle at this address. */
+    ring_recycle(&ring);
+    memset(&ring_bo, 0, sizeof(ring_bo));
+    memset(&fence_bo, 0, sizeof(fence_bo));
     CHECK(yudi_gpu_bo_alloc(&ring_bo, ops, 8192, 8192,
                             YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) ==
           YUDI_GPU_BO_OK);
@@ -247,28 +271,28 @@ static void test_invalid_program(void)
     CHECK(yudi_gpu_ring_program(&ring, rops, &ring_bo, &fence_bo, &config) ==
           YUDI_GPU_RING_OK);
     CHECK(regs.writes > 0);
+    ring_recycle(&ring);
 }
 
 static void test_alias_rejection(void)
 {
-    YudiGpuBo ring_bo, fence_bo, alias_bo;
-    YudiGpuRing ring;
+    YudiGpuBo ring_bo = {0}, fence_bo = {0}, alias_bo = {0};
+    YudiGpuRing ring, probe;
     YudiGpuRingConfig config;
     const YudiGpuRegOps *rops;
 
     CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
           YUDI_GPU_RING_OK);
     /* Programming retains both BOs until an explicit quiesce owner clears
-     * DMA ownership; the alias cases therefore use a fresh ring object. */
+     * DMA ownership.  The alias classifications therefore run on a separate
+     * fresh object that is never registered, leaving the live ring intact. */
     rops = ring.regs;
-    /* Use a structurally fresh ring object for each alias classification;
-     * this is not a fault/active recovery operation. */
-    memset(&ring, 0, sizeof(ring));
-    CHECK(yudi_gpu_ring_init(&ring) == YUDI_GPU_RING_OK);
+    ring_recycle(&probe);
+    CHECK(yudi_gpu_ring_init(&probe) == YUDI_GPU_RING_OK);
     *fake_bo_word(&ring_bo, 0) = 0xdeadbeefu;
 
     /* Same BO must be rejected before the fence page is zeroed. */
-    CHECK(yudi_gpu_ring_program(&ring, rops, &ring_bo, &ring_bo, &config) ==
+    CHECK(yudi_gpu_ring_program(&probe, rops, &ring_bo, &ring_bo, &config) ==
           YUDI_GPU_RING_ALIAS);
     CHECK(*fake_bo_word(&ring_bo, 0) == 0xdeadbeefu);
 
@@ -277,23 +301,26 @@ static void test_alias_rejection(void)
                             YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) ==
           YUDI_GPU_BO_OK);
     CHECK(yudi_gpu_bo_map(&alias_bo, ring_bo.iova) == YUDI_GPU_BO_OK);
-    CHECK(yudi_gpu_ring_program(&ring, rops, &ring_bo, &alias_bo, &config) ==
+    CHECK(yudi_gpu_ring_program(&probe, rops, &ring_bo, &alias_bo, &config) ==
           YUDI_GPU_RING_ALIAS);
     CHECK(*fake_bo_word(&ring_bo, 0) == 0xdeadbeefu);
     CHECK(yudi_gpu_bo_unmap(&alias_bo) == YUDI_GPU_BO_OK);
     CHECK(yudi_gpu_bo_release(&alias_bo) == YUDI_GPU_BO_OK);
 
     /* A partially overlapping fence range is also an alias. */
+    memset(&alias_bo, 0, sizeof(alias_bo));
     CHECK(yudi_gpu_bo_alloc(&alias_bo, ring_bo.ops, 4096, 0,
                             YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) ==
           YUDI_GPU_BO_OK);
     CHECK(yudi_gpu_bo_map(&alias_bo, ring_bo.iova + 0x1000u) ==
           YUDI_GPU_BO_OK);
-    CHECK(yudi_gpu_ring_program(&ring, rops, &ring_bo, &alias_bo, &config) ==
+    CHECK(yudi_gpu_ring_program(&probe, rops, &ring_bo, &alias_bo, &config) ==
           YUDI_GPU_RING_ALIAS);
     CHECK(*fake_bo_word(&ring_bo, 0) == 0xdeadbeefu);
     CHECK(yudi_gpu_bo_unmap(&alias_bo) == YUDI_GPU_BO_OK);
     CHECK(yudi_gpu_bo_release(&alias_bo) == YUDI_GPU_BO_OK);
+    ring_recycle(&probe);
+    ring_recycle(&ring);
 }
 
 static void test_pm4_vectors(void)
@@ -307,7 +334,7 @@ static void test_pm4_vectors(void)
 
 static void test_unfenced_submit(void)
 {
-    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuBo ring_bo = {0}, fence_bo = {0};
     YudiGpuRing ring;
     YudiGpuRingConfig config;
     FakeClock clock;
@@ -328,14 +355,16 @@ static void test_unfenced_submit(void)
     regs.words[0x806] = 2;
     fake_clock_init(&clock, 1);
     CHECK(yudi_gpu_ring_idle(&ring, &clock.ops, 100) == YUDI_GPU_RING_OK);
+    ring_recycle(&ring);
 }
 
 static void test_known_ib_chain(void)
 {
-    YudiGpuBo ring_bo, fence_bo, ib_bo;
+    YudiGpuBo ring_bo = {0}, fence_bo = {0}, ib_bo = {0};
     YudiGpuRing ring;
     YudiGpuRingConfig config;
     YudiFence fence;
+    YudiGpuBoQuiesce proof;
     FakeClock clock;
     uint32_t seq = 0, observed = 0;
     const uint32_t known[] = { 0x70100001u, 0xdeadbeefu };
@@ -378,14 +407,21 @@ static void test_known_ib_chain(void)
     regs.words[0x806] = ring.next;
     fake_clock_init(&clock, 1);
     CHECK(yudi_gpu_ring_idle(&ring, &clock.ops, 100) == YUDI_GPU_RING_OK);
-    CHECK(yudi_gpu_bo_set_dma_active(&ib_bo, 0) == YUDI_GPU_BO_OK);
+    /* Only a reset-owner quiesce proof may clear device-DMA ownership. */
+    CHECK(yudi_gpu_bo_set_dma_active(&ib_bo, 0) == YUDI_GPU_BO_STATE);
+    memset(&proof, 0, sizeof(proof));
+    proof.owner_kind = YUDI_GPU_BO_QUIESCE_RESET_OWNER;
+    proof.evidence_id = 0x33;
+    proof.lease_tag = ib_bo.lease_tag;
+    CHECK(yudi_gpu_bo_clear_dma_active(&ib_bo, &proof) == YUDI_GPU_BO_OK);
     CHECK(yudi_gpu_bo_unmap(&ib_bo) == YUDI_GPU_BO_OK);
     CHECK(yudi_gpu_bo_release(&ib_bo) == YUDI_GPU_BO_OK);
+    ring_recycle(&ring);
 }
 
 static void test_failure_retention_and_duplicate_submit(void)
 {
-    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuBo ring_bo = {0}, fence_bo = {0};
     YudiGpuRing ring;
     YudiGpuRingConfig config;
     uint32_t seq = 0, rptr = 0;
@@ -451,11 +487,12 @@ static void test_failure_retention_and_duplicate_submit(void)
     CHECK(regs.writes == writes_after_failure);
     CHECK(regs.words[0x807] == 7);
     CHECK(ring.rptr_shadow == 0);
+    ring_recycle(&ring);
 }
 
 static void test_idle_timeout_latches_inflight(void)
 {
-    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuBo ring_bo = {0}, fence_bo = {0};
     YudiGpuRing ring;
     YudiGpuRingConfig config;
     FakeClock clock;
@@ -488,11 +525,12 @@ static void test_idle_timeout_latches_inflight(void)
     fake_clock_init(&clock, 1);
     CHECK(yudi_gpu_ring_idle(&ring, &clock.ops, 100) == YUDI_GPU_RING_OK);
     CHECK(!ring.inflight);
+    ring_recycle(&ring);
 }
 
 static void test_fence_timeout_latches_ring(void)
 {
-    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuBo ring_bo = {0}, fence_bo = {0};
     YudiGpuRing ring;
     YudiGpuRingConfig config;
     YudiFence fence;
@@ -527,11 +565,12 @@ static void test_fence_timeout_latches_ring(void)
     fake_clock_init(&clock, 1);
     CHECK(yudi_gpu_ring_idle(&ring, &clock.ops, 100) == YUDI_GPU_RING_OK);
     CHECK(!ring.timeout_latched && !ring.inflight);
+    ring_recycle(&ring);
 }
 
 static void test_smmu_fault_latches_retention(void)
 {
-    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuBo ring_bo = {0}, fence_bo = {0};
     YudiGpuRing ring;
     YudiGpuRingConfig config;
     uint32_t seq = 0;
@@ -564,11 +603,12 @@ static void test_smmu_fault_latches_retention(void)
     CHECK(yudi_gpu_bo_release(&ring_bo) == YUDI_GPU_BO_STATE);
     CHECK(yudi_gpu_bo_release(&fence_bo) == YUDI_GPU_BO_STATE);
     CHECK(mem.unmap_calls == 0 && mem.free_calls == 0);
+    ring_recycle(&ring);
 }
 
 static void test_reinit_and_active_bo_cannot_bypass_retention(void)
 {
-    YudiGpuBo ring_bo, fence_bo;
+    YudiGpuBo ring_bo = {0}, fence_bo = {0};
     YudiGpuRing ring, replacement;
     YudiGpuRingConfig config;
     uint32_t seq = 0;
@@ -584,7 +624,7 @@ static void test_reinit_and_active_bo_cannot_bypass_retention(void)
     CHECK(yudi_gpu_ring_init(&ring) == YUDI_GPU_RING_STATE);
     CHECK(ring.poisoned && ring.fault_status == 0xabcdef01u &&
           ring.fault_count == 1 && ring.programmed);
-    memset(&replacement, 0, sizeof(replacement));
+    ring_recycle(&replacement);
     CHECK(yudi_gpu_ring_init(&replacement) == YUDI_GPU_RING_OK);
     CHECK(yudi_gpu_ring_program(&replacement, &regs.ops, &ring_bo, &fence_bo,
                                 &config) == YUDI_GPU_RING_STATE);
@@ -612,7 +652,7 @@ static void test_reinit_and_active_bo_cannot_bypass_retention(void)
     CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
           YUDI_GPU_RING_OK);
     CHECK(yudi_gpu_bo_set_dma_active(&ring_bo, 1) == YUDI_GPU_BO_OK);
-    memset(&replacement, 0, sizeof(replacement));
+    ring_recycle(&replacement);
     CHECK(yudi_gpu_ring_init(&replacement) == YUDI_GPU_RING_OK);
     writes = regs.writes;
     CHECK(yudi_gpu_ring_program(&replacement, &regs.ops, &ring_bo, &fence_bo,
@@ -625,6 +665,172 @@ static void test_reinit_and_active_bo_cannot_bypass_retention(void)
     CHECK(yudi_gpu_ring_note_fault(&ring, 0x12345678u) == YUDI_GPU_RING_OK);
     CHECK(ring.fault_count == UINT32_MAX &&
           ring.fault_status == 0xdeadbeefu);
+    ring_recycle(&replacement);
+    ring_recycle(&ring);
+}
+
+static void test_shadow_idle_needs_consumption_proof(void)
+{
+    YudiGpuBo ring_bo = {0}, fence_bo = {0};
+    YudiGpuRing ring;
+    YudiGpuRingConfig config;
+    FakeClock clock;
+    uint32_t seq = 0;
+    unsigned invalidates;
+
+    /* A shadow read pointer is only evidence of CP consumption when the
+     * platform has a proven device-to-CPU invalidate. */
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0) == YUDI_GPU_RING_OK);
+    CHECK(ring.consumption_proof == YUDI_GPU_RING_PROOF_NONE);
+    CHECK(yudi_gpu_ring_submit_ib(&ring, 0x30000000u, 4, &seq) ==
+          YUDI_GPU_RING_OK);
+    CHECK(ring.inflight);
+
+    /* RPTR already equals next, but the observation is untrustworthy: idle is
+     * BLOCKED, performs no cache maintenance and keeps every latch. */
+    *fake_bo_word(&fence_bo, 0) = ring.next;
+    invalidates = mem.cache_invalidate;
+    fake_clock_init(&clock, 1);
+    CHECK(yudi_gpu_ring_idle(&ring, &clock.ops, 100) ==
+          YUDI_GPU_RING_BLOCKED);
+    CHECK(clock.calls == 0);
+    CHECK(mem.cache_invalidate == invalidates);
+    CHECK(ring.inflight && !ring.poisoned);
+    CHECK(ring.idle_blocked == 1);
+    CHECK(ring.submissions == 1);
+
+    /* Binding requires a nonzero evidence id and a programmed shadow ring. */
+    CHECK(yudi_gpu_ring_bind_invalidate(&ring, 0) == YUDI_GPU_RING_INVALID);
+    CHECK(ring.consumption_proof == YUDI_GPU_RING_PROOF_NONE);
+    CHECK(yudi_gpu_ring_bind_invalidate(&ring, 0x51) == YUDI_GPU_RING_OK);
+    CHECK(ring.consumption_proof == YUDI_GPU_RING_PROOF_DEVICE_INVALIDATE);
+    CHECK(ring.invalidate_evidence == 0x51);
+    /* Re-binding a different id would rewrite evidence; only the same id is
+     * accepted again. */
+    CHECK(yudi_gpu_ring_bind_invalidate(&ring, 0x52) == YUDI_GPU_RING_STATE);
+    CHECK(yudi_gpu_ring_bind_invalidate(&ring, 0x51) == YUDI_GPU_RING_OK);
+
+    fake_clock_init(&clock, 1);
+    CHECK(yudi_gpu_ring_idle(&ring, &clock.ops, 100) == YUDI_GPU_RING_OK);
+    CHECK(!ring.inflight && !ring.timeout_latched);
+    CHECK(mem.cache_invalidate > invalidates);
+
+    /* A register-read ring carries its proof without any binding, and binding
+     * is refused there because there is nothing to invalidate. */
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
+          YUDI_GPU_RING_OK);
+    CHECK(ring.consumption_proof == YUDI_GPU_RING_PROOF_REGISTER_RPTR);
+    CHECK(yudi_gpu_ring_bind_invalidate(&ring, 0x53) == YUDI_GPU_RING_STATE);
+    ring_recycle(&ring);
+}
+
+static void test_lifecycle_generation_guard(void)
+{
+    YudiGpuBo ring_bo = {0}, fence_bo = {0};
+    YudiGpuRing ring;
+    YudiGpuRingConfig config;
+    uint32_t generation;
+    uint32_t seq = 0;
+    unsigned writes;
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
+          YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_submit_ib(&ring, 0x30000000u, 4, &seq) ==
+          YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_note_fault(&ring, 0x11u) == YUDI_GPU_RING_OK);
+    generation = yudi_gpu_ring_generation(&ring);
+    CHECK(generation != 0);
+    writes = regs.writes;
+
+    /* memset() zeroes the struct but not the live slot: the address cannot be
+     * re-initialized, so the retained fault cannot be discarded by wiping. */
+    memset(&ring, 0, sizeof(ring));
+    CHECK(yudi_gpu_ring_generation(&ring) == 0);
+    CHECK(yudi_gpu_ring_init(&ring) == YUDI_GPU_RING_STATE);
+    CHECK(yudi_gpu_ring_program(&ring, &regs.ops, &ring_bo, &fence_bo,
+                                &config) == YUDI_GPU_RING_STATE);
+    CHECK(regs.writes == writes);
+    CHECK(!ring.programmed);
+
+    /* A retire with the wrong or a zero generation is refused. */
+    CHECK(yudi_gpu_ring_retire(&ring, 0) == YUDI_GPU_RING_STATE);
+    CHECK(yudi_gpu_ring_retire(&ring, generation + 1u) ==
+          YUDI_GPU_RING_STATE);
+    /* Nothing was retired, so the slot is still occupied. */
+    CHECK(yudi_gpu_ring_init(&ring) == YUDI_GPU_RING_STATE);
+
+    /* Only the generation this module issued lets the reset owner reclaim the
+     * wiped address; the caller cannot restart it on its own. */
+    CHECK(yudi_gpu_ring_retire(&ring, generation) == YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_init(&ring) == YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_generation(&ring) != generation);
+    ring_recycle(&ring);
+}
+
+static void test_retire_starts_a_new_lifecycle(void)
+{
+    YudiGpuBo ring_bo = {0}, fence_bo = {0};
+    YudiGpuRing ring;
+    YudiGpuRingConfig config;
+    uint32_t generation;
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
+          YUDI_GPU_RING_OK);
+    generation = yudi_gpu_ring_generation(&ring);
+    CHECK(generation != 0);
+
+    /* The reset owner retires, then starts a fresh lifecycle with fresh BOs;
+     * the generation must not repeat. */
+    CHECK(yudi_gpu_ring_retire(&ring, generation) == YUDI_GPU_RING_OK);
+    CHECK(!ring.programmed && ring.magic == 0 && ring.generation == 0);
+    CHECK(yudi_gpu_ring_generation(&ring) == 0);
+    CHECK(yudi_gpu_ring_retire(&ring, generation) == YUDI_GPU_RING_STATE);
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
+          YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_generation(&ring) != 0);
+    CHECK(yudi_gpu_ring_generation(&ring) != generation);
+    CHECK(yudi_gpu_ring_retire(&ring, generation) == YUDI_GPU_RING_STATE);
+    ring_recycle(&ring);
+}
+
+static void test_released_backing_is_refused(void)
+{
+    YudiGpuBo ring_bo = {0}, fence_bo = {0};
+    YudiGpuRing ring;
+    YudiGpuRingConfig config;
+    uint32_t seq = 0;
+    unsigned writes;
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
+          YUDI_GPU_RING_OK);
+    writes = regs.writes;
+
+    /* Out-of-contract field tampering: clearing dma_active directly and
+     * releasing the BO leaves the ring pointing at zeroed backing.  The next
+     * submit must refuse instead of writing through allocation.cpu == NULL.
+     * ASan/UBSan would abort if the guard were missing. */
+    ring_bo.dma_active = 0;
+    CHECK(yudi_gpu_bo_unmap(&ring_bo) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_release(&ring_bo) == YUDI_GPU_BO_OK);
+    CHECK(ring_bo.allocation.cpu == 0);
+    CHECK(yudi_gpu_ring_submit_ib(&ring, 0x30000000u, 4, &seq) ==
+          YUDI_GPU_RING_STATE);
+    CHECK(seq == 0 && ring.poisoned && ring.submissions == 0);
+    CHECK(yudi_gpu_ring_write_wptr(&ring, 0) == YUDI_GPU_RING_STATE);
+    CHECK(yudi_gpu_ring_idle(&ring, 0, 0) == YUDI_GPU_RING_STATE);
+    CHECK(regs.writes == writes);
+
+    /* The same holds when only the fence page is gone. */
+    CHECK(setup(&ring_bo, &fence_bo, &ring, &config, 0x806) ==
+          YUDI_GPU_RING_OK);
+    fence_bo.dma_active = 0;
+    CHECK(yudi_gpu_bo_unmap(&fence_bo) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_release(&fence_bo) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_ring_submit_ib(&ring, 0x30000000u, 4, &seq) ==
+          YUDI_GPU_RING_STATE);
+    CHECK(ring.poisoned && seq == 0);
+    ring_recycle(&ring);
 }
 
 int main(void)
@@ -643,6 +849,10 @@ int main(void)
     test_pm4_vectors();
     test_unfenced_submit();
     test_known_ib_chain();
+    test_shadow_idle_needs_consumption_proof();
+    test_lifecycle_generation_guard();
+    test_retire_starts_a_new_lifecycle();
+    test_released_backing_is_refused();
 
     if (failures) {
         printf("test-yudi-gpu-ring: %d failure(s)\n", failures);

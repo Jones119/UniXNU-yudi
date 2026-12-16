@@ -3,10 +3,29 @@
 
 #define YUDI_A730_CP_INIT_WORDS 10u
 
+/* Lifecycle generations for started CP objects.  Zero means "no owner yet". */
+static uint32_t cp_lifecycle_counter;
+
+static uint32_t cp_next_generation(void)
+{
+    ++cp_lifecycle_counter;
+    if (cp_lifecycle_counter == 0) ++cp_lifecycle_counter;
+    return cp_lifecycle_counter;
+}
+
 static void zero_bytes(void *p, size_t n)
 {
     uint8_t *b = (uint8_t *)p;
     for (size_t i = 0; i < n; ++i) b[i] = 0;
+}
+
+/* A fresh object is all-zero.  Field-wise so struct padding cannot decide the
+ * answer; anything else (reused garbage, a wiped live object's leftovers) is
+ * not ours to initialize. */
+static int cp_is_fresh(const YudiA730Cp *cp)
+{
+    return !cp->fence && !cp->me_init_mask && !cp->writes && !cp->done &&
+           !cp->poisoned && !cp->magic && !cp->generation;
 }
 
 static const YudiA730A740Diff diff_table[] = {
@@ -159,14 +178,30 @@ int yudi_a730_cp_init(YudiA730Cp *cp, const YudiGpuRegOps *regs,
 
     if (fence) *fence = 0;
     if (!cp) return YUDI_A730_CP_INVALID;
-    /* Clean reset: no previous done/poisoned/fence state may influence this
-     * attempt.  This clears a prior poison, so a retry is only safe after the
-     * caller has restored the ring and MMIO preconditions. */
-    zero_bytes(cp, sizeof(*cp));
+    /* Validate every input before the object or a register is touched.  A
+     * refused call must leave done/poisoned/fence/writes intact: erasing them
+     * would destroy the only evidence of an earlier failed start. */
     if (!regs || !regs->read_reg || !regs->write_reg || !ring || !config ||
         !fence || !config_valid(config))
         return YUDI_A730_CP_INVALID;
     if (!ring->programmed || ring->poisoned) return YUDI_A730_CP_STATE;
+    /* One CP start per ring lifecycle.  A second start would rewrite SQE state
+     * whose owner is unknown, so a retry needs a reset-owner ring retire. */
+    if (ring->cp_touched) return YUDI_A730_CP_STATE;
+    if (cp->magic == YUDI_A730_CP_MAGIC) {
+        /* Retained evidence: only yudi_a730_cp_reset() may clear it. */
+        if (cp->poisoned || cp->done) return YUDI_A730_CP_STATE;
+        if (cp->generation == 0) return YUDI_A730_CP_STATE;
+    } else {
+        if (!cp_is_fresh(cp)) return YUDI_A730_CP_STATE;
+        zero_bytes(cp, sizeof(*cp));
+        cp->magic = YUDI_A730_CP_MAGIC;
+        cp->generation = cp_next_generation();
+    }
+
+    /* From here the CP is touched; the ring records it even if a later step
+     * fails, so the lifecycle cannot be restarted without a reset owner. */
+    ring->cp_touched = 1;
 
     if (config->sqe_base_programmed) {
         uint32_t lo = 0, hi = 0;
@@ -237,6 +272,24 @@ int yudi_a730_cp_init(YudiA730Cp *cp, const YudiGpuRegOps *regs,
     cp->fence = value;
     cp->me_init_mask = words[3];
     *fence = value;
+    return YUDI_A730_CP_OK;
+}
+
+uint32_t yudi_a730_cp_generation(const YudiA730Cp *cp)
+{
+    if (!cp || cp->magic != YUDI_A730_CP_MAGIC) return 0;
+    return cp->generation;
+}
+
+int yudi_a730_cp_reset(YudiA730Cp *cp, uint32_t generation)
+{
+    if (!cp) return YUDI_A730_CP_INVALID;
+    if (generation == 0 || cp->magic != YUDI_A730_CP_MAGIC ||
+        cp->generation != generation)
+        return YUDI_A730_CP_STATE;
+    /* The reset owner asserts that the CP is stopped and the ring restored;
+     * this performs no MMIO and touches nothing outside the object. */
+    zero_bytes(cp, sizeof(*cp));
     return YUDI_A730_CP_OK;
 }
 

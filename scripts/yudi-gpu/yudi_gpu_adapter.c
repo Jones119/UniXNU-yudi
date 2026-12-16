@@ -1,10 +1,43 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 #include "yudi_gpu_adapter.h"
 
+/* Addresses of adapters that still own a lifecycle.  memset() cannot reach
+ * this table, so a wiped adapter cannot re-initialize over its live registry. */
+#define YUDI_GPU_ADAPTER_MAX_LIVE 32u
+
+typedef struct {
+    YudiGpuAdapter *adapter;
+    uint32_t generation;
+} AdapterLiveEntry;
+
+static AdapterLiveEntry adapter_live[YUDI_GPU_ADAPTER_MAX_LIVE];
+static uint32_t adapter_lifecycle_counter;
+
 static void zero_bytes(void *p, size_t n)
 {
     uint8_t *b = (uint8_t *)p;
     for (size_t i = 0; i < n; ++i) b[i] = 0;
+}
+
+static int adapter_slot_find(const YudiGpuAdapter *adapter)
+{
+    for (unsigned i = 0; i < YUDI_GPU_ADAPTER_MAX_LIVE; ++i)
+        if (adapter_live[i].adapter == adapter) return (int)i;
+    return -1;
+}
+
+static int adapter_slot_free(void)
+{
+    for (unsigned i = 0; i < YUDI_GPU_ADAPTER_MAX_LIVE; ++i)
+        if (!adapter_live[i].adapter) return (int)i;
+    return -1;
+}
+
+static uint32_t adapter_next_generation(void)
+{
+    ++adapter_lifecycle_counter;
+    if (adapter_lifecycle_counter == 0) ++adapter_lifecycle_counter;
+    return adapter_lifecycle_counter;
 }
 
 /* Any recorded operation means this instance is no longer fresh. */
@@ -16,27 +49,33 @@ static int adapter_has_ledger(const YudiGpuAdapter *adapter)
            adapter->unmap_blocked || adapter->fence_blocked ||
            adapter->fence_completions || adapter->fence_timeouts ||
            adapter->rptr_blocked || adapter->rptr_reads ||
-           adapter->last_block;
+           adapter->idle_blocked || adapter->bypass_frees ||
+           adapter->last_block || adapter->magic || adapter->generation;
 }
 
+/* Pointer match only: callers still need the generation check so a later lease
+ * of the same object is not mistaken for the registered one. */
 static int adapter_registry_find(const YudiGpuAdapter *adapter,
                                  const YudiGpuBo *bo)
 {
     for (unsigned i = 0; i < adapter->owned_count; ++i)
-        if (adapter->owned[i] == bo) return (int)i;
+        if (adapter->owned[i].bo == bo) return (int)i;
     return -1;
 }
 
 static void adapter_registry_add(YudiGpuAdapter *adapter, YudiGpuBo *bo)
 {
-    adapter->owned[adapter->owned_count++] = bo;
+    adapter->owned[adapter->owned_count].bo = bo;
+    adapter->owned[adapter->owned_count].lease_tag = bo->lease_tag;
+    ++adapter->owned_count;
 }
 
 static void adapter_registry_remove(YudiGpuAdapter *adapter, unsigned index)
 {
     --adapter->owned_count;
     adapter->owned[index] = adapter->owned[adapter->owned_count];
-    adapter->owned[adapter->owned_count] = 0;
+    adapter->owned[adapter->owned_count].bo = 0;
+    adapter->owned[adapter->owned_count].lease_tag = 0;
 }
 
 static int adapter_block(YudiGpuAdapter *adapter, unsigned reason,
@@ -50,17 +89,28 @@ static int adapter_block(YudiGpuAdapter *adapter, unsigned reason,
 int yudi_gpu_adapter_init(YudiGpuAdapter *adapter, const YudiGpuMemOps *mem,
                           uint32_t caps)
 {
+    int slot;
+
     if (!adapter) return YUDI_GPU_ADAPTER_INVALID;
+    /* A live lifecycle at this address survives memset; re-initializing would
+     * discard the registered leases and their retention evidence. */
+    if (adapter_slot_find(adapter) >= 0) return YUDI_GPU_ADAPTER_STATE;
     /* Re-initializing a used adapter would erase its alloc/blocked ledger. */
     if (adapter_has_ledger(adapter)) return YUDI_GPU_ADAPTER_STATE;
     if (!mem || !mem->alloc || !mem->free || !mem->map || !mem->unmap ||
         !mem->cache_sync || (caps & ~YUDI_GPU_ADAPTER_CAPS_KNOWN))
         return YUDI_GPU_ADAPTER_INVALID;
+    slot = adapter_slot_free();
+    if (slot < 0) return YUDI_GPU_ADAPTER_STATE;
 
     zero_bytes(adapter, sizeof(*adapter));
     adapter->mem = mem;
     adapter->caps = caps;
     adapter->initialized = 1;
+    adapter->magic = YUDI_GPU_ADAPTER_MAGIC;
+    adapter->generation = adapter_next_generation();
+    adapter_live[slot].adapter = adapter;
+    adapter_live[slot].generation = adapter->generation;
     return YUDI_GPU_ADAPTER_OK;
 }
 
@@ -99,6 +149,14 @@ int yudi_gpu_adapter_alloc(YudiGpuAdapter *adapter, YudiGpuBo *bo,
         ++adapter->alloc_refused;
         return YUDI_GPU_ADAPTER_IO;
     }
+    /* Claim the mapping for this adapter.  The CP domain is unproven, so an
+     * ordinary caller must not be able to program an IOVA for this lease. */
+    if (yudi_gpu_bo_bind_owner(bo, YUDI_GPU_BO_OWNER_ADAPTER) !=
+        YUDI_GPU_BO_OK) {
+        (void)yudi_gpu_bo_release(bo);
+        ++adapter->alloc_refused;
+        return YUDI_GPU_ADAPTER_STATE;
+    }
     adapter_registry_add(adapter, bo);
     ++adapter->allocs;
     return YUDI_GPU_ADAPTER_OK;
@@ -111,15 +169,25 @@ int yudi_gpu_adapter_free(YudiGpuAdapter *adapter, YudiGpuBo *bo)
 
     if (!adapter || !bo) return YUDI_GPU_ADAPTER_INVALID;
     if (!adapter->initialized) return YUDI_GPU_ADAPTER_STATE;
-    /* Ownership is object identity, not "same backend": a foreign BO or a
-     * struct copy must not release a lease this adapter never handed out. */
+    /* Ownership is object identity plus lease generation, not "same backend".
+     * A foreign BO, a struct copy, or a later lease of the same object must not
+     * release a lease this adapter never handed out. */
     index = adapter_registry_find(adapter, bo);
     if (index < 0) return YUDI_GPU_ADAPTER_STATE;
+    if (adapter->owned[index].lease_tag != bo->lease_tag) {
+        /* The platform released this lease through the public BO API and the
+         * object now carries another generation.  Drop the stale entry and
+         * leave the live lease alone. */
+        adapter_registry_remove(adapter, (unsigned)index);
+        ++adapter->bypass_frees;
+        return YUDI_GPU_ADAPTER_STATE;
+    }
     /* The platform may have released the lease through the public BO API.
      * Nothing is released here, but the stale entry is dropped so the slot
      * and the object can be reused. */
     if (!bo->allocated || bo->ops != adapter->mem) {
         adapter_registry_remove(adapter, (unsigned)index);
+        ++adapter->bypass_frees;
         return YUDI_GPU_ADAPTER_STATE;
     }
     /* Only the owner that mapped the BO may unmap it. */
@@ -215,6 +283,46 @@ int yudi_gpu_adapter_read_rptr(YudiGpuAdapter *adapter, YudiGpuRing *ring,
                                       : YUDI_GPU_ADAPTER_STATE;
 }
 
+int yudi_gpu_adapter_idle(YudiGpuAdapter *adapter, YudiGpuRing *ring,
+                          const YudiFenceClock *clock, uint32_t timeout_us)
+{
+    int status;
+
+    if (!adapter || !ring) return YUDI_GPU_ADAPTER_INVALID;
+    if (!adapter->initialized) return YUDI_GPU_ADAPTER_STATE;
+    if (!ring->programmed) return YUDI_GPU_ADAPTER_STATE;
+    /* A wiped or foreign ring carries no lifecycle this adapter can trust. */
+    if (ring->magic != YUDI_GPU_RING_MAGIC ||
+        yudi_gpu_ring_generation(ring) == 0)
+        return YUDI_GPU_ADAPTER_STATE;
+    if (!ring->uses_register_rptr) {
+        /* Both halves are required: a declared platform capability and the
+         * evidence id bound on the ring.  Either one alone is a claim. */
+        if (!(adapter->caps &
+              YUDI_GPU_ADAPTER_CAP_DEVICE_TO_CPU_INVALIDATE) ||
+            ring->consumption_proof != YUDI_GPU_RING_PROOF_DEVICE_INVALIDATE)
+            return adapter_block(
+                adapter, YUDI_GPU_ADAPTER_BLOCK_NO_CONSUMPTION_PROOF,
+                &adapter->idle_blocked);
+    }
+
+    status = yudi_gpu_ring_idle(ring, clock, timeout_us);
+    switch (status) {
+    case YUDI_GPU_RING_OK:
+        return YUDI_GPU_ADAPTER_OK;
+    case YUDI_GPU_RING_TIMEOUT:
+        return YUDI_GPU_ADAPTER_TIMEOUT;
+    case YUDI_GPU_RING_BLOCKED:
+        return adapter_block(
+            adapter, YUDI_GPU_ADAPTER_BLOCK_NO_CONSUMPTION_PROOF,
+            &adapter->idle_blocked);
+    case YUDI_GPU_RING_IO:
+        return YUDI_GPU_ADAPTER_IO;
+    default:
+        return YUDI_GPU_ADAPTER_STATE;
+    }
+}
+
 /* Pure field reads: no MemOps/MMIO call and no state change. */
 static void audit_bo(const YudiGpuBo *bo, YudiGpuAdapterAudit *out)
 {
@@ -229,18 +337,31 @@ static void audit_bo(const YudiGpuBo *bo, YudiGpuAdapterAudit *out)
 }
 
 /* Count registered leases without touching the backend.  A bypass release
- * leaves the object unallocated, which is reported as stale until free()
- * drops the entry. */
+ * leaves the object unallocated, and a bypass release followed by a realloc
+ * leaves it carrying a different generation; both are reported separately. */
 static void audit_registry(const YudiGpuAdapter *adapter,
                            YudiGpuAdapterAudit *out)
 {
     for (unsigned i = 0; i < adapter->owned_count; ++i) {
-        const YudiGpuBo *bo = adapter->owned[i];
-        if (bo && bo->allocated && bo->ops == adapter->mem)
-            ++out->owned_bos;
-        else
+        const YudiGpuBo *bo = adapter->owned[i].bo;
+        if (!bo) {
             ++out->owned_stale;
+            continue;
+        }
+        if (bo->allocated && bo->ops == adapter->mem) {
+            out->public_map_refusals += bo->map_refused;
+            if (bo->lease_tag != adapter->owned[i].lease_tag) {
+                ++out->owned_tag_mismatch;
+                continue;
+            }
+            ++out->owned_bos;
+            if (bo->mapped) ++out->owned_bo_mapped;
+            continue;
+        }
+        ++out->owned_stale;
     }
+    out->map_blocked_with_mapped_lease =
+        (out->map_blocked > 0 && out->owned_bo_mapped > 0) ? 1u : 0u;
 }
 
 int yudi_gpu_adapter_audit(const YudiGpuAdapter *adapter,
@@ -264,13 +385,18 @@ int yudi_gpu_adapter_audit(const YudiGpuAdapter *adapter,
     out->fence_timeouts = adapter->fence_timeouts;
     out->rptr_blocked = adapter->rptr_blocked;
     out->rptr_reads = adapter->rptr_reads;
+    out->idle_blocked = adapter->idle_blocked;
     out->last_block = adapter->last_block;
+    out->bypass_frees = adapter->bypass_frees;
     out->blocked_total = adapter->map_blocked + adapter->unmap_blocked +
-                         adapter->fence_blocked + adapter->rptr_blocked;
+                         adapter->fence_blocked + adapter->rptr_blocked +
+                         adapter->idle_blocked;
     audit_registry(adapter, out);
 
     if (ring) {
         out->ring_present = 1;
+        out->ring_live = (ring->magic == YUDI_GPU_RING_MAGIC &&
+                          ring->generation != 0) ? 1u : 0u;
         out->ring_programmed = ring->programmed ? 1u : 0u;
         out->ring_poisoned = ring->poisoned ? 1u : 0u;
         out->ring_inflight = ring->inflight ? 1u : 0u;
@@ -279,11 +405,17 @@ int yudi_gpu_adapter_audit(const YudiGpuAdapter *adapter,
         out->ring_submissions = ring->submissions;
         out->ring_fault_count = ring->fault_count;
         out->ring_fault_status = ring->fault_status;
-        /* RPTR == next is consumption evidence at the ring layer only. */
+        out->ring_consumption_proof = ring->consumption_proof;
+        out->ring_idle_blocked = ring->idle_blocked;
+        out->ring_cp_touched = ring->cp_touched ? 1u : 0u;
+        /* RPTR == next is consumption evidence at the ring layer only, and
+         * only when the observation source is proven.  A shadow ring that was
+         * never bound (or a wiped object) cannot report consumption. */
         out->consumption_observed =
-            (ring->programmed && !ring->poisoned && !ring->inflight &&
-             !ring->timeout_latched && ring->submissions > 0 &&
-             ring->fault_count == 0) ? 1u : 0u;
+            (out->ring_live && ring->programmed && !ring->poisoned &&
+             !ring->inflight && !ring->timeout_latched &&
+             ring->submissions > 0 && ring->fault_count == 0 &&
+             ring->consumption_proof != YUDI_GPU_RING_PROOF_NONE) ? 1u : 0u;
     }
     audit_bo(ring_bo, out);
     audit_bo(fence_bo, out);
@@ -303,6 +435,35 @@ int yudi_gpu_adapter_audit(const YudiGpuAdapter *adapter,
     return YUDI_GPU_ADAPTER_OK;
 }
 
+uint32_t yudi_gpu_adapter_generation(const YudiGpuAdapter *adapter)
+{
+    if (!adapter || adapter->magic != YUDI_GPU_ADAPTER_MAGIC) return 0;
+    return adapter->generation;
+}
+
+int yudi_gpu_adapter_retire(YudiGpuAdapter *adapter, uint32_t generation)
+{
+    int slot;
+
+    if (!adapter) return YUDI_GPU_ADAPTER_INVALID;
+    slot = adapter_slot_find(adapter);
+    if (slot < 0) return YUDI_GPU_ADAPTER_STATE;
+    /* The generation is compared against the value this module issued, so a
+     * wiped object can still be retired by the owner that observed it while a
+     * guessed or stale generation cannot. */
+    if (generation == 0 || adapter_live[slot].generation != generation)
+        return YUDI_GPU_ADAPTER_STATE;
+    if (adapter->magic == YUDI_GPU_ADAPTER_MAGIC) {
+        if (adapter->generation != generation) return YUDI_GPU_ADAPTER_STATE;
+    } else if (adapter->generation != 0) {
+        return YUDI_GPU_ADAPTER_STATE;
+    }
+    zero_bytes(adapter, sizeof(*adapter));
+    adapter_live[slot].adapter = 0;
+    adapter_live[slot].generation = 0;
+    return YUDI_GPU_ADAPTER_OK;
+}
+
 const char *yudi_gpu_adapter_block_reason(unsigned block)
 {
     switch (block) {
@@ -314,6 +475,9 @@ const char *yudi_gpu_adapter_block_reason(unsigned block)
     case YUDI_GPU_ADAPTER_BLOCK_NO_DEVICE_INVALIDATE:
         return "no proven device-to-CPU invalidate: a cached read cannot "
                "prove fence or read-pointer progress";
+    case YUDI_GPU_ADAPTER_BLOCK_NO_CONSUMPTION_PROOF:
+        return "no proven consumption source: a shadow read pointer without a "
+               "bound invalidate cannot prove the CP drained";
     default:
         return "unknown block reason";
     }
