@@ -105,20 +105,41 @@ static int validate_evidence_sources(const YudiGmuEvidenceSources *s)
     return YUDI_GES_OK;
 }
 
+static int bytes_equal(const uint8_t *a, const uint8_t *b, size_t len)
+{
+    if (!a || !b) return 0;
+    for (size_t i = 0; i < len; ++i)
+        if (a[i] != b[i]) return 0;
+    return 1;
+}
+
+/* Raw platform boot identity.  Callers that must compare against a platform
+ * token (memory session) use the 16 bytes directly; release evidence uses the
+ * derived digest. */
+static int read_boot_raw(const YudiGmuEvidenceSources *s,
+                         uint8_t out[YUDI_GES_SESSION_BYTES],
+                         uint64_t *generation_out)
+{
+    uint64_t generation = 0;
+
+    zero_bytes(out, YUDI_GES_SESSION_BYTES);
+    if (s->boot_session(s->cookie, out, &generation))
+        return YUDI_GES_ERR_SOURCE;
+    if (!any_nonzero(out, YUDI_GES_SESSION_BYTES) || !generation)
+        return YUDI_GES_ERR_WILDCARD;
+    *generation_out = generation;
+    return YUDI_GES_OK;
+}
+
 static int read_boot(const YudiGmuEvidenceSources *s, uint64_t *digest_out,
                      uint64_t *generation_out)
 {
     uint8_t session[YUDI_GES_SESSION_BYTES];
-    uint64_t generation = 0;
+    int rc = read_boot_raw(s, session, generation_out);
 
-    zero_bytes(session, sizeof(session));
-    if (s->boot_session(s->cookie, session, &generation))
-        return YUDI_GES_ERR_SOURCE;
-    if (!any_nonzero(session, sizeof(session)) || !generation)
-        return YUDI_GES_ERR_WILDCARD;
+    if (rc) return rc;
     *digest_out = tagged_digest("gmu31-boot", session, sizeof(session));
     if (!*digest_out) return YUDI_GES_ERR_WILDCARD;
-    *generation_out = generation;
     return YUDI_GES_OK;
 }
 
@@ -239,6 +260,7 @@ int yudi_ges_bind(YudiGmuEvidenceCollector *c,
     binding.topology_digest = topology_digest;
     binding.sequence = sequence;
     binding.lease_id = lease.lease_id;
+    binding.tcs_index = lease.tcs_index;
     /* Every expected field is derived here; the caller never supplies one. */
     binding.expected.session_id = boot_digest;
     binding.expected.boot_session_generation = boot_generation;
@@ -321,7 +343,8 @@ int yudi_ges_verify(YudiGmuEvidenceCollector *c,
     if (expected->boot_session_generation != boot_generation ||
         expected->software_ledger_generation != ledger_generation ||
         expected->topology_revision != topology_revision ||
-        binding->lease_id != lease.lease_id)
+        binding->lease_id != lease.lease_id ||
+        binding->tcs_index != lease.tcs_index)
         return fail_poison(c, YUDI_GES_ERR_GENERATION);
     return YUDI_GES_OK;
 }
@@ -335,6 +358,9 @@ static void classify_commit(const YudiGesCommit *commit,
                                         : YUDI_GMU_TRANSPORT_NOT_RUN;
     } else if (commit->retained) {
         evidence->transport_state = YUDI_GMU_TRANSPORT_RETAINED;
+    } else if (commit->completed > commit->submitted) {
+        /* More completions than sends is contradictory, never COMPLETE. */
+        evidence->transport_state = YUDI_GMU_TRANSPORT_FAILED;
     } else if (commit->completed < commit->submitted) {
         evidence->transport_state = YUDI_GMU_TRANSPORT_PARTIAL;
     } else if (commit->transport_rc == 0) {
@@ -358,7 +384,8 @@ static void classify_commit(const YudiGesCommit *commit,
     if (evidence->transport_state != YUDI_GMU_TRANSPORT_COMPLETE) {
         if (!commit->submitted && commit->transport_rc < 0)
             evidence->ddr_state = YUDI_GMU_DDR_STATE_REJECTED;
-        else if (commit->retained || commit->transport_rc < 0)
+        else if (commit->retained || commit->transport_rc < 0 ||
+                 commit->completed > commit->submitted)
             evidence->ddr_state = YUDI_GMU_DDR_STATE_FAILED;
         else if (commit->timed_out && commit->completed < commit->submitted)
             evidence->ddr_state = YUDI_GMU_DDR_STATE_TIMEOUT;
@@ -375,7 +402,10 @@ static void classify_commit(const YudiGesCommit *commit,
                               : YUDI_GMU_DDR_STATE_PENDING;
 }
 
-static uint32_t direct_state(const YudiGmuEvidenceSources *s, unsigned kind)
+/* A readback is current only when its own platform read counter is strictly
+ * greater than the binding sequence; a pre-bind or zero counter is a replay. */
+static uint32_t direct_state(const YudiGmuEvidenceSources *s, unsigned kind,
+                             uint64_t minimum_sequence)
 {
     YudiGesDirectRead read;
 
@@ -383,7 +413,10 @@ static uint32_t direct_state(const YudiGmuEvidenceSources *s, unsigned kind)
     if (s->direct_read(s->cookie, kind, &read))
         return YUDI_GMU_EVIDENCE_UNKNOWN;
     /* mask==0 would make any observed value match: the wildcard case. */
-    if (!read.mask || (read.expected & ~read.mask) || !read.read_sequence)
+    if (!read.mask || (read.expected & ~read.mask))
+        return YUDI_GMU_EVIDENCE_UNKNOWN;
+    if (!read.read_sequence ||
+        (uint64_t)read.read_sequence <= minimum_sequence)
         return YUDI_GMU_EVIDENCE_UNKNOWN;
     return (read.observed & read.mask) == read.expected
                ? YUDI_GMU_EVIDENCE_VERIFIED
@@ -409,11 +442,13 @@ int yudi_ges_collect(YudiGmuEvidenceCollector *c,
     uint64_t topology_revision = 0;
     int rc;
 
-    rc = yudi_ges_verify(c, s, binding);
-    if (rc) return rc;
+    /* Wiring and output errors are checked before verify() so a missing
+     * callback or a null output cannot consume a read sequence first. */
+    if (!out) return YUDI_GES_ERR_INPUT;
     rc = validate_evidence_sources(s);
     if (rc) return rc;
-    if (!out) return YUDI_GES_ERR_INPUT;
+    rc = yudi_ges_verify(c, s, binding);
+    if (rc) return rc;
 
     zero_bytes(&evidence, sizeof(evidence));
     zero_bytes(&ledger, sizeof(ledger));
@@ -456,11 +491,13 @@ int yudi_ges_collect(YudiGmuEvidenceCollector *c,
         topology_digest != binding->topology_digest)
         return fail_poison(c, YUDI_GES_ERR_GENERATION);
 
-    /* Lease: a different lease id means the bound lease is gone.  A lease that
-     * is merely no longer owned stays UNKNOWN so the gate blocks WRITERS. */
+    /* Lease: a different lease id or TCS means the bound lease moved.  A lease
+     * that is merely no longer owned stays UNKNOWN so the gate blocks
+     * WRITERS. */
     if (s->lease_snapshot(s->cookie, &lease))
         return fail_poison(c, YUDI_GES_ERR_SOURCE);
-    if (lease.lease_id != binding->lease_id)
+    if (lease.lease_id != binding->lease_id ||
+        lease.tcs_index != binding->tcs_index)
         return fail_poison(c, YUDI_GES_ERR_GENERATION);
     evidence.tcs_lease_state = (lease.owner_epoch &&
                                 lease.tcs_index < YUDI_GES_MAX_TCS)
@@ -492,10 +529,16 @@ int yudi_ges_collect(YudiGmuEvidenceCollector *c,
         evidence.generation_after = evidence.software_ledger_generation;
     }
 
-    evidence.pdc_aop_state = direct_state(s, YUDI_GES_DIRECT_PDC_AOP);
-    evidence.gbif_halt_state = direct_state(s, YUDI_GES_DIRECT_GBIF_HALT);
-    evidence.clock_reset_state = direct_state(s, YUDI_GES_DIRECT_CLOCK_RESET);
-    evidence.smmu_state = direct_state(s, YUDI_GES_DIRECT_SMMU);
+    /* The direct readbacks must have been taken after the binding; the binding
+     * sequence is the floor for every per-read counter. */
+    evidence.pdc_aop_state =
+        direct_state(s, YUDI_GES_DIRECT_PDC_AOP, binding->sequence);
+    evidence.gbif_halt_state =
+        direct_state(s, YUDI_GES_DIRECT_GBIF_HALT, binding->sequence);
+    evidence.clock_reset_state =
+        direct_state(s, YUDI_GES_DIRECT_CLOCK_RESET, binding->sequence);
+    evidence.smmu_state =
+        direct_state(s, YUDI_GES_DIRECT_SMMU, binding->sequence);
 
     if (s->firmware_report(s->cookie, &firmware))
         return fail_poison(c, YUDI_GES_ERR_SOURCE);
@@ -509,10 +552,22 @@ int yudi_ges_collect(YudiGmuEvidenceCollector *c,
 
     if (s->memory_session(s->cookie, &memory))
         return fail_poison(c, YUDI_GES_ERR_SOURCE);
-    evidence.memory_session_state =
-        (memory.owned && memory.session_id == binding->expected.session_id)
-            ? YUDI_GMU_EVIDENCE_VERIFIED
-            : YUDI_GMU_EVIDENCE_UNKNOWN;
+    /* The memory session is bound to the platform boot token, not to the
+     * derived session digest: a real backend returns its own 16-byte token. */
+    {
+        uint8_t boot_session[YUDI_GES_SESSION_BYTES];
+        uint64_t boot_generation = 0;
+        rc = read_boot_raw(s, boot_session, &boot_generation);
+        if (rc) return fail_poison(c, rc);
+        if (boot_generation != binding->expected.boot_session_generation)
+            return fail_poison(c, YUDI_GES_ERR_GENERATION);
+        evidence.memory_session_state =
+            (memory.owned &&
+             bytes_equal(memory.boot_session, boot_session,
+                         YUDI_GES_SESSION_BYTES))
+                ? YUDI_GMU_EVIDENCE_VERIFIED
+                : YUDI_GMU_EVIDENCE_UNKNOWN;
+    }
 
     *out = evidence;
     c->collects++;

@@ -106,6 +106,23 @@ int yudi_gmu_log31_uuid(const uint8_t session[YUDI_GES_SESSION_BYTES],
     return YUDI_LOG31_OK;
 }
 
+static int bytes_equal(const uint8_t *a, const uint8_t *b, size_t len)
+{
+    for (size_t i = 0; i < len; ++i)
+        if (a[i] != b[i]) return 0;
+    return 1;
+}
+
+/* Every failure leaves a zeroed destination so a partially written line set is
+ * never parsed as a record. */
+static int fail_clear(char *buffer, size_t capacity, int code)
+{
+    if (buffer) {
+        for (size_t i = 0; i < capacity; ++i) buffer[i] = '\0';
+    }
+    return code;
+}
+
 int yudi_gmu_log31_emit(const YudiGmuLog31Record *record, char *buffer,
                         size_t capacity, size_t *out_len)
 {
@@ -115,45 +132,60 @@ int yudi_gmu_log31_emit(const YudiGmuLog31Record *record, char *buffer,
     unsigned session_match = 0;
 
     if (out_len) *out_len = 0;
-    if (!record || !buffer || capacity < 2u) return YUDI_LOG31_ERR_INPUT;
-    buffer[0] = '\0';
+    if (!buffer || capacity < 2u)
+        return fail_clear(buffer, capacity, YUDI_LOG31_ERR_INPUT);
+    for (size_t i = 0; i < capacity; ++i) buffer[i] = '\0';
+    if (!record)
+        return fail_clear(buffer, capacity, YUDI_LOG31_ERR_INPUT);
     if (record->mode != YUDI_LOG31_MODE_STAGE31 &&
         record->mode != YUDI_LOG31_MODE_STAGE32)
-        return YUDI_LOG31_ERR_INPUT;
-    if (!record->session_valid || !record->result) return YUDI_LOG31_ERR_INPUT;
+        return fail_clear(buffer, capacity, YUDI_LOG31_ERR_INPUT);
+    if (!record->session_valid || !record->result)
+        return fail_clear(buffer, capacity, YUDI_LOG31_ERR_INPUT);
     if (record->evidence &&
         (record->evidence->struct_version != YUDI_GMU_RELEASE_EVIDENCE_VERSION ||
          record->evidence->evidence_size != sizeof(*record->evidence)))
-        return YUDI_LOG31_ERR_INPUT;
+        return fail_clear(buffer, capacity, YUDI_LOG31_ERR_INPUT);
     if (yudi_gmu_log31_uuid(record->session, session_text) != YUDI_LOG31_OK)
-        return YUDI_LOG31_ERR_INPUT;
-    if (record->binding) {
-        if (record->binding->state != YUDI_GES_BINDING_BOUND)
-            return YUDI_LOG31_ERR_STATE;
-        if (yudi_gmu_log31_uuid(record->session, boot_text) != YUDI_LOG31_OK)
-            return YUDI_LOG31_ERR_INPUT;
+        return fail_clear(buffer, capacity, YUDI_LOG31_ERR_INPUT);
+    if (record->binding && record->binding->state != YUDI_GES_BINDING_BOUND)
+        return fail_clear(buffer, capacity, YUDI_LOG31_ERR_STATE);
+    /* boot_session comes from the independent expectation, never from the
+     * same bytes as session. */
+    if (record->expected_session_valid) {
+        if (yudi_gmu_log31_uuid(record->expected_session, boot_text) !=
+            YUDI_LOG31_OK)
+            return fail_clear(buffer, capacity, YUDI_LOG31_ERR_INPUT);
     } else {
         boot_text[0] = '\0';
     }
 
-    /* stage31 is CM3 release + FW_INIT only: an HFI claim is not printable. */
+    /* stage31 is CM3 release + FW_INIT only: no HFI readiness, no HFI status
+     * and no HFI_CTRL_INIT=1 readback may be printed as a stage31 record. */
     if (record->mode == YUDI_LOG31_MODE_STAGE31) {
         if (record->hfi_ready || record->hfi_status_valid)
-            return YUDI_LOG31_ERR_STAGE;
+            return fail_clear(buffer, capacity, YUDI_LOG31_ERR_STAGE);
+        if (record->preflight_valid && record->hfi_ctrl_init)
+            return fail_clear(buffer, capacity, YUDI_LOG31_ERR_STAGE);
         if (record->result->stage == YUDI_GMU_STAGE_HFI ||
             record->result->stage == YUDI_GMU_STAGE_HFI_STATUS)
-            return YUDI_LOG31_ERR_STAGE;
+            return fail_clear(buffer, capacity, YUDI_LOG31_ERR_STAGE);
     }
     /* A contradictory outcome must not become evidence. */
     if (record->result->cm3_release_attempted && record->result->release_blocked)
-        return YUDI_LOG31_ERR_STATE;
+        return fail_clear(buffer, capacity, YUDI_LOG31_ERR_STATE);
     if (record->result->release_blocked) {
-        if (!record->result->release_reason) return YUDI_LOG31_ERR_STATE;
-        if (record->status == YUDI_GMU_OK) return YUDI_LOG31_ERR_STATE;
+        if (!record->result->release_reason)
+            return fail_clear(buffer, capacity, YUDI_LOG31_ERR_STATE);
+        if (record->status == YUDI_GMU_OK)
+            return fail_clear(buffer, capacity, YUDI_LOG31_ERR_STATE);
     }
 
     if (record->expected && record->evidence) {
-        session_match = record->expected->session_id &&
+        session_match = record->expected_session_valid &&
+                        bytes_equal(record->session, record->expected_session,
+                                    YUDI_GES_SESSION_BYTES) &&
+                        record->expected->session_id &&
                         record->expected->session_id == record->evidence->session_id &&
                         record->expected->boot_session_generation ==
                             record->evidence->boot_session_generation;
@@ -167,7 +199,7 @@ int yudi_gmu_log31_emit(const YudiGmuLog31Record *record, char *buffer,
     put_prefix(&w, "begin session=");
     put_text(&w, session_text);
     put_text(&w, " boot_session=");
-    put_text(&w, boot_text);
+    put_text(&w, record->expected_session_valid ? boot_text : "absent");
     put_text(&w, " schema=");
     put_text(&w, YUDI_LOG31_SCHEMA);
     put_text(&w, " boot_generation=");
@@ -307,10 +339,7 @@ int yudi_gmu_log31_emit(const YudiGmuLog31Record *record, char *buffer,
     put_u64(&w, record->hfi_ready);
     put_char(&w, '\n');
 
-    if (w.overflow) {
-        for (size_t i = 0; i < capacity; ++i) buffer[i] = '\0';
-        return YUDI_LOG31_ERR_SPACE;
-    }
+    if (w.overflow) return fail_clear(buffer, capacity, YUDI_LOG31_ERR_SPACE);
     buffer[w.length] = '\0';
     if (out_len) *out_len = w.length;
     return YUDI_LOG31_OK;

@@ -12,7 +12,7 @@
 | `scripts/yudi-gpu/yudi_gmu_log31.h/.c` | `gmu31-v1` 记录格式的最终编码与打印器 |
 | `scripts/yudi-gpu/test_yudi_gmu_evidence_source.c` | 绑定/证据负例 |
 | `scripts/yudi-gpu/test_yudi_gmu_log31.c` | 记录格式与 stage31/32 分隔负例 |
-| `scripts/yudi-gpu/run-gmu-tests.sh` | 在 UniXNU/固件前置检查**之前**运行上述两个纯 host 套件，并把两个新模块加入 arm64 freestanding 对象检查 |
+| `scripts/yudi-gpu/run-gmu-tests.sh` | 在 UniXNU/固件前置检查**之前**运行上述两个纯 host 套件，把两个新模块加入 arm64 freestanding 对象检查，并对其执行未定义符号门（只允许 `U` 与 stack guard，与本仓 `run-host-tests.sh` 同口径） |
 
 不做：任何 MMIO/RPMh/SMMU/DDR 访问；任何 `CM3_SYSRESET=0` 写入；任何 HFI INIT；任何 XNU 内核入口、archive 成员或 patch；任何 ICC/transport、SMMU/CP、Metal、DTS/board 文件改动。本模块只通过调用方提供的回调读数据。
 
@@ -47,20 +47,20 @@ receipt = FNV1a64("gmu31-receipt", session_id | boot_session_generation |
 | `software_ledger_generation` / `observed_software_generation` | `ledger_snapshot` 的 generation | 两次独立读取（verify 一次、collect 再一次） | 两次不等 → `ERR_GENERATION` |
 | ledger hash | `ledger_snapshot` 的 bytes + declared_digest | `yudi_ges_digest(bytes)` 重算后与 declared 比较 | 硬编码常量只有在**恰好等于该快照哈希**时才通过 |
 | `topology_revision` / topology hash | `topology_snapshot` | 同上 | 同上；revision 为 0 拒绝 |
-| `lease_id` | `lease_snapshot` | 直接取 | 0 拒绝；bind 后改变 → `ERR_GENERATION` |
+| `lease_id` / `tcs_index` | `lease_snapshot` | 直接取 | 0 拒绝；bind 后 lease 或 TCS 改变 → `ERR_GENERATION` |
 | `tcs_lease_state` | `lease_snapshot` 的 `owner_epoch`/`tcs_index` | 本 boot 持有 → `LEASED`，否则 `UNKNOWN` | 绝不由 `cmd_status` 推导 |
 | `writer_registry_state` | `writer_registry` 的 registered/unregistered/epoch | `registered>0 && unregistered==0 && epoch>0` → `VERIFIED` | epoch 0（未发布）不算证据 |
 | `ddr_state`/`transport_state`/`cleanup_state` | `commit_report` 的 submitted/completed/retained/timed_out/rc/cleanup_* | 见 §2.2 | 调用方不能传状态枚举 |
 | `generation_before`/`generation_after` | `commit_report` | 已提交时必须都等于当前 ledger generation | 不等 → `ERR_GENERATION` |
-| `pdc_aop_state`/`gbif_halt_state`/`clock_reset_state`/`smmu_state` | `direct_read(kind)` 的 `mask/expected/observed/read_sequence` | `mask!=0 && expected⊆mask && (observed&mask)==expected && read_sequence!=0` → `VERIFIED`，否则 `UNKNOWN` | mask==0 就是「全零通配」，直接判 UNKNOWN |
+| `pdc_aop_state`/`gbif_halt_state`/`clock_reset_state`/`smmu_state` | `direct_read(kind)` 的 `mask/expected/observed/read_sequence` | `mask!=0 && expected⊆mask && (observed&mask)==expected && read_sequence > binding->sequence` → `VERIFIED`，否则 `UNKNOWN` | mask==0 就是「全零通配」；读回序号不晚于 binding 序号即为重放（含 0） |
 | `firmware_prealloc_state` | `firmware_report` | 必须精确为 4 payload / 57032 B / 6 prealloc / barrier 完成 | 形状不符 → UNKNOWN，不接受「大约」 |
-| `memory_session_state` | `memory_session` | `owned==1 && session_id==session_id(本 boot)` | 别的 boot 的 memory session 不算 |
+| `memory_session_state` | `memory_session` 的 16 字节 `boot_session` + `owned` | `owned==1 && boot_session == 平台 boot UUID` | 比的是平台 boot token，**不是**内部派生摘要；别的 boot 的 session 不算 |
 
 ### 2.2 DDR/transport/cleanup 的派生
 
 `commit_report` 只提供原语，状态由模块推导：
 
-- `transport`：未提交 → `NOT_RUN`（rc<0 则 `FAILED`）；`retained>0` → `RETAINED`；`completed<submitted` → `PARTIAL`；`completed==submitted && rc==0` → `COMPLETE`；否则 `FAILED`。
+- `transport`：未提交 → `NOT_RUN`（rc<0 则 `FAILED`）；`retained>0` → `RETAINED`；`completed>submitted` → `FAILED`（计数矛盾，绝不判 COMPLETE）；`completed<submitted` → `PARTIAL`；`completed==submitted && rc==0` → `COMPLETE`；否则 `FAILED`。
 - `cleanup`：未尝试 → `NOT_RUN`；`retained>0` → `RETAINED`；`cleanup_complete && rc==0` → `COMPLETE`；`rc!=0` → `FAILED`；否则 `UNKNOWN`。
 - `ddr`：transport 非 `COMPLETE` 时按「未提交+rc<0→`REJECTED`」「retained/rc<0→`FAILED`」「timed_out 且未完成→`TIMEOUT`」「已提交但未完成→`PENDING`」，否则 `NOT_RUN`；transport `COMPLETE` 时**只有 cleanup 也 `COMPLETE` 才给 `COMPLETE`**，否则 `PENDING`。
 
@@ -88,7 +88,7 @@ receipt = FNV1a64("gmu31-receipt", session_id | boot_session_generation |
 - 十六进制零填充：`reason=%08x`、`cm3_reset/fw_init/hfi_ctrl_init=%08x`、`hfi status=%08x`、摘要 `=%016llx`；
 - `session`/`boot_session`：16 字节平台 UUID 的规范小写 `8-4-4-4-12`。
 
-行集（`YUDI_LOG31_MIN_BYTES=1024` 足够放下完整 stage31 块）：
+行集（`YUDI_LOG31_MIN_BYTES=2048` 足够放下完整 stage31 块；全字段取 `UINT64_MAX` 的最宽实测为 1309 字节，旧值 1024 会返回 `ERR_SPACE`）：
 
 ```text
 gmu31 begin session=<uuid> boot_session=<uuid> schema=gmu31-v1 boot_generation=<dec>
@@ -104,6 +104,8 @@ gmu31 done rc=%d stage=<NAME> poisoned=%u fw_ready=%u hfi_ready=%u
 
 与 13A.4 的关系：字段名与顺序保持兼容（S4 的 `gmu31 release/fw_init/hfi_init/done` 正则可直接匹配）；新增 `bind` 行承载 ledger/topology/boot 摘要与 receipt；可选段（binding/evidence/commit/preflight）缺失时**整行省略**，不打印 0 占位。
 
+`begin` 的 `boot_session` 取**独立**的期望值（`expected_session`，bind 时记录的 16 字节），不能与 `session` 同源；缺失时打印 `boot_session=absent`，且 `session_match=0`。这样 `session_match` 才是两次独立观测的比较，而不是把记录与自身比较。
+
 失败关闭规则（打印器内部强制，违反则**不输出任何字节**）：
 
 | 规则 | 条件 | 结果 |
@@ -114,6 +116,8 @@ gmu31 done rc=%d stage=<NAME> poisoned=%u fw_ready=%u hfi_ready=%u
 | R4 | `mode=STAGE31` 而 `hfi_ready`/`hfi_status_valid`/`stage=HFI*` 成立 | `YUDI_LOG31_ERR_STAGE` |
 | R5 | evidence 的 `struct_version`/`evidence_size` 与当前 ABI 不符 | `YUDI_LOG31_ERR_INPUT` |
 | R6 | 缓冲区不足（含只差 1 字节 NUL） | `YUDI_LOG31_ERR_SPACE`，destination 全零、`out_len=0` |
+| R7 | `mode=STAGE31` 而 preflight 读回 `hfi_ctrl_init!=0` | `YUDI_LOG31_ERR_STAGE` |
+| R8 | `capacity<2`（连一个字节的记录都放不下） | `YUDI_LOG31_ERR_INPUT`，并按实际容量清零 destination |
 
 stage31/32 分隔在打印器层也成立：`stage31` 永远输出 `hfi_init state=not_attempted`，任何 HFI 迹象都拒绝打印；只有 `mode=STAGE32` 且 `hfi_status_valid=1` 才允许 `gmu31 hfi_init rc=%d status=%08x`。
 
@@ -153,12 +157,43 @@ stage31/32 分隔在打印器层也成立：`stage31` 永远输出 `hfi_init sta
 | 单调 read sequence | 冻结序号 → `ERR_SEQUENCE`；序号倒退 → `ERR_SEQUENCE`；0 → `ERR_WILDCARD` |
 | TCS ≠ 全局完成 | lease 持有且 `cmd_status=COMPLETE`，但 transport 部分完成/cleanup 未证 → `PENDING`；retained → `FAILED`；超时 → `TIMEOUT`；未提交+rc<0 → `REJECTED` |
 | 代次/lease 抖动 | ledger generation、topology revision、lease id、commit 代次边沿任一变化 → `ERR_GENERATION` |
-| stage31 记录越界 | `hfi_ready`/`hfi_status_valid`/`stage=HFI*` → `ERR_STAGE` 且零输出；`blocked=1&reason=0` → `ERR_STATE` |
-| 截断日志 | 缓冲不足（含差 1 字节）→ `ERR_SPACE`、destination 全零、`out_len=0` |
+| stage31 记录越界 | `hfi_ready`/`hfi_status_valid`/`stage=HFI*`/`hfi_ctrl_init!=0` → `ERR_STAGE` 且零输出；`blocked=1&reason=0` → `ERR_STATE` |
+| 截断日志 | 缓冲不足（含差 1 字节）→ `ERR_SPACE`、destination 全零、`out_len=0`；全字段 `UINT64_MAX` 在 `MIN_BYTES` 内正常输出 |
+| boot 代次抖动 | bind 后 boot generation 变化 → `ERR_GENERATION`（verify 与 collect 两条路径） |
+| verify→collect 二次读取 | ledger 在 verify 之后（collect 重读时）推进 → `ERR_GENERATION`；在 verify 读时推进同样被捕获 |
+| DIRECT 序号为 0 / 等于 binding | `UNKNOWN`；严格大于 binding 序号才 `VERIFIED` |
+| 空 writer census | `registered==0` 即使 `epoch!=0` 也是 `UNKNOWN` |
+| 计数矛盾 | `completed>submitted` → transport `FAILED`、ddr `FAILED` |
+| lease TCS 迁移 | bind 后 TCS 变化（含只在 verify 与 collect 之间变化）→ `ERR_GENERATION` |
+| 记录自指 | 无独立 `expected_session` → `boot_session=absent`、`session_match=0`；期望与观测不同 → `session_match=0` 且两个 UUID 都打印 |
+| 极小缓冲 | `capacity<2` → `ERR_INPUT` 且按实际容量清零 |
 
 ## 6. 未关闭风险
 
 1. 回调可信度问题无法在 host 侧闭合（§2.4-1）；DIRECT 证据仍为 0。
 2. 新模块没有进任何 archive、没有 XNU 调用点、没有 boot-arg，因此**没有**改变真机可执行面（这是本轮的安全属性，也是接线工作的剩余量）。
-3. `writer_registry`/`commit_report`/`memory_session` 的来源约定是本模块单方面定义的最小原语；S0/S2 的真实 registry 是否直接提供这些计数需在接线轮对齐，若不一致应以平台为准改本模块的派生，而不是放宽 gate。
+3. `writer_registry`/`commit_report`/`memory_session` 的来源约定是本模块单方面定义的最小原语；S0/S2 的真实 registry 是否直接提供这些计数需在接线轮对齐，若不一致应以平台为准改本模块的派生，而不是放宽 gate。`memory_session` 现在要求平台回传**自己的 16 字节 boot token**（与 `boot_session` 同一份字节），不再比较内部摘要。
 4. 13A.6 第 5 项（真实 collector、结构化 gmu31 输出、kernel 符号/归档门）本轮只完成了前两项的**离线合同**；符号/归档门与真机证据仍未完成。
+5. arm64 未定义符号门只在 macOS 的 `run-gmu-tests.sh` 里用 `xcrun llvm-nm` 执行；本沙箱没有 `xcrun`，改用等价的 ELF 符号解析复核（结果见 §7），脚本本身的执行路径仍需在本地/CI 复核一次。
+
+## 7. S4 复核修复（2026-12-17）
+
+S4 上一轮结论：无 blocker，4 个 Major 必须在合并前修复。本轮逐项修复并补负例与 mutation：
+
+| 项 | 问题 | 修复 | 验证 |
+| --- | --- | --- | --- |
+| M1 | `YUDI_LOG31_MIN_BYTES=1024` 放不下全宽记录（实测 1309 B），`emit()` 返回 `ERR_SPACE` | 提高到 2048，并在头文件写明最宽实测值 | `test_full_width_record_fits_documented_minimum`（全 `UINT64_MAX` 输出成功且 `length<2048`）；mutation 回退到 1024 会被捕获 |
+| M2 | `memory_session_state` 用平台 token 与内部 FNV 摘要比较，接真实后端会永远 `UNKNOWN` → `BLOCK_SESSION` | `YudiGesMemory` 改为 16 字节 `boot_session`，与平台 boot UUID 比较（并校验 boot 代次未变） | `test_memory_session_binds_platform_boot_token`：平台 token → `VERIFIED`；把内部摘要塞进 token → `UNKNOWN`；其它 boot/未持有 → `UNKNOWN` |
+| M3 | DIRECT 只查 `read_sequence!=0`，bind 序号 100、读回序号 1 仍 `VERIFIED` | 要求 `read_sequence > binding->sequence`（严格递增），0 同样拒绝 | `test_direct_read_sequence_must_exceed_binding`：1 / 等于 binding / 0 → `UNKNOWN`，binding+1 → `VERIFIED` |
+| M4 | stage31 允许 `hfi_ctrl_init=1` 却仍打印 `hfi_init state=not_attempted` | stage31 下 preflight 读回 `hfi_ctrl_init!=0` → `ERR_STAGE`，零输出 | `test_stage31_rejects_hfi_ctrl_init_readback`（stage32 下同一记录可正常打印） |
+
+minor 处理：
+
+- `session_match`/`boot_session` 自指 → 引入独立 `expected_session`（§3），缺失时 `absent`/0。
+- `capacity<2` 不清零 → 一律按实际容量清零（R8）。
+- `completed>submitted` 判 `COMPLETE` → 改判 `FAILED`（transport 与 ddr 同时）。
+- lease TCS 迁移不报错 → binding 记录 `tcs_index`，verify 与 collect 都要求不变。
+- `ERR_INPUT` 前已消耗序号 → `collect` 先校验输出指针与证据回调，再 `verify()`；负例断言 `last_sequence` 未变。
+- arm64「零未定义符号」未由脚本执行 → `run-gmu-tests.sh` 增加 `xcrun llvm-nm -u` 门（只允许 `U`/stack guard）。
+
+mutation 结果（14/14 被捕获，均在 `/tmp` 副本上做，未入库）：capacity 回退、memory 比自身、DIRECT 序号放宽、去掉 `hfi_ctrl_init` 检查、`completed>submitted` 分支删除、lease TCS 两处比较各删除、mask 校验删除、poison 置位删除、digest 校验删除、序号单调校验删除、DDR cleanup 退化为 COMPLETE、`session_match` 改自比、tiny buffer 不清零。

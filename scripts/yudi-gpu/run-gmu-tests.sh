@@ -75,6 +75,18 @@ if [ "${YUDI_GMU_ARM64:-1}" = 1 ]; then
   done
   file "$OUT/arm64/yudi_gmu.o" "$OUT/arm64/yudi_hfi.o" \
     "$OUT/arm64/yudi_gmu_evidence_source.o" "$OUT/arm64/yudi_gmu_log31.o"
+  # Both new modules must be freestanding: no libc, no runtime helpers.
+  for obj in yudi_gmu_evidence_source yudi_gmu_log31; do
+    for symbol in $(xcrun llvm-nm -u "$OUT/arm64/$obj.o"); do
+      case "$symbol" in
+        U|___stack_chk_fail|___stack_chk_guard) ;;
+        *)
+          printf 'Unexpected %s undefined symbol: %s\n' "$obj" "$symbol" >&2
+          exit 1
+          ;;
+      esac
+    done
+  done
 fi
 
 echo "PASS: isolated yudi GMU/HFI suite"

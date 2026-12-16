@@ -41,6 +41,13 @@ typedef struct {
      * lease read; 1-based read counter. */
     unsigned lease_reads;
     unsigned lose_lease_at_read;
+    /* Simulates the lease moving to another TCS between verify() and the
+     * collect-time lease read. */
+    unsigned move_tcs_at_read;
+    /* Simulates the ledger moving between verify() and the collect-time
+     * re-read: the generation advances from this read on. */
+    unsigned ledger_reads;
+    unsigned churn_ledger_at_read;
 } Fake;
 
 static void good(Fake *f)
@@ -118,6 +125,9 @@ static int cb_ledger(void *cookie, YudiGesSnapshot *out)
 {
     Fake *f = cookie;
     if (f->fail_ledger) return -1;
+    ++f->ledger_reads;
+    if (f->churn_ledger_at_read && f->ledger_reads >= f->churn_ledger_at_read)
+        ++f->ledger_generation;
     out->bytes = f->ledger;
     out->bytes_len = f->ledger_len;
     out->generation = f->ledger_generation;
@@ -144,6 +154,8 @@ static int cb_lease(void *cookie, YudiGesLease *out)
     ++f->lease_reads;
     if (f->lose_lease_at_read && f->lease_reads >= f->lose_lease_at_read)
         out->owner_epoch = 0;
+    if (f->move_tcs_at_read && f->lease_reads >= f->move_tcs_at_read)
+        out->tcs_index += 2u;
     return 0;
 }
 
@@ -213,7 +225,9 @@ static void fresh(YudiGmuEvidenceCollector *c)
     CHECK(yudi_ges_collector_init(c) == YUDI_GES_OK);
 }
 
-/* Convenience: fresh collector + fresh good sources + bind. */
+/* Convenience: fresh collector + fresh good sources + bind.  The memory
+ * session reports the platform boot token (the same 16 bytes the platform
+ * returns), never a derived digest. */
 static void bound(Fake *f, YudiGmuEvidenceCollector *c,
                   YudiGmuEvidenceBinding *b)
 {
@@ -223,7 +237,7 @@ static void bound(Fake *f, YudiGmuEvidenceCollector *c,
     s = sources(f);
     CHECK(yudi_ges_bind(c, &s, b) == YUDI_GES_OK);
     CHECK(b->state == YUDI_GES_BINDING_BOUND);
-    f->memory.session_id = b->expected.session_id;
+    memcpy(f->memory.boot_session, f->uuid, YUDI_GES_SESSION_BYTES);
     f->memory.owned = 1;
 }
 
@@ -516,7 +530,7 @@ static void test_states_are_never_declared_by_the_caller(void)
         case 3: f.writers.epoch = 0; break;
         case 4: f.firmware.payload_blocks = 3; break;
         case 5: f.memory.owned = 0; break;
-        case 6: f.memory.session_id ^= 1u; break;
+        case 6: f.memory.boot_session[0] ^= 1u; break;
         default:
             /* The lease is only lost between verify() and the collect-time
              * read (bind=1, verify=2, collect=3): the state must degrade. */
@@ -631,6 +645,195 @@ static void test_generation_and_lease_churn_fail_closed(void)
     CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_ERR_GENERATION);
 }
 
+/* M2: the memory session is bound to the platform boot token, not to the
+ * internally derived session digest.  A real backend returns its own 16-byte
+ * token, so requiring the digest would block every wired release. */
+static void test_memory_session_binds_platform_boot_token(void)
+{
+    YudiGmuReleaseEvidence ev;
+    YudiGmuEvidenceCollector c;
+    YudiGmuEvidenceBinding b;
+    YudiGmuEvidenceSources s;
+    Fake f;
+
+    /* The platform token itself is VERIFIED. */
+    bound(&f, &c, &b);
+    s = sources(&f);
+    CHECK(!memcmp(f.memory.boot_session, f.uuid, YUDI_GES_SESSION_BYTES));
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_OK);
+    CHECK(ev.memory_session_state == YUDI_GMU_EVIDENCE_VERIFIED);
+
+    /* The derived digest is NOT a platform token and must not pass. */
+    bound(&f, &c, &b);
+    s = sources(&f);
+    memset(f.memory.boot_session, 0, YUDI_GES_SESSION_BYTES);
+    memcpy(f.memory.boot_session, &b.expected.session_id, sizeof(uint64_t));
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_OK);
+    CHECK(ev.memory_session_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+
+    /* Another boot's token, or an unowned session, is not evidence. */
+    bound(&f, &c, &b);
+    s = sources(&f);
+    f.memory.boot_session[15] ^= 0xffu;
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_OK);
+    CHECK(ev.memory_session_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+
+    bound(&f, &c, &b);
+    s = sources(&f);
+    f.memory.owned = 0;
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_OK);
+    CHECK(ev.memory_session_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+}
+
+/* M3: a DIRECT readback taken at or before the binding sequence is a replay. */
+static void test_direct_read_sequence_must_exceed_binding(void)
+{
+    YudiGmuReleaseEvidence ev;
+    YudiGmuEvidenceCollector c;
+    YudiGmuEvidenceBinding b;
+    YudiGmuEvidenceSources s;
+    Fake f;
+
+    /* Earlier than the binding, at the binding, and zero all degrade. */
+    bound(&f, &c, &b);
+    s = sources(&f);
+    f.direct[YUDI_GES_DIRECT_PDC_AOP].read_sequence = 1u;
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_OK);
+    CHECK(ev.pdc_aop_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+
+    bound(&f, &c, &b);
+    s = sources(&f);
+    f.direct[YUDI_GES_DIRECT_GBIF_HALT].read_sequence =
+        (uint32_t)b.sequence;
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_OK);
+    CHECK(ev.gbif_halt_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+
+    bound(&f, &c, &b);
+    s = sources(&f);
+    f.direct[YUDI_GES_DIRECT_SMMU].read_sequence = 0u;
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_OK);
+    CHECK(ev.smmu_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+
+    /* One past the binding is current. */
+    bound(&f, &c, &b);
+    s = sources(&f);
+    for (unsigned i = 0; i < YUDI_GES_DIRECT_COUNT; ++i)
+        f.direct[i].read_sequence = (uint32_t)b.sequence + 1u;
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_OK);
+    CHECK(ev.pdc_aop_state == YUDI_GMU_EVIDENCE_VERIFIED);
+    CHECK(ev.gbif_halt_state == YUDI_GMU_EVIDENCE_VERIFIED);
+    CHECK(ev.clock_reset_state == YUDI_GMU_EVIDENCE_VERIFIED);
+    CHECK(ev.smmu_state == YUDI_GMU_EVIDENCE_VERIFIED);
+}
+
+static void test_boot_generation_churn(void)
+{
+    Fake f;
+    YudiGmuEvidenceCollector c;
+    YudiGmuEvidenceBinding b;
+    YudiGmuEvidenceSources s;
+    YudiGmuReleaseEvidence ev;
+
+    bound(&f, &c, &b);
+    s = sources(&f);
+    f.boot_generation++;
+    CHECK(yudi_ges_verify(&c, &s, &b) == YUDI_GES_ERR_GENERATION);
+    CHECK(c.poisoned == 1);
+
+    bound(&f, &c, &b);
+    s = sources(&f);
+    f.boot_generation++;
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_ERR_GENERATION);
+}
+
+/* The collect-time re-read must independently confirm the ledger; a change
+ * after verify() is churn, not a fresh observation. */
+static void test_collect_second_read_detects_ledger_churn(void)
+{
+    Fake f;
+    YudiGmuEvidenceCollector c;
+    YudiGmuEvidenceBinding b;
+    YudiGmuEvidenceSources s;
+    YudiGmuReleaseEvidence ev;
+
+    bound(&f, &c, &b);
+    s = sources(&f);
+    /* bind=read1, verify=read2, collect re-read=read3 */
+    f.churn_ledger_at_read = 3;
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_ERR_GENERATION);
+    CHECK(c.poisoned == 1 && c.poison_reason == YUDI_GES_ERR_GENERATION);
+
+    /* A churn that only affects the verify read is also caught. */
+    bound(&f, &c, &b);
+    s = sources(&f);
+    f.churn_ledger_at_read = 2;
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_ERR_GENERATION);
+}
+
+static void test_commit_count_inconsistency(void)
+{
+    YudiGmuReleaseEvidence ev;
+    YudiGmuEvidenceCollector c;
+    YudiGmuEvidenceBinding b;
+    YudiGmuEvidenceSources s;
+    Fake f;
+
+    /* More completions than sends is contradictory: never COMPLETE. */
+    bound(&f, &c, &b);
+    s = sources(&f);
+    f.commit.submitted = 1;
+    f.commit.completed = 2;
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_OK);
+    CHECK(ev.transport_state == YUDI_GMU_TRANSPORT_FAILED);
+    CHECK(ev.ddr_state == YUDI_GMU_DDR_STATE_FAILED);
+}
+
+static void test_lease_tcs_migration(void)
+{
+    Fake f;
+    YudiGmuEvidenceCollector c;
+    YudiGmuEvidenceBinding b;
+    YudiGmuEvidenceSources s;
+    YudiGmuReleaseEvidence ev;
+
+    bound(&f, &c, &b);
+    CHECK(b.tcs_index == f.lease.tcs_index);
+    s = sources(&f);
+    f.lease.tcs_index = 2;
+    CHECK(yudi_ges_verify(&c, &s, &b) == YUDI_GES_ERR_GENERATION);
+    CHECK(c.poisoned == 1);
+
+    bound(&f, &c, &b);
+    s = sources(&f);
+    f.lease.tcs_index = 3;
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_ERR_GENERATION);
+
+    /* Migrating only between verify() and the collect-time read is also
+     * caught by the collect-side comparison. */
+    bound(&f, &c, &b);
+    s = sources(&f);
+    f.move_tcs_at_read = 3;
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_ERR_GENERATION);
+}
+
+static void test_empty_writer_census_is_not_verified(void)
+{
+    YudiGmuReleaseEvidence ev;
+    YudiGmuEvidenceCollector c;
+    YudiGmuEvidenceBinding b;
+    YudiGmuEvidenceSources s;
+    Fake f;
+
+    /* A published but empty census has no writer on the shared lock entry. */
+    bound(&f, &c, &b);
+    s = sources(&f);
+    f.writers.registered = 0;
+    f.writers.unregistered = 0;
+    f.writers.epoch = 5;
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_OK);
+    CHECK(ev.writer_registry_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+}
+
 static void test_poison_cannot_be_bypassed(void)
 {
     Fake f;
@@ -661,9 +864,12 @@ static void test_poison_cannot_be_bypassed(void)
     CHECK(c.poisoned == 0);
     {
         YudiGmuEvidenceSources partial = s;
+        uint64_t sequence_before = c.last_sequence;
         partial.writer_registry = NULL;
         CHECK(yudi_ges_collect(&c, &partial, &b, &ev) == YUDI_GES_ERR_INPUT);
         CHECK(c.poisoned == 0);
+        /* A wiring error must not consume a read sequence first. */
+        CHECK(c.last_sequence == sequence_before);
     }
     CHECK(yudi_ges_bind(&c, &s, &b) == YUDI_GES_OK);
 }
@@ -709,6 +915,13 @@ int main(void)
     test_states_are_never_declared_by_the_caller();
     test_tcs_complete_is_not_ddr_complete();
     test_generation_and_lease_churn_fail_closed();
+    test_memory_session_binds_platform_boot_token();
+    test_direct_read_sequence_must_exceed_binding();
+    test_boot_generation_churn();
+    test_collect_second_read_detects_ledger_churn();
+    test_commit_count_inconsistency();
+    test_lease_tcs_migration();
+    test_empty_writer_census_is_not_verified();
     test_poison_cannot_be_bypassed();
     test_binding_abi_and_digest();
     puts("PASS: yudi GMU stage31 evidence source binding "

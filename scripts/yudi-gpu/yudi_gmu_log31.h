@@ -37,9 +37,10 @@ extern "C" {
 
 #define YUDI_LOG31_SCHEMA "gmu31-v1"
 
-/* 1024 bytes holds the full stage31 block with maximum-width fields. */
+/* 2048 bytes holds the full stage31 block even with every 64-bit field at
+ * UINT64_MAX (measured 1309 bytes for that worst case). */
 enum {
-    YUDI_LOG31_MIN_BYTES = 1024,
+    YUDI_LOG31_MIN_BYTES = 2048,
     YUDI_LOG31_MODE_STAGE31 = 1,
     YUDI_LOG31_MODE_STAGE32 = 2,
     YUDI_LOG31_OK = 0,
@@ -53,6 +54,13 @@ typedef struct {
     unsigned mode;
     uint8_t session[YUDI_GES_SESSION_BYTES];
     unsigned session_valid;
+    /* Independent expectation of the boot session: the bytes recorded at bind
+     * time.  It must come from a different source than session, otherwise
+     * `session_match` and the boot_session field would only compare the record
+     * with itself.  When absent the printer emits boot_session=absent and
+     * session_match=0. */
+    uint8_t expected_session[YUDI_GES_SESSION_BYTES];
+    unsigned expected_session_valid;
     /* Optional: printed only when present, never synthesized. */
     const YudiGmuEvidenceBinding *binding;
     const YudiGmuReleaseExpected *expected;

@@ -103,6 +103,8 @@ static void success_record(YudiGmuLog31Record *record,
     record->mode = YUDI_LOG31_MODE_STAGE31;
     memcpy(record->session, kSession, sizeof(kSession));
     record->session_valid = 1;
+    memcpy(record->expected_session, kSession, sizeof(kSession));
+    record->expected_session_valid = 1;
     record->binding = binding;
     record->expected = expected;
     record->evidence = evidence;
@@ -419,6 +421,146 @@ static void test_uuid_format(void)
     CHECK(yudi_gmu_log31_uuid(kSession, NULL) == YUDI_LOG31_ERR_INPUT);
 }
 
+/* M1: the documented minimum capacity must hold the widest possible record. */
+static void test_full_width_record_fits_documented_minimum(void)
+{
+    YudiGmuLog31Record record;
+    YudiGmuResult result;
+    YudiGmuReleaseExpected expected;
+    YudiGmuReleaseEvidence evidence;
+    YudiGesCommit commit;
+    YudiGmuEvidenceBinding binding;
+    char buffer[YUDI_LOG31_MIN_BYTES];
+    size_t length = 0;
+
+    success_record(&record, &result, &expected, &evidence, &commit, &binding);
+    expected.session_id = UINT64_MAX;
+    expected.boot_session_generation = UINT64_MAX;
+    expected.minimum_read_sequence = UINT64_MAX;
+    expected.software_ledger_generation = UINT64_MAX;
+    expected.topology_revision = UINT64_MAX;
+    evidence.read_sequence = UINT64_MAX;
+    evidence.software_ledger_generation = UINT64_MAX;
+    evidence.observed_software_generation = UINT64_MAX;
+    evidence.topology_revision = UINT64_MAX;
+    evidence.lease_id = UINT64_MAX;
+    evidence.generation_before = UINT64_MAX;
+    evidence.generation_after = UINT64_MAX;
+    binding.sequence = UINT64_MAX;
+    binding.lease_id = UINT64_MAX;
+    binding.boot_digest = UINT64_MAX;
+    binding.ledger_digest = UINT64_MAX;
+    binding.topology_digest = UINT64_MAX;
+    binding.receipt = UINT64_MAX;
+    commit.submitted = UINT32_MAX;
+    commit.completed = UINT32_MAX;
+    commit.retained = UINT32_MAX;
+    commit.transport_rc = INT32_MIN;
+    commit.cleanup_rc = INT32_MIN;
+    commit.generation_before = UINT64_MAX;
+    commit.generation_after = UINT64_MAX;
+    result.polls = UINT32_MAX;
+    result.fw_init_result = UINT32_MAX;
+    result.release_reason = UINT32_MAX;
+
+    CHECK(yudi_gmu_log31_emit(&record, buffer, sizeof(buffer), &length) ==
+          YUDI_LOG31_OK);
+    CHECK(length < YUDI_LOG31_MIN_BYTES);
+    CHECK(length > 1000);
+    expect_substring(buffer, "transport_rc=-2147483648");
+}
+
+/* The expectation must be an independent boot session; when it is absent the
+ * record says so instead of echoing the observation back to itself. */
+static void test_session_expectation_is_independent(void)
+{
+    YudiGmuLog31Record record;
+    YudiGmuResult result;
+    YudiGmuReleaseExpected expected;
+    YudiGmuReleaseEvidence evidence;
+    YudiGesCommit commit;
+    YudiGmuEvidenceBinding binding;
+    char buffer[BUFFER_BYTES];
+    size_t length = 0;
+
+    /* Same bytes: match. */
+    success_record(&record, &result, &expected, &evidence, &commit, &binding);
+    CHECK(yudi_gmu_log31_emit(&record, buffer, sizeof(buffer), &length) ==
+          YUDI_LOG31_OK);
+    expect_substring(buffer, "gmu31 evidence session_match=1");
+
+    /* Different expected boot session: no match, and both UUIDs are printed. */
+    record.expected_session[0] ^= 0xffu;
+    CHECK(yudi_gmu_log31_emit(&record, buffer, sizeof(buffer), &length) ==
+          YUDI_LOG31_OK);
+    expect_substring(buffer, "gmu31 evidence session_match=0");
+    expect_substring(buffer, "boot_session=ff112233-4455-6677-8899-"
+                             "aabbccddeeff");
+
+    /* No independent expectation: session_match=0 and boot_session=absent. */
+    record.expected_session_valid = 0;
+    CHECK(yudi_gmu_log31_emit(&record, buffer, sizeof(buffer), &length) ==
+          YUDI_LOG31_OK);
+    expect_substring(buffer, "boot_session=absent");
+    expect_substring(buffer, "gmu31 evidence session_match=0");
+}
+
+/* M4: a stage31 record may not carry any HFI sign, including a readback that
+ * says HFI_CTRL_INIT was already set. */
+static void test_stage31_rejects_hfi_ctrl_init_readback(void)
+{
+    YudiGmuLog31Record record;
+    YudiGmuResult result;
+    YudiGmuReleaseExpected expected;
+    YudiGmuReleaseEvidence evidence;
+    YudiGesCommit commit;
+    YudiGmuEvidenceBinding binding;
+    char buffer[BUFFER_BYTES];
+    size_t length = 0;
+
+    success_record(&record, &result, &expected, &evidence, &commit, &binding);
+    record.hfi_ctrl_init = 1;
+    CHECK(yudi_gmu_log31_emit(&record, buffer, sizeof(buffer), &length) ==
+          YUDI_LOG31_ERR_STAGE);
+    CHECK(length == 0 && buffer[0] == '\0');
+
+    /* stage32 may print it, and then the readback is visible. */
+    record.mode = YUDI_LOG31_MODE_STAGE32;
+    result.stage = YUDI_GMU_STAGE_HFI;
+    record.hfi_status_valid = 1;
+    record.hfi_status = 1;
+    record.hfi_ready = 1;
+    CHECK(yudi_gmu_log31_emit(&record, buffer, sizeof(buffer), &length) ==
+          YUDI_LOG31_OK);
+    expect_substring(buffer, "hfi_ctrl_init=00000001");
+}
+
+/* A capacity below two bytes cannot hold a record; the destination is still
+ * cleared as far as it exists. */
+static void test_tiny_capacity_clears_buffer(void)
+{
+    YudiGmuLog31Record record;
+    YudiGmuResult result;
+    YudiGmuReleaseExpected expected;
+    YudiGmuReleaseEvidence evidence;
+    YudiGesCommit commit;
+    YudiGmuEvidenceBinding binding;
+    char tiny[8];
+    size_t length = 99;
+
+    success_record(&record, &result, &expected, &evidence, &commit, &binding);
+    memset(tiny, 'x', sizeof(tiny));
+    CHECK(yudi_gmu_log31_emit(&record, tiny, 1, &length) ==
+          YUDI_LOG31_ERR_INPUT);
+    CHECK(length == 0 && tiny[0] == '\0');
+    CHECK(tiny[1] == 'x');
+
+    memset(tiny, 'x', sizeof(tiny));
+    CHECK(yudi_gmu_log31_emit(&record, tiny, 0, &length) ==
+          YUDI_LOG31_ERR_INPUT);
+    CHECK(length == 0 && tiny[0] == 'x');
+}
+
 int main(void)
 {
     test_stage31_success_lines();
@@ -427,6 +569,10 @@ int main(void)
     test_short_buffer_is_all_or_nothing();
     test_input_and_abi_errors();
     test_uuid_format();
+    test_full_width_record_fits_documented_minimum();
+    test_session_expectation_is_independent();
+    test_stage31_rejects_hfi_ctrl_init_readback();
+    test_tiny_capacity_clears_buffer();
     puts("PASS: yudi gmu31-v1 structured stage31 record "
          "(encoding, stage31/32 split, fail-closed cases)");
     return 0;

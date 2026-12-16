@@ -164,8 +164,10 @@ typedef struct {
 
 /* One masked readback.  mask != 0 is mandatory so a zero observed value stays
  * meaningful (e.g. a cleared GBIF halt) without becoming an all-zero
- * wildcard; expected must be a subset of mask; read_sequence is the platform
- * counter for this single read and must be nonzero. */
+ * wildcard; expected must be a subset of mask.  read_sequence is the platform
+ * counter for this single read and must be strictly greater than the binding
+ * sequence, so a readback taken before the binding cannot be replayed as
+ * current evidence. */
 typedef struct {
     uint32_t mask;
     uint32_t expected;
@@ -180,8 +182,11 @@ typedef struct {
     uint32_t barrier_done;
 } YudiGesFirmware;
 
+/* Memory session identity: the platform boot token the memory session was
+ * opened under, not the derived session digest.  Comparing a platform token
+ * with an internal digest would always mismatch on a real backend. */
 typedef struct {
-    uint64_t session_id;
+    uint8_t boot_session[YUDI_GES_SESSION_BYTES];
     uint32_t owned;
 } YudiGesMemory;
 
@@ -225,6 +230,8 @@ typedef struct {
     uint64_t topology_digest;
     uint64_t sequence;      /* platform sequence at bind time */
     uint64_t lease_id;
+    uint32_t tcs_index;     /* bound TCS; moving to another TCS is churn */
+    uint32_t reserved;
     uint64_t receipt;
     YudiGmuReleaseExpected expected;
 } YudiGmuEvidenceBinding;
