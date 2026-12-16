@@ -123,6 +123,8 @@ CC=clang scripts/yudi-gpu/run-icc-release-tests.sh
 
 runner 先做 sanitizer 自检：ASan 堆溢出与 UBSan 有符号溢出必须真正报错，否则直接失败。自检与主 CFLAGS 均带 `-fno-sanitize-recover=all`，UBSan 探针运行时再加 `UBSAN_OPTIONS=halt_on_error=1`。本次真实 clang 19.1.7：`sanitizer self-check: PASS`、`trusted-attach gate: PASS`、17/17 case PASS，rc=0。
 
+公共安装探针先 `memset` 句柄再 `begin()`，并带两个自检：伪造 `magic` 必须返回 `YUDI_IRS_ERR_STATE`，清零句柄必须成功 begin 且未 trusted attach 时 install 返回 `YUDI_IRS_ERR_SOURCE`。arm64 普通对象不带 `YUDI_IRS_TRUSTED_PLATFORM` 编译，runner 用 `nm -g` 断言不导出 `yudi_irs_attach_snapshot_source`；trusted 对象另做人工核对，确实导出该符号。
+
 共享 `run-host-tests.sh` 在本沙箱因缺少 `../UniXNU` 主源码和 GMU 固件在入口返回 2，无法完整执行；其 ICC 步骤就是上面的 runner，已单独通过。需在有完整检出与固件的环境重跑整链。
 
 mutation：

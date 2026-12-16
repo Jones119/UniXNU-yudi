@@ -55,12 +55,20 @@ echo "sanitizer self-check: PASS"
 PUBLIC_PROBE="$OUT/public-install-probe.c"
 PUBLIC_ATTACH="$OUT/public-attach-probe.c"
 cat > "$PUBLIC_PROBE" <<'EOF'
+#include <string.h>
+
 #include "yudi_icc_release_source.h"
+
 int main(void)
 {
     YudiIccReleaseSource source;
-    if (yudi_irs_begin(&source) != YUDI_IRS_OK) return 2;
-    if (yudi_irs_install_plan(&source) != YUDI_IRS_ERR_SOURCE) return 3;
+    /* Start from a fully initialized handle: begin() reads magic. */
+    memset(&source, 0, sizeof(source));
+    source.magic = YUDI_IRS_MAGIC;
+    if (yudi_irs_begin(&source) != YUDI_IRS_ERR_STATE) return 2;
+    memset(&source, 0, sizeof(source));
+    if (yudi_irs_begin(&source) != YUDI_IRS_OK) return 3;
+    if (yudi_irs_install_plan(&source) != YUDI_IRS_ERR_SOURCE) return 4;
     return 0;
 }
 EOF
@@ -104,10 +112,26 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
     mkdir -p "$ARCH"
     "$CROSS_CC" -target "$TARGET" -std=c11 -O2 -Wall -Wextra -Werror \
       -Wno-incompatible-sysroot -ffreestanding \
-      -DYUDI_IRS_TRUSTED_PLATFORM \
       -I "$HERE" -I "$ROOT/scripts" \
       -c "$HERE/yudi_icc_release_source.c" -o "$ARCH/yudi_icc_release_source.o"
-    file "$ARCH/yudi_icc_release_source.o"
+    if command -v file >/dev/null 2>&1; then
+      file "$ARCH/yudi_icc_release_source.o"
+    fi
+    # The ordinary arm64 object must not export the trusted attach path.
+    NM=${NM:-nm}
+    if command -v "$NM" >/dev/null 2>&1; then
+      if ! arm64_symbols=$("$NM" -g "$ARCH/yudi_icc_release_source.o"); then
+        echo "arm64 attach-symbol gate: FAIL ($NM could not read object)" >&2
+        exit 1
+      fi
+      if grep -q 'yudi_irs_attach_snapshot_source' <<<"$arm64_symbols"; then
+        echo "arm64 attach-symbol gate: FAIL (attach exported without trusted macro)" >&2
+        exit 1
+      fi
+      echo "arm64 attach-symbol gate: PASS"
+    else
+      printf 'SKIP: arm64 attach-symbol gate (%s not found)\n' "$NM" >&2
+    fi
   else
     printf 'SKIP: arm64 object check (%s not found)\n' "$CROSS_CC" >&2
   fi
