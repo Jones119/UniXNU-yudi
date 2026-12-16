@@ -14,6 +14,62 @@ DISPLAY = ROOT / 'scripts/YudiDisplayProbe.cpp'
 BOARD = ROOT / 'board.toml'
 
 
+def stage_dispatch_branch(source: str, stage: int, entry: int,
+                         mapping: int) -> tuple[int, int, int]:
+    """Return (if-start, body-start, body-end) for one exact stage branch."""
+    match = re.search(rf'if \(stage == {stage}\)', source[entry:mapping])
+    if not match:
+        raise AssertionError(f'stage {stage} dispatch missing before mapping')
+    start = entry + match.start()
+    statement = entry + match.end()
+    while source[statement].isspace():
+        statement += 1
+    if source[statement] != '{':
+        semicolon = source.index(';', statement, mapping)
+        return start, statement, semicolon + 1
+    opening = statement
+    depth = 0
+    for pos in range(opening, mapping):
+        if source[pos] == '{':
+            depth += 1
+        elif source[pos] == '}':
+            depth -= 1
+            if depth == 0:
+                return start, opening + 1, pos
+    raise AssertionError(f'stage {stage} branch is not closed before mapping')
+
+
+def assert_early_stage_returns(source: str, entry: int, mapping: int) -> None:
+    for stage in (18, 20, 25, 26, 28, 29, 30, 40):
+        start, body_start, body_end = stage_dispatch_branch(
+            source, stage, entry, mapping)
+        body = source[body_start:body_end]
+        if body_end >= len(source) or source[body_end] != '}':
+            # Unbraced single-statement if: the statement itself is the return.
+            if not re.fullmatch(r'\s*return\s+[^;]+;\s*', body):
+                raise AssertionError(f'stage {stage} must directly return')
+        else:
+            # The final statement must be an unconditional return, not a
+            # nested `if (...) return ...` left after the real exit is deleted.
+            returns = list(re.finditer(r'\breturn\s+[^;]+;', body))
+            if not returns:
+                raise AssertionError(f'stage {stage} has no return')
+            last_return = returns[-1]
+            if body[last_return.end():].strip():
+                raise AssertionError(f'stage {stage} return is not final')
+            delimiters = [body.rfind(token, 0, last_return.start())
+                          for token in (';', '{', '}')]
+            statement_prefix = body[max(delimiters) + 1:last_return.start()]
+            if re.search(r'\b(if|for|while|switch)\b', statement_prefix):
+                raise AssertionError(
+                    f'stage {stage} lacks an unconditional final return')
+        prefix = source[entry:start]
+        if 'cc_io = ops(&cc)' in prefix or 'rsc_io = ops(&rsc)' in prefix:
+            raise AssertionError(f'stage {stage} precedes MMIO mapping')
+        if 'runCommonCxVote' in prefix:
+            raise AssertionError(f'stage {stage} precedes common CX vote')
+
+
 class ClockSharedVoteContractTests(unittest.TestCase):
     def test_early_exit_stages_precede_mapping_and_common_vote(self):
         text = SOURCE.read_text()
@@ -21,15 +77,28 @@ class ClockSharedVoteContractTests(unittest.TestCase):
         mapping = text.index('YudiMmio cc_io = ops(&cc)', entry)
         vote = text.index('runCommonCxVote(&rsc_io, &tcs)', entry)
         self.assertLess(mapping, vote)
-        for stage in (18, 20, 25, 26, 28, 29, 30, 40):
-            position = text.index(f'if (stage == {stage})', entry)
-            self.assertLess(position, mapping, stage)
-            next_dispatch = text.find('if (stage == ', position + 1)
-            boundary = next_dispatch if 0 <= next_dispatch < mapping else mapping
-            self.assertIn('return ', text[position:boundary], stage)
+        assert_early_stage_returns(text, entry, mapping)
         self.assertIn('yudi_clock_stage_classify(stage)', text)
         self.assertIn('stage == 27', text)
         self.assertIn('stage > 30 && stage != 40', text)
+
+    def test_each_early_return_deletion_is_rejected(self):
+        text = SOURCE.read_text()
+        entry = text.index('extern "C" kern_return_t yudi_gpuclk_probe(void)')
+        mapping = text.index('YudiMmio cc_io = ops(&cc)', entry)
+        for stage in (18, 20, 25, 26, 28, 29, 30, 40):
+            _, body_start, body_end = stage_dispatch_branch(
+                text, stage, entry, mapping)
+            body = text[body_start:body_end]
+            matches = list(re.finditer(r'\breturn\s+[^;]+;', body))
+            self.assertTrue(matches, stage)
+            # Delete the final return, not a nested defensive guard.
+            match = matches[-1]
+            mutated = (text[:body_start + match.start()] +
+                       text[body_start + match.end():])
+            with self.subTest(stage=stage):
+                with self.assertRaises(AssertionError):
+                    assert_early_stage_returns(mutated, entry, mapping)
 
     def test_common_vote_is_single_and_lock_off_keeps_legacy_path(self):
         text = SOURCE.read_text()

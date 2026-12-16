@@ -330,8 +330,10 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < sleeps.size(); ++i)
         std::fprintf(stderr, "%s%u", i ? "," : "", sleeps[i]);
     YudiRscWriterInfo power = {}, clock = {};
+    YudiRscRegistrySnapshot registry = {};
     (void)yudi_rsc_runtime_writer_info(YUDI_RSC_WRITER_GPU_POWER, &power);
     (void)yudi_rsc_runtime_writer_info(YUDI_RSC_WRITER_GPU_CLOCK, &clock);
+    const int registry_rc = yudi_rsc_runtime_registry_snapshot(&registry);
     std::fprintf(stderr,
                  "],\"lock_calls\":%u,\"unlock_calls\":%u,\"have_calls\":%u,"
                  "\"locked\":%u,\"map_releases\":%u,\"lease_state\":%u,"
@@ -340,7 +342,10 @@ int main(int argc, char **argv)
                  "\"blocked2\":%u,\"power_registered\":%u,\"power_same\":%u,"
                  "\"clock_registered\":%u,\"clock_same\":%u,"
                  "\"unregistered\":%u,\"init_state\":%u,\"post_acquire_rc\":%d,"
-                 "\"events\":[",
+                 "\"registry_rc\":%d,\"keyboard_registered\":%u,"
+                 "\"keyboard_same\":%u,\"last_release_owner\":%u,"
+                 "\"last_release_tcs\":%u,\"last_release_cleanup\":%u,"
+                 "\"last_release_rc\":%d,\"events\":[",
                  probe_locks, probe_unlocks, have_calls, rsc_locked, map_releases,
                  rt->state, rt->owner_id, rt->tcs, rt->release_count,
                  rt->retained_count, rt->failed_acquire,
@@ -348,7 +353,13 @@ int main(int argc, char **argv)
                  power.registered, power.uses_same_lock_entry,
                  clock.registered, clock.uses_same_lock_entry,
                  yudi_rsc_runtime_same_drv_unregistered_count(),
-                 yudi_rsc_runtime_init_state(), post_acquire_rc);
+                 yudi_rsc_runtime_init_state(), post_acquire_rc,
+                 registry_rc,
+                 registry.writers[YUDI_RSC_WRITER_KEYBOARD - 1].registered,
+                 registry.writers[YUDI_RSC_WRITER_KEYBOARD - 1].same_lock,
+                 registry.last_release_owner, registry.last_release_tcs,
+                 registry.last_release_cleanup_complete,
+                 registry.last_release_rc);
     for (size_t i = 0; i < events.size(); ++i) {
         std::fprintf(stderr, "%s\"%s\"", i ? "," : "", events[i].c_str());
     }

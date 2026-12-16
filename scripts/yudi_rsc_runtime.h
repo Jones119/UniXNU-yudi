@@ -36,6 +36,30 @@ typedef struct {
     uint32_t registered;
 } YudiRscWriterInfo;
 
+typedef struct {
+    uint32_t registered;
+    uint32_t same_lock;
+    uint32_t drv;
+} YudiRscWriterObservation;
+
+/* Diagnostics-only coherent copy.  Counts describe boot-local lease/TCS
+ * state, never hardware RSC generation or global ownership. */
+typedef struct {
+    uint32_t init_state;
+    uint32_t unregistered_known_writers;
+    uint32_t lease_state;
+    uint32_t owner_id;
+    uint32_t tcs;
+    uint32_t release_count;
+    uint32_t retained_count;
+    int32_t last_release_rc;
+    uint32_t last_release_owner;
+    uint32_t last_release_tcs;
+    uint32_t last_release_cleanup_complete;
+    uint32_t tcs_blocked[YUDI_IL_TCS_COUNT];
+    YudiRscWriterObservation writers[3];
+} YudiRscRegistrySnapshot;
+
 /* Platform implementation supplied by yudi_rsc_runtime_xnu.cpp or host test. */
 int yudi_rsc_platform_lock_alloc(YudiIccRuntimeOps *ops);
 
@@ -48,6 +72,7 @@ uint32_t yudi_rsc_runtime_init_state(void);
 int yudi_rsc_runtime_register_writer(uint32_t writer_id, uint32_t drv,
                                      unsigned uses_same_lock_entry);
 int yudi_rsc_runtime_writer_info(uint32_t writer_id, YudiRscWriterInfo *out);
+int yudi_rsc_runtime_registry_snapshot(YudiRscRegistrySnapshot *out);
 uint32_t yudi_rsc_runtime_same_drv_unregistered_count(void);
 
 int yudi_rsc_runtime_acquire(const YudiIccLeaseAcquire *acquire);

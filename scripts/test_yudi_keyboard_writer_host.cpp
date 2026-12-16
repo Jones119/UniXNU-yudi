@@ -189,6 +189,29 @@ int main(int argc, char **argv)
     json += ",\"lease_releases\":" + std::to_string(runtime->release_count);
     json += ",\"lease_retained\":" + std::to_string(runtime->retained_count);
     json += ",\"lease_failed\":" + std::to_string(runtime->failed_acquire);
+    YudiRscRegistrySnapshot registry = {};
+    const int registry_rc = yudi_rsc_runtime_registry_snapshot(&registry);
+    json += ",\"registry_rc\":" + std::to_string(registry_rc);
+    json += ",\"keyboard_registered\":" + std::to_string(
+        registry.writers[YUDI_RSC_WRITER_KEYBOARD - 1].registered);
+    json += ",\"keyboard_same\":" + std::to_string(
+        registry.writers[YUDI_RSC_WRITER_KEYBOARD - 1].same_lock);
+    json += ",\"power_registered\":" + std::to_string(
+        registry.writers[YUDI_RSC_WRITER_GPU_POWER - 1].registered);
+    json += ",\"power_same\":" + std::to_string(
+        registry.writers[YUDI_RSC_WRITER_GPU_POWER - 1].same_lock);
+    json += ",\"clock_registered\":" + std::to_string(
+        registry.writers[YUDI_RSC_WRITER_GPU_CLOCK - 1].registered);
+    json += ",\"clock_same\":" + std::to_string(
+        registry.writers[YUDI_RSC_WRITER_GPU_CLOCK - 1].same_lock);
+    json += ",\"last_release_owner\":" +
+            std::to_string(registry.last_release_owner);
+    json += ",\"last_release_tcs\":" +
+            std::to_string(registry.last_release_tcs);
+    json += ",\"last_release_cleanup\":" +
+            std::to_string(registry.last_release_cleanup_complete);
+    json += ",\"last_release_rc\":" +
+            std::to_string(registry.last_release_rc);
     json += ",\"legacy\":";
     unsigned legacy = 0;
     for (const auto &line : logs)

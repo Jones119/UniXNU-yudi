@@ -144,6 +144,14 @@ class GpuPowerProbeTests(unittest.TestCase):
                     self.assertEqual(release_mmio, 40)
                     self.assertGreater(sleep_mmio, release_mmio)
                 self.assertEqual(on["unregistered"], 2)
+                self.assertEqual(on["registry_rc"], 0)
+                self.assertEqual((on["keyboard_registered"],
+                                  on["keyboard_same"]), (0, 0))
+                self.assertEqual((on["clock_registered"],
+                                  on["clock_same"]), (1, 0))
+                self.assertEqual(on["last_release_owner"], 2)
+                self.assertEqual(on["last_release_cleanup"], 1)
+                self.assertEqual(on["last_release_rc"], 0)
 
     def test_timeout_retains_tcs_without_extra_cleanup_or_gdsc(self):
         off = self.run_probe(2, False, "timeout", expect_rc=5)
@@ -159,6 +167,9 @@ class GpuPowerProbeTests(unittest.TestCase):
         self.assertEqual(on["retained"], 1)
         self.assertEqual(on["blocked0"], 1)
         self.assertEqual(on["post_acquire_rc"], -145)  # TCS RETAINED
+        self.assertEqual(on["last_release_owner"], 2)
+        self.assertEqual(on["last_release_cleanup"], 0)
+        self.assertEqual(on["last_release_rc"], 0)
         self.assertEqual(on["sleeps"], [0])
         self.assertFalse(any(op["window"] == 0x03d90000 and op["kind"] == "W"
                              for op in on["mmio"]))

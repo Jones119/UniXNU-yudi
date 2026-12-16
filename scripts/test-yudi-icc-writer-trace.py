@@ -295,6 +295,16 @@ class WriterTraceTests(unittest.TestCase):
         self.assertEqual(on["lease_state"], 4)  # RELEASED
         self.assertEqual(on["lease_releases"], 1)
         self.assertEqual(on["lease_retained"], 0)
+        self.assertEqual(on["registry_rc"], 0)
+        self.assertEqual((on["keyboard_registered"], on["keyboard_same"]),
+                         (1, 1))
+        self.assertEqual((on["power_registered"], on["power_same"]), (1, 0))
+        self.assertEqual((on["clock_registered"], on["clock_same"]), (1, 0))
+        self.assertEqual(on["last_release_owner"], 1)
+        self.assertEqual(on["last_release_cleanup"], 1)
+        self.assertEqual(on["last_release_rc"], 0)
+        self.assertIn("yudi-keyboard: rsc-registry phase=release-clean",
+                      on["stdout"])
 
         _, timeout_off = self.run_host("timeout", True, rsc_lock=False)
         _, timeout_on = self.run_host("timeout", True, rsc_lock=True)
@@ -306,6 +316,11 @@ class WriterTraceTests(unittest.TestCase):
         self.assertEqual(timeout_on["lease_state"], 7)  # RETAINED
         self.assertEqual(timeout_on["lease_releases"], 0)
         self.assertEqual(timeout_on["lease_retained"], 1)
+        self.assertEqual(timeout_on["last_release_owner"], 1)
+        self.assertEqual(timeout_on["last_release_cleanup"], 0)
+        self.assertEqual(timeout_on["last_release_rc"], 0)
+        self.assertIn("yudi-keyboard: rsc-registry phase=release-retain",
+                      timeout_on["stdout"])
 
         _, busy = self.run_host("success", True, rsc_lock=True, all_busy=True,
                                 expect_rc=-1)

@@ -207,6 +207,15 @@ static int valid_plan(const YudiIccLeasePlan *plan)
     if (!plan || plan->command_count == 0 ||
         plan->command_count > YUDI_IL_MAX_COMMANDS)
         return 0;
+    for (unsigned hash = 0; hash < 3; ++hash) {
+        unsigned char hash_bits = 0;
+        for (unsigned i = 0; i < YUDI_IL_HASH_BYTES; ++i) {
+            if (hash == 0) hash_bits |= plan->plan_hash[i];
+            if (hash == 1) hash_bits |= plan->topology_hash[i];
+            if (hash == 2) hash_bits |= plan->cmd_db_hash[i];
+        }
+        if (!hash_bits) return 0;
+    }
     for (uint32_t i = 0; i < plan->command_count; ++i) {
         const YudiIccLeaseCommand *cmd = &plan->commands[i];
         if (cmd->tcs != plan->tcs || cmd->slot != 0)

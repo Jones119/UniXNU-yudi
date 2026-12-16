@@ -1582,6 +1582,25 @@ kern_return_t runStage18DryRun(void)
 }
 } // namespace
 
+static void clockLogRegistry(void)
+{
+    YudiRscRegistrySnapshot r = {};
+    if (yudi_rsc_runtime_registry_snapshot(&r) != 0) return;
+    IOLog("yudi-gpuclk: rsc-registry kbd=%u/%u power=%u/%u clock=%u/%u "
+          "unregistered=%u releases=%u retained=%u last_release=%u tcs=%u "
+          "cleanup=%u rc=%d state=%u blocked=%u,%u,%u\n",
+          r.writers[YUDI_RSC_WRITER_KEYBOARD - 1].registered,
+          r.writers[YUDI_RSC_WRITER_KEYBOARD - 1].same_lock,
+          r.writers[YUDI_RSC_WRITER_GPU_POWER - 1].registered,
+          r.writers[YUDI_RSC_WRITER_GPU_POWER - 1].same_lock,
+          r.writers[YUDI_RSC_WRITER_GPU_CLOCK - 1].registered,
+          r.writers[YUDI_RSC_WRITER_GPU_CLOCK - 1].same_lock,
+          r.unregistered_known_writers, r.release_count, r.retained_count,
+          r.last_release_owner, r.last_release_tcs,
+          r.last_release_cleanup_complete, r.last_release_rc, r.lease_state,
+          r.tcs_blocked[0], r.tcs_blocked[1], r.tcs_blocked[2]);
+}
+
 static int runCommonCxVote(YudiMmio *rsc_io, unsigned *tcs)
 {
     unsigned lock_arg = 0;
@@ -1598,6 +1617,7 @@ static int runCommonCxVote(YudiMmio *rsc_io, unsigned *tcs)
     if (rc && lock)
         IOLog("yudi-gpuclk: CX vote/lease rc=%d selected=%u cleanup=%u\n",
               rc, selected, cleanup);
+    if (lock) clockLogRegistry();
     return rc;
 }
 

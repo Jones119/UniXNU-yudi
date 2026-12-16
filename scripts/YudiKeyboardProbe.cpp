@@ -417,6 +417,30 @@ int rpmhRegulatorWrite(unsigned tcs, uint32_t address, uint32_t data)
 	return -1;
 }
 
+void keyboardLogRegistry(const char *phase)
+{
+	YudiRscRegistrySnapshot r = {};
+	const int rc = yudi_rsc_runtime_registry_snapshot(&r);
+	if (rc != 0) {
+		IOLog("yudi-keyboard: rsc-registry phase=%s snapshot_rc=%d\n", phase, rc);
+		return;
+	}
+	IOLog("yudi-keyboard: rsc-registry phase=%s kbd=%u/%u power=%u/%u clock=%u/%u "
+	      "unregistered=%u init=%u releases=%u retained=%u last_release=%u tcs=%u "
+	      "cleanup=%u rc=%d state=%u blocked=%u,%u,%u\n",
+	      phase,
+	      r.writers[YUDI_RSC_WRITER_KEYBOARD - 1].registered,
+	      r.writers[YUDI_RSC_WRITER_KEYBOARD - 1].same_lock,
+	      r.writers[YUDI_RSC_WRITER_GPU_POWER - 1].registered,
+	      r.writers[YUDI_RSC_WRITER_GPU_POWER - 1].same_lock,
+	      r.writers[YUDI_RSC_WRITER_GPU_CLOCK - 1].registered,
+	      r.writers[YUDI_RSC_WRITER_GPU_CLOCK - 1].same_lock,
+	      r.unregistered_known_writers, r.init_state, r.release_count,
+	      r.retained_count, r.last_release_owner, r.last_release_tcs,
+	      r.last_release_cleanup_complete, r.last_release_rc, r.lease_state,
+	      r.tcs_blocked[0], r.tcs_blocked[1], r.tcs_blocked[2]);
+}
+
 bool keyboardRuntimeInit()
 {
 	unsigned enabled = 0;
@@ -458,6 +482,7 @@ bool keyboardRuntimeInit()
 	IOLog("yudi-keyboard: yudi-rsc-lock enabled, shared apps DRV2 ready=%u unregistered=%u\n",
 	      yudi_rsc_runtime_available(),
 	      yudi_rsc_runtime_same_drv_unregistered_count());
+	keyboardLogRegistry("init");
 	return true;
 }
 
@@ -521,6 +546,8 @@ bool keyboardLeaseRelease(bool cleanupComplete)
 		IOLog("yudi-keyboard: RSC lease release rc=%d cleanup=%u retained=%u\n",
 		      rc, gRscCleanupComplete, rt ? rt->retained_count : 0);
 	}
+	keyboardLogRegistry(rc == 0 && cleanupComplete ? "release-clean" :
+	                    "release-retain");
 	return rc == 0;
 }
 

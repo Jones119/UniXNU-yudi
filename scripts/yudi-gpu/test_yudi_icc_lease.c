@@ -388,6 +388,30 @@ static void test_boot_local_snapshot_cannot_become_icc_evidence(void)
     assert(evaluate(&model, &in, &out) == YUDI_IL_ERR_PURPOSE);
 }
 
+static void test_zero_plan_topology_and_cmd_db_hashes_are_rejected(void)
+{
+    YudiIccLeasePlan plan;
+    unsigned char *hashes[] = {
+        plan.plan_hash, plan.topology_hash, plan.cmd_db_hash
+    };
+    memset(&plan, 0, sizeof(plan));
+    plan.topology_revision = 40;
+    plan.cmd_db_revision = 7;
+    fill_hash(plan.topology_hash, 0x11);
+    fill_hash(plan.cmd_db_hash, 0x22);
+    fill_hash(plan.plan_hash, 0x33);
+    memcpy(plan.commands, keyboard_commands, sizeof(keyboard_commands));
+    plan.command_count = 6;
+    for (unsigned i = 0; i < sizeof(hashes) / sizeof(hashes[0]); ++i) {
+        YudiIccLeaseModel model;
+        yudi_il_model_init(&model);
+        memset(hashes[i], 0, YUDI_IL_HASH_BYTES);
+        assert(yudi_il_set_plan(&model, &plan) == YUDI_IL_ERR_INPUT);
+        assert(!model.initialized);
+        fill_hash(hashes[i], (uint8_t)(0x11 * (i + 1)));
+    }
+}
+
 static void test_icc_purpose_requires_fresh_finite_bound_evidence(void)
 {
     struct Case { const char *name; int kind; int expected; } cases[] = {
@@ -458,6 +482,7 @@ int main(void)
     test_replay_sequence_generation_session_and_topology();
     test_command_plan_transport_and_generation_after_match();
     test_boot_local_snapshot_cannot_become_icc_evidence();
+    test_zero_plan_topology_and_cmd_db_hashes_are_rejected();
     test_icc_purpose_requires_fresh_finite_bound_evidence();
     test_icc_runtime_purpose_is_unsupported_without_transport();
     puts("PASS: test_yudi_icc_lease");

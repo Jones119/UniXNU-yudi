@@ -104,6 +104,25 @@ void powerReleaseLog(void *, unsigned cleanup, int rc)
               rc, cleanup);
 }
 
+void powerLogRegistry(void)
+{
+    YudiRscRegistrySnapshot r = {};
+    if (yudi_rsc_runtime_registry_snapshot(&r) != 0) return;
+    IOLog("yudi-gpupwr: rsc-registry kbd=%u/%u power=%u/%u clock=%u/%u "
+          "unregistered=%u releases=%u retained=%u last_release=%u tcs=%u "
+          "cleanup=%u rc=%d state=%u blocked=%u,%u,%u\n",
+          r.writers[YUDI_RSC_WRITER_KEYBOARD - 1].registered,
+          r.writers[YUDI_RSC_WRITER_KEYBOARD - 1].same_lock,
+          r.writers[YUDI_RSC_WRITER_GPU_POWER - 1].registered,
+          r.writers[YUDI_RSC_WRITER_GPU_POWER - 1].same_lock,
+          r.writers[YUDI_RSC_WRITER_GPU_CLOCK - 1].registered,
+          r.writers[YUDI_RSC_WRITER_GPU_CLOCK - 1].same_lock,
+          r.unregistered_known_writers, r.release_count, r.retained_count,
+          r.last_release_owner, r.last_release_tcs,
+          r.last_release_cleanup_complete, r.last_release_rc, r.lease_state,
+          r.tcs_blocked[0], r.tcs_blocked[1], r.tcs_blocked[2]);
+}
+
 void logTcs(const char *phase, const Mapping *rsc, unsigned tcs)
 {
     IOLog("yudi-gpupwr: %s tcs=%u control=%08x status=%08x enable=%08x msgid=%08x addr=%08x data=%08x cmdstatus=%08x\n",
@@ -182,6 +201,7 @@ extern "C" kern_return_t yudi_gpupwr_probe(void)
               rc, selected, cleanupComplete, yudi_rsc_runtime_init_state(),
               rt ? rt->state : 0, rt ? rt->retained_count : 0);
     }
+    if (rscLock) powerLogRegistry();
     if (selected) {
         if (!rscLock)
             IOLog("yudi-gpupwr: selected tcs=%u; write cx.lvl addr=%05x hlvl=%u (vlvl=0x180)\n",

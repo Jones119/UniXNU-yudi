@@ -9,6 +9,10 @@ static YudiRscWriterInfo g_writers[YUDI_RSC_MAX_WRITERS];
 #define WRITER_STATE_REGISTERED (1u << 0)
 #define WRITER_STATE_SAME_LOCK  (1u << 1)
 static uint32_t g_writer_states[YUDI_RSC_MAX_WRITERS];
+static int32_t g_last_release_rc;
+static uint32_t g_last_release_owner;
+static uint32_t g_last_release_tcs = YUDI_IL_TCS_ANY;
+static uint32_t g_last_release_cleanup_complete;
 
 static int init_once(void)
 {
@@ -132,6 +136,41 @@ uint32_t yudi_rsc_runtime_same_drv_unregistered_count(void)
     return count;
 }
 
+int yudi_rsc_runtime_registry_snapshot(YudiRscRegistrySnapshot *out)
+{
+    if (!out) return YUDI_IL_ERR_INPUT;
+    for (unsigned i = 0; i < sizeof(*out); ++i)
+        ((unsigned char *)out)[i] = 0;
+    out->init_state = yudi_rsc_runtime_init_state();
+    out->unregistered_known_writers =
+        yudi_rsc_runtime_same_drv_unregistered_count();
+    out->lease_state = (uint32_t)g_runtime.state;
+    out->owner_id = g_runtime.owner_id;
+    out->tcs = g_runtime.tcs;
+    out->release_count = g_runtime.release_count;
+    out->retained_count = g_runtime.retained_count;
+    out->last_release_rc = __atomic_load_n(&g_last_release_rc,
+                                            __ATOMIC_ACQUIRE);
+    out->last_release_owner = __atomic_load_n(&g_last_release_owner,
+                                              __ATOMIC_ACQUIRE);
+    out->last_release_tcs = __atomic_load_n(&g_last_release_tcs,
+                                            __ATOMIC_ACQUIRE);
+    out->last_release_cleanup_complete =
+        __atomic_load_n(&g_last_release_cleanup_complete, __ATOMIC_ACQUIRE);
+    for (unsigned tcs = 0; tcs < YUDI_IL_TCS_COUNT; ++tcs)
+        out->tcs_blocked[tcs] = g_runtime.tcs_blocked[tcs];
+    for (uint32_t id = YUDI_RSC_WRITER_KEYBOARD;
+         id <= YUDI_RSC_WRITER_GPU_CLOCK; ++id) {
+        const uint32_t state = __atomic_load_n(&g_writer_states[id - 1],
+                                               __ATOMIC_ACQUIRE);
+        YudiRscWriterObservation *writer = &out->writers[id - 1];
+        writer->registered = (state & WRITER_STATE_REGISTERED) != 0;
+        writer->same_lock = (state & WRITER_STATE_SAME_LOCK) != 0;
+        writer->drv = g_writers[id - 1].drv;
+    }
+    return YUDI_IL_OK;
+}
+
 int yudi_rsc_runtime_acquire(const YudiIccLeaseAcquire *acquire)
 {
     int rc = init_once();
@@ -169,7 +208,15 @@ int yudi_rsc_runtime_release(uint32_t owner_id, unsigned cleanup_complete)
         return YUDI_IL_ERR_RUNTIME_UNINITIALIZED;
     if (owner_id == 0 || owner_id > YUDI_RSC_MAX_WRITERS)
         return YUDI_IL_ERR_RUNTIME_OWNER;
-    return yudi_il_runtime_release(&g_runtime, owner_id, cleanup_complete);
+    const uint32_t release_tcs = g_runtime.tcs;
+    const int rc = yudi_il_runtime_release(&g_runtime, owner_id,
+                                           cleanup_complete);
+    __atomic_store_n(&g_last_release_tcs, release_tcs, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_last_release_owner, owner_id, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_last_release_cleanup_complete,
+                     cleanup_complete != 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_last_release_rc, rc, __ATOMIC_RELEASE);
+    return rc;
 }
 
 int yudi_rsc_runtime_abandon_after_release_failure(uint32_t owner_id)

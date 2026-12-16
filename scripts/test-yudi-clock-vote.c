@@ -231,6 +231,21 @@ int main(void)
     assert(send_calls == 1 && acquire_calls == 1 && bind_calls == 1 &&
            release_calls == 1);
     assert(yudi_rsc_runtime_snapshot()->release_count == 1);
+    {
+        YudiRscRegistrySnapshot registry;
+        memset(&registry, 0xa5, sizeof(registry));
+        assert(yudi_rsc_runtime_registry_snapshot(&registry) == 0);
+        assert(registry.init_state == YUDI_RSC_RUNTIME_READY);
+        assert(registry.unregistered_known_writers == 2);
+        assert(registry.release_count == 1 && registry.retained_count == 0);
+        assert(registry.writers[YUDI_RSC_WRITER_KEYBOARD - 1].registered == 1);
+        assert(registry.writers[YUDI_RSC_WRITER_KEYBOARD - 1].same_lock == 0);
+        assert(registry.writers[YUDI_RSC_WRITER_GPU_POWER - 1].registered == 1);
+        assert(registry.writers[YUDI_RSC_WRITER_GPU_POWER - 1].same_lock == 0);
+        assert(registry.writers[YUDI_RSC_WRITER_GPU_CLOCK - 1].registered == 1);
+        assert(registry.writers[YUDI_RSC_WRITER_GPU_CLOCK - 1].same_lock == 1);
+        assert(registry.writers[YUDI_RSC_WRITER_GPU_CLOCK - 1].drv == 2);
+    }
     /* Clock=1, keyboard/power observer=0: both still count as not upgraded. */
     assert(yudi_rsc_runtime_same_drv_unregistered_count() == 2);
     assert(yudi_rsc_runtime_register_writer(YUDI_RSC_WRITER_GPU_POWER, 2, 1) == 0);
@@ -257,6 +272,17 @@ int main(void)
            acquire_calls == 1 && bind_calls == 1 && release_calls == 1);
     assert(yudi_rsc_runtime_snapshot()->retained_count == 1);
     assert(yudi_rsc_runtime_snapshot()->tcs_blocked[0]);
+    {
+        YudiRscRegistrySnapshot registry;
+        assert(yudi_rsc_runtime_registry_snapshot(&registry) == 0);
+        assert(registry.release_count == 1 && registry.retained_count == 1);
+        assert(registry.last_release_owner == YUDI_RSC_WRITER_GPU_CLOCK);
+        assert(registry.last_release_cleanup_complete == 0);
+        assert(registry.last_release_rc == 0);
+        assert(registry.lease_state == YUDI_IL_LEASE_RETAINED);
+        assert(registry.last_release_tcs == 0 &&
+               registry.tcs_blocked[0] == 1);
+    }
 
     reset_fake(&f); io = mmio(&f); tcs = 1;
     reset_call_counts();

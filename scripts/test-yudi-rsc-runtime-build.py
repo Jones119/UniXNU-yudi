@@ -194,6 +194,15 @@ class RuntimeBuildMetadataTests(unittest.TestCase):
             module.parse_undefined_symbols(
                 '0000000000000000 T _yudi_rsc_runtime_acquire\n')
 
+    def test_registry_snapshot_is_diagnostics_not_hardware_generation(self):
+        header = (ROOT / "scripts/yudi_rsc_runtime.h").read_text()
+        source = (ROOT / "scripts/yudi_rsc_runtime.c").read_text()
+        self.assertIn("yudi_rsc_runtime_registry_snapshot", header)
+        self.assertIn("last_release_cleanup_complete", header)
+        self.assertIn("same_lock", header)
+        self.assertNotIn("hardware_rsc_generation", header)
+        self.assertNotIn("hardware_rsc_generation", source)
+
     def test_single_global_singleton_and_atomic_once(self):
         text = (ROOT / "scripts/yudi_rsc_runtime.c").read_text()
         self.assertEqual(text.count("static YudiIccRuntime g_runtime"), 1)

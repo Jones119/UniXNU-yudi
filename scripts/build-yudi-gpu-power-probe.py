@@ -40,7 +40,9 @@ REQUIRED_CX_REFERENCES = {
     '_yudi_cx_gdsc_enable',
     '_yudi_cx_gdsc_collapse',
 }
-REQUIRED_POWER_SYMBOLS = ENTRY_RUNTIME_SYMBOLS | REQUIRED_CX_REFERENCES
+OBSERVABILITY_RUNTIME_SYMBOL = '_yudi_rsc_runtime_registry_snapshot'
+REQUIRED_POWER_SYMBOLS = (ENTRY_RUNTIME_SYMBOLS | REQUIRED_CX_REFERENCES |
+                          {OBSERVABILITY_RUNTIME_SYMBOL})
 ALLOWED_UNDEFINED_SYMBOLS = {
     '_IODelay', '_IOLog', '_IOSleep', '_PE_parse_boot_argn',
     '__ZN14IODeviceMemory9withRangeEyy',
@@ -48,6 +50,7 @@ ALLOWED_UNDEFINED_SYMBOLS = {
     '_yudi_cx_gdsc_enable', '_yudi_cx_gdsc_collapse',
     '_yudi_cx_vote_with_lease',
     '_yudi_rsc_cmd_reg', '_yudi_rsc_tcs_reg',
+    OBSERVABILITY_RUNTIME_SYMBOL,
 } | ENTRY_RUNTIME_SYMBOLS
 FORBIDDEN_SYMBOL_PARTS = (
     'pthread', 'test_yudi', 'test-iokit', 'yudi_keyboard_host',
