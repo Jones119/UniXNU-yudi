@@ -27,13 +27,16 @@ build_run test-yudi-gpu-ring test_yudi_gpu_ring.c yudi_gpu_ring.c \
   yudi_fence.c yudi_gpu_bo.c
 build_run test-yudi-a730-cp test_yudi_a730_cp.c yudi_a730_cp.c \
   yudi_gpu_ring.c yudi_fence.c yudi_gpu_bo.c
+build_run test-yudi-gpu-adapter test_yudi_gpu_adapter.c yudi_gpu_adapter.c \
+  yudi_gpu_ring.c yudi_fence.c yudi_gpu_bo.c
 
 if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
   ARCH="$OUT/arm64"
   mkdir -p "$ARCH"
   CROSS_CC=${CROSS_CC:-clang}
   TARGET=${CROSS_TARGET:-arm64-apple-ios17.0}
-  for src in yudi_gpu_bo yudi_fence yudi_gpu_ring yudi_a730_cp; do
+  for src in yudi_gpu_bo yudi_fence yudi_gpu_ring yudi_a730_cp \
+             yudi_gpu_adapter; do
     "$CROSS_CC" -target "$TARGET" -std=c11 -O2 -Wall -Wextra -Werror \
       -Wno-incompatible-sysroot -ffreestanding -I "$HERE" \
       -c "$HERE/$src.c" -o "$ARCH/$src.o"
