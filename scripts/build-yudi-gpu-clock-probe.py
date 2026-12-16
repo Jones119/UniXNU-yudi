@@ -10,7 +10,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from yudi_kernel_archive import ROOT, active_config, archive_objects, build_sources, set_linked, sha256
+from yudi_kernel_archive import (ROOT, active_config, archive_object_members,
+                                 archive_objects, build_sources, set_linked,
+                                 sha256)
 
 OUT = ROOT / 'build/yudi-gpu-clock-probe'
 FIRMWARE_OUT = ROOT / 'build/yudi-gpu-firmware'
@@ -146,8 +148,7 @@ def main() -> int:
     objects.append(build_firmware_object())
     archive = OUT / 'libYudiGpuClockProbe.a'
     archive_objects(archive, objects)
-    members = subprocess.run(['xcrun', 'ar', 't', str(archive)],
-                              check=True, capture_output=True, text=True).stdout.split()
+    members = archive_object_members(archive)
     for name in ('yudi_cx_power.o', 'yudi_cx_lease.o',
                  'yudi_icc_lease.o', 'yudi_rsc_runtime.o',
                  'yudi_rsc_runtime_xnu.o', 'test_yudi_rsc_shared.o',

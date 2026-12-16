@@ -15,6 +15,7 @@ from pathlib import Path
 
 from yudi_kernel_archive import (
     ROOT,
+    archive_object_members,
     archive_objects,
     build_sources,
     sha256,
@@ -102,8 +103,12 @@ def inspect_archive_symbols(archive: Path) -> set[str]:
 
 
 def archive_members(archive: Path) -> list[str]:
-    return subprocess.run(['xcrun', 'ar', 't', str(archive)], check=True,
-                          capture_output=True, text=True).stdout.split()
+    return archive_object_members(archive)
+
+
+def validate_members(members: list[str]) -> None:
+    if tuple(members) != EXPECTED_MEMBERS:
+        fail(f'unexpected archive members: {members}')
 
 
 def main() -> int:
@@ -121,8 +126,7 @@ def main() -> int:
     archive_objects(archive, objects)
     try:
         members = archive_members(archive)
-        if tuple(members) != EXPECTED_MEMBERS:
-            fail(f'unexpected archive members: {members}')
+        validate_members(members)
         undefined = inspect_archive_symbols(archive)
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         fail(str(error))

@@ -118,15 +118,56 @@ class RuntimeBuildMetadataTests(unittest.TestCase):
             objects = [out / "yudi_cx_power.o", out / "yudi_cx_lease.o"]
             for obj in objects:
                 obj.write_bytes(b"placeholder")
-            with unittest.mock.patch(
-                    "yudi_kernel_archive.archive_tool", return_value="xcrun"):
-                module.archive_objects(archive, objects)
-                self.assertEqual(module.archive_members(archive),
-                                 list(module.EXPECTED_MEMBERS))
-                # A second consecutive build must also replace, not append.
-                module.archive_objects(archive, objects)
+            module.archive_objects(archive, objects)
             self.assertEqual(module.archive_members(archive),
                              list(module.EXPECTED_MEMBERS))
+            # A second consecutive build must also replace, not append.
+            module.archive_objects(archive, objects)
+            self.assertEqual(module.archive_members(archive),
+                             list(module.EXPECTED_MEMBERS))
+
+    def test_power_and_clock_use_line_archive_member_parser(self):
+        for consumer in ("build-yudi-gpu-power-probe.py",
+                         "build-yudi-gpu-clock-probe.py"):
+            text = (ROOT / "scripts" / consumer).read_text()
+            with self.subTest(consumer=consumer):
+                self.assertIn("archive_object_members", text)
+                self.assertNotIn(".stdout.split()", text)
+
+    def test_cx_archive_members_ignore_only_exact_bsd_symdef_rows(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "cx_builder_ar", ROOT / "scripts/build-yudi-cx-runtime.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        expected = ["yudi_cx_power.o", "yudi_cx_lease.o"]
+        for metadata in ("__.SYMDEF SORTED", "__.SYMDEF"):
+            with self.subTest(metadata=metadata):
+                result = subprocess.CompletedProcess(
+                    args=["ar", "t"], returncode=0,
+                    stdout=metadata + "\n" + "\n".join(expected) + "\n",
+                    stderr="")
+                with unittest.mock.patch("yudi_kernel_archive.subprocess.run",
+                                          return_value=result):
+                    self.assertEqual(
+                        module.archive_members(Path("libYudiCxRuntime.a")),
+                        expected)
+
+    def test_cx_member_exactness_rejects_extra_and_missing(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "cx_builder_members", ROOT / "scripts/build-yudi-cx-runtime.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.validate_members(list(module.EXPECTED_MEMBERS))
+        for members in (
+            ["yudi_cx_power.o"],
+            ["yudi_cx_power.o", "yudi_cx_lease.o", "stale-host-test.o"],
+            ["yudi_cx_power.o", "yudi_cx_lease.o", "__.SYMDEF_EXTRA"],
+        ):
+            with self.subTest(members=members):
+                with self.assertRaises(SystemExit):
+                    module.validate_members(members)
 
     def test_cx_strict_nm_rejects_empty_garbage_missing_and_host(self):
         import importlib.util

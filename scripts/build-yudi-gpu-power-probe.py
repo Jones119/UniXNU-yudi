@@ -11,6 +11,8 @@ import struct
 import subprocess
 from pathlib import Path
 
+from yudi_kernel_archive import archive_object_members
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'build/yudi-gpu-power-probe'
 RECORD = 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json'
@@ -236,11 +238,11 @@ def main() -> int:
         fail(f'undefined-symbol report rejected: {error}')
     runtime_symbols = sorted(symbol for symbol in undefined
                              if symbol.startswith('_yudi_rsc_runtime_'))
+    members = archive_object_members(archive)
     for name in ('yudi_cx_power.o', 'yudi_cx_lease.o',
                  'yudi_icc_lease.o', 'yudi_rsc_runtime.o',
                  'yudi_rsc_runtime_xnu.o', 'test_yudi_rsc_shared.o'):
-        if name in subprocess.run(['xcrun', 'ar', 't', str(archive)],
-                                  check=True, capture_output=True, text=True).stdout.split():
+        if name in members:
             fail(f'power archive must not repack {name}')
     report = {
         'source_sha256': {str(p.relative_to(ROOT)): sha256(p) for p in sources},

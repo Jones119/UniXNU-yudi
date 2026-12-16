@@ -137,6 +137,29 @@ def archive_tool() -> str:
     return 'ar'
 
 
+def parse_archive_members(stdout: str) -> list[str]:
+    """Parse `ar t` one member per line, excluding only symbol-table metadata."""
+    members: list[str] = []
+    for raw in stdout.splitlines():
+        member = raw.strip()
+        if not member:
+            continue
+        if member in ('__.SYMDEF', '__.SYMDEF SORTED'):
+            continue
+        members.append(member)
+    return members
+
+
+def archive_object_members(archive: Path) -> list[str]:
+    tool = archive_tool()
+    command = [tool]
+    if Path(tool).name == 'xcrun':
+        command.append('ar')
+    command += ['t', str(archive)]
+    result = subprocess.run(command, check=True, capture_output=True, text=True)
+    return parse_archive_members(result.stdout)
+
+
 def archive_objects(archive: Path, objects: list[Path]) -> None:
     archive.unlink(missing_ok=True)
     tool = archive_tool()
