@@ -24,6 +24,9 @@ class ClockSharedVoteContractTests(unittest.TestCase):
         for stage in (18, 20, 25, 26, 28, 29, 30, 40):
             position = text.index(f'if (stage == {stage})', entry)
             self.assertLess(position, mapping, stage)
+            next_dispatch = text.find('if (stage == ', position + 1)
+            boundary = next_dispatch if 0 <= next_dispatch < mapping else mapping
+            self.assertIn('return ', text[position:boundary], stage)
         self.assertIn('yudi_clock_stage_classify(stage)', text)
         self.assertIn('stage == 27', text)
         self.assertIn('stage > 30 && stage != 40', text)
@@ -42,12 +45,12 @@ class ClockSharedVoteContractTests(unittest.TestCase):
         self.assertNotIn('yudi_il_evaluate', helper)
         self.assertNotIn('memcpy', helper)
 
-    def test_clock_archive_does_not_repack_runtime(self):
+    def test_clock_archive_does_not_repack_cx_or_runtime(self):
         builder = (ROOT / 'scripts/build-yudi-gpu-clock-probe.py').read_text()
-        self.assertIn('yudi_cx_lease.c', builder)
-        self.assertIn('expected_lease', builder)
-        self.assertIn('unexpected CX lease symbols', builder)
-        self.assertIn('invalid CX lease nm row', builder)
+        self.assertNotIn('yudi-gpu/yudi_cx_lease.c', builder)
+        self.assertNotIn('yudi-gpu/yudi_cx_power.c', builder)
+        self.assertIn('_yudi_cx_vote_with_lease', builder)
+        self.assertIn('invalid probe nm row', builder)
         self.assertIn('must not repack', builder)
         self.assertNotIn("'yudi-gpu/yudi_icc_lease.c'", builder)
         self.assertNotIn("'scripts/yudi_rsc_runtime.c'", builder)

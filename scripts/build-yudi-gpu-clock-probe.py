@@ -99,8 +99,6 @@ def main() -> int:
 
     sources = [ROOT / 'scripts/YudiGpuClockProbe.cpp',
                ROOT / 'scripts/yudi-gpu/yudi_smmu_memory_io.cpp',
-               ROOT / 'scripts/yudi-gpu/yudi_cx_power.c',
-               ROOT / 'scripts/yudi-gpu/yudi_cx_lease.c',
                ROOT / 'scripts/yudi-gpu/yudi_icc.c',
                ROOT / 'scripts/yudi-gpu/yudi_session_id.c',
                ROOT / 'scripts/yudi-gpu/yudi_icc_sampler.c',
@@ -148,16 +146,23 @@ def main() -> int:
     objects.append(build_firmware_object())
     archive = OUT / 'libYudiGpuClockProbe.a'
     archive_objects(archive, objects)
-    lease_object = OUT / 'yudi_cx_lease.o'
-    if not lease_object.is_file():
-        raise SystemExit('clock build: missing yudi_cx_lease.o')
-    nm_result = subprocess.run(['xcrun', 'llvm-nm', '-u', str(lease_object)],
-                                capture_output=True, text=True)
-    if nm_result.returncode != 0 or not nm_result.stdout.strip():
-        raise SystemExit(
-            f'clock build: CX lease nm failed/empty rc={nm_result.returncode}')
-    lease_undefined = set()
-    for raw in nm_result.stdout.splitlines():
+    members = subprocess.run(['xcrun', 'ar', 't', str(archive)],
+                              check=True, capture_output=True, text=True).stdout.split()
+    for name in ('yudi_cx_power.o', 'yudi_cx_lease.o',
+                 'yudi_icc_lease.o', 'yudi_rsc_runtime.o',
+                 'yudi_rsc_runtime_xnu.o', 'test_yudi_rsc_shared.o',
+                 'test-yudi-clock-vote.o'):
+        if name in members:
+            raise SystemExit(f'clock build: archive must not repack {name}')
+    # The clock entry must call the shared external CX vote helper.  Its full
+    # undefined report is checked by the strict archive-wide gate below.
+    entry_object = OUT / 'YudiGpuClockProbe.o'
+    entry_nm = subprocess.run(['xcrun', 'llvm-nm', '-u', str(entry_object)],
+                              capture_output=True, text=True)
+    if entry_nm.returncode != 0 or not entry_nm.stdout.strip():
+        raise SystemExit('clock build: empty/failed probe entry nm report')
+    entry_undefined = set()
+    for raw in entry_nm.stdout.splitlines():
         line = raw.strip()
         if not line:
             continue
@@ -167,46 +172,16 @@ def main() -> int:
         elif len(fields) == 2 and fields[0] == 'U':
             symbol = fields[1]
         else:
-            raise SystemExit(f'clock build: invalid CX lease nm row {raw!r}')
+            raise SystemExit(f'clock build: invalid probe nm row {raw!r}')
         if not re.fullmatch(r'[A-Za-z_$][A-Za-z0-9_$.]*', symbol):
-            raise SystemExit(f'clock build: invalid CX lease symbol {raw!r}')
-        lease_undefined.add(symbol)
-    expected_lease = {
-        '_yudi_rsc_runtime_initialize',
-        '_yudi_rsc_runtime_register_writer',
-        '_yudi_rsc_runtime_acquire',
-        '_yudi_rsc_runtime_bind',
-        '_yudi_rsc_runtime_release',
-        '_yudi_rsc_runtime_abandon_after_release_failure',
-        '_yudi_rsc_runtime_tcs_available',
-        '_yudi_il_parse_session',
-    }
-    missing_lease = expected_lease - lease_undefined
-    if missing_lease:
-        raise SystemExit(f'clock build: missing CX lease references {sorted(missing_lease)}')
-    allowed_lease = expected_lease | {
-        '_yudi_il_parse_session', '_bootsessionuuid_string',
-        '_yudi_rsc_find_active_tcs',
-        '_yudi_rsc_find_active_tcs_filtered', '_yudi_rsc_send_single',
-        '___stack_chk_fail', '___stack_chk_guard',
-    }
-    unexpected_lease = lease_undefined - allowed_lease
-    if unexpected_lease:
-        raise SystemExit(
-            f'clock build: unexpected CX lease symbols {sorted(unexpected_lease)}')
-    forbidden = [s for s in lease_undefined
-                 if any(part in s for part in
-                        ('pthread', 'test_yudi', 'test-iokit', '__wrap_',
-                         '__real_', 'yudi_keyboard_host', 'yudi_power_host'))]
-    if forbidden:
-        raise SystemExit(f'clock build: host symbols in CX lease object: {forbidden}')
-    members = subprocess.run(['xcrun', 'ar', 't', str(archive)],
-                              check=True, capture_output=True, text=True).stdout.split()
-    for name in ('yudi_icc_lease.o', 'yudi_rsc_runtime.o',
-                 'yudi_rsc_runtime_xnu.o', 'test_yudi_rsc_shared.o',
-                 'test-yudi-clock-vote.o'):
-        if name in members:
-            raise SystemExit(f'clock build: archive must not repack {name}')
+            raise SystemExit(f'clock build: invalid probe symbol {raw!r}')
+        if any(part in symbol for part in
+               ('pthread', 'test_yudi', 'test-iokit', '__wrap_', '__real_',
+                'yudi_keyboard_host', 'yudi_power_host')):
+            raise SystemExit(f'clock build: host/test symbol in probe: {symbol}')
+        entry_undefined.add(symbol)
+    if '_yudi_cx_vote_with_lease' not in entry_undefined:
+        raise SystemExit('clock build: missing external _yudi_cx_vote_with_lease reference')
     report = {
         'source_sha256': {str(p.relative_to(ROOT)) if p.is_relative_to(ROOT) else str(p): sha256(p)
                           for p in sources},
@@ -251,8 +226,9 @@ def main() -> int:
         },
         'object_sha256': {p.name: sha256(p) for p in objects},
         'archive_sha256': sha256(archive),
-        'cx_lease_undefined_symbols': sorted(lease_undefined),
-        'cx_lease_expected_runtime_symbols_present': sorted(expected_lease),
+        'clock_entry_undefined_symbols': sorted(entry_undefined),
+        'cx_vote_external_reference': '_yudi_cx_vote_with_lease',
+        'cx_runtime_archive': 'build/yudi-cx-runtime/libYudiCxRuntime.a',
         'firmware_inputs_sha256': sha256(FIRMWARE_OUT / 'firmware-inputs.json'),
         'boot_arg': 'yudi-gpuclk=1..26,28,29,30,40; 27 is offline-only; 30 is apps-only unless yudi-icc-display=1; 40=apps-only read-only yudi-icc-census-v1', 'default_boot_argument': False,
 

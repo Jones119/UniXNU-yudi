@@ -484,9 +484,16 @@ before/after software generation, final lease state/retained flag
 - `18/20/25/26/28/29/30/40` 仍在 GPUCC/RSC mapping 和共同 CX vote 前返回；`27`、`0`、`>30 且 !=40` 拒绝。其余接受的 stage 只经过一个 `runCommonCxVote()` 调用点，`21/22/23` 不重复 vote。
 - 新增共享 C ABI `yudi_cx_vote_with_lease()`：lock-off 精确保持 `find_active_tcs()` + `send_single()`，不初始化/不 acquire runtime；lock=1 时以 `GPU_CLOCK/SAME_LOCK=1` 注册，将 keyboard/GPU_POWER 注册为 request=0 observer（不要求持有锁），先 BOOT_LOCAL acquire，再 filtered find、bind、send、release。power 也复用该 helper。
 - 成功或未选中 TCS 时 `cleanup_complete=1`；已选中后发送失败/超时以 `cleanup_complete=0` release，保留并 block 该 TCS，不补 cleanup、不重试，clock 在进入 stage6 CLK_DIS_WAIT/GDSC/AHB/SMMU/GPUCC 前退出。长 `IOSleep` 仍在 release 之后。release 失败只做一次经 owner/HELD 校验的 mutex balance，并阻止后续硬件阶段。
-- clock/power archive 只引用 `libYudiRscRuntime.a` 的共享 C ABI，不重复打包 `yudi_icc_lease.o`、`yudi_rsc_runtime.o` 或 XNU lock adapter。power 的 undefined-symbol 门按入口+helper 对象聚合，仍要求原有 9 个 runtime ABI 和 `_yudi_il_parse_session`，不允许空/白名单外报告；clock 要求 helper 的 7 个 runtime 接口。
+- clock/power archive 只引用共享 CX/runtime C ABI，不重复打包 CX helper、`yudi_icc_lease.o`、`yudi_rsc_runtime.o` 或 XNU lock adapter。power 入口保留 `init_state/snapshot` 两个 runtime 引用，另外 7 个 runtime ABI 与 `_yudi_il_parse_session` 由 CX 层强制检查；不允许空/白名单外报告。
 - `same_drv_unregistered_writers` 的计数口径为 keyboard/GPU_POWER/GPU_CLOCK 三者中未同时满足 `registered && uses_same_lock_entry` 的数量。lock-off、初始化失败、仅 observer 或 clock 未以 SAME=1 注册时不得提前为 0；三者均以 lock=1 接入后才为 0。该 0 只表示三个已知同 DRV 写者进入同一入口，不表示 unknown other writers 消失，不满足 `NO_OTHER_WRITERS` 或 global scope。
 - 因真实 transport/evidence adapter 仍未接入，`scoped_transfer_eligible=0`、`global_commit_eligible=0`、`stage31_release_eligible=0`，`hardware_rsc_generation` 仍 UNKNOWN。host fake 的 lock-off/on 完整 RSC read/write/delay 序列一致；这不是真机或最终内核 link map/nm 唯一性验证。
+
+### 14.2 R21：CX helper 单一归档所有权（2026-12-16）
+
+- `build-yudi-cx-runtime.py` 生成 `build/yudi-cx-runtime/libYudiCxRuntime.a`，成员严格为 `yudi_cx_power.o`、`yudi_cx_lease.o`；不含 probe 入口、ICC/evidence/census、runtime registry、XNU lock adapter 或 host test。
+- power archive 只含 `YudiGpuPowerProbe.o`；clock archive 不再编译/打包两个 CX 对象。runtime archive 仍只含 `yudi_icc_lease.o`、`yudi_rsc_runtime.o`、`yudi_rsc_runtime_xnu.o`。
+- `board.toml` 与 `CONFIG_XNU_EXTRA_LD_ARCHIVES` 均把 CX 放在 runtime 之后、power/clock/keyboard 之前；CX/runtime 各 force-load 一次。默认键盘链接不依赖 power/clock probe。
+- 归档前先删除旧 `.a`，只传入当前 sources 对应的对象；构建目录中遗留的 `yudi_cx_*.o` 或 host 对象不会因 `ar rcs` 追加进入归档。最终内核 link map/nm 唯一性仍由主会话统一验证。
 
 ## 15. Lease purpose 隔离（2026-12-15）
 

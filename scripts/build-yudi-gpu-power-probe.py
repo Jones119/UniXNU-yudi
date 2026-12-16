@@ -26,16 +26,27 @@ EXPECTED_RUNTIME_SYMBOLS = {
     '_yudi_rsc_runtime_tcs_available',
     '_yudi_rsc_runtime_snapshot',
 }
+# After the R21 link fix, init_state/snapshot stay in the probe entry; the
+# other seven references are owned by the external shared CX archive.
+ENTRY_RUNTIME_SYMBOLS = {
+    '_yudi_rsc_runtime_init_state',
+    '_yudi_rsc_runtime_snapshot',
+}
+CX_RUNTIME_SYMBOLS = EXPECTED_RUNTIME_SYMBOLS - ENTRY_RUNTIME_SYMBOLS
+REQUIRED_CX_REFERENCES = {
+    '_yudi_cx_vote_with_lease',
+    '_yudi_cx_gdsc_enable',
+    '_yudi_cx_gdsc_collapse',
+}
+REQUIRED_POWER_SYMBOLS = ENTRY_RUNTIME_SYMBOLS | REQUIRED_CX_REFERENCES
 ALLOWED_UNDEFINED_SYMBOLS = {
     '_IODelay', '_IOLog', '_IOSleep', '_PE_parse_boot_argn',
-    '__ZN14IODeviceMemory9withRangeEyy', '_bootsessionuuid_string',
+    '__ZN14IODeviceMemory9withRangeEyy',
     '___stack_chk_fail', '___stack_chk_guard',
     '_yudi_cx_gdsc_enable', '_yudi_cx_gdsc_collapse',
     '_yudi_cx_vote_with_lease',
-    '_yudi_il_parse_session', '_yudi_rsc_cmd_reg',
-    '_yudi_rsc_find_active_tcs', '_yudi_rsc_find_active_tcs_filtered',
-    '_yudi_rsc_send_single', '_yudi_rsc_tcs_reg',
-} | EXPECTED_RUNTIME_SYMBOLS
+    '_yudi_rsc_cmd_reg', '_yudi_rsc_tcs_reg',
+} | ENTRY_RUNTIME_SYMBOLS
 FORBIDDEN_SYMBOL_PARTS = (
     'pthread', 'test_yudi', 'test-iokit', 'yudi_keyboard_host',
     'yudi_power_host', '__wrap_', '__real_',
@@ -47,12 +58,10 @@ def fail(message: str) -> None:
 
 
 def validate_undefined_symbols(symbols: set[str]) -> set[str]:
-    missing = EXPECTED_RUNTIME_SYMBOLS - symbols
+    missing = REQUIRED_POWER_SYMBOLS - symbols
     if missing:
         raise ValueError(
-            f'missing required runtime ABI references: {sorted(missing)}')
-    if '_yudi_il_parse_session' not in symbols:
-        raise ValueError('missing required _yudi_il_parse_session reference')
+            f'missing required probe/CX ABI references: {sorted(missing)}')
     unexpected = symbols - ALLOWED_UNDEFINED_SYMBOLS
     if unexpected:
         raise ValueError(f'unexpected power undefined symbols: {sorted(unexpected)}')
@@ -208,9 +217,8 @@ def main() -> int:
         fail(f'missing compile record {record_path}')
     record = json.loads(record_path.read_text().strip().rstrip(','))
     OUT.mkdir(parents=True, exist_ok=True)
-    sources = [ROOT / 'scripts/YudiGpuPowerProbe.cpp',
-               ROOT / 'scripts/yudi-gpu/yudi_cx_power.c',
-               ROOT / 'scripts/yudi-gpu/yudi_cx_lease.c']
+    # CX power/lease implementations live only in libYudiCxRuntime.a.
+    sources = [ROOT / 'scripts/YudiGpuPowerProbe.cpp']
     objects = []
     for source in sources:
         output = OUT / (source.stem + '.o')
@@ -228,7 +236,8 @@ def main() -> int:
         fail(f'undefined-symbol report rejected: {error}')
     runtime_symbols = sorted(symbol for symbol in undefined
                              if symbol.startswith('_yudi_rsc_runtime_'))
-    for name in ('yudi_icc_lease.o', 'yudi_rsc_runtime.o',
+    for name in ('yudi_cx_power.o', 'yudi_cx_lease.o',
+                 'yudi_icc_lease.o', 'yudi_rsc_runtime.o',
                  'yudi_rsc_runtime_xnu.o', 'test_yudi_rsc_shared.o'):
         if name in subprocess.run(['xcrun', 'ar', 't', str(archive)],
                                   check=True, capture_output=True, text=True).stdout.split():
@@ -238,6 +247,13 @@ def main() -> int:
         'header_sha256': sha256(ROOT / 'scripts/yudi-gpu/yudi_cx_power.h'),
         'object_sha256': {p.name: sha256(p) for p in objects},
         'shared_runtime_undefined_symbols': sorted(runtime_symbols),
+        'external_cx_undefined_symbols': sorted(
+            symbol for symbol in undefined if symbol.startswith('_yudi_cx_')),
+        'required_runtime_abi_partition': {
+            'entry': sorted(ENTRY_RUNTIME_SYMBOLS),
+            'cx_runtime': sorted(CX_RUNTIME_SYMBOLS),
+            'total': sorted(EXPECTED_RUNTIME_SYMBOLS),
+        },
         'archive_sha256': sha256(archive),
         'boot_arg': 'yudi-gpupwr=1|2|3', 'default_boot_argument': False,
         'scope': 'stage1 read-only; stage2 one cx.lvl hlvl=6 ACTIVE vote; stage3 CX GDSC only',

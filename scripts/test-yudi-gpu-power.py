@@ -33,7 +33,7 @@ class GpuPowerGateTests(unittest.TestCase):
         self.assertIn('libYudiGpuPowerProbe.a', text)
         self.assertIn('--enable-link', text)
         self.assertIn('parse_undefined_symbols', text)
-        self.assertIn('EXPECTED_RUNTIME_SYMBOLS - symbols', text)
+        self.assertIn('REQUIRED_POWER_SYMBOLS - symbols', text)
         self.assertNotIn("(ROOT / 'board.toml')", text)
 
     def test_display_weak_hook_and_default_off_start(self):
@@ -87,10 +87,21 @@ class UndefinedSymbolReportTests(unittest.TestCase):
         only_t = '0000000000000000 T _yudi_rsc_runtime_acquire\n'
         self.assert_rejected(only_t)
 
-    def test_missing_one_runtime_abi_fails(self):
-        symbol = '_yudi_rsc_runtime_bind'
-        report = valid_nm_report().replace(f'U {symbol}\n', '')
-        self.assert_rejected(report)
+    def test_missing_one_required_abi_fails(self):
+        for symbol in ('_yudi_rsc_runtime_snapshot',
+                       '_yudi_cx_vote_with_lease'):
+            with self.subTest(symbol=symbol):
+                report = valid_nm_report().replace(f'U {symbol}\n', '')
+                self.assert_rejected(report)
+
+    def test_all_nine_runtime_abis_are_partitioned_without_overlap(self):
+        self.assertEqual(len(power_builder.EXPECTED_RUNTIME_SYMBOLS), 9)
+        self.assertEqual(power_builder.ENTRY_RUNTIME_SYMBOLS |
+                         power_builder.CX_RUNTIME_SYMBOLS,
+                         power_builder.EXPECTED_RUNTIME_SYMBOLS)
+        self.assertFalse(power_builder.ENTRY_RUNTIME_SYMBOLS &
+                          power_builder.CX_RUNTIME_SYMBOLS)
+        self.assertEqual(len(power_builder.CX_RUNTIME_SYMBOLS), 7)
 
     def test_garbage_and_archive_header_fail(self):
         self.assert_rejected('not-an-nm-row\n')
@@ -108,8 +119,10 @@ class UndefinedSymbolReportTests(unittest.TestCase):
         parsed = power_builder.parse_undefined_symbols(bare)
         self.assertEqual(parsed, power_builder.ALLOWED_UNDEFINED_SYMBOLS)
         parsed_u = power_builder.parse_undefined_symbols(valid_nm_report())
-        self.assertEqual(len(parsed_u & power_builder.EXPECTED_RUNTIME_SYMBOLS), 9)
-        self.assertIn('_yudi_il_parse_session', parsed_u)
+        self.assertEqual(parsed_u & power_builder.EXPECTED_RUNTIME_SYMBOLS,
+                         power_builder.ENTRY_RUNTIME_SYMBOLS)
+        self.assertIn('_yudi_cx_vote_with_lease', parsed_u)
+        self.assertNotIn('_yudi_il_parse_session', parsed_u)
 
     def test_host_pthread_and_test_symbols_are_rejected(self):
         report = valid_nm_report() + 'U pthread_mutex_lock\n'

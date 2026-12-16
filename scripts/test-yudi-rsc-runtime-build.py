@@ -2,31 +2,49 @@
 """Build-metadata guards for the single shared apps RSC runtime archive."""
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class RuntimeBuildMetadataTests(unittest.TestCase):
-    def test_board_builds_runtime_once_before_consumers(self):
+    def test_board_builds_runtime_and_cx_once_before_consumers(self):
         text = (ROOT / "board.toml").read_text()
-        matches = re.findall(r'"([^"]*build-yudi-rsc-runtime\.py[^"]*)"', text)
-        self.assertEqual(matches, ["build-yudi-rsc-runtime.py"])
+        for builder in ("build-yudi-rsc-runtime.py",
+                        "build-yudi-cx-runtime.py"):
+            matches = re.findall(rf'"([^"]*{re.escape(builder)}[^"]*)"', text)
+            self.assertEqual(matches, [builder])
         runtime = text.index('"build-yudi-rsc-runtime.py"')
+        cx = text.index('"build-yudi-cx-runtime.py"')
+        self.assertLess(runtime, cx)
         for consumer in ("build-yudi-gpu-power-probe.py",
                          "build-yudi-gpu-clock-probe.py",
                          "build-yudi-keyboard.py"):
             self.assertLess(runtime, text.index(f'"{consumer}"'), consumer)
+        for consumer in ("build-yudi-gpu-power-probe.py",
+                         "build-yudi-gpu-clock-probe.py"):
+            self.assertLess(cx, text.index(f'"{consumer}"'), consumer)
 
-    def test_defconfig_force_loads_runtime_exactly_once_before_keyboard(self):
+    def test_defconfig_force_loads_runtime_and_cx_once_adjacent(self):
         text = (ROOT / "configs/yudi_defconfig").read_text()
-        needle = "{tree}/build/yudi-rsc-runtime/libYudiRscRuntime.a"
-        self.assertEqual(text.count(needle), 1)
-        self.assertIn("-Wl,-force_load," + needle, text)
+        runtime = "{tree}/build/yudi-rsc-runtime/libYudiRscRuntime.a"
+        cx = "{tree}/build/yudi-cx-runtime/libYudiCxRuntime.a"
+        keyboard = "{tree}/build/yudi-keyboard/libYudiKeyboard.a"
+        for needle in (runtime, cx):
+            self.assertEqual(text.count(needle), 1, needle)
+            self.assertIn("-Wl,-force_load," + needle, text)
         line = next(line for line in text.splitlines()
                     if "CONFIG_XNU_EXTRA_LD_ARCHIVES" in line)
-        self.assertLess(line.index(needle),
-                        line.index("{tree}/build/yudi-keyboard/libYudiKeyboard.a"))
+        runtime_flag = "-Wl,-force_load," + runtime
+        cx_flag = "-Wl,-force_load," + cx
+        self.assertIn(runtime_flag + " " + cx_flag, line)
+        self.assertLess(line.index(cx), line.index(keyboard))
+        # CX/runtime are base archives; GPU probes remain opt-in at link time.
+        self.assertNotIn("libYudiGpuPowerProbe.a", line)
+        self.assertNotIn("libYudiGpuClockProbe.a", line)
 
     def test_keyboard_archive_has_no_second_lease_object(self):
         text = (ROOT / "scripts/build-yudi-keyboard.py").read_text()
@@ -63,12 +81,77 @@ class RuntimeBuildMetadataTests(unittest.TestCase):
                 if pattern in path.read_text():
                     owners.append(path.name)
             self.assertEqual(owners, [runtime], pattern)
+        cx = "build-yudi-cx-runtime.py"
+        for pattern in ("yudi_cx_power.c", "yudi_cx_lease.c"):
+            owners = []
+            for path in (ROOT / "scripts").glob("build-*.py"):
+                if pattern in path.read_text():
+                    owners.append(path.name)
+            self.assertEqual(owners, [cx], pattern)
         for consumer in ("build-yudi-gpu-power-probe.py",
                          "build-yudi-gpu-clock-probe.py"):
             text = (ROOT / "scripts" / consumer).read_text()
             self.assertNotIn("yudi_icc_lease.c", text, consumer)
             self.assertNotIn("yudi_rsc_runtime.c", text, consumer)
             self.assertNotIn("yudi_rsc_runtime_xnu.cpp", text, consumer)
+            self.assertNotIn("yudi_cx_power.c", text, consumer)
+            self.assertNotIn("yudi_cx_lease.c", text, consumer)
+
+    def test_cx_builder_members_and_stale_archive_replacement(self):
+        import importlib.util
+        from pathlib import Path as PathType
+        spec = importlib.util.spec_from_file_location(
+            "cx_builder", ROOT / "scripts/build-yudi-cx-runtime.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(module.EXPECTED_MEMBERS,
+                         ("yudi_cx_power.o", "yudi_cx_lease.o"))
+        with tempfile.TemporaryDirectory(prefix="yudi-cx-ar-") as directory:
+            out = PathType(directory)
+            stale = out / "stale-host-test.o"
+            stale.write_bytes(b"not a Mach-O object but must not be packed")
+            archive = out / "libYudiCxRuntime.a"
+            # A pre-existing archive containing a stale member is replaced,
+            # not opened with `ar rcs` and appended to.
+            subprocess.run(["xcrun", "ar", "rcs", str(archive), str(stale)],
+                           check=True, capture_output=True)
+            objects = [out / "yudi_cx_power.o", out / "yudi_cx_lease.o"]
+            for obj in objects:
+                obj.write_bytes(b"placeholder")
+            with unittest.mock.patch(
+                    "yudi_kernel_archive.archive_tool", return_value="xcrun"):
+                module.archive_objects(archive, objects)
+                self.assertEqual(module.archive_members(archive),
+                                 list(module.EXPECTED_MEMBERS))
+                # A second consecutive build must also replace, not append.
+                module.archive_objects(archive, objects)
+            self.assertEqual(module.archive_members(archive),
+                             list(module.EXPECTED_MEMBERS))
+
+    def test_cx_strict_nm_rejects_empty_garbage_missing_and_host(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "cx_builder_nm", ROOT / "scripts/build-yudi-cx-runtime.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        complete = module.ALLOWED_UNDEFINED_SYMBOLS
+        report = ''.join(f'U {symbol}\n' for symbol in sorted(complete))
+        self.assertEqual(module.parse_undefined_symbols(report), complete)
+        for bad in ('', '  \n', 'garbage\n'):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    module.parse_undefined_symbols(bad)
+        with self.assertRaises(ValueError):
+            module.parse_undefined_symbols(report, returncode=1,
+                                           stderr='bad object')
+        missing = report.replace('U _yudi_rsc_runtime_bind\n', '')
+        with self.assertRaises(ValueError):
+            module.parse_undefined_symbols(missing)
+        with self.assertRaises(ValueError):
+            module.parse_undefined_symbols(report + 'U pthread_mutex_lock\n')
+        with self.assertRaises(ValueError):
+            module.parse_undefined_symbols(
+                '0000000000000000 T _yudi_rsc_runtime_acquire\n')
 
     def test_single_global_singleton_and_atomic_once(self):
         text = (ROOT / "scripts/yudi_rsc_runtime.c").read_text()
