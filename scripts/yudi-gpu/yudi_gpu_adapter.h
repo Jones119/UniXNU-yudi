@@ -112,6 +112,9 @@ typedef struct {
     unsigned blocked_total;
     /* Live leases registered by this adapter. */
     unsigned owned_bos;
+    /* Entries whose BO was released outside adapter_free, awaiting the
+     * self-heal in the next adapter_free call. */
+    unsigned owned_stale;
 
     /* Ring snapshot; ring_present is zero when no ring was passed. */
     unsigned ring_present;
@@ -159,7 +162,9 @@ int yudi_gpu_adapter_alloc(YudiGpuAdapter *adapter, YudiGpuBo *bo,
 
 /* Release a BO this adapter allocated.  Refused (STATE) for a foreign BO,
  * a by-value copy, a mapped BO, an active/poisoned BO or any retained lease;
- * a mapped BO must be unmapped by its owner first. */
+ * a mapped BO must be unmapped by its owner first.  A registry entry whose BO
+ * was released directly through yudi_gpu_bo_release() is dropped (no backend
+ * call) and also returns STATE, so the slot can be reused. */
 int yudi_gpu_adapter_free(YudiGpuAdapter *adapter, YudiGpuBo *bo);
 
 /* Map/unmap the BO for the CP domain.  Always BLOCKED in this round and never

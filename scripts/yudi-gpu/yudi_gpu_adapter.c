@@ -75,6 +75,10 @@ int yudi_gpu_adapter_alloc(YudiGpuAdapter *adapter, YudiGpuBo *bo,
      * mapping and loses the retained allocation.  Also covers a partially
      * initialised object whose ops pointer is already set. */
     if (bo->allocated || bo->ops) return YUDI_GPU_ADAPTER_STATE;
+    /* A stale registry entry means this object still belongs to a lease the
+     * adapter never saw released; registering it again would double-count. */
+    if (adapter_registry_find(adapter, bo) >= 0)
+        return YUDI_GPU_ADAPTER_STATE;
     /* Fixed contiguous backing is carved in whole pages; a partial page would
      * alias the next fixed object. */
     if (bytes == 0 || (bytes & (YUDI_GPU_BO_PAGE_BYTES - 1u)) ||
@@ -110,9 +114,14 @@ int yudi_gpu_adapter_free(YudiGpuAdapter *adapter, YudiGpuBo *bo)
     /* Ownership is object identity, not "same backend": a foreign BO or a
      * struct copy must not release a lease this adapter never handed out. */
     index = adapter_registry_find(adapter, bo);
-    if (index < 0 || bo->ops != adapter->mem)
+    if (index < 0) return YUDI_GPU_ADAPTER_STATE;
+    /* The platform may have released the lease through the public BO API.
+     * Nothing is released here, but the stale entry is dropped so the slot
+     * and the object can be reused. */
+    if (!bo->allocated || bo->ops != adapter->mem) {
+        adapter_registry_remove(adapter, (unsigned)index);
         return YUDI_GPU_ADAPTER_STATE;
-    if (!bo->allocated) return YUDI_GPU_ADAPTER_STATE;
+    }
     /* Only the owner that mapped the BO may unmap it. */
     if (bo->mapped) return YUDI_GPU_ADAPTER_STATE;
 
@@ -219,6 +228,21 @@ static void audit_bo(const YudiGpuBo *bo, YudiGpuAdapterAudit *out)
     if (bo->poisoned || bo->dma_active) ++out->bo_retained;
 }
 
+/* Count registered leases without touching the backend.  A bypass release
+ * leaves the object unallocated, which is reported as stale until free()
+ * drops the entry. */
+static void audit_registry(const YudiGpuAdapter *adapter,
+                           YudiGpuAdapterAudit *out)
+{
+    for (unsigned i = 0; i < adapter->owned_count; ++i) {
+        const YudiGpuBo *bo = adapter->owned[i];
+        if (bo && bo->allocated && bo->ops == adapter->mem)
+            ++out->owned_bos;
+        else
+            ++out->owned_stale;
+    }
+}
+
 int yudi_gpu_adapter_audit(const YudiGpuAdapter *adapter,
                            const YudiGpuRing *ring,
                            const YudiGpuBo *ring_bo,
@@ -243,7 +267,7 @@ int yudi_gpu_adapter_audit(const YudiGpuAdapter *adapter,
     out->last_block = adapter->last_block;
     out->blocked_total = adapter->map_blocked + adapter->unmap_blocked +
                          adapter->fence_blocked + adapter->rptr_blocked;
-    out->owned_bos = adapter->owned_count;
+    audit_registry(adapter, out);
 
     if (ring) {
         out->ring_present = 1;

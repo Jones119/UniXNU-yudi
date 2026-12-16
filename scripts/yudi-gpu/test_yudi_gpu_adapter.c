@@ -180,6 +180,7 @@ static void test_backend_without_physical_is_io(void)
 
     narrow = *ops;
     narrow.alloc = no_physical_alloc;
+    memset(&bo, 0, sizeof(bo));
     memset(&adapter, 0, sizeof(adapter));
     CHECK(yudi_gpu_adapter_init(&adapter, &narrow, 0) ==
           YUDI_GPU_ADAPTER_OK);
@@ -431,6 +432,63 @@ static void test_timeout_and_backend_failures(void)
               YUDI_GPU_ADAPTER_STATE);
         CHECK(rptr == 0);
     }
+}
+
+static void test_registry_self_heal(void)
+{
+    YudiGpuAdapter adapter;
+    YudiGpuAdapterAudit audit;
+    YudiGpuBo bo;
+    const YudiGpuMemOps *ops = fake_mem_init(&mem);
+
+    memset(&bo, 0, sizeof(bo));
+    adapter_init(&adapter, ops, 0);
+
+    /* A platform bypass: release the adapter lease through the public BO API
+     * instead of adapter_free. */
+    CHECK(yudi_gpu_adapter_alloc(&adapter, &bo, 4096) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_OK);
+    CHECK(!bo.allocated && bo.ops == 0);
+
+    /* The entry is stale: alloc must not register the object twice. */
+    CHECK(yudi_gpu_adapter_alloc(&adapter, &bo, 4096) ==
+          YUDI_GPU_ADAPTER_STATE);
+    CHECK(adapter.owned_count == 1 && adapter.allocs == 1);
+    CHECK(yudi_gpu_adapter_audit(&adapter, 0, &bo, 0, &audit) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(audit.owned_bos == 0 && audit.owned_stale == 1);
+
+    /* adapter_free drops the stale entry without touching the backend. */
+    CHECK(yudi_gpu_adapter_free(&adapter, &bo) == YUDI_GPU_ADAPTER_STATE);
+    CHECK(adapter.owned_count == 0 && adapter.frees == 0);
+    CHECK(mem.free_calls == 1); /* only the bypass release */
+    CHECK(yudi_gpu_adapter_audit(&adapter, 0, &bo, 0, &audit) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(audit.owned_bos == 0 && audit.owned_stale == 0);
+
+    /* Re-allocation registers exactly one live lease. */
+    CHECK(yudi_gpu_adapter_alloc(&adapter, &bo, 4096) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(adapter.owned_count == 1);
+    CHECK(yudi_gpu_adapter_audit(&adapter, 0, &bo, 0, &audit) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(audit.owned_bos == 1 && audit.owned_stale == 0);
+
+    /* Repeating the bypass cannot exhaust the registry. */
+    for (unsigned i = 0; i < YUDI_GPU_ADAPTER_MAX_BOS; ++i) {
+        CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_OK);
+        CHECK(yudi_gpu_adapter_free(&adapter, &bo) ==
+              YUDI_GPU_ADAPTER_STATE);
+        CHECK(yudi_gpu_adapter_alloc(&adapter, &bo, 4096) ==
+              YUDI_GPU_ADAPTER_OK);
+    }
+    CHECK(adapter.owned_count == 1);
+    CHECK(yudi_gpu_adapter_audit(&adapter, 0, &bo, 0, &audit) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(audit.owned_bos == 1 && audit.owned_stale == 0);
+    CHECK(yudi_gpu_adapter_free(&adapter, &bo) == YUDI_GPU_ADAPTER_OK);
+    CHECK(adapter.owned_count == 0 && adapter.frees == 1);
 }
 
 static void test_map_unmap_blocked(void)
@@ -785,6 +843,7 @@ int main(void)
     test_alloc_refuses_live_bo();
     test_free_refuses_mapped();
     test_free_rejects_foreign_and_copies();
+    test_registry_self_heal();
     test_audit_declared_capability();
     test_map_unmap_blocked();
     test_fence_cannot_fake_success();
