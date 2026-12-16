@@ -152,6 +152,96 @@ typedef struct {
     YudiGmuPrealloc prealloc[16];
 } YudiGmuDevice;
 
+typedef enum {
+    YUDI_GMU_EVIDENCE_UNKNOWN = 0,
+    YUDI_GMU_EVIDENCE_HOST_ONLY = 1,
+    YUDI_GMU_EVIDENCE_STATIC_ONLY = 2,
+    YUDI_GMU_EVIDENCE_STALE = 3,
+    YUDI_GMU_EVIDENCE_CURRENT = 4,
+    YUDI_GMU_EVIDENCE_VERIFIED = 5,
+    YUDI_GMU_EVIDENCE_LEASED = 6
+} YudiGmuEvidenceState;
+
+typedef enum {
+    YUDI_GMU_DDR_STATE_NOT_RUN = 0,
+    YUDI_GMU_DDR_STATE_COMPLETE = 1,
+    YUDI_GMU_DDR_STATE_PENDING = 2,
+    YUDI_GMU_DDR_STATE_TIMEOUT = 3,
+    YUDI_GMU_DDR_STATE_REJECTED = 4,
+    YUDI_GMU_DDR_STATE_FAILED = 5,
+    YUDI_GMU_DDR_STATE_UNKNOWN = 6
+} YudiGmuDdrState;
+
+typedef enum {
+    YUDI_GMU_TRANSPORT_NOT_RUN = 0,
+    YUDI_GMU_TRANSPORT_COMPLETE = 1,
+    YUDI_GMU_TRANSPORT_PARTIAL = 2,
+    YUDI_GMU_TRANSPORT_FAILED = 3,
+    YUDI_GMU_TRANSPORT_RETAINED = 4,
+    YUDI_GMU_TRANSPORT_UNKNOWN = 5
+} YudiGmuTransportState;
+
+typedef enum {
+    YUDI_GMU_CLEANUP_NOT_RUN = 0,
+    YUDI_GMU_CLEANUP_COMPLETE = 1,
+    YUDI_GMU_CLEANUP_FAILED = 2,
+    YUDI_GMU_CLEANUP_RETAINED = 3,
+    YUDI_GMU_CLEANUP_UNKNOWN = 4
+} YudiGmuCleanupState;
+
+enum {
+    YUDI_GMU_BLOCK_NONE = 0u,
+    YUDI_GMU_BLOCK_ABI = 1u << 0,
+    YUDI_GMU_BLOCK_SESSION = 1u << 1,
+    YUDI_GMU_BLOCK_WRITERS = 1u << 2,
+    YUDI_GMU_BLOCK_DDR = 1u << 3,
+    YUDI_GMU_BLOCK_TRANSPORT = 1u << 4,
+    YUDI_GMU_BLOCK_CLEANUP = 1u << 5,
+    YUDI_GMU_BLOCK_GENERATION = 1u << 6,
+    YUDI_GMU_BLOCK_HARDWARE_PRECONDITIONS = 1u << 7,
+    YUDI_GMU_BLOCK_FIRMWARE = 1u << 8
+};
+
+#define YUDI_GMU_RELEASE_EVIDENCE_VERSION 1u
+
+/* Stage31 platform evidence, collected and owned by the caller. This module
+ * never invent values and never performs ICC/RPMh/SMMU operations. VERIFIED
+ * means direct evidence for the current boot/session; CURRENT means a fresh
+ * software observation but not necessarily hardware completion. HOST_ONLY and
+ * STATIC_ONLY can never authorize CM3 release. */
+typedef struct {
+    uint32_t struct_version;
+    uint32_t evidence_size;
+
+    uint64_t session_id;
+    uint64_t expected_session_id;
+    uint64_t boot_session_generation;
+    uint64_t expected_boot_session_generation;
+    uint64_t read_sequence;
+    uint64_t minimum_read_sequence;
+
+    uint64_t software_ledger_generation;
+    uint64_t observed_software_generation;
+    uint64_t topology_revision;
+    uint64_t lease_id;
+
+    uint32_t writer_registry_state; /* YudiGmuEvidenceState */
+    uint32_t tcs_lease_state;       /* YudiGmuEvidenceState */
+    uint32_t ddr_state;             /* YudiGmuDdrState */
+    uint32_t transport_state;       /* YudiGmuTransportState */
+    uint32_t cleanup_state;         /* YudiGmuCleanupState */
+
+    uint64_t generation_before;
+    uint64_t generation_after;
+
+    uint32_t pdc_aop_state;         /* YudiGmuEvidenceState */
+    uint32_t gbif_halt_state;       /* YudiGmuEvidenceState */
+    uint32_t clock_reset_state;     /* YudiGmuEvidenceState */
+    uint32_t smmu_state;            /* YudiGmuEvidenceState */
+    uint32_t firmware_prealloc_state;
+    uint32_t memory_session_state;
+} YudiGmuReleaseEvidence;
+
 typedef struct {
     YudiGmuStage stage;
     uint32_t last_register;
@@ -167,6 +257,9 @@ typedef struct {
     size_t loaded_bytes;
     unsigned ddr_commit_called;
     int ddr_commit_result;
+    unsigned cm3_release_attempted;
+    unsigned release_blocked;
+    uint32_t release_reason;
 } YudiGmuResult;
 
 void yudi_gmu_init(YudiGmuDevice *);
@@ -198,6 +291,22 @@ YudiGmuStatus yudi_gmu_load_firmware(YudiGmuDevice *, const YudiGmuOps *,
 YudiGmuStatus yudi_gmu_start(YudiGmuDevice *, const YudiGmuOps *,
                              uint32_t ddr_ib_kbps, unsigned poll_count,
                              YudiGmuResult *);
+
+/* Returns a bitmask of YUDI_GMU_BLOCK_* without MMIO or mutation. out_status
+ * optionally receives the recommended start result: REJECTED and unproven
+ * post-submit states poison, stale/missing pre-submit evidence does not.
+ * Stage31 callers must use yudi_gmu_start_stage31(), not yudi_gmu_start(). */
+uint32_t yudi_gmu_release_evidence_check(const YudiGmuReleaseEvidence *,
+                                          YudiGmuStatus *out_status);
+
+/* Same release/FW_INIT state machine as yudi_gmu_start(), but the DDR/RPMh
+ * transaction has already been performed by the platform and its evidence is
+ * mandatory. ops->ddr_commit is not called and may be NULL. No HFI INIT/command
+ * is sent. Blocked evidence produces no CM3 write; post-submit uncertainty
+ * poisons the device. On success only then is CM3_SYSRESET written once. */
+YudiGmuStatus yudi_gmu_start_stage31(YudiGmuDevice *, const YudiGmuOps *,
+                                     const YudiGmuReleaseEvidence *,
+                                     unsigned poll_count, YudiGmuResult *);
 
 /* Writes HFI_CTRL_INIT=1 and polls HFI_CTRL_STATUS bit0. */
 YudiGmuStatus yudi_gmu_start_hfi(YudiGmuDevice *, const YudiGmuOps *,

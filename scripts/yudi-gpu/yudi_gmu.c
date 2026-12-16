@@ -400,6 +400,154 @@ YudiGmuStatus yudi_gmu_load_firmware(YudiGmuDevice *d, const YudiGmuOps *ops,
     return YUDI_GMU_OK;
 }
 
+uint32_t yudi_gmu_release_evidence_check(const YudiGmuReleaseEvidence *ev,
+                                          YudiGmuStatus *out_status)
+{
+    YudiGmuStatus status = YUDI_GMU_PREREQUISITE;
+    uint32_t reason = YUDI_GMU_BLOCK_NONE;
+
+    if (!ev || ev->struct_version != YUDI_GMU_RELEASE_EVIDENCE_VERSION ||
+        ev->evidence_size != sizeof(*ev)) {
+        reason = YUDI_GMU_BLOCK_ABI;
+        goto done;
+    }
+    if (!ev->session_id || ev->session_id != ev->expected_session_id ||
+        !ev->boot_session_generation ||
+        ev->boot_session_generation != ev->expected_boot_session_generation ||
+        ev->read_sequence < ev->minimum_read_sequence ||
+        (ev->memory_session_state != YUDI_GMU_EVIDENCE_CURRENT &&
+         ev->memory_session_state != YUDI_GMU_EVIDENCE_VERIFIED)) {
+        reason = YUDI_GMU_BLOCK_SESSION;
+        goto done;
+    }
+    if (ev->observed_software_generation != ev->software_ledger_generation ||
+        ev->generation_before != ev->software_ledger_generation ||
+        ev->generation_after != ev->generation_before) {
+        reason = YUDI_GMU_BLOCK_GENERATION;
+        status = YUDI_GMU_IO;
+        goto done;
+    }
+    if (ev->writer_registry_state != YUDI_GMU_EVIDENCE_CURRENT &&
+        ev->writer_registry_state != YUDI_GMU_EVIDENCE_VERIFIED) {
+        reason = YUDI_GMU_BLOCK_WRITERS;
+        goto done;
+    }
+    if (!ev->lease_id) {
+        reason = YUDI_GMU_BLOCK_WRITERS;
+        goto done;
+    }
+    if (ev->tcs_lease_state != YUDI_GMU_EVIDENCE_LEASED) {
+        reason = YUDI_GMU_BLOCK_WRITERS;
+        status = YUDI_GMU_IO;
+        goto done;
+    }
+    if (ev->ddr_state != YUDI_GMU_DDR_STATE_COMPLETE) {
+        reason = YUDI_GMU_BLOCK_DDR;
+        if (ev->ddr_state == YUDI_GMU_DDR_STATE_REJECTED) {
+            status = YUDI_GMU_PREREQUISITE;
+        } else if (ev->ddr_state == YUDI_GMU_DDR_STATE_FAILED) {
+            status = YUDI_GMU_IO;
+        } else if (ev->ddr_state != YUDI_GMU_DDR_STATE_NOT_RUN) {
+            status = YUDI_GMU_TIMEOUT;
+        }
+        goto done;
+    }
+    if (ev->transport_state != YUDI_GMU_TRANSPORT_COMPLETE) {
+        reason = YUDI_GMU_BLOCK_TRANSPORT;
+        if (ev->transport_state != YUDI_GMU_TRANSPORT_NOT_RUN)
+            status = YUDI_GMU_IO;
+        goto done;
+    }
+    if (ev->cleanup_state != YUDI_GMU_CLEANUP_COMPLETE) {
+        reason = YUDI_GMU_BLOCK_CLEANUP;
+        if (ev->cleanup_state != YUDI_GMU_CLEANUP_NOT_RUN)
+            status = YUDI_GMU_IO;
+        goto done;
+    }
+    if (ev->pdc_aop_state != YUDI_GMU_EVIDENCE_VERIFIED ||
+        ev->gbif_halt_state != YUDI_GMU_EVIDENCE_VERIFIED ||
+        ev->clock_reset_state != YUDI_GMU_EVIDENCE_VERIFIED ||
+        ev->smmu_state != YUDI_GMU_EVIDENCE_VERIFIED) {
+        reason = YUDI_GMU_BLOCK_HARDWARE_PRECONDITIONS;
+        goto done;
+    }
+    if (ev->firmware_prealloc_state != YUDI_GMU_EVIDENCE_VERIFIED)
+        reason = YUDI_GMU_BLOCK_FIRMWARE;
+
+done:
+    if (out_status) *out_status = status;
+    return reason;
+}
+
+static YudiGmuStatus release_and_wait_fw_init(YudiGmuDevice *d,
+                                               const YudiGmuOps *ops,
+                                               unsigned poll_count,
+                                               YudiGmuResult *r)
+{
+    if (r) r->cm3_release_attempted = 1;
+    YudiGmuStatus status = write_reg(d, ops, r, YUDI_GMU_STAGE_FW_INIT,
+                                     YUDI_GMU_CM3_SYSRESET, 0);
+    if (status != YUDI_GMU_OK) return status;
+    if (ops->barrier(ops->cookie))
+        return fail(d, r, YUDI_GMU_STAGE_FW_INIT, YUDI_GMU_IO,
+                    YUDI_GMU_CM3_SYSRESET, 0);
+    uint32_t result = 0;
+    status = poll_bit(d, ops, r, YUDI_GMU_STAGE_FW_INIT,
+                      YUDI_GMU_CM3_FW_INIT_RESULT, GMU_FW_INIT_MASK,
+                      GMU_FW_INIT_DONE, poll_count, &result);
+    if (r) r->fw_init_result = result;
+    if (status == YUDI_GMU_OK) d->fw_ready = 1;
+    return status;
+}
+
+YudiGmuStatus yudi_gmu_start_stage31(YudiGmuDevice *d, const YudiGmuOps *ops,
+                                     const YudiGmuReleaseEvidence *ev,
+                                     unsigned poll_count, YudiGmuResult *r)
+{
+    YudiGmuStatus evidence_status = YUDI_GMU_PREREQUISITE;
+    uint32_t reason = yudi_gmu_release_evidence_check(ev, &evidence_status);
+
+    if (!d || d->magic != GMU_DEVICE_MAGIC) return YUDI_GMU_INVALID;
+    if (r) {
+        r->polls = 0;
+        r->cm3_release_attempted = 0;
+        r->release_blocked = 0;
+        r->release_reason = YUDI_GMU_BLOCK_NONE;
+    }
+    if (reason != YUDI_GMU_BLOCK_NONE) {
+        if (r) {
+            r->stage = YUDI_GMU_STAGE_PREREQUISITE;
+            r->release_blocked = 1;
+            r->release_reason = reason;
+        }
+        /* Once a request may have been submitted, preserve all resources. */
+        if (evidence_status != YUDI_GMU_PREREQUISITE) d->poisoned = 1;
+        return evidence_status;
+    }
+    if (d->poisoned) return YUDI_GMU_POISONED;
+    if (d->fw_ready) return YUDI_GMU_OK;
+    if (!d->prepared || !poll_count || poll_count > 1000 ||
+        !valid_ops(ops, false))
+        return YUDI_GMU_INVALID;
+
+    struct StartRead { uint32_t reg, expected, value; };
+    struct StartRead reads[] = {
+        { YUDI_GMU_CM3_SYSRESET, 1, 0 },
+        { YUDI_GMU_CM3_FW_INIT_RESULT, 0, 0 },
+        { YUDI_GMU_HFI_CTRL_INIT, 0, 0 },
+    };
+    for (unsigned i = 0; i < sizeof(reads) / sizeof(reads[0]); ++i) {
+        if (ops->read32(ops->cookie, YUDI_GMU_WINDOW_GMU,
+                        reads[i].reg, &reads[i].value))
+            return fail(d, r, YUDI_GMU_STAGE_PREREQUISITE, YUDI_GMU_IO,
+                        reads[i].reg, reads[i].value);
+        if (reads[i].value != reads[i].expected)
+            return fail(d, r, YUDI_GMU_STAGE_PREREQUISITE,
+                        YUDI_GMU_PREREQUISITE, reads[i].reg, reads[i].value);
+    }
+    return release_and_wait_fw_init(d, ops, poll_count, r);
+}
+
 YudiGmuStatus yudi_gmu_start(YudiGmuDevice *d, const YudiGmuOps *ops,
                              uint32_t ddr_ib_kbps, unsigned poll_count,
                              YudiGmuResult *r)

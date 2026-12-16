@@ -772,6 +772,272 @@ static void test_ddr_commit_rejected_is_retryable(void)
     CHECK(r.fw_init_result == 0x100);
 }
 
+static void test_stage31_release_evidence_gate(void)
+{
+    YudiGmuReleaseEvidence ev;
+    YudiGmuResult r;
+    YudiGmuDevice d;
+    YudiGmuOps o;
+    Fake f;
+
+    init(&f);
+    o = ops(&f);
+    yudi_gmu_init(&d);
+    memset(&r, 0, sizeof(r));
+    memset(&ev, 0, sizeof(ev));
+
+    /* Missing evidence is a retryable prerequisite, never a release. */
+    CHECK(yudi_gmu_start_stage31(&d, &o, &ev, 1, &r) == YUDI_GMU_PREREQUISITE);
+    CHECK(f.writes == 0 && d.poisoned == 0);
+    CHECK(r.release_blocked == 1 && r.release_reason == YUDI_GMU_BLOCK_ABI);
+
+    ev.struct_version = YUDI_GMU_RELEASE_EVIDENCE_VERSION;
+    ev.evidence_size = sizeof(ev);
+    ev.session_id = 0x1234;
+    ev.expected_session_id = ev.session_id;
+    ev.boot_session_generation = 7;
+    ev.expected_boot_session_generation = 7;
+    ev.read_sequence = 42;
+    ev.software_ledger_generation = 9;
+    ev.observed_software_generation = 9;
+    ev.topology_revision = 0xabc;
+    ev.lease_id = 0x55;
+    ev.writer_registry_state = YUDI_GMU_EVIDENCE_CURRENT;
+    ev.tcs_lease_state = YUDI_GMU_EVIDENCE_LEASED;
+    ev.ddr_state = YUDI_GMU_DDR_STATE_COMPLETE;
+    ev.transport_state = YUDI_GMU_TRANSPORT_COMPLETE;
+    ev.cleanup_state = YUDI_GMU_CLEANUP_COMPLETE;
+    ev.generation_before = 9;
+    ev.generation_after = 9;
+    ev.pdc_aop_state = YUDI_GMU_EVIDENCE_STATIC_ONLY;
+    ev.gbif_halt_state = YUDI_GMU_EVIDENCE_STATIC_ONLY;
+    ev.clock_reset_state = YUDI_GMU_EVIDENCE_STATIC_ONLY;
+    ev.smmu_state = YUDI_GMU_EVIDENCE_STATIC_ONLY;
+    ev.firmware_prealloc_state = YUDI_GMU_EVIDENCE_HOST_ONLY;
+    ev.memory_session_state = YUDI_GMU_EVIDENCE_CURRENT;
+
+    /* The model above is explicitly not hardware-complete. */
+    CHECK(yudi_gmu_release_evidence_check(&ev, NULL) ==
+          YUDI_GMU_BLOCK_HARDWARE_PRECONDITIONS);
+    CHECK(yudi_gmu_start_stage31(&d, &o, &ev, 1, &r) ==
+          YUDI_GMU_PREREQUISITE);
+    CHECK(f.writes == 0 && d.poisoned == 0 && r.cm3_release_attempted == 0);
+
+    ev.pdc_aop_state = YUDI_GMU_EVIDENCE_VERIFIED;
+    ev.gbif_halt_state = YUDI_GMU_EVIDENCE_VERIFIED;
+    ev.clock_reset_state = YUDI_GMU_EVIDENCE_VERIFIED;
+    ev.smmu_state = YUDI_GMU_EVIDENCE_VERIFIED;
+    ev.firmware_prealloc_state = YUDI_GMU_EVIDENCE_VERIFIED;
+    CHECK(yudi_gmu_release_evidence_check(&ev, NULL) == YUDI_GMU_BLOCK_NONE);
+
+    /* The pure gate does not touch MMIO. Missing prepared/loaded state remains
+     * an ordinary ordering error even with complete platform evidence. */
+    CHECK(yudi_gmu_start_stage31(&d, &o, &ev, 1, &r) == YUDI_GMU_INVALID);
+    CHECK(f.writes == 0 && r.cm3_release_attempted == 0);
+}
+
+static void test_stage31_evidence_faults_block_release(void)
+{
+    /* Each mutation below records whether the blocked start must poison. */
+    enum {
+        C_DDR_PENDING, C_DDR_TIMEOUT, C_DDR_UNKNOWN, C_PARTIAL,
+        C_RETAINED, C_CLEANUP_FAIL, C_GEN_CHANGE, C_SESSION_OLD,
+        C_SEQ_OLD, C_REGISTRY_UNKNOWN, C_TCS_UNKNOWN, C_TRANSPORT_FAIL,
+        C_PDC_UNKNOWN, C_GBIF_UNKNOWN, C_CLOCK_UNKNOWN, C_SMMU_UNKNOWN,
+        C_FW_HOST_ONLY, C_MEMORY_OLD, C_COUNT
+    };
+    YudiGmuReleaseEvidence base;
+    memset(&base, 0, sizeof(base));
+    base.struct_version = YUDI_GMU_RELEASE_EVIDENCE_VERSION;
+    base.evidence_size = sizeof(base);
+    base.session_id = 1;
+    base.expected_session_id = 1;
+    base.boot_session_generation = 1;
+    base.expected_boot_session_generation = 1;
+    base.read_sequence = 10;
+    base.software_ledger_generation = 4;
+    base.observed_software_generation = 4;
+    base.topology_revision = 8;
+    base.lease_id = 2;
+    base.writer_registry_state = YUDI_GMU_EVIDENCE_VERIFIED;
+    base.tcs_lease_state = YUDI_GMU_EVIDENCE_LEASED;
+    base.ddr_state = YUDI_GMU_DDR_STATE_COMPLETE;
+    base.transport_state = YUDI_GMU_TRANSPORT_COMPLETE;
+    base.cleanup_state = YUDI_GMU_CLEANUP_COMPLETE;
+    base.generation_before = 4;
+    base.generation_after = 4;
+    base.pdc_aop_state = YUDI_GMU_EVIDENCE_VERIFIED;
+    base.gbif_halt_state = YUDI_GMU_EVIDENCE_VERIFIED;
+    base.clock_reset_state = YUDI_GMU_EVIDENCE_VERIFIED;
+    base.smmu_state = YUDI_GMU_EVIDENCE_VERIFIED;
+    base.firmware_prealloc_state = YUDI_GMU_EVIDENCE_VERIFIED;
+    base.memory_session_state = YUDI_GMU_EVIDENCE_VERIFIED;
+
+    for (int c = 0; c < C_COUNT; ++c) {
+        YudiGmuReleaseEvidence ev = base;
+        uint32_t reason = YUDI_GMU_BLOCK_NONE;
+        unsigned poison = 0;
+        YudiGmuStatus expected_status = YUDI_GMU_PREREQUISITE;
+        switch (c) {
+        case C_DDR_PENDING:
+            ev.ddr_state = YUDI_GMU_DDR_STATE_PENDING;
+            reason = YUDI_GMU_BLOCK_DDR; poison = 1; break;
+        case C_DDR_TIMEOUT:
+            ev.ddr_state = YUDI_GMU_DDR_STATE_TIMEOUT;
+            reason = YUDI_GMU_BLOCK_DDR; poison = 1; break;
+        case C_DDR_UNKNOWN:
+            ev.ddr_state = YUDI_GMU_DDR_STATE_UNKNOWN;
+            reason = YUDI_GMU_BLOCK_DDR; poison = 1; break;
+        case C_PARTIAL:
+            ev.transport_state = YUDI_GMU_TRANSPORT_PARTIAL;
+            reason = YUDI_GMU_BLOCK_TRANSPORT; poison = 1; break;
+        case C_RETAINED:
+            ev.transport_state = YUDI_GMU_TRANSPORT_RETAINED;
+            reason = YUDI_GMU_BLOCK_TRANSPORT; poison = 1; break;
+        case C_CLEANUP_FAIL:
+            ev.cleanup_state = YUDI_GMU_CLEANUP_FAILED;
+            reason = YUDI_GMU_BLOCK_CLEANUP; poison = 1; break;
+        case C_GEN_CHANGE:
+            ev.generation_after++;
+            reason = YUDI_GMU_BLOCK_GENERATION; poison = 1; break;
+        case C_SESSION_OLD:
+            ev.memory_session_state = YUDI_GMU_EVIDENCE_STALE;
+            reason = YUDI_GMU_BLOCK_SESSION; poison = 0; break;
+        case C_SEQ_OLD:
+            ev.read_sequence = 9;
+            ev.minimum_read_sequence = 10;
+            reason = YUDI_GMU_BLOCK_SESSION; poison = 0; break;
+        case C_REGISTRY_UNKNOWN:
+            ev.writer_registry_state = YUDI_GMU_EVIDENCE_UNKNOWN;
+            reason = YUDI_GMU_BLOCK_WRITERS; poison = 0; break;
+        case C_TCS_UNKNOWN:
+            ev.tcs_lease_state = YUDI_GMU_EVIDENCE_UNKNOWN;
+            reason = YUDI_GMU_BLOCK_WRITERS; poison = 1; break;
+        case C_TRANSPORT_FAIL:
+            ev.transport_state = YUDI_GMU_TRANSPORT_FAILED;
+            reason = YUDI_GMU_BLOCK_TRANSPORT; poison = 1; break;
+        case C_PDC_UNKNOWN:
+            ev.pdc_aop_state = YUDI_GMU_EVIDENCE_UNKNOWN;
+            reason = YUDI_GMU_BLOCK_HARDWARE_PRECONDITIONS; break;
+        case C_GBIF_UNKNOWN:
+            ev.gbif_halt_state = YUDI_GMU_EVIDENCE_STATIC_ONLY;
+            reason = YUDI_GMU_BLOCK_HARDWARE_PRECONDITIONS; break;
+        case C_CLOCK_UNKNOWN:
+            ev.clock_reset_state = YUDI_GMU_EVIDENCE_HOST_ONLY;
+            reason = YUDI_GMU_BLOCK_HARDWARE_PRECONDITIONS; break;
+        case C_SMMU_UNKNOWN:
+            ev.smmu_state = YUDI_GMU_EVIDENCE_UNKNOWN;
+            reason = YUDI_GMU_BLOCK_HARDWARE_PRECONDITIONS; break;
+        case C_FW_HOST_ONLY:
+            ev.firmware_prealloc_state = YUDI_GMU_EVIDENCE_HOST_ONLY;
+            reason = YUDI_GMU_BLOCK_FIRMWARE; break;
+        case C_MEMORY_OLD:
+            ev.memory_session_state = YUDI_GMU_EVIDENCE_STALE;
+            reason = YUDI_GMU_BLOCK_SESSION; break;
+        default: CHECK(0);
+        }
+        if (c == C_DDR_PENDING || c == C_DDR_TIMEOUT || c == C_DDR_UNKNOWN)
+            expected_status = YUDI_GMU_TIMEOUT;
+        else if (poison)
+            expected_status = YUDI_GMU_IO;
+        YudiGmuStatus recommended = YUDI_GMU_OK;
+        CHECK(yudi_gmu_release_evidence_check(&ev, &recommended) == reason);
+        CHECK(recommended == expected_status);
+
+        Fake f;
+        init(&f);
+        YudiGmuOps o = ops(&f);
+        YudiGmuDevice d;
+        YudiGmuResult r;
+        yudi_gmu_init(&d);
+        memset(&r, 0, sizeof(r));
+        CHECK(yudi_gmu_start_stage31(&d, &o, &ev, 1, &r) == expected_status);
+        CHECK(d.poisoned == poison);
+        CHECK(f.writes == 0 && r.cm3_release_attempted == 0);
+        CHECK(r.release_blocked == 1 && r.release_reason == reason);
+    }
+
+    /* Invalid ABI/session fields are rejected without dereferencing MMIO. */
+    YudiGmuReleaseEvidence bad = base;
+    bad.struct_version++;
+    CHECK(yudi_gmu_release_evidence_check(&bad, NULL) == YUDI_GMU_BLOCK_ABI);
+    bad = base; bad.evidence_size--;
+    CHECK(yudi_gmu_release_evidence_check(&bad, NULL) == YUDI_GMU_BLOCK_ABI);
+    bad = base; bad.session_id = 0;
+    CHECK(yudi_gmu_release_evidence_check(&bad, NULL) == YUDI_GMU_BLOCK_SESSION);
+    bad = base; bad.lease_id = 0;
+    CHECK(yudi_gmu_release_evidence_check(&bad, NULL) == YUDI_GMU_BLOCK_WRITERS);
+    CHECK(yudi_gmu_release_evidence_check(NULL, NULL) == YUDI_GMU_BLOCK_ABI);
+}
+
+static YudiGmuReleaseEvidence complete_release_evidence(void)
+{
+    YudiGmuReleaseEvidence ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.struct_version = YUDI_GMU_RELEASE_EVIDENCE_VERSION;
+    ev.evidence_size = sizeof(ev);
+    ev.session_id = ev.expected_session_id = 0x5151;
+    ev.boot_session_generation = ev.expected_boot_session_generation = 3;
+    ev.read_sequence = 20;
+    ev.minimum_read_sequence = 20;
+    ev.software_ledger_generation = ev.observed_software_generation = 11;
+    ev.generation_before = ev.generation_after = 11;
+    ev.topology_revision = 0x20261216;
+    ev.lease_id = 0x77;
+    ev.writer_registry_state = YUDI_GMU_EVIDENCE_VERIFIED;
+    ev.tcs_lease_state = YUDI_GMU_EVIDENCE_LEASED;
+    ev.ddr_state = YUDI_GMU_DDR_STATE_COMPLETE;
+    ev.transport_state = YUDI_GMU_TRANSPORT_COMPLETE;
+    ev.cleanup_state = YUDI_GMU_CLEANUP_COMPLETE;
+    ev.pdc_aop_state = YUDI_GMU_EVIDENCE_VERIFIED;
+    ev.gbif_halt_state = YUDI_GMU_EVIDENCE_VERIFIED;
+    ev.clock_reset_state = YUDI_GMU_EVIDENCE_VERIFIED;
+    ev.smmu_state = YUDI_GMU_EVIDENCE_VERIFIED;
+    ev.firmware_prealloc_state = YUDI_GMU_EVIDENCE_VERIFIED;
+    ev.memory_session_state = YUDI_GMU_EVIDENCE_VERIFIED;
+    return ev;
+}
+
+static void test_stage31_release_success_and_poison_retry(void)
+{
+    YudiGmuReleaseEvidence ev = complete_release_evidence();
+    Fake f;
+    init(&f);
+    YudiGmuOps o = ops(&f);
+    YudiGmuDevice d;
+    YudiGmuResult r;
+    YudiGmuConfig c = config((const uint8_t *)"not-used", 8);
+    yudi_gmu_init(&d);
+    d.firmware_loaded = 1;
+    prepare_checked(&f, &d, &c, &r);
+    unsigned before = f.writes;
+
+    CHECK(yudi_gmu_start_stage31(&d, &o, &ev, 1, &r) == YUDI_GMU_OK);
+    check_only_cm3_release_since(&f, before);
+    CHECK(r.cm3_release_attempted == 1 && r.release_blocked == 0);
+    CHECK(r.fw_init_result == 0x100 && d.fw_ready == 1 && d.hfi_ready == 0);
+    CHECK(f.regs[W_GMU][YUDI_GMU_HFI_CTRL_INIT] == 0);
+    unsigned after = f.writes;
+    CHECK(yudi_gmu_start_stage31(&d, &o, &ev, 1, &r) == YUDI_GMU_OK);
+    CHECK(f.writes == after);
+
+    /* A fresh session with no FW_INIT completion times out, poisons and cannot
+     * be retried into a second CM3 release. */
+    init(&f);
+    f.fw_ready = 0;
+    yudi_gmu_init(&d);
+    d.firmware_loaded = 1;
+    prepare_checked(&f, &d, &c, &r);
+    before = f.writes;
+    CHECK(yudi_gmu_start_stage31(&d, &o, &ev, 2, &r) == YUDI_GMU_TIMEOUT);
+    CHECK(d.poisoned == 1 && d.fw_ready == 0 && r.polls == 2);
+    CHECK(r.cm3_release_attempted == 1 && r.release_blocked == 0);
+    after = f.writes;
+    CHECK(yudi_gmu_start_stage31(&d, &o, &ev, 1, &r) == YUDI_GMU_POISONED);
+    CHECK(f.writes == after && r.cm3_release_attempted == 0);
+    CHECK(f.regs[W_GMU][YUDI_GMU_HFI_CTRL_INIT] == 0);
+}
+
 static void test_firmware(const char *path)
 {
     if (!path) return;
@@ -810,6 +1076,9 @@ int main(int argc, char **argv)
     test_start_fault_attribution_and_no_partial_release();
     test_ddr_commit_result_paths();
     test_ddr_commit_rejected_is_retryable();
+    test_stage31_release_evidence_gate();
+    test_stage31_evidence_faults_block_release();
+    test_stage31_release_success_and_poison_retry();
     test_io_failure_and_bounds();
     test_firmware(argc == 2 ? argv[1] : NULL);
     test_firmware_load_callbacks(argc == 2 ? argv[1] : NULL);

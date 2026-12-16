@@ -471,6 +471,133 @@ before/after software generation, final lease state/retained flag
 
 因此，`known-writer scoped` 只有在**注册表内所有已识别同 DRV 写者**（当前至少键盘、GPU power、GPU clock，以及启用后的 ICC 真发送）都使用同一 lock entry、lease 状态与实际 TCS 一致时才成立；它仍不等于 global ownership、全局跨 voter 顺序或硬件 generation。
 
+## 13A. Stage31 release evidence and fail-closed contract（2026-12-16）
+
+### 13A.1 范围与证据来源
+
+本节把 stage31 限定为 **CM3 release + FW_INIT**，不包含 HFI CTRL INIT、HFI 命令、ACK 或 GET_VALUE。依据：
+
+- 本文 §8–13 的 RSC 锁、lease、generation、cleanup 和 known-writer 结论；
+- `docs/gpu-acceleration-plan.md` 的 M3.1/M3.2/M3.3、GBIF/HALT、ICC/BW、PDC/RSC/AOP、prealloc 和 poison 约束；
+- `/home/gaojie/work/UniXNU-Yudi/s4-verify/reports/03-stage31-acceptance.md`：尚无 stage31+ 真机日志，草案不能作为批准合同；
+- `/home/gaojie/work/UniXNU-Yudi/s4-verify/contracts/stage31-line-contract.draft.json`：GMU 行仍把 HFI INIT/ACK 混入 stage31，本节建议拆分，未修改 S4 文件。
+
+证据等级定义：**DIRECT**＝本 boot/session 的真实硬件 MMIO/传输/完成证据；**HOST**＝主机 fake/纯模型测试；**STATIC**＝固定源码、FDT、历史只读快照或构建证据；**UNKNOWN**＝没有足够证据。主机测试通过不能升级为 DIRECT。
+
+### 13A.2 CM3 release / FW_INIT 前置清单
+
+| 前置 | stage31 所需证据与拒绝条件 | 当前等级 |
+| --- | --- | --- |
+| ICC/DDR plan | 当前 GPU 默认 bus-min 对应值（现有模型为 781250 KB/s）、当前 topology/cmd-db revision、当前软件 ledger 聚合和请求匹配；plan 改变必须使旧证据失效 | **STATIC**：档位/公式和离线模型；真实 provider 未接入。**UNKNOWN**：其他 voter、全客户端聚合和实际 DDR 生效 |
+| DDR transport | 本次 `transaction_id/lease_id`、实际 MSGID/ADDR/DATA/ENABLE/WAIT、trigger、sent/complete、transport rc；只有 `COMPLETE` 可放行 | **HOST**：返回码/部分发送状态机。**UNKNOWN/DIRECT 缺失**：无真实 RPMh/BCM 提交 |
+| cleanup | 本 TCS/segment 的 disable/clear/control 步骤完成且 rc=0；失败、retained、UNKNOWN 不得当作 cleanup complete | **HOST/STATIC**：模型和键盘单 TCS 经验；**DIRECT 缺失**：GPU/ICC 没有本次 stage31 cleanup |
+| software generation/freshness | session ID 与 expected 相同；boot generation 匹配；read sequence 不低于 minimum；observed==current ledger；before==after==current；topology revision 匹配 | **HOST**：证据门负例。**STATIC**：字段语义；真实 sampler/ledger 接入 **UNKNOWN** |
+| writer/TCS lease | known-writer registry current/verified、非零 lease、`LEASED`；同 DRV 所有已识别写者使用同一 runtime entry；超时后 retained/blocked | **STATIC**：S0 已提供共享 registry；本轮未重新做运行时并发验证。display/其他 EE/未知写者 **UNKNOWN** |
+| PDC/AOP | stock first-boot 所需 PDC/RSC/AOP ACD 前置已完成或经明确证据证明本候选不需要；不得把“未访问”当作成功 | **STATIC/UNKNOWN**：只有只读窗口/源码审计，未完成真实 PDC ucode、RSC uSEQ 或 AOP mailbox 闭合 |
+| GBIF halt | `GBIF_HALT` 清除/回读及必要的 ACK/总线 quiesce 证据符合已核实序列；不得直接写 0 后假设成功 | **DIRECT 仅历史只读**：`HALT=8/ACK=3`；清除后的硬件行为 **UNKNOWN**，没有 stage31 写入证据 |
+| clock/reset | CX/GX/GMU bulk/IOMMU clocks 与必要 reset 已启用且回读/状态符合平台合同；CX collapse 不得在 CM3 可能活动时发生 | **DIRECT 部分**：stage21/22/23 的 CX/GPUCC 可访问性；完整 clock tree/reset provider 和所有必需 clock 的端到端状态仍 **UNKNOWN/STATIC** |
+| SMMU/内存保护 | 正确 context/ASID/SID5、TTBR/ACTLR、mapping 和 fault/TLB 状态；写 SMMU 前确认 CM3 reset=1、FW_INIT=0、HFI 未启动 | **DIRECT 部分**：stage21 映射/回读；运行期 DMA、fault 处理和完整所有权 **UNKNOWN** |
+| firmware/prealloc | 官方镜像解析、6 个实际 prealloc/5 个忽略项、4 个 payload/57032 B、加载顺序和最终 barrier；全部由当前 session 平台回调完成 | **HOST**：真实固件字节上的解析/加载状态机；**DIRECT 部分**：stage22 曾执行真实 TCM/DRAM 加载路径，但不是本轮 stage31 session，不能直接复用为当前证据 |
+| HFI/log 内存（仅准备） | HFI 表/log 可映射、地址和大小合法、cache clean 完成；stage31 只要求 prepare 所需内存，不要求 HFI INIT/ACK | **HOST/STATIC**：表/地址/prepare 回读；当前 session 实际分配与 cache 属性需 DIRECT |
+| 初态与 session 身份 | `CM3_SYSRESET=1`、`FW_INIT_RESULT=0`、`HFI_CTRL_INIT=0`；当前 boot UUID/session、新日志、无旧快照重放；固件和证据属于同一启动 | **DIRECT 历史初态**；当前 stage31 session 的原子复核必须在 release 前重新读取。跨文件 session 一致性仍需集成/S4 证据 |
+| 唯一 release/FW_INIT | 上述门全部通过后才写一次 `CM3_SYSRESET=0`；`FW_INIT_RESULT & 0x1ff == 0x100`；超时/IO 后不重新 assert reset、不重复 release、不释放资源 | **HOST**：release/poll/poison 模型；**DIRECT 缺失**：真实 CM3/FW_INIT 未验证 |
+
+**直接结论**：当前没有任何真实 stage31 session 同时满足以上 DIRECT 条件，因此不具备真机 release 资格。`yudi_gmu_start_stage31()` 的 `VERIFIED` 是调用方对当前平台证据的声明，不会自行把 STATIC/HOST 升级为 DIRECT。
+
+### 13A.3 失败关闭状态与行为
+
+新增纯证据 API：
+
+```c
+uint32_t yudi_gmu_release_evidence_check(
+    const YudiGmuReleaseEvidence *ev, YudiGmuStatus *out_status);
+YudiGmuStatus yudi_gmu_start_stage31(
+    YudiGmuDevice *, const YudiGmuOps *,
+    const YudiGmuReleaseEvidence *, unsigned poll_count,
+    YudiGmuResult *);
+```
+
+阻塞位：`ABI`、`SESSION`、`WRITERS`、`DDR`、`TRANSPORT`、`CLEANUP`、`GENERATION`、`HARDWARE_PRECONDITIONS`、`FIRMWARE`。
+
+| 情况 | start 结果 | poison | CM3 写 | 恢复语义 |
+| --- | --- | --- | --- | --- |
+| evidence NULL/version/size 不匹配 | PREREQUISITE（ABI 位） | 否 | 无 | 修正调用方 ABI 后重试 |
+| session/expected 不匹配、sequence 倒退、memory stale | PREREQUISITE | 否 | 无 | 重新建立当前 session 证据；旧记录不可复用 |
+| writer registry 非 current/verified、lease_id=0 | PREREQUISITE | 否 | 无 | 先闭合 known-writer registry |
+| TCS lease 非 LEASED（含 UNKNOWN/retained） | IO | **是** | 无 | 可能已发送/占用，保留 TCS/资源，等待平台 quiesce |
+| DDR REJECTED（确定未提交） | PREREQUISITE | 否 | 无 | 修正前置后可在同 session 重试 |
+| DDR NOT_RUN | PREREQUISITE | 否 | 无 | 必须完成 plan/transport |
+| DDR PENDING/TIMEOUT/UNKNOWN | TIMEOUT（按证据可归 IO 的 failed 除外） | **是** | 无 | 可能有 outstanding vote；禁止重试 release |
+| DDR FAILED | IO | **是** | 无 | 保留现场 |
+| transport PARTIAL/FAILED/RETAINED/UNKNOWN | IO | **是** | 无 | 部分发送/状态不明，禁止 cleanup 伪装成功 |
+| cleanup FAILED/RETAINED/UNKNOWN | IO | **是** | 无 | 保留 TCS/lease/映射，不补写或抢占 |
+| generation before/after/observed 不一致 | IO（GENERATION 位） | **是** | 无 | 提交期间状态变化，旧完成证据失效 |
+| PDC/AOP、GBIF、clock/reset、SMMU 非 VERIFIED | PREREQUISITE | 否 | 无 | 仅静态/host/unknown 不得放行 |
+| firmware/prealloc 非 VERIFIED | PREREQUISITE（FIRMWARE 位） | 否 | 无 | 完成当前 session 加载/预留后重试 |
+| release 写失败、barrier 失败、FW_INIT poll IO/超时 | IO/TIMEOUT | **是** | 已尝试唯一 release | 不重新 assert reset、不再次 release、不 collapse/释放 |
+| FW_INIT 成功后再次 start | OK，no-op | 保持 | 无新增 | 只表示 `fw_ready=1`，不表示 HFI ready |
+
+`YudiGmuResult` 新增 `cm3_release_attempted`、`release_blocked`、`release_reason`。`ddr_commit_called` 在 stage31 路径保持 0，因为真实提交由平台在调用前完成；旧 `yudi_gmu_start()` 仍保留回调并用于既有主机/ICC 测试，**不能作为 stage31 证据 API**。
+
+### 13A.4 建议的 gmu31 结构化记录
+
+统一 domain/schema 由集成会话和 S4 评审，不在本文件擅自批准。字段建议：
+
+```text
+gmu31 begin session=%s boot_session=%s schema=gmu31-v1
+gmu31 evidence session_match=%u sequence=%llu min_sequence=%llu \
+  ledger_generation=%llu observed_generation=%llu topology=%llu \
+  writer_registry=%u tcs_lease=%u lease_id=%llu
+gmu31 ddr_commit state=%u transport=%u cleanup=%u \
+  generation_before=%llu generation_after=%llu \
+  sent=%u complete=%u retained=%u transport_rc=%d cleanup_rc=%d
+gmu31 preflight pdc_aop=%u gbif_halt=%u clock_reset=%u smmu=%u \
+  firmware_prealloc=%u memory_session=%u \
+  cm3_reset=%08x fw_init=%08x hfi_ctrl_init=%08x
+gmu31 release attempted=%u blocked=%u reason=%08x
+gmu31 fw_init rc=%d result=%08x polls=%u poisoned=%u
+gmu31 hfi_init state=not_attempted
+gmu31 done rc=%d stage=FW_INIT poisoned=%u fw_ready=%u hfi_ready=0
+```
+
+成功必须联合匹配，而不是只看 `probe rc=0`：
+
+```regex
+gmu31 release attempted=1 blocked=0 reason=00000000
+gmu31 fw_init rc=0 result=00000100\b polls=[1-9][0-9]* poisoned=0
+gmu31 hfi_init state=not_attempted
+gmu31 done .*stage=FW_INIT .*poisoned=0 fw_ready=1 hfi_ready=0
+```
+
+禁止：
+
+```regex
+gmu31 release attempted=0 blocked=1 .*reason=00000000
+gmu31 ddr_commit .*(?:state=(?:2|3|5|6)|transport=(?:[2-5])|cleanup=(?:[2-4])).*release attempted=1
+gmu31 fw_init rc=(?:4|5|6).*
+gmu31 done .*fw_ready=0
+gmu31 hfi_init (?:rc=0|status=00000001)
+```
+
+字段数值的最终编码需在实现结构化打印时固定；上表状态整数对应 `YudiGmuDdrState`、`YudiGmuTransportState`、`YudiGmuCleanupState` 和 `YudiGmuEvidenceState`，不得混用旧 `ddr_commit` 回调返回码 `1=pending/2=timeout/3=rejected`。
+
+### 13A.5 stage32 边界
+
+- **stage31**：DDR/平台前置、唯一 CM3 release、FW_INIT。禁止 `HFI_CTRL_INIT=1`、HFI 命令、ACK/GET_VALUE；`hfi_ready` 必须为 0。
+- **stage32**：只能在当前 session `fw_ready=1` 后执行 HFI 表/队列复核、一次 `HFI_CTRL_INIT=1` 和 STATUS bit0 轮询，再执行一条已批准的只读、request/sequence 匹配查询。
+- FW_INIT `0x100` **不等于** HFI INIT 成功，更不等于 ACK 匹配或 GET_VALUE 合法。stage31 的 `fw_ready=1` 不能作为 stage32 的 HFI 证据；stage32 必须重新记录 HFI status、queue、ACK 和可选 GET_VALUE。
+
+### 13A.6 仍阻止真机 stage31 的具体条件
+
+1. 没有真实、当前 session 的 ICC/DDR 提交、完成、cleanup 和跨 voter/聚合正确性证据。
+2. 没有闭合的 known-writer 同 DRV 锁/lease 运行时证据；display、其他 XNU/EE/AOSS 写者和跨 voter 顺序未知。
+3. PDC/RSC/AOP、GBIF HALT 清除、完整 clock/reset 与 SMMU/DMA 前置仍未在当前 stage31 session 直接验证。
+4. 当前 session 的固件 prealloc/payload、HFI/log 内存、cache ordering、SMMU 映射和初态尚未执行。
+5. 尚未实现并接入真实平台 evidence collector、结构化 gmu31 输出和最终 kernel 符号/归档门。
+6. 真实 CM3 release、FW_INIT 完成、超时后的现场保留均无硬件结果；因此不能建议下一个真机释放候选。
+
+主机侧可验证的是：证据不足时不写 CM3；已提交后的不确定状态会 poison；完整证据+正确初态下只 release 一次；FW_INIT 超时后拒绝重复启动。它们不证明上述硬件条件已经满足。
+
 ## 14. R19-m1/R20 实现状态（2026-12-15，仅主机与 arm64 对象验证）
 
 - writer registry 的 `registered` 与 `uses_same_lock_entry` 已合并为单个原子状态字，状态只增不减；并发 0/1 注册中任一请求声明共享锁后，最终保持 1。后到 observer 的 0 请求为幂等 OK，不降级。
