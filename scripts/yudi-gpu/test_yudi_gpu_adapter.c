@@ -81,6 +81,7 @@ static void test_init_contract(void)
     YudiGpuMemOps bad;
 
     memset(&adapter, 0, sizeof(adapter));
+    memset(&bo, 0, sizeof(bo));
     CHECK(yudi_gpu_adapter_init(0, ops, 0) == YUDI_GPU_ADAPTER_INVALID);
     CHECK(yudi_gpu_adapter_init(&adapter, 0, 0) == YUDI_GPU_ADAPTER_INVALID);
     bad = *ops;
@@ -112,11 +113,13 @@ static void test_init_contract(void)
 static void test_fixed_contiguous_alloc(void)
 {
     YudiGpuAdapter adapter;
-    YudiGpuBo bo, foreign;
+    YudiGpuBo bo, bad, foreign;
     FakeMem other;
     const YudiGpuMemOps *ops = fake_mem_init(&mem);
     const YudiGpuMemOps *other_ops;
 
+    memset(&bo, 0, sizeof(bo));
+    memset(&bad, 0, sizeof(bad));
     adapter_init(&adapter, ops, 0);
     CHECK(yudi_gpu_adapter_alloc(&adapter, &bo, 8192) ==
           YUDI_GPU_ADAPTER_OK);
@@ -127,14 +130,18 @@ static void test_fixed_contiguous_alloc(void)
     /* The adapter allocates only; mapping is never implied. */
     CHECK(mem.map_calls == 0);
 
-    CHECK(yudi_gpu_adapter_alloc(&adapter, &bo, 5000) ==
+    /* Numeric refusals are checked on a fresh BO; the live lease is refused
+     * as STATE before the size is even considered. */
+    CHECK(yudi_gpu_adapter_alloc(&adapter, &bad, 5000) ==
           YUDI_GPU_ADAPTER_INVALID);
-    CHECK(yudi_gpu_adapter_alloc(&adapter, &bo, 0) ==
+    CHECK(yudi_gpu_adapter_alloc(&adapter, &bad, 0) ==
           YUDI_GPU_ADAPTER_INVALID);
-    CHECK(yudi_gpu_adapter_alloc(&adapter, &bo,
+    CHECK(yudi_gpu_adapter_alloc(&adapter, &bad,
                                  YUDI_GPU_BO_MAX_BYTES + 4096) ==
           YUDI_GPU_ADAPTER_INVALID);
     CHECK(adapter.alloc_refused == 3);
+    CHECK(yudi_gpu_adapter_alloc(&adapter, &bo, 4096) ==
+          YUDI_GPU_ADAPTER_STATE);
 
     CHECK(yudi_gpu_adapter_free(&adapter, &bo) == YUDI_GPU_ADAPTER_OK);
     CHECK(!bo.allocated && adapter.frees == 1);
@@ -183,12 +190,257 @@ static void test_backend_without_physical_is_io(void)
     CHECK(adapter.alloc_refused == 1);
 }
 
+static void test_alloc_refuses_live_bo(void)
+{
+    YudiGpuAdapter adapter;
+    YudiGpuBo bo, partial;
+    const YudiGpuMemOps *ops = fake_mem_init(&mem);
+    unsigned alloc_calls;
+    void *cpu;
+    uint64_t physical;
+
+    memset(&bo, 0, sizeof(bo));
+    adapter_init(&adapter, ops, 0);
+    CHECK(yudi_gpu_adapter_alloc(&adapter, &bo, 8192) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(yudi_gpu_bo_map(&bo, 0x10000000u) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_set_dma_active(&bo, 1) == YUDI_GPU_BO_OK);
+    cpu = bo.allocation.cpu;
+    physical = bo.allocation.physical;
+    alloc_calls = mem.alloc_calls;
+
+    /* The live lease must survive: no BO zeroing, no second backend alloc. */
+    CHECK(yudi_gpu_adapter_alloc(&adapter, &bo, 4096) ==
+          YUDI_GPU_ADAPTER_STATE);
+    CHECK(mem.alloc_calls == alloc_calls);
+    CHECK(adapter.allocs == 1 && adapter.owned_count == 1);
+    CHECK(bo.allocated && bo.mapped && bo.dma_active);
+    CHECK(bo.iova == 0x10000000u && bo.mapped_bytes == 8192);
+    CHECK(bo.allocation.cpu == cpu && bo.allocation.physical == physical);
+    CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_STATE);
+
+    CHECK(yudi_gpu_bo_set_dma_active(&bo, 0) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_unmap(&bo) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_adapter_free(&adapter, &bo) == YUDI_GPU_ADAPTER_OK);
+
+    /* A partially initialised object is refused before the backend too. */
+    memset(&partial, 0, sizeof(partial));
+    partial.ops = ops;
+    alloc_calls = mem.alloc_calls;
+    CHECK(yudi_gpu_adapter_alloc(&adapter, &partial, 4096) ==
+          YUDI_GPU_ADAPTER_STATE);
+    CHECK(mem.alloc_calls == alloc_calls && !partial.allocated);
+
+    /* Registry capacity is a hard STATE, never an eviction. */
+    {
+        YudiGpuBo many[YUDI_GPU_ADAPTER_MAX_BOS];
+        YudiGpuBo extra;
+
+        memset(many, 0, sizeof(many));
+        memset(&extra, 0, sizeof(extra));
+        for (unsigned i = 0; i < YUDI_GPU_ADAPTER_MAX_BOS; ++i)
+            CHECK(yudi_gpu_adapter_alloc(&adapter, &many[i], 4096) ==
+                  YUDI_GPU_ADAPTER_OK);
+        CHECK(adapter.owned_count == YUDI_GPU_ADAPTER_MAX_BOS);
+        CHECK(yudi_gpu_adapter_alloc(&adapter, &extra, 4096) ==
+              YUDI_GPU_ADAPTER_STATE);
+        CHECK(!extra.allocated &&
+              adapter.owned_count == YUDI_GPU_ADAPTER_MAX_BOS);
+        for (unsigned i = 0; i < YUDI_GPU_ADAPTER_MAX_BOS; ++i)
+            CHECK(yudi_gpu_adapter_free(&adapter, &many[i]) ==
+                  YUDI_GPU_ADAPTER_OK);
+        CHECK(adapter.owned_count == 0);
+    }
+}
+
+static void test_free_refuses_mapped(void)
+{
+    YudiGpuAdapter adapter;
+    YudiGpuAdapterAudit audit;
+    YudiGpuBo bo;
+    const YudiGpuMemOps *ops = fake_mem_init(&mem);
+
+    memset(&bo, 0, sizeof(bo));
+    adapter_init(&adapter, ops, 0);
+    CHECK(yudi_gpu_adapter_alloc(&adapter, &bo, 4096) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(yudi_gpu_bo_map(&bo, 0x10000000u) == YUDI_GPU_BO_OK);
+
+    /* The owner that mapped the BO must unmap it first. */
+    CHECK(yudi_gpu_adapter_free(&adapter, &bo) == YUDI_GPU_ADAPTER_STATE);
+    CHECK(mem.unmap_calls == 0 && mem.free_calls == 0);
+    CHECK(bo.allocated && bo.mapped && adapter.frees == 0);
+    CHECK(yudi_gpu_adapter_audit(&adapter, 0, &bo, 0, &audit) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(audit.owned_bos == 1 && audit.bo_mapped == 1);
+
+    CHECK(yudi_gpu_bo_unmap(&bo) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_adapter_free(&adapter, &bo) == YUDI_GPU_ADAPTER_OK);
+    CHECK(mem.free_calls == 1 && adapter.frees == 1);
+}
+
+static void test_free_rejects_foreign_and_copies(void)
+{
+    YudiGpuAdapter adapter;
+    YudiGpuBo bo, foreign, copy;
+    const YudiGpuMemOps *ops = fake_mem_init(&mem);
+
+    memset(&bo, 0, sizeof(bo));
+    adapter_init(&adapter, ops, 0);
+    CHECK(yudi_gpu_adapter_alloc(&adapter, &bo, 4096) ==
+          YUDI_GPU_ADAPTER_OK);
+
+    /* Same backend, but not handed out by this adapter. */
+    CHECK(yudi_gpu_bo_alloc(&foreign, ops, 4096, 0, YUDI_GPU_BO_READ) ==
+          YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_adapter_free(&adapter, &foreign) ==
+          YUDI_GPU_ADAPTER_STATE);
+    CHECK(mem.free_calls == 0 && foreign.allocated);
+
+    /* A by-value copy is not the registered object either. */
+    copy = bo;
+    CHECK(yudi_gpu_adapter_free(&adapter, &copy) == YUDI_GPU_ADAPTER_STATE);
+    CHECK(mem.free_calls == 0 && bo.allocated);
+
+    CHECK(yudi_gpu_adapter_free(&adapter, &bo) == YUDI_GPU_ADAPTER_OK);
+    CHECK(mem.free_calls == 1);
+    CHECK(yudi_gpu_bo_release(&foreign) == YUDI_GPU_BO_OK);
+}
+
+static void test_audit_declared_capability(void)
+{
+    YudiGpuAdapter adapter, declared;
+    YudiGpuAdapterAudit audit;
+    const YudiGpuMemOps *ops = fake_mem_init(&mem);
+
+    adapter_init(&adapter, ops, 0);
+    CHECK(yudi_gpu_adapter_audit(&adapter, 0, 0, 0, &audit) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(!audit.device_invalidate_declared);
+    CHECK(audit.open_evidence & YUDI_GPU_ADAPTER_OPEN_DEVICE_INVALIDATE);
+    CHECK(!audit.cp_smmu_map_proven && !audit.global_idle);
+
+    /* A declaration is not evidence: the open item stays open. */
+    adapter_init(&declared, ops,
+                 YUDI_GPU_ADAPTER_CAP_DEVICE_TO_CPU_INVALIDATE);
+    CHECK(yudi_gpu_adapter_audit(&declared, 0, 0, 0, &audit) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(audit.device_invalidate_declared);
+    CHECK(audit.open_evidence & YUDI_GPU_ADAPTER_OPEN_DEVICE_INVALIDATE);
+    CHECK(audit.open_evidence & YUDI_GPU_ADAPTER_OPEN_CP_SMMU_MAP);
+    CHECK(audit.open_evidence & YUDI_GPU_ADAPTER_OPEN_GLOBAL_QUIESCE);
+    CHECK(!audit.cp_smmu_map_proven && !audit.global_idle);
+}
+
+static void test_state_paths_clear_outputs(void)
+{
+    YudiGpuAdapter adapter, fresh;
+    YudiFence fence;
+    YudiGpuRing ring;
+    FakeClock clock;
+    uint32_t observed = 0xdeadbeefu;
+    uint32_t rptr = 0xdeadbeefu;
+    const YudiGpuMemOps *ops = fake_mem_init(&mem);
+
+    memset(&fresh, 0, sizeof(fresh));
+    memset(&fence, 0, sizeof(fence));
+    memset(&ring, 0, sizeof(ring));
+    fake_clock_init(&clock, 1);
+
+    /* Uninitialised adapter: STATE must clear both caller outputs. */
+    CHECK(yudi_gpu_adapter_fence_wait(&fresh, &fence, &clock.ops, 10,
+                                      &observed) == YUDI_GPU_ADAPTER_STATE);
+    CHECK(observed == 0);
+    CHECK(yudi_gpu_adapter_read_rptr(&fresh, &ring, &rptr) ==
+          YUDI_GPU_ADAPTER_STATE);
+    CHECK(rptr == 0);
+
+    /* An unprogrammed ring is also a STATE path that clears the output. */
+    adapter_init(&adapter, ops, 0);
+    rptr = 0xdeadbeefu;
+    CHECK(yudi_gpu_adapter_read_rptr(&adapter, &ring, &rptr) ==
+          YUDI_GPU_ADAPTER_STATE);
+    CHECK(rptr == 0);
+}
+
+static void test_timeout_and_backend_failures(void)
+{
+    YudiGpuAdapter adapter;
+    YudiGpuAdapterAudit audit;
+    YudiGpuBo page, bo;
+    YudiFence fence;
+    FakeClock clock;
+    uint32_t observed = 0xffffffffu;
+    uint32_t rptr = 0xffffffffu;
+    const YudiGpuMemOps *ops = fake_mem_init(&mem);
+
+    memset(&bo, 0, sizeof(bo));
+    /* Declared invalidate plus an unreached target: TIMEOUT is its own
+     * result, not a block and not a completion. */
+    CHECK(yudi_gpu_bo_alloc(&page, ops, 4096, 0,
+                            YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) ==
+          YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_map(&page, 0x20000000u) == YUDI_GPU_BO_OK);
+    CHECK(yudi_fence_init(&fence, &page, 4) == YUDI_GPU_BO_OK);
+    CHECK(yudi_fence_arm(&fence, 7) == YUDI_GPU_BO_OK);
+    adapter_init(&adapter, ops,
+                 YUDI_GPU_ADAPTER_CAP_DEVICE_TO_CPU_INVALIDATE);
+    fake_clock_init(&clock, 10);
+    CHECK(yudi_gpu_adapter_fence_wait(&adapter, &fence, &clock.ops, 25,
+                                      &observed) ==
+          YUDI_GPU_ADAPTER_TIMEOUT);
+    CHECK(observed == 0);
+    CHECK(adapter.fence_timeouts == 1 && adapter.fence_completions == 0);
+    CHECK(adapter.fence_blocked == 0 && !fence.poisoned);
+    CHECK(yudi_gpu_adapter_audit(&adapter, 0, 0, &page, &audit) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(audit.fence_timeouts == 1 && audit.blocked_total == 0);
+    CHECK(yudi_gpu_bo_unmap(&page) == YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_release(&page) == YUDI_GPU_BO_OK);
+
+    /* Backend free failure: IO, BO poisoned, lease kept, frees unchanged. */
+    ops = fake_mem_init(&mem);
+    adapter_init(&adapter, ops, 0);
+    CHECK(yudi_gpu_adapter_alloc(&adapter, &bo, 4096) ==
+          YUDI_GPU_ADAPTER_OK);
+    mem.fail_free_at = 1;
+    CHECK(yudi_gpu_adapter_free(&adapter, &bo) == YUDI_GPU_ADAPTER_IO);
+    CHECK(bo.poisoned && adapter.frees == 0);
+    CHECK(mem.free_calls == 1);
+    CHECK(yudi_gpu_adapter_audit(&adapter, 0, &bo, 0, &audit) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(audit.owned_bos == 1 && audit.bo_poisoned == 1);
+    CHECK(yudi_gpu_adapter_free(&adapter, &bo) == YUDI_GPU_ADAPTER_STATE);
+    CHECK(mem.free_calls == 1);
+    mem.fail_free_at = 0;
+
+    /* Register RPTR read failure poisons the ring and reports IO. */
+    {
+        YudiGpuBo ring_bo, fence_bo;
+        YudiGpuRing ring;
+        const YudiGpuMemOps *ring_ops = setup_ring(&ring_bo, &fence_bo,
+                                                   &ring, 0x806);
+        CHECK(ring_ops != 0);
+        adapter_init(&adapter, ring_ops, 0);
+        regs.fail_read_at = regs.reads + 1;
+        CHECK(yudi_gpu_adapter_read_rptr(&adapter, &ring, &rptr) ==
+              YUDI_GPU_ADAPTER_IO);
+        CHECK(rptr == 0 && ring.poisoned && adapter.rptr_reads == 0);
+        regs.fail_read_at = 0;
+        CHECK(yudi_gpu_adapter_read_rptr(&adapter, &ring, &rptr) ==
+              YUDI_GPU_ADAPTER_STATE);
+        CHECK(rptr == 0);
+    }
+}
+
 static void test_map_unmap_blocked(void)
 {
     YudiGpuAdapter adapter;
+    YudiGpuAdapterAudit audit;
     YudiGpuBo bo, unallocated;
     const YudiGpuMemOps *ops = fake_mem_init(&mem);
 
+    memset(&bo, 0, sizeof(bo));
     adapter_init(&adapter, ops, 0);
     CHECK(yudi_gpu_adapter_alloc(&adapter, &bo, 4096) ==
           YUDI_GPU_ADAPTER_OK);
@@ -216,6 +468,11 @@ static void test_map_unmap_blocked(void)
     CHECK(adapter.map_blocked == 1 && adapter.unmap_blocked == 1);
     CHECK(yudi_gpu_adapter_map(0, &bo, 0) == YUDI_GPU_ADAPTER_INVALID);
     CHECK(yudi_gpu_adapter_unmap(&adapter, 0) == YUDI_GPU_ADAPTER_INVALID);
+
+    CHECK(yudi_gpu_adapter_audit(&adapter, 0, &bo, 0, &audit) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(audit.blocked_total == 2);
+    CHECK(audit.owned_bos == 1 && audit.bo_allocated == 1);
 }
 
 static void test_fence_cannot_fake_success(void)
@@ -298,6 +555,13 @@ static void test_shadow_rptr_blocked(void)
     /* The shadow was not read: no cache maintenance happened. */
     CHECK(mem.cache_invalidate == invalidates);
     CHECK(ring.rptr_shadow == 0);
+    {
+        YudiGpuAdapterAudit audit;
+        CHECK(yudi_gpu_adapter_audit(&adapter, &ring, &ring_bo, &fence_bo,
+                                     &audit) == YUDI_GPU_ADAPTER_OK);
+        CHECK(!audit.ring_uses_register_rptr);
+        CHECK(audit.rptr_blocked == 1 && audit.blocked_total == 1);
+    }
 
     /* With a declared invalidate the same shadow read is delegated. */
     adapter_init(&adapter, ops,
@@ -316,6 +580,13 @@ static void test_shadow_rptr_blocked(void)
           YUDI_GPU_ADAPTER_OK);
     CHECK(rptr == 5 && adapter.rptr_reads == 1);
     CHECK(adapter.rptr_blocked == 0);
+    {
+        YudiGpuAdapterAudit audit;
+        CHECK(yudi_gpu_adapter_audit(&adapter, &ring, 0, 0, &audit) ==
+              YUDI_GPU_ADAPTER_OK);
+        CHECK(audit.ring_uses_register_rptr);
+        CHECK(audit.blocked_total == 0 && audit.rptr_reads == 1);
+    }
 
     /* An unprogrammed ring is a state error, not a capability block. */
     memset(&ring, 0, sizeof(ring));
@@ -358,7 +629,11 @@ static void test_consumption_is_not_global_idle(void)
     CHECK(before.open_evidence & YUDI_GPU_ADAPTER_OPEN_CP_SMMU_MAP);
     CHECK(before.open_evidence & YUDI_GPU_ADAPTER_OPEN_DEVICE_INVALIDATE);
     CHECK(before.open_evidence & YUDI_GPU_ADAPTER_OPEN_GLOBAL_QUIESCE);
-    CHECK(!before.cp_smmu_map_proven && !before.device_invalidate_proven);
+    CHECK(!before.cp_smmu_map_proven);
+    CHECK(!before.device_invalidate_declared);
+    CHECK(before.ring_uses_register_rptr);
+    /* The ring BOs are platform-owned, not adapter leases. */
+    CHECK(before.owned_bos == 0 && before.blocked_total == 0);
 
     /* RPTR == next clears inflight at the ring layer only.  Both BOs stay
      * DMA-active and global_idle remains unproven. */
@@ -466,6 +741,7 @@ static void test_audit_is_read_only(void)
     CHECK(mem.map_calls == maps && mem.unmap_calls == unmaps);
     CHECK(mem.cache_calls == caches);
     CHECK(ring.submissions == 1 && ring.inflight);
+    CHECK(first.owned_bos == 0);
 
     /* A snapshot without any object is still well formed. */
     CHECK(yudi_gpu_adapter_audit(&adapter, 0, 0, 0, &empty) ==
@@ -506,9 +782,15 @@ int main(void)
     test_init_contract();
     test_fixed_contiguous_alloc();
     test_backend_without_physical_is_io();
+    test_alloc_refuses_live_bo();
+    test_free_refuses_mapped();
+    test_free_rejects_foreign_and_copies();
+    test_audit_declared_capability();
     test_map_unmap_blocked();
     test_fence_cannot_fake_success();
+    test_timeout_and_backend_failures();
     test_shadow_rptr_blocked();
+    test_state_paths_clear_outputs();
     test_consumption_is_not_global_idle();
     test_faulted_ring_is_not_reset_by_adapter();
     test_audit_is_read_only();    test_block_reasons();

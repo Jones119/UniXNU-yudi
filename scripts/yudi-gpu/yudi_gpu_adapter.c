@@ -10,12 +10,33 @@ static void zero_bytes(void *p, size_t n)
 /* Any recorded operation means this instance is no longer fresh. */
 static int adapter_has_ledger(const YudiGpuAdapter *adapter)
 {
-    return adapter->initialized || adapter->allocs || adapter->frees ||
+    return adapter->initialized || adapter->owned_count ||
+           adapter->allocs || adapter->frees ||
            adapter->alloc_refused || adapter->map_blocked ||
            adapter->unmap_blocked || adapter->fence_blocked ||
            adapter->fence_completions || adapter->fence_timeouts ||
            adapter->rptr_blocked || adapter->rptr_reads ||
            adapter->last_block;
+}
+
+static int adapter_registry_find(const YudiGpuAdapter *adapter,
+                                 const YudiGpuBo *bo)
+{
+    for (unsigned i = 0; i < adapter->owned_count; ++i)
+        if (adapter->owned[i] == bo) return (int)i;
+    return -1;
+}
+
+static void adapter_registry_add(YudiGpuAdapter *adapter, YudiGpuBo *bo)
+{
+    adapter->owned[adapter->owned_count++] = bo;
+}
+
+static void adapter_registry_remove(YudiGpuAdapter *adapter, unsigned index)
+{
+    --adapter->owned_count;
+    adapter->owned[index] = adapter->owned[adapter->owned_count];
+    adapter->owned[adapter->owned_count] = 0;
 }
 
 static int adapter_block(YudiGpuAdapter *adapter, unsigned reason,
@@ -50,6 +71,10 @@ int yudi_gpu_adapter_alloc(YudiGpuAdapter *adapter, YudiGpuBo *bo,
 
     if (!adapter || !bo) return YUDI_GPU_ADAPTER_INVALID;
     if (!adapter->initialized) return YUDI_GPU_ADAPTER_STATE;
+    /* Never let yudi_gpu_bo_alloc() zero a live lease: that orphans the old
+     * mapping and loses the retained allocation.  Also covers a partially
+     * initialised object whose ops pointer is already set. */
+    if (bo->allocated || bo->ops) return YUDI_GPU_ADAPTER_STATE;
     /* Fixed contiguous backing is carved in whole pages; a partial page would
      * alias the next fixed object. */
     if (bytes == 0 || (bytes & (YUDI_GPU_BO_PAGE_BYTES - 1u)) ||
@@ -57,6 +82,8 @@ int yudi_gpu_adapter_alloc(YudiGpuAdapter *adapter, YudiGpuBo *bo,
         ++adapter->alloc_refused;
         return YUDI_GPU_ADAPTER_INVALID;
     }
+    if (adapter->owned_count >= YUDI_GPU_ADAPTER_MAX_BOS)
+        return YUDI_GPU_ADAPTER_STATE;
 
     status = yudi_gpu_bo_alloc(bo, adapter->mem, bytes,
                                YUDI_GPU_BO_PAGE_BYTES,
@@ -68,21 +95,30 @@ int yudi_gpu_adapter_alloc(YudiGpuAdapter *adapter, YudiGpuBo *bo,
         ++adapter->alloc_refused;
         return YUDI_GPU_ADAPTER_IO;
     }
+    adapter_registry_add(adapter, bo);
     ++adapter->allocs;
     return YUDI_GPU_ADAPTER_OK;
 }
 
 int yudi_gpu_adapter_free(YudiGpuAdapter *adapter, YudiGpuBo *bo)
 {
+    int index;
     int status;
 
     if (!adapter || !bo) return YUDI_GPU_ADAPTER_INVALID;
     if (!adapter->initialized) return YUDI_GPU_ADAPTER_STATE;
-    if (!bo->allocated || bo->ops != adapter->mem)
+    /* Ownership is object identity, not "same backend": a foreign BO or a
+     * struct copy must not release a lease this adapter never handed out. */
+    index = adapter_registry_find(adapter, bo);
+    if (index < 0 || bo->ops != adapter->mem)
         return YUDI_GPU_ADAPTER_STATE;
+    if (!bo->allocated) return YUDI_GPU_ADAPTER_STATE;
+    /* Only the owner that mapped the BO may unmap it. */
+    if (bo->mapped) return YUDI_GPU_ADAPTER_STATE;
 
     status = yudi_gpu_bo_release(bo);
     if (status == YUDI_GPU_BO_OK) {
+        adapter_registry_remove(adapter, (unsigned)index);
         ++adapter->frees;
         return YUDI_GPU_ADAPTER_OK;
     }
@@ -118,8 +154,9 @@ int yudi_gpu_adapter_fence_wait(YudiGpuAdapter *adapter, YudiFence *fence,
     YudiFenceStatus status;
 
     if (!adapter || !fence || !observed) return YUDI_GPU_ADAPTER_INVALID;
-    if (!adapter->initialized) return YUDI_GPU_ADAPTER_STATE;
+    /* Even a refused call must not leave a caller-visible stale reading. */
     *observed = 0;
+    if (!adapter->initialized) return YUDI_GPU_ADAPTER_STATE;
     /* Without a proven device-to-CPU invalidate the dword may be a stale
      * cache line; reading it could report a target the CP never wrote. */
     if (!(adapter->caps & YUDI_GPU_ADAPTER_CAP_DEVICE_TO_CPU_INVALIDATE))
@@ -148,8 +185,9 @@ int yudi_gpu_adapter_read_rptr(YudiGpuAdapter *adapter, YudiGpuRing *ring,
     int status;
 
     if (!adapter || !ring || !rptr) return YUDI_GPU_ADAPTER_INVALID;
-    if (!adapter->initialized) return YUDI_GPU_ADAPTER_STATE;
+    /* Even a refused call must not leave a caller-visible stale reading. */
     *rptr = 0;
+    if (!adapter->initialized) return YUDI_GPU_ADAPTER_STATE;
     if (!ring->programmed) return YUDI_GPU_ADAPTER_STATE;
     /* The in-memory read-pointer shadow follows the fence rule; a register
      * read does not depend on cache maintenance. */
@@ -205,6 +243,7 @@ int yudi_gpu_adapter_audit(const YudiGpuAdapter *adapter,
     out->last_block = adapter->last_block;
     out->blocked_total = adapter->map_blocked + adapter->unmap_blocked +
                          adapter->fence_blocked + adapter->rptr_blocked;
+    out->owned_bos = adapter->owned_count;
 
     if (ring) {
         out->ring_present = 1;
@@ -226,16 +265,17 @@ int yudi_gpu_adapter_audit(const YudiGpuAdapter *adapter,
     audit_bo(fence_bo, out);
 
     out->cp_smmu_map_proven = 0;
-    out->device_invalidate_proven =
+    /* The capability is a caller declaration, not evidence: report it as
+     * declared and keep the open item until a separate review proves it. */
+    out->device_invalidate_declared =
         (adapter->caps & YUDI_GPU_ADAPTER_CAP_DEVICE_TO_CPU_INVALIDATE) ? 1u
                                                                        : 0u;
     /* This adapter cannot prove global quiescence; only an independent
      * reset-owner may claim it. */
     out->global_idle = 0;
     out->open_evidence = YUDI_GPU_ADAPTER_OPEN_CP_SMMU_MAP |
+                         YUDI_GPU_ADAPTER_OPEN_DEVICE_INVALIDATE |
                          YUDI_GPU_ADAPTER_OPEN_GLOBAL_QUIESCE;
-    if (!out->device_invalidate_proven)
-        out->open_evidence |= YUDI_GPU_ADAPTER_OPEN_DEVICE_INVALIDATE;
     return YUDI_GPU_ADAPTER_OK;
 }
 

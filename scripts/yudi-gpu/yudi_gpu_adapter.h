@@ -46,6 +46,9 @@ extern "C" {
 #define YUDI_GPU_ADAPTER_CAPS_KNOWN \
     (YUDI_GPU_ADAPTER_CAP_DEVICE_TO_CPU_INVALIDATE)
 
+/* Live leases one adapter can track.  Exhaustion is STATE, not an eviction. */
+#define YUDI_GPU_ADAPTER_MAX_BOS 8u
+
 typedef enum {
     YUDI_GPU_ADAPTER_OK = 0,
     YUDI_GPU_ADAPTER_INVALID = -1,
@@ -74,6 +77,11 @@ typedef struct {
     const YudiGpuMemOps *mem;
     uint32_t caps;
     unsigned initialized;
+    /* BOs handed out by this adapter.  Free only accepts an exact member, so
+     * a BO from another allocator (even on the same backend) or a by-value
+     * copy is refused. */
+    const YudiGpuBo *owned[YUDI_GPU_ADAPTER_MAX_BOS];
+    unsigned owned_count;
     unsigned allocs;
     unsigned frees;
     unsigned alloc_refused;
@@ -102,6 +110,8 @@ typedef struct {
     unsigned rptr_reads;
     unsigned last_block;
     unsigned blocked_total;
+    /* Live leases registered by this adapter. */
+    unsigned owned_bos;
 
     /* Ring snapshot; ring_present is zero when no ring was passed. */
     unsigned ring_present;
@@ -127,7 +137,9 @@ typedef struct {
     unsigned consumption_observed;
     unsigned global_idle;
     unsigned cp_smmu_map_proven;
-    unsigned device_invalidate_proven;
+    /* Caller declaration only.  It is never independent proof, so the open
+     * DEVICE_INVALIDATE bit is reported regardless of this value. */
+    unsigned device_invalidate_declared;
     unsigned open_evidence;
 } YudiGpuAdapterAudit;
 
@@ -138,12 +150,16 @@ int yudi_gpu_adapter_init(YudiGpuAdapter *adapter, const YudiGpuMemOps *mem,
 
 /* Allocate fixed contiguous backing and hold it unmapped.  bytes must be a
  * nonzero page multiple.  There is no non-contiguous path: a backend that
- * cannot report a physical base fails as IO and owns nothing. */
+ * cannot report a physical base fails as IO and owns nothing.  The BO must be
+ * zero-initialized before its first adapter alloc; a BO that is already
+ * allocated, partially initialised or registered is refused as STATE before
+ * any backend call, so a live lease can never be overwritten. */
 int yudi_gpu_adapter_alloc(YudiGpuAdapter *adapter, YudiGpuBo *bo,
                            uint64_t bytes);
 
-/* Release a BO allocated through this adapter.  Refused (STATE) for a foreign
- * BO, a mapped BO, an active/poisoned BO or any retained lease. */
+/* Release a BO this adapter allocated.  Refused (STATE) for a foreign BO,
+ * a by-value copy, a mapped BO, an active/poisoned BO or any retained lease;
+ * a mapped BO must be unmapped by its owner first. */
 int yudi_gpu_adapter_free(YudiGpuAdapter *adapter, YudiGpuBo *bo);
 
 /* Map/unmap the BO for the CP domain.  Always BLOCKED in this round and never
