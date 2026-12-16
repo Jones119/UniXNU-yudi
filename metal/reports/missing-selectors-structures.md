@@ -158,9 +158,29 @@
 - 影响：同样是 Query（1）flags 与 16；Turnip 在 AGX/tunnel 上继续声明 `EXT_external_memory_host`，在 direct/mailbox 上正确关闭；Metal 前端没有新增 selector。若 owner 还想同时表达“核心 dispatch 能力”，应新增独立 flag 或升级 ABI version，不要复用同一位。
 - 测试：`NativeAdreno740` host 测试分别覆盖 AGX wrapper、mailbox `runCore`、`NativeAdrenoGpuClient`、hostsim；核心 Query 默认不置位；AGX Query 置位且随后 16 可导入；direct/mailbox Query 不置位且 16 被拒。`AdrenoMetal` fake/前端测试增加“支持入口/不支持入口”两组 Query profile，只验证能力位与拒绝路径，不伪造完整 IOSurface 导入。
 
-**推荐：采用 B。** 它改动最小、保留 AGX/Turnip 已有导入能力，并把 task 边界留在 wrapper；不建议为了一个布尔位把 calling-task 策略塞进 host-only 核心。若 owner 选择 A，则应先实现核心 dispatch 的 task 绑定，再恢复该位，不能只改 Query 让测试变绿。
+**推荐：采用 B（2026-12-16 复核后收敛）。** 新核对的调用链进一步支持“连接能力”而不是“核心 dispatch 能力”：
 
-**状态：OPEN，等待 `Adreno740`/集成 owner 在 A/B 之间裁决。** 本轮未修改 Query、未修改 `Adreno740`、未修改 `AdrenoMetal` 组件或其 pin/patch。
+- `current_task()` 只在外部方法的调用上下文有意义；AGX wrapper 在 16 的现有实现中已用它取得 calling task。核心 `dispatch()` 没有 task，`NativeAdrenoUserClient.h:131-133` 也明确该路径不能 import。
+- `vm_` 在 `open()` 后可用，`mapBo()` 用它把已导入的 memory 映射到 GPU；但 `importBo()` 本身只调用 `NativeAdrenoMemory::importTask` pin 住调用者页面并发布 BO，**不做 GPU 映射、提交或执行**。`importTask`（`NativeAdrenoMemory.cpp:361-389`）要求非空 task、页对齐地址/大小和成功的 `prepare()`；只读页还有降级为 read-only pin 的分支。
+- Query 在 core open 后才成功，因此 AGX Query 后置处理可以安全读取 `live_`/连接状态；不需要在核心猜测 task 或 VM 状态。
+- Turnip 的 `dw_open_connection` 在 Query 后只把该位用于 `has_host_import`，后者只控制 `EXT_external_memory_host` 和后续 `darwin_bo_init_host`；它不是“GPU 已能提交”或“IOSurface 已导入”的证据。
+
+**唯一需要跨 owner 确认的问题**：是否批准把 `NativeAdrenoParamsHostImport` 正式定义为 **B：当前外部方法连接可为其 calling task 执行 BoImport**，并由 AGX wrapper 在 Query 回复中置位、核心/mailbox/独立 service 默认清零？这一个问题同时决定旧 `NativeAdrenoGpuClient` 是保持清零还是后续补 wrapper；不需要再在 A/B 的多种解释之间扩散讨论。
+
+**最小运行时证据（仅在 owner 对 AGX 可达性有争议时需要；本轮不采集、不操作设备）**：同一授权会话中，经真实 AGX/tunnel 连接执行 Query 并记录 flags，再用一对页对齐的自有页面执行 16 + BoMap；另一连接走 mailbox/直连，记录 Query 清零与 16 拒绝。该证据最多证明“该连接的页面 pin/映射可达”，**不证明 IOSurface 互操作、GPU 执行、Metal 渲染或呈现**。
+
+**B 获批后的最小修复边界（本轮未实施）**：
+
+1. `UniXNU/Adreno740`（共享组件，独立 worktree）：
+   - `NativeAdrenoUserClient.cpp:204-213`：核心 `query()` 默认不清空其他 flags，但不再无条件加入 `HostImport`；
+   - `NativeAdrenoPublish.cpp:1016-1107`：AGX `runTimed` 在 `runCore` 成功处理 Query 后，仅对具备 task-bearing 16 wrapper 的连接置位；direct selector 与 tunnel 都经过这里，无需区分；kernel client 需按 owner 决定是否排除；
+   - `NativeAdrenoService.cpp:598-630`：本轮不扩大实现，`NativeAdrenoGpuClient` 保持核心默认清零；若要支持，另加 selector 16 并用 `task_` 调 `importBo`，不能只改 flag；
+   - `tests/test_userclient.cpp:247` 当前期待核心 Query 置位，需随新契约改为“核心默认不置位”，并把“AGX wrapper Query 置位且 16 可调”的测试放到 wrapper/hostsim 层。
+2. `UniXNU/patches/mesa/turnip-darwin-kmd.patch`：预期无需改动；继续消费同一 flag，但报告不得把 `has_host_import` 当作已验证的 IOSurface/呈现能力。
+3. `AdrenoMetal` 组件：生产代码与 pin 预期无需改动；如需要，仅在组件测试中增加“AGX-like 支持 / core-direct 不支持”两组 fake Query profile。该 fake 只验证标志和拒绝路径，不实现真实 IOSurface。
+4. 集成：`components.toml` 的 `Adreno740` 新 pin 由集成会话/组件 owner 更新；本线不修改共享组件或 pin。
+
+**状态：技术调查完成，推荐 B；等待上述唯一 owner 批准，代码修复保持未实施/OPEN。** 本轮未修改 Query、未修改 `Adreno740`、未修改 `AdrenoMetal` 组件或其 pin/patch。
 
 ### 3.5.3 建议顺序
 

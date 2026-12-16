@@ -54,6 +54,7 @@ echo
 
 echo "-- 1. static ABI contract --"
 UNIXNU="$UNIXNU" python3 "$ROOT/metal/tests/check_abi_contract.py"
+python3 "$ROOT/metal/tests/check_evidence_boundaries.py"
 echo
 
 echo "-- 2. chip profile + frontend fake transport --"
