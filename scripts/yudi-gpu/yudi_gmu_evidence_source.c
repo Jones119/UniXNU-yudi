@@ -115,18 +115,23 @@ static int bytes_equal(const uint8_t *a, const uint8_t *b, size_t len)
 
 /* Raw platform boot identity.  Callers that must compare against a platform
  * token (memory session) use the 16 bytes directly; release evidence uses the
- * derived digest. */
+ * derived digest.  Both are returned so a caller cannot accidentally compare a
+ * token with a digest, or skip the digest check. */
 static int read_boot_raw(const YudiGmuEvidenceSources *s,
                          uint8_t out[YUDI_GES_SESSION_BYTES],
-                         uint64_t *generation_out)
+                         uint64_t *digest_out, uint64_t *generation_out)
 {
     uint64_t generation = 0;
+    uint64_t digest = 0;
 
     zero_bytes(out, YUDI_GES_SESSION_BYTES);
     if (s->boot_session(s->cookie, out, &generation))
         return YUDI_GES_ERR_SOURCE;
     if (!any_nonzero(out, YUDI_GES_SESSION_BYTES) || !generation)
         return YUDI_GES_ERR_WILDCARD;
+    digest = tagged_digest("gmu31-boot", out, YUDI_GES_SESSION_BYTES);
+    if (!digest) return YUDI_GES_ERR_WILDCARD;
+    *digest_out = digest;
     *generation_out = generation;
     return YUDI_GES_OK;
 }
@@ -135,12 +140,8 @@ static int read_boot(const YudiGmuEvidenceSources *s, uint64_t *digest_out,
                      uint64_t *generation_out)
 {
     uint8_t session[YUDI_GES_SESSION_BYTES];
-    int rc = read_boot_raw(s, session, generation_out);
 
-    if (rc) return rc;
-    *digest_out = tagged_digest("gmu31-boot", session, sizeof(session));
-    if (!*digest_out) return YUDI_GES_ERR_WILDCARD;
-    return YUDI_GES_OK;
+    return read_boot_raw(s, session, digest_out, generation_out);
 }
 
 static int read_sequence(YudiGmuEvidenceCollector *c,
@@ -415,8 +416,7 @@ static uint32_t direct_state(const YudiGmuEvidenceSources *s, unsigned kind,
     /* mask==0 would make any observed value match: the wildcard case. */
     if (!read.mask || (read.expected & ~read.mask))
         return YUDI_GMU_EVIDENCE_UNKNOWN;
-    if (!read.read_sequence ||
-        (uint64_t)read.read_sequence <= minimum_sequence)
+    if (!read.read_sequence || read.read_sequence <= minimum_sequence)
         return YUDI_GMU_EVIDENCE_UNKNOWN;
     return (read.observed & read.mask) == read.expected
                ? YUDI_GMU_EVIDENCE_VERIFIED
@@ -553,13 +553,19 @@ int yudi_ges_collect(YudiGmuEvidenceCollector *c,
     if (s->memory_session(s->cookie, &memory))
         return fail_poison(c, YUDI_GES_ERR_SOURCE);
     /* The memory session is bound to the platform boot token, not to the
-     * derived session digest: a real backend returns its own 16-byte token. */
+     * derived session digest: a real backend returns its own 16-byte token.
+     * The current boot must also still hash to the bound digest, otherwise a
+     * same-generation UUID swap would let this read pass against a session
+     * the rest of the evidence was not collected under. */
     {
         uint8_t boot_session[YUDI_GES_SESSION_BYTES];
         uint64_t boot_generation = 0;
-        rc = read_boot_raw(s, boot_session, &boot_generation);
+        uint64_t boot_digest = 0;
+
+        rc = read_boot_raw(s, boot_session, &boot_digest, &boot_generation);
         if (rc) return fail_poison(c, rc);
-        if (boot_generation != binding->expected.boot_session_generation)
+        if (boot_generation != binding->expected.boot_session_generation ||
+            boot_digest != binding->boot_digest)
             return fail_poison(c, YUDI_GES_ERR_GENERATION);
         evidence.memory_session_state =
             (memory.owned &&

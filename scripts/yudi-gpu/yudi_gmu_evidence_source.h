@@ -167,12 +167,14 @@ typedef struct {
  * wildcard; expected must be a subset of mask.  read_sequence is the platform
  * counter for this single read and must be strictly greater than the binding
  * sequence, so a readback taken before the binding cannot be replayed as
- * current evidence. */
+ * current evidence.  It is 64-bit because the platform counter is 64-bit:
+ * truncating it to 32 bits turns every read after 0xffffffff into a stale
+ * replay. */
 typedef struct {
     uint32_t mask;
     uint32_t expected;
     uint32_t observed;
-    uint32_t read_sequence;
+    uint64_t read_sequence;
 } YudiGesDirectRead;
 
 typedef struct {

@@ -52,9 +52,9 @@ receipt = FNV1a64("gmu31-receipt", session_id | boot_session_generation |
 | `writer_registry_state` | `writer_registry` 的 registered/unregistered/epoch | `registered>0 && unregistered==0 && epoch>0` → `VERIFIED` | epoch 0（未发布）不算证据 |
 | `ddr_state`/`transport_state`/`cleanup_state` | `commit_report` 的 submitted/completed/retained/timed_out/rc/cleanup_* | 见 §2.2 | 调用方不能传状态枚举 |
 | `generation_before`/`generation_after` | `commit_report` | 已提交时必须都等于当前 ledger generation | 不等 → `ERR_GENERATION` |
-| `pdc_aop_state`/`gbif_halt_state`/`clock_reset_state`/`smmu_state` | `direct_read(kind)` 的 `mask/expected/observed/read_sequence` | `mask!=0 && expected⊆mask && (observed&mask)==expected && read_sequence > binding->sequence` → `VERIFIED`，否则 `UNKNOWN` | mask==0 就是「全零通配」；读回序号不晚于 binding 序号即为重放（含 0） |
+| `pdc_aop_state`/`gbif_halt_state`/`clock_reset_state`/`smmu_state` | `direct_read(kind)` 的 `mask/expected/observed/read_sequence`（序号为 **64 位**） | `mask!=0 && expected⊆mask && (observed&mask)==expected && read_sequence > binding->sequence` → `VERIFIED`，否则 `UNKNOWN` | mask==0 就是「全零通配」；读回序号不晚于 binding 序号即为重放（含 0）；32 位截断会把 `0x100000005` 变成 5，等价于永久重放 |
 | `firmware_prealloc_state` | `firmware_report` | 必须精确为 4 payload / 57032 B / 6 prealloc / barrier 完成 | 形状不符 → UNKNOWN，不接受「大约」 |
-| `memory_session_state` | `memory_session` 的 16 字节 `boot_session` + `owned` | `owned==1 && boot_session == 平台 boot UUID` | 比的是平台 boot token，**不是**内部派生摘要；别的 boot 的 session 不算 |
+| `memory_session_state` | `memory_session` 的 16 字节 `boot_session` + `owned` | `owned==1 && boot_session == 当前 boot UUID`，且当前 boot 的 tagged digest 等于 `binding->boot_digest` | 比的是平台 boot token，**不是**内部派生摘要；同代次换 UUID 也必须被 digest 比对拦住 |
 
 ### 2.2 DDR/transport/cleanup 的派生
 
@@ -62,7 +62,7 @@ receipt = FNV1a64("gmu31-receipt", session_id | boot_session_generation |
 
 - `transport`：未提交 → `NOT_RUN`（rc<0 则 `FAILED`）；`retained>0` → `RETAINED`；`completed>submitted` → `FAILED`（计数矛盾，绝不判 COMPLETE）；`completed<submitted` → `PARTIAL`；`completed==submitted && rc==0` → `COMPLETE`；否则 `FAILED`。
 - `cleanup`：未尝试 → `NOT_RUN`；`retained>0` → `RETAINED`；`cleanup_complete && rc==0` → `COMPLETE`；`rc!=0` → `FAILED`；否则 `UNKNOWN`。
-- `ddr`：transport 非 `COMPLETE` 时按「未提交+rc<0→`REJECTED`」「retained/rc<0→`FAILED`」「timed_out 且未完成→`TIMEOUT`」「已提交但未完成→`PENDING`」，否则 `NOT_RUN`；transport `COMPLETE` 时**只有 cleanup 也 `COMPLETE` 才给 `COMPLETE`**，否则 `PENDING`。
+- `ddr`：transport 非 `COMPLETE` 时按「未提交+rc<0→`REJECTED`」「retained/rc<0/`completed>submitted`→`FAILED`」「timed_out 且未完成→`TIMEOUT`」「已提交但未完成→`PENDING`」，否则 `NOT_RUN`；transport `COMPLETE` 时**只有 cleanup 也 `COMPLETE` 才给 `COMPLETE`**，否则 `PENDING`。
 
 这条规则直接编码了「TCS `CMD_STATUS` COMPLETE 与本地 cleanup 不等于全局 RSC/DDR completion」：`lease.cmd_status` 只进日志，不参与任何状态推导。
 
@@ -167,6 +167,8 @@ stage31/32 分隔在打印器层也成立：`stage31` 永远输出 `hfi_init sta
 | lease TCS 迁移 | bind 后 TCS 变化（含只在 verify 与 collect 之间变化）→ `ERR_GENERATION` |
 | 记录自指 | 无独立 `expected_session` → `boot_session=absent`、`session_match=0`；期望与观测不同 → `session_match=0` 且两个 UUID 都打印 |
 | 极小缓冲 | `capacity<2` → `ERR_INPUT` 且按实际容量清零 |
+| 64 位序号 | binding 序号 `0x100000005` 时 DIRECT 仍 `VERIFIED`；截断成 `0xffffffff` 的值仍判重放 |
+| 同代次换 UUID | collect 末尾重算 tagged digest 与 `binding->boot_digest` 比对 → `ERR_GENERATION`，不接受 `VERIFIED` |
 
 ## 6. 未关闭风险
 
@@ -197,3 +199,13 @@ minor 处理：
 - arm64「零未定义符号」未由脚本执行 → `run-gmu-tests.sh` 增加 `xcrun llvm-nm -u` 门（只允许 `U`/stack guard）。
 
 mutation 结果（14/14 被捕获，均在 `/tmp` 副本上做，未入库）：capacity 回退、memory 比自身、DIRECT 序号放宽、去掉 `hfi_ctrl_init` 检查、`completed>submitted` 分支删除、lease TCS 两处比较各删除、mask 校验删除、poison 置位删除、digest 校验删除、序号单调校验删除、DDR cleanup 退化为 COMPLETE、`session_match` 改自比、tiny buffer 不清零。
+
+## 8. S4 增量复核修复（2026-12-17，第二轮）
+
+| 项 | 问题 | 修复 | 验证 |
+| --- | --- | --- | --- |
+| N1 | `YudiGesDirectRead.read_sequence` 是 `uint32_t`，而 binding 序号是 `uint64_t`；平台序号 `0x100000005` 会被截断成 5，四类 DIRECT 全部 `UNKNOWN` 且 rc=0，stage31 永久 `BLOCK_HARDWARE_PRECONDITIONS` | 字段改为 `uint64_t`，取消比较点的强制转换；测试假后端不再把序号截成 32 位 | `test_direct_sequence_beyond_32_bits`：binding 序号 >32 位时四类仍 `VERIFIED`；`0xffffffff` 的截断值仍判重放 |
+| N2 | collect 末尾 `read_boot_raw()` 只比代次，不比 `binding->boot_digest`；bind=1/verify=2/memory=3 时同代次换 UUID，memory 会对新 UUID 判 `VERIFIED`，而 `evidence.session_id` 仍是旧摘要 | `read_boot_raw()` 同时返回 tagged digest，末尾与 `binding->boot_digest` 比较，不一致 → `ERR_GENERATION` + poison；memory 只有在 boot 身份经 digest 证明等于 binding 时才会 `VERIFIED` | `test_same_generation_uuid_swap_is_rejected`：第 3 次 boot 读取换 UUID、代次不变、memory token 跟随新 UUID → `ERR_GENERATION` |
+| N3 | §2.2 `ddr` 清单漏写 `completed>submitted→FAILED` | 补上（代码在上一轮已按 `FAILED` 处理） | 文档与 `test_commit_count_inconsistency` 一致 |
+
+第二轮 mutation：在原有 14 项上增加「`read_sequence` 退回 `uint32_t`」与「删除 boot digest 比较」两项，共 16/16 被捕获。

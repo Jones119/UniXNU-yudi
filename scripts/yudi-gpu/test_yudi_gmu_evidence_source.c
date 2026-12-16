@@ -48,6 +48,10 @@ typedef struct {
      * re-read: the generation advances from this read on. */
     unsigned ledger_reads;
     unsigned churn_ledger_at_read;
+    /* Simulates the boot UUID changing while the boot generation stays put;
+     * 1-based boot read counter. */
+    unsigned boot_reads;
+    unsigned swap_uuid_at_read;
 } Fake;
 
 static void good(Fake *f)
@@ -107,7 +111,13 @@ static int cb_boot(void *cookie, uint8_t out[YUDI_GES_SESSION_BYTES],
                    uint64_t *generation)
 {
     Fake *f = cookie;
+
     if (f->fail_boot) return -1;
+    ++f->boot_reads;
+    if (f->swap_uuid_at_read && f->boot_reads >= f->swap_uuid_at_read) {
+        for (unsigned i = 0; i < YUDI_GES_SESSION_BYTES; ++i)
+            f->uuid[i] = (uint8_t)(f->uuid[i] ^ 0x5au);
+    }
     for (unsigned i = 0; i < YUDI_GES_SESSION_BYTES; ++i) out[i] = f->uuid[i];
     *generation = f->boot_generation;
     return 0;
@@ -703,8 +713,7 @@ static void test_direct_read_sequence_must_exceed_binding(void)
 
     bound(&f, &c, &b);
     s = sources(&f);
-    f.direct[YUDI_GES_DIRECT_GBIF_HALT].read_sequence =
-        (uint32_t)b.sequence;
+    f.direct[YUDI_GES_DIRECT_GBIF_HALT].read_sequence = b.sequence;
     CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_OK);
     CHECK(ev.gbif_halt_state == YUDI_GMU_EVIDENCE_UNKNOWN);
 
@@ -718,12 +727,75 @@ static void test_direct_read_sequence_must_exceed_binding(void)
     bound(&f, &c, &b);
     s = sources(&f);
     for (unsigned i = 0; i < YUDI_GES_DIRECT_COUNT; ++i)
-        f.direct[i].read_sequence = (uint32_t)b.sequence + 1u;
+        f.direct[i].read_sequence = b.sequence + 1u;
     CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_OK);
     CHECK(ev.pdc_aop_state == YUDI_GMU_EVIDENCE_VERIFIED);
     CHECK(ev.gbif_halt_state == YUDI_GMU_EVIDENCE_VERIFIED);
     CHECK(ev.clock_reset_state == YUDI_GMU_EVIDENCE_VERIFIED);
     CHECK(ev.smmu_state == YUDI_GMU_EVIDENCE_VERIFIED);
+}
+
+/* N1: the platform counter is 64-bit.  A 32-bit field would truncate
+ * 0x100000005 to 5 and report every current read as a stale replay, which
+ * blocks stage31 forever. */
+static void test_direct_sequence_beyond_32_bits(void)
+{
+    YudiGmuReleaseEvidence ev;
+    YudiGmuEvidenceCollector c;
+    YudiGmuEvidenceBinding b;
+    YudiGmuEvidenceSources s;
+    Fake f;
+
+    good(&f);
+    f.sequence = 0x100000004ULL;
+    fresh(&c);
+    s = sources(&f);
+    CHECK(yudi_ges_bind(&c, &s, &b) == YUDI_GES_OK);
+    CHECK(b.sequence > 0xffffffffULL);
+
+    for (unsigned i = 0; i < YUDI_GES_DIRECT_COUNT; ++i)
+        f.direct[i].read_sequence = b.sequence + 1u;
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_OK);
+    CHECK(ev.pdc_aop_state == YUDI_GMU_EVIDENCE_VERIFIED);
+    CHECK(ev.gbif_halt_state == YUDI_GMU_EVIDENCE_VERIFIED);
+    CHECK(ev.clock_reset_state == YUDI_GMU_EVIDENCE_VERIFIED);
+    CHECK(ev.smmu_state == YUDI_GMU_EVIDENCE_VERIFIED);
+
+    /* A truncated 32-bit counter is below the binding: still a replay. */
+    good(&f);
+    f.sequence = 0x100000004ULL;
+    fresh(&c);
+    s = sources(&f);
+    CHECK(yudi_ges_bind(&c, &s, &b) == YUDI_GES_OK);
+    for (unsigned i = 0; i < YUDI_GES_DIRECT_COUNT; ++i)
+        f.direct[i].read_sequence = 0xffffffffULL;
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_OK);
+    CHECK(ev.pdc_aop_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+    CHECK(ev.smmu_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+}
+
+/* N2: a same-generation UUID swap must not let the memory read pass as
+ * VERIFIED against a session the rest of the evidence was not bound to. */
+static void test_same_generation_uuid_swap_is_rejected(void)
+{
+    YudiGmuReleaseEvidence ev;
+    YudiGmuEvidenceCollector c;
+    YudiGmuEvidenceBinding b;
+    YudiGmuEvidenceSources s;
+    Fake f;
+
+    good(&f);
+    bound(&f, &c, &b);
+    s = sources(&f);
+    /* bind reads boot first and verify reads it again; the memory block is the
+     * third read.  The generation never moves. */
+    f.swap_uuid_at_read = 3;
+    /* A real backend would hand over the swapped token, which is exactly the
+     * case that used to come out VERIFIED. */
+    for (unsigned i = 0; i < YUDI_GES_SESSION_BYTES; ++i)
+        f.memory.boot_session[i] = (uint8_t)(f.uuid[i] ^ 0x5au);
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_ERR_GENERATION);
+    CHECK(c.poisoned == 1);
 }
 
 static void test_boot_generation_churn(void)
@@ -917,6 +989,8 @@ int main(void)
     test_generation_and_lease_churn_fail_closed();
     test_memory_session_binds_platform_boot_token();
     test_direct_read_sequence_must_exceed_binding();
+    test_direct_sequence_beyond_32_bits();
+    test_same_generation_uuid_swap_is_rejected();
     test_boot_generation_churn();
     test_collect_second_read_detects_ledger_churn();
     test_commit_count_inconsistency();
