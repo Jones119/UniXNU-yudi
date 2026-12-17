@@ -455,7 +455,7 @@ static void test_icc_purpose_requires_fresh_finite_bound_evidence(void)
 
 static void test_icc_runtime_purpose_is_unsupported_without_transport(void)
 {
-    YudiIccRuntime rt;
+    YudiIccRuntime rt = {0};
     YudiIccRuntimeOps ops = {};
     YudiIccLeaseAcquire a = {0};
     /* Zero ops are rejected before any lock use; purpose validation is first
