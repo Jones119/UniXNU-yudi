@@ -4,6 +4,8 @@
 
 #include "yudi_gpu_bringup.h"
 
+#define YUDI_TEST_LIMIT (UINT64_C(1) << 48)
+
 static int failures;
 
 #define CHECK(condition) do { \
@@ -56,10 +58,22 @@ static void evidence_init(YudiGpuBringupStep step,
     memset(e, 0, sizeof(*e));
     switch (step) {
     case YUDI_GPU_BRINGUP_STEP_SMMU:
+        e->sctlr = 0;
         e->actlr_readback = c->actlr;
         e->actlr_delayed = c->actlr;
         e->fsr = 0;
+        e->smr_count_seen = c->smr_count;
+        e->cb_count_seen = c->cb_count;
+        e->bank_seen = c->bank;
+        e->asid_seen = c->asid;
         e->attached_streams = c->stream_count;
+        e->binding_count = c->stream_count;
+        for (unsigned i = 0; i < c->stream_count; ++i) {
+            e->bindings[i].sid = c->streams[i].sid;
+            e->bindings[i].mask = c->streams[i].mask;
+            e->bindings[i].slot = c->streams[i].slot;
+            e->bindings[i].bound = 1;
+        }
         break;
     case YUDI_GPU_BRINGUP_STEP_GBIF:
         e->gbif_halt = 0;
@@ -99,6 +113,8 @@ static void evidence_init(YudiGpuBringupStep step,
     case YUDI_GPU_BRINGUP_STEP_FENCE:
         e->fence_iova_seen = c->fence_iova;
         e->scratch_iova_seen = c->scratch_iova;
+        e->fence_word_offset_seen = c->fence_word_offset;
+        e->fence_bytes_seen = c->fence_bytes;
         e->fence_target = 7;
         e->fence_observed = 7;
         e->scratch_expected = c->scratch_value;
@@ -134,6 +150,32 @@ static void recycle(YudiGpuBringup *b)
     if (generation)
         CHECK(yudi_gpu_bringup_reset(b, generation) == YUDI_GPU_BRINGUP_OK);
     memset(b, 0, sizeof(*b));
+}
+
+static void expect_init_invalid(const YudiGpuBringupConfig *bad)
+{
+    YudiGpuBringup b;
+    int rc;
+
+    memset(&b, 0, sizeof(b));
+    rc = yudi_gpu_bringup_init(&b, bad);
+    CHECK(rc == YUDI_GPU_BRINGUP_INVALID);
+    if (rc == YUDI_GPU_BRINGUP_OK) {
+        recycle(&b);
+        return;
+    }
+    CHECK(!b.initialized && !b.magic && !b.generation);
+    CHECK(!yudi_gpu_bringup_live(&b));
+}
+
+static void expect_init_ok(const YudiGpuBringupConfig *good)
+{
+    YudiGpuBringup b;
+
+    memset(&b, 0, sizeof(b));
+    CHECK(yudi_gpu_bringup_init(&b, good) == YUDI_GPU_BRINGUP_OK);
+    if (yudi_gpu_bringup_live(&b))
+        recycle(&b);
 }
 
 static void test_config_and_init(void)
@@ -308,7 +350,7 @@ static void test_smmu_evidence_failures(void)
     YudiGpuBringup b;
 
     config_init(&config);
-    for (unsigned i = 0; i < 5; ++i) {
+    for (unsigned i = 0; i < 21; ++i) {
         YudiGpuBringupEvidence e;
 
         memset(&b, 0, sizeof(b));
@@ -319,7 +361,23 @@ static void test_smmu_evidence_failures(void)
         case 1: e.actlr_delayed = config.actlr ^ 1u; break;
         case 2: e.fsr = 0x2u; break;
         case 3: e.attached_streams = config.stream_count - 1u; break;
-        default: e.attached_streams = config.stream_count + 1u; break;
+        case 4: e.attached_streams = config.stream_count + 1u; break;
+        case 5: e.sctlr = 1u; break;
+        case 6: e.smr_count_seen ^= 1u; break;
+        case 7: e.cb_count_seen ^= 1u; break;
+        case 8: e.bank_seen ^= 1u; break;
+        case 9: e.asid_seen ^= 1u; break;
+        case 10: e.binding_count = config.stream_count - 1u; break;
+        case 11: e.binding_count = config.stream_count + 1u; break;
+        case 12: e.bindings[0].bound = 0; break;
+        case 13: e.bindings[0].sid ^= 1u; break;
+        case 14: e.bindings[0].mask ^= 0x100u; break;
+        case 15: e.bindings[0].slot ^= 1u; break;
+        case 16: e.bindings[1].bound = 0; break;
+        case 17: e.bindings[1].sid ^= 1u; break;
+        case 18: e.bindings[1].mask ^= 0x100u; break;
+        case 19: e.bindings[1].slot ^= 1u; break;
+        default: e.attached_streams = 0; break;
         }
         CHECK(yudi_gpu_bringup_step(&b, YUDI_GPU_BRINGUP_STEP_SMMU, &e) ==
               YUDI_GPU_BRINGUP_FAILED);
@@ -404,7 +462,7 @@ static void test_zap_failure_poisons_and_requires_reset(void)
     uint32_t generation;
 
     config_init(&config);
-    for (unsigned i = 0; i < 8; ++i) {
+    for (unsigned i = 0; i < 7; ++i) {
         YudiGpuBringupEvidence e;
 
         memset(&b, 0, sizeof(b));
@@ -415,10 +473,9 @@ static void test_zap_failure_poisons_and_requires_reset(void)
         case 0: e.zap_result = 1; break;
         case 1: e.zap_transport = -1; break;
         case 2: e.zap_secure_result = -5; break;
-        case 3: e.zap_platform_ready = 0; break;
-        case 4: e.zap_pas_id_seen = config.zap_pas_id + 1u; break;
-        case 5: e.zap_metadata_phys_seen ^= 0x1000u; break;
-        case 6: e.zap_reserved_phys_seen ^= 0x1000u; break;
+        case 3: e.zap_pas_id_seen = config.zap_pas_id + 1u; break;
+        case 4: e.zap_metadata_phys_seen ^= 0x1000u; break;
+        case 5: e.zap_reserved_phys_seen ^= 0x1000u; break;
         default: e.zap_image_span_seen ^= 0x1000u; break;
         }
         CHECK(yudi_gpu_bringup_step(&b, YUDI_GPU_BRINGUP_STEP_ZAP, &e) ==
@@ -468,7 +525,7 @@ static void test_fence_unconfirmed_poisons(void)
     YudiGpuBringup b;
 
     config_init(&config);
-    for (unsigned i = 0; i < 10; ++i) {
+    for (unsigned i = 0; i < 12; ++i) {
         YudiGpuBringupEvidence e;
 
         memset(&b, 0, sizeof(b));
@@ -485,6 +542,8 @@ static void test_fence_unconfirmed_poisons(void)
         case 6: e.fence_target = 0; e.fence_observed = 0; break;
         case 7: e.fence_iova_seen ^= 0x1000u; break;
         case 8: e.scratch_iova_seen ^= 0x4u; break;
+        case 9: e.fence_word_offset_seen ^= 4u; break;
+        case 10: e.fence_bytes_seen ^= 4u; break;
         default: e.scratch_observed = 0; e.fence_observed = e.fence_target; break;
         }
         CHECK(yudi_gpu_bringup_step(&b, YUDI_GPU_BRINGUP_STEP_FENCE, &e) ==
@@ -600,6 +659,188 @@ static void test_wiped_object_and_unproven_restart(void)
     memset(&b, 0, sizeof(b));
 }
 
+static void test_config_limits(void)
+{
+    YudiGpuBringupConfig config;
+    YudiGpuBringupConfig c;
+
+    config_init(&config);
+
+    /* SMR/CB counts must be nonzero and within the audited array bounds. */
+    c = config; c.smr_count = 0; expect_init_invalid(&c);
+    c = config; c.smr_count = 1; expect_init_invalid(&c);
+    c = config; c.smr_count = 2; expect_init_ok(&c);
+    c = config; c.smr_count = YUDI_GPU_BRINGUP_MAX_SMR; expect_init_ok(&c);
+    c = config; c.smr_count = YUDI_GPU_BRINGUP_MAX_SMR + 1u;
+    expect_init_invalid(&c);
+    c = config; c.cb_count = 0; expect_init_invalid(&c);
+    c = config; c.cb_count = 1; expect_init_ok(&c);
+    c = config; c.cb_count = YUDI_GPU_BRINGUP_MAX_CB; expect_init_ok(&c);
+    c = config; c.cb_count = YUDI_GPU_BRINGUP_MAX_CB + 1u;
+    expect_init_invalid(&c);
+    c = config; c.bank = c.cb_count - 1u; expect_init_ok(&c);
+    c = config; c.bank = c.cb_count; expect_init_invalid(&c);
+}
+
+static void test_fence_bytes_and_iova_geometry(void)
+{
+    YudiGpuBringupConfig config;
+    YudiGpuBringupConfig c;
+
+    config_init(&config);
+
+    /* fence_bytes and fence_word_offset boundaries. */
+    c = config; c.fence_bytes = 0; expect_init_invalid(&c);
+    c = config; c.fence_bytes = 1; expect_init_invalid(&c);
+    c = config; c.fence_bytes = 2; expect_init_invalid(&c);
+    c = config; c.fence_bytes = 3; expect_init_invalid(&c);
+    c = config; c.fence_bytes = 4; expect_init_invalid(&c);
+    c = config; c.fence_bytes = 8; c.fence_word_offset = 4; expect_init_ok(&c);
+    c = config; c.fence_bytes = 4095; expect_init_invalid(&c);
+    c = config; c.fence_bytes = 4097; expect_init_invalid(&c);
+    c = config; c.fence_word_offset = 0; expect_init_invalid(&c);
+    c = config; c.fence_word_offset = 2; expect_init_invalid(&c);
+    c = config; c.fence_word_offset = 4096; expect_init_invalid(&c);
+    c = config; c.fence_word_offset = 4092; expect_init_ok(&c);
+
+    /* IOVA alignment, interval overlap and 48-bit aperture. */
+    c = config; c.scratch_iova = 0x43000001ull; expect_init_invalid(&c);
+    c = config; c.ring_iova = c.sqe_iova; expect_init_invalid(&c);
+    c = config; c.sqe_iova = 0x40fff000ull; expect_init_ok(&c);
+    c = config; c.pwrup_iova = c.fence_iova; expect_init_invalid(&c);
+    c = config; c.pwrup_iova = c.fence_iova + c.fence_bytes - 4u;
+    expect_init_invalid(&c);
+    c = config; c.pwrup_iova = c.fence_iova + c.fence_bytes; expect_init_ok(&c);
+    c = config; c.scratch_iova = c.fence_iova; expect_init_invalid(&c);
+    c = config; c.scratch_iova = c.fence_iova + c.fence_bytes - 4u;
+    expect_init_invalid(&c);
+    c = config; c.scratch_iova = c.fence_iova + c.fence_bytes;
+    expect_init_ok(&c);
+    c = config; c.sqe_iova = c.ring_iova; expect_init_invalid(&c);
+    c = config; c.sqe_iova = c.fence_iova; expect_init_invalid(&c);
+
+    c = config; c.sqe_iova = YUDI_TEST_LIMIT - 4096u; expect_init_ok(&c);
+    c = config; c.sqe_iova = YUDI_TEST_LIMIT; expect_init_invalid(&c);
+    c = config; c.pwrup_iova = YUDI_TEST_LIMIT - 4u; expect_init_ok(&c);
+    c = config; c.pwrup_iova = YUDI_TEST_LIMIT; expect_init_invalid(&c);
+    c = config; c.ring_iova = YUDI_TEST_LIMIT - 4096u; expect_init_ok(&c);
+    c = config; c.ring_iova = YUDI_TEST_LIMIT; expect_init_invalid(&c);
+    c = config; c.fence_iova = YUDI_TEST_LIMIT - 4096u; expect_init_ok(&c);
+    c = config; c.fence_iova = YUDI_TEST_LIMIT; expect_init_invalid(&c);
+    c = config; c.fence_iova = YUDI_TEST_LIMIT - 4096u;
+    c.fence_bytes = 8192u; expect_init_invalid(&c);
+    c = config; c.scratch_iova = YUDI_TEST_LIMIT - 4u; expect_init_ok(&c);
+    c = config; c.scratch_iova = YUDI_TEST_LIMIT; expect_init_invalid(&c);
+}
+
+static void test_zap_geometry_limits(void)
+{
+    YudiGpuBringupConfig config;
+    YudiGpuBringupConfig c;
+
+    config_init(&config);
+
+    c = config; c.zap_metadata_bytes = 0; expect_init_invalid(&c);
+    c = config; c.zap_metadata_bytes = 1; expect_init_invalid(&c);
+    c = config; c.zap_metadata_bytes = 4095; expect_init_invalid(&c);
+    c = config; c.zap_metadata_bytes = 4096; expect_init_ok(&c);
+    c = config; c.zap_metadata_bytes = 8192; expect_init_ok(&c);
+    c = config; c.zap_reserved_bytes = 0; expect_init_invalid(&c);
+    c = config; c.zap_reserved_bytes = 1; expect_init_invalid(&c);
+    c = config; c.zap_reserved_bytes = 4095; expect_init_invalid(&c);
+    c = config; c.zap_reserved_bytes = 4096; expect_init_ok(&c);
+    c = config; c.zap_reserved_bytes = 8192; expect_init_ok(&c);
+    c = config; c.zap_image_span = 0; expect_init_invalid(&c);
+    c = config; c.zap_image_span = 1; expect_init_invalid(&c);
+    c = config; c.zap_image_span = 0x1001; expect_init_invalid(&c);
+    c = config; c.zap_image_span = 0x2000; expect_init_ok(&c);
+    c = config; c.zap_image_span = 0x2001; expect_init_invalid(&c);
+    c = config; c.zap_image_span = 0x3000; expect_init_invalid(&c);
+
+    c = config; c.zap_reserved_phys = c.zap_metadata_phys;
+    c.zap_reserved_bytes = c.zap_metadata_bytes; expect_init_invalid(&c);
+    c = config;
+    c.zap_reserved_phys = c.zap_metadata_phys + c.zap_metadata_bytes;
+    expect_init_ok(&c);
+    c = config;
+    c.zap_metadata_phys = c.zap_reserved_phys + c.zap_reserved_bytes;
+    expect_init_ok(&c);
+
+    c = config; c.zap_metadata_phys = YUDI_TEST_LIMIT - 4096u;
+    expect_init_ok(&c);
+    c = config; c.zap_metadata_phys = YUDI_TEST_LIMIT - 4096u;
+    c.zap_metadata_bytes = 8192u; expect_init_invalid(&c);
+    c = config; c.zap_metadata_phys = YUDI_TEST_LIMIT;
+    expect_init_invalid(&c);
+    c = config; c.zap_reserved_phys = YUDI_TEST_LIMIT - 8192u;
+    expect_init_ok(&c);
+    c = config; c.zap_reserved_phys = YUDI_TEST_LIMIT - 4096u;
+    expect_init_invalid(&c);
+    c = config; c.zap_reserved_phys = YUDI_TEST_LIMIT;
+    expect_init_invalid(&c);
+}
+
+static void test_zap_platform_ready_prerequisite(void)
+{
+    YudiGpuBringupConfig config;
+    YudiGpuBringup b;
+    YudiGpuBringupEvidence e;
+
+    config_init(&config);
+    memset(&b, 0, sizeof(b));
+    CHECK(yudi_gpu_bringup_init(&b, &config) == YUDI_GPU_BRINGUP_OK);
+    advance(&b, &config, 3);
+    CHECK(b.retained && !b.poisoned && b.next_step == 3 &&
+          b.completed_mask == 7u && b.failures == 0 && b.zap_attempts == 0);
+
+    /* platform_ready == 0 is a prerequisite refusal, not a poison: no attempt,
+     * no failed_step, no state transition, and ZAP can be retried. */
+    evidence_init(YUDI_GPU_BRINGUP_STEP_ZAP, &config, &e);
+    e.zap_platform_ready = 0;
+    CHECK(yudi_gpu_bringup_step(&b, YUDI_GPU_BRINGUP_STEP_ZAP, &e) ==
+          YUDI_GPU_BRINGUP_PREREQ);
+    CHECK(!b.poisoned && b.failures == 0 && b.failed_step == 0);
+    CHECK(b.next_step == 3 && b.completed_mask == 7u && !b.done);
+    CHECK(b.zap_attempts == 0 && !yudi_gpu_bringup_ready(&b));
+    CHECK(yudi_gpu_bringup_live(&b) &&
+          yudi_gpu_bringup_generation(&b) != 0);
+
+    e.zap_result = 1;
+    e.zap_transport = -1;
+    e.zap_secure_result = -1;
+    CHECK(yudi_gpu_bringup_step(&b, YUDI_GPU_BRINGUP_STEP_ZAP, &e) ==
+          YUDI_GPU_BRINGUP_PREREQ);
+    CHECK(!b.poisoned && b.failures == 0 && b.failed_step == 0);
+    CHECK(b.next_step == 3 && b.completed_mask == 7u && b.zap_attempts == 0);
+
+    evidence_init(YUDI_GPU_BRINGUP_STEP_ZAP, &config, &e);
+    CHECK(yudi_gpu_bringup_step(&b, YUDI_GPU_BRINGUP_STEP_ZAP, &e) ==
+          YUDI_GPU_BRINGUP_OK);
+    CHECK(b.zap_attempts == 1 && !b.poisoned && b.next_step == 4);
+    CHECK(run_step(&b, &config, YUDI_GPU_BRINGUP_STEP_SECURE_MODE) ==
+          YUDI_GPU_BRINGUP_OK);
+    CHECK(run_step(&b, &config, YUDI_GPU_BRINGUP_STEP_FENCE) ==
+          YUDI_GPU_BRINGUP_OK);
+    CHECK(yudi_gpu_bringup_ready(&b));
+    recycle(&b);
+
+    /* Poison still dominates the prerequisite on an already-poisoned object. */
+    memset(&b, 0, sizeof(b));
+    CHECK(yudi_gpu_bringup_init(&b, &config) == YUDI_GPU_BRINGUP_OK);
+    advance(&b, &config, 3);
+    evidence_init(YUDI_GPU_BRINGUP_STEP_ZAP, &config, &e);
+    e.zap_result = 1;
+    CHECK(yudi_gpu_bringup_step(&b, YUDI_GPU_BRINGUP_STEP_ZAP, &e) ==
+          YUDI_GPU_BRINGUP_FAILED);
+    CHECK(b.poisoned && b.zap_attempts == 1 && b.failures == 1);
+    e.zap_result = 0;
+    e.zap_platform_ready = 0;
+    CHECK(yudi_gpu_bringup_step(&b, YUDI_GPU_BRINGUP_STEP_ZAP, &e) ==
+          YUDI_GPU_BRINGUP_STATE);
+    CHECK(b.poisoned && b.zap_attempts == 1 && b.failures == 1);
+    recycle(&b);
+}
+
 static void test_live_table_capacity(void)
 {
     YudiGpuBringupConfig config;
@@ -638,6 +879,10 @@ int main(void)
     test_fence_unconfirmed_poisons();
     test_secure_mode_failure();
     test_wiped_object_and_unproven_restart();
+    test_config_limits();
+    test_fence_bytes_and_iova_geometry();
+    test_zap_geometry_limits();
+    test_zap_platform_ready_prerequisite();
     test_live_table_capacity();
 
     if (failures) {
