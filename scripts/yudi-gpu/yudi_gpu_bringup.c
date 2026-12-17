@@ -67,7 +67,10 @@ static int aligned_region_below_limit(uint64_t addr, uint64_t bytes,
 
 static int ranges_overlap(uint64_t a, uint64_t an, uint64_t b, uint64_t bn)
 {
-    return a < b + bn && b < a + an;
+    uint64_t a_end = a + an;
+    uint64_t b_end = b + bn;
+
+    return !(a_end <= b || b_end <= a);
 }
 
 static int stream_overlaps(const YudiGpuBringupStream *a,
