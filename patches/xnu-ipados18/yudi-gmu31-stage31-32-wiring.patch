@@ -1,0 +1,60 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1286,5 +1286,57 @@
+ 	bsd_init_kprintf("bsd_do_post - done");
+ 
++	/* Stage B wiring: opt-in stage31 -> stage32 entry after platform init.
++	 * This hook performs no MMIO, no HFI ring access and no CM3_SYSRESET
++	 * write.  It invokes weak board-archive wrappers (the pure C gate and
++	 * HFI contract cores); when the archive is absent the entry fails
++	 * retained and stage32 is never attempted.  stage31 release stays
++	 * gated by ICC release_ready(), which is 0 in production builds, so
++	 * stage31_release_eligible remains 0. */
++#if defined(__arm64__)
++	{
++		int yudi_gmu31_optin = 0;
++		if (PE_parse_boot_argn("yudi-gmu31-xnu", &yudi_gmu31_optin,
++		    sizeof(yudi_gmu31_optin)) && yudi_gmu31_optin == 1) {
++			extern int yudi_gmu31_xnu_stage31(void)
++			    __attribute__((weak_import));
++			extern int yudi_gmu31_xnu_stage32(void)
++			    __attribute__((weak_import));
++			static unsigned yudi_gmu31_attempted;
++			static unsigned yudi_gmu31_retained;
++
++			if (yudi_gmu31_attempted || yudi_gmu31_retained) {
++				printf("yudi-gmu31: one-shot already attempted=%u retained=%u\n",
++				    yudi_gmu31_attempted, yudi_gmu31_retained);
++			} else {
++				yudi_gmu31_attempted = 1u;
++				if (!yudi_gmu31_xnu_stage31) {
++					yudi_gmu31_retained = 1u;
++					printf("yudi-gmu31: stage31 entry absent; retained=1 stage32=skip\n");
++				} else {
++					int rc31 = yudi_gmu31_xnu_stage31();
++					if (rc31 != 0) {
++						yudi_gmu31_retained = 1u;
++						printf("yudi-gmu31: stage31 rc=%d retained=1 stage32=skip\n", rc31);
++					} else {
++						printf("yudi-gmu31: stage31 rc=0 stage31_release_eligible=0\n");
++						if (!yudi_gmu31_xnu_stage32) {
++							yudi_gmu31_retained = 1u;
++							printf("yudi-gmu31: stage32 entry absent; retained=1\n");
++						} else {
++							int rc32 = yudi_gmu31_xnu_stage32();
++							if (rc32 != 0) {
++								yudi_gmu31_retained = 1u;
++								printf("yudi-gmu31: stage32 rc=%d retained=1\n", rc32);
++							} else {
++								printf("yudi-gmu31: stage32 rc=0\n");
++							}
++						}
++					}
++				}
++			}
++		}
++	}
++#endif
+ 	load_init_program(p);
+ 	lock_trace = 1;
+ }

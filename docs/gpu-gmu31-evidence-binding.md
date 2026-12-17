@@ -209,3 +209,22 @@ mutation 结果（14/14 被捕获，均在 `/tmp` 副本上做，未入库）：
 | N3 | §2.2 `ddr` 清单漏写 `completed>submitted→FAILED` | 补上（代码在上一轮已按 `FAILED` 处理） | 文档与 `test_commit_count_inconsistency` 一致 |
 
 第二轮 mutation：在原有 14 项上增加「`read_sequence` 退回 `uint32_t`」与「删除 boot digest 比较」两项，共 16/16 被捕获。
+
+## 9. 阶段 B 边界（2026-12-18，S1）
+
+- 本轮 A 项仅修 `yudi_hfi_contract.*` 的 4 个 HFI minor 与 `yudi_hfi.c` 外层 ACK
+  sequence 校验；未改 `yudi_gmu.c/.h`、`yudi_gmu_evidence_source.*`、
+  `yudi_gmu_log31.*`、`yudi_gmu_platform.*` 和既有补丁语义。
+- 新模块 `yudi_gmu31_gate.*` 是 host-tested 的 v7 gate/本地 collector 实现：消费 ICC
+  `expected_validate`/`binding_validate`/`revalidate`/`release_ready`（S0 的
+  `yudi_irs_revalidate` 在 host 侧用同签名桩声明/替换），映射到现有 GMU 决策核心
+  `yudi_gmu31_decide_release` 与 `yudi_gmu_release_evidence_check`；不注册 archive、
+  不接真实 MMIO/RPMh、不写 `CM3_SYSRESET`。
+- `yudi_irs_release_ready()` 生产路径仍恒 0，因此生产构建即使 opt-in 也停在 gate
+  步骤 4（`GATE_ERR_ICC_NOT_READY`/`BLOCK_TRANSPORT`）；`stage31_release_eligible`
+  保持 0。v7 owner_epoch 字段当前 ICC binding 尚无对应字段，本模块不伪造该字段，
+  留待 S0 落字段后在 revalidate/mapping 闭合。
+- XNU 侧仅增加 `patches/xnu-ipados18/` 可审阅补丁（weak 入口、平台初始化后
+  boot-arg opt-in、stage31→32 顺序、失败 retained），未加入 `board.toml` 活动
+  series；详见 `docs/gpu-stageb-xnu-wiring.md`。
+- 所有验证仍是 host/离线/arm64 对象检查；没有真机构建、刷机、启动或硬件证据。

@@ -396,6 +396,13 @@ static void test_gen7_ack_transaction(void)
     assert(yudi_hfi_gen7_ack_parse(bad, 4, request, &parsed) ==
            YUDI_HFI_GEN7_ACK_BAD_HEADER);
 
+    /* The outer ACK header sequence must match the request sequence. */
+    memcpy(bad, ack, sizeof(bad));
+    assert(yudi_hfi_msg_header(YUDI_HFI_MSG_ACK, 16,
+                               YUDI_HFI_MSG_TYPE_ACK, 0x124, &bad[0]) == 0);
+    assert(yudi_hfi_gen7_ack_parse(bad, 4, request, &parsed) ==
+           YUDI_HFI_GEN7_ACK_SEQ_MISMATCH);
+
     memcpy(bad, ack, sizeof(bad));
     bad[1] ^= 1u << 20;
     assert(yudi_hfi_gen7_ack_parse(bad, 4, request, &parsed) ==

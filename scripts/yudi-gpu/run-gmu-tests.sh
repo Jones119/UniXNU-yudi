@@ -43,6 +43,27 @@ LOCAL_FLAGS=(-std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   "$HERE/yudi_hfi.c"
 "$OUT/test-yudi-hfi-contract-o2"
 
+"$CC" "${LOCAL_FLAGS[@]}" -o "$OUT/test-yudi-hfi" \
+  "$HERE/test_yudi_hfi.c" "$HERE/yudi_hfi.c"
+"$OUT/test-yudi-hfi"
+
+GATE_FLAGS=(-DYUDI_IRS_TRUSTED_PLATFORM -DYUDI_IRS_HOST_TEST_READINESS
+  -I "$HERE" -I "$ROOT/scripts")
+"$CC" "${LOCAL_FLAGS[@]}" "${GATE_FLAGS[@]}" \
+  -o "$OUT/test-yudi-gmu31-gate" \
+  "$HERE/test_yudi_gmu31_gate.c" "$HERE/yudi_gmu31_gate.c" \
+  "$HERE/yudi_gmu31_xnu.c" "$HERE/yudi_gmu_evidence_source.c" \
+  "$HERE/yudi_gmu_log31.c" "$HERE/yudi_gmu_platform.c"
+"$OUT/test-yudi-gmu31-gate"
+
+"$CC" -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined \
+  -fno-omit-frame-pointer "${GATE_FLAGS[@]}" \
+  -o "$OUT/test-yudi-gmu31-gate-o2" \
+  "$HERE/test_yudi_gmu31_gate.c" "$HERE/yudi_gmu31_gate.c" \
+  "$HERE/yudi_gmu31_xnu.c" "$HERE/yudi_gmu_evidence_source.c" \
+  "$HERE/yudi_gmu_log31.c" "$HERE/yudi_gmu_platform.c"
+"$OUT/test-yudi-gmu31-gate-o2"
+
 if [ -z "${UNIXNU:-}" ]; then
   for candidate in "$ROOT/../UniXNU" "$ROOT/../../UniXNU"; do
     if [ -d "$candidate/kits/AdrenoFirmware" ]; then UNIXNU=$candidate; break; fi
@@ -78,33 +99,34 @@ HOST_FLAGS=(-std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   "$UNIXNU/kits/AdrenoFirmware/AdrenoFirmware.c"
 "$OUT/test-yudi-gmu-prepare"
 
-"$CC" "${HOST_FLAGS[@]}" -o "$OUT/test-yudi-hfi" \
-  "$HERE/test_yudi_hfi.c" "$HERE/yudi_hfi.c"
-"$OUT/test-yudi-hfi"
-
 if [ "${YUDI_GMU_ARM64:-1}" = 1 ]; then
   mkdir -p "$OUT/arm64"
   for src in yudi_gmu yudi_hfi yudi_hfi_contract yudi_gmu_evidence_source \
-             yudi_gmu_log31 yudi_gmu31_xnu yudi_gmu_platform; do
+             yudi_gmu_log31 yudi_gmu31_xnu yudi_gmu31_gate yudi_gmu_platform; do
     xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra -Werror \
       -Wno-incompatible-sysroot -ffreestanding \
-      -I "$HERE" -I "$UNIXNU/kits/AdrenoFirmware" \
+      -I "$HERE" -I "$ROOT/scripts" -I "$UNIXNU/kits/AdrenoFirmware" \
       -c "$HERE/$src.c" -o "$OUT/arm64/$src.o"
   done
   file "$OUT/arm64/yudi_gmu.o" "$OUT/arm64/yudi_hfi.o" \
     "$OUT/arm64/yudi_hfi_contract.o" \
     "$OUT/arm64/yudi_gmu_evidence_source.o" "$OUT/arm64/yudi_gmu_log31.o" \
-    "$OUT/arm64/yudi_gmu31_xnu.o" "$OUT/arm64/yudi_gmu_platform.o"
+    "$OUT/arm64/yudi_gmu31_xnu.o" "$OUT/arm64/yudi_gmu31_gate.o" \
+    "$OUT/arm64/yudi_gmu_platform.o"
   # New modules must be freestanding: only project-internal references and
   # stack guards may remain undefined (no libc, no runtime helpers).
   for obj in yudi_hfi_contract yudi_gmu_evidence_source yudi_gmu_log31 \
-             yudi_gmu31_xnu yudi_gmu_platform; do
+             yudi_gmu31_xnu yudi_gmu31_gate yudi_gmu_platform; do
     for symbol in $(xcrun llvm-nm -u "$OUT/arm64/$obj.o" | awk '{print $NF}'); do
       case "$symbol" in
         U|___stack_chk_fail|___stack_chk_guard|\
         _yudi_hfi_*|yudi_hfi_*|\
         _yudi_ges_*|yudi_ges_*|\
-        _yudi_gmu_log31_emit|yudi_gmu_log31_emit) ;;
+        _yudi_gmu_log31_emit|yudi_gmu_log31_emit|\
+        _yudi_gmu31_*|yudi_gmu31_*|\
+        _yudi_irs_*|yudi_irs_*|\
+        _yudi_gmu_release_evidence_check|yudi_gmu_release_evidence_check|\
+        _yudi_gmu_start_stage31|yudi_gmu_start_stage31) ;;
         *)
           printf 'Unexpected %s undefined symbol: %s\n' "$obj" "$symbol" >&2
           exit 1
