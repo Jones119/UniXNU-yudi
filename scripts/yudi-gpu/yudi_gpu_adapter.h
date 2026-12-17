@@ -22,9 +22,11 @@
  *   idle         RPTR == next proves CP consumption only, and only when the
  *                observation is trustworthy: a shadow read additionally needs
  *                both the declared invalidate cap and an evidence id bound on
- *                the ring.  global_idle stays zero because an independent
- *                reset-owner/quiesce proof is required and this adapter cannot
- *                supply it.
+ *                the ring.  It is also restricted to the one ring adopted with
+ *                yudi_gpu_adapter_bind_ring(), so a second live ring cannot be
+ *                reported as drained under this adapter.  global_idle stays
+ *                zero because an independent reset-owner/quiesce proof is
+ *                required and this adapter cannot supply it.
  *
  * The adapter never submits a packet, never programs a register, never runs
  * cache maintenance on its own and never clears a fault, timeout, in-flight
@@ -107,6 +109,12 @@ typedef struct {
     unsigned initialized;
     uint32_t magic;
     uint32_t generation;
+    /* The single ring this adapter adopted, as (object address, ring lifecycle
+     * generation).  adapter_idle() refuses every other live ring, so a second
+     * programmed ring cannot be reported as drained under this adapter's
+     * evidence.  Zero until yudi_gpu_adapter_bind_ring() succeeds. */
+    const YudiGpuRing *ring;
+    uint32_t ring_generation;
     /* BOs handed out by this adapter.  Free only accepts an exact member, so
      * a BO from another allocator (even on the same backend), a by-value copy
      * or a later lease of the same object is refused. */
@@ -165,8 +173,11 @@ typedef struct {
     unsigned public_map_refusals;
     unsigned bypass_frees;
 
-    /* Ring snapshot; ring_present is zero when no ring was passed. */
+    /* Ring snapshot; ring_present is zero when no ring was passed.  ring_bound
+     * is one only when that ring is the address/generation this adapter
+     * adopted; a live but unbound ring reports zero here. */
     unsigned ring_present;
+    unsigned ring_bound;
     unsigned ring_live;
     unsigned ring_programmed;
     unsigned ring_poisoned;
@@ -243,7 +254,18 @@ int yudi_gpu_adapter_fence_wait(YudiGpuAdapter *adapter, YudiFence *fence,
 int yudi_gpu_adapter_read_rptr(YudiGpuAdapter *adapter, YudiGpuRing *ring,
                                uint32_t *rptr);
 
-/* Poll for drain.  A register RPTR is delegated.  A shadow RPTR additionally
+/* Adopt the ring this adapter services.  The platform programs and submits
+ * through the ring module; this records the object address plus the lifecycle
+ * generation the ring module issued, which is the identity adapter_idle()
+ * accepts.  The ring must already be live and programmed.  Re-binding to a
+ * different object or generation is STATE: a new ring lifecycle needs a new
+ * adapter lifecycle, not a silent hand-off.  Calling it again with the same
+ * identity is a no-op. */
+int yudi_gpu_adapter_bind_ring(YudiGpuAdapter *adapter, const YudiGpuRing *ring);
+
+/* Poll for drain.  Only the ring adopted with yudi_gpu_adapter_bind_ring() is
+ * accepted; any other live ring is STATE, because this adapter holds no
+ * evidence for it.  A register RPTR is delegated.  A shadow RPTR additionally
  * requires the declared invalidate cap and an evidence id bound on the ring;
  * without both this returns BLOCKED and leaves every latch in place. */
 int yudi_gpu_adapter_idle(YudiGpuAdapter *adapter, YudiGpuRing *ring,

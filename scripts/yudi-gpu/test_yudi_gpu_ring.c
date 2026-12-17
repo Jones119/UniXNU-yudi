@@ -81,7 +81,7 @@ static int setup(YudiGpuBo *ring_bo, YudiGpuBo *fence_bo, YudiGpuRing *ring,
 static void test_program_and_submit(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiGpuRingConfig config;
     YudiFence fence;
     FakeClock clock;
@@ -136,7 +136,7 @@ static void test_program_and_submit(void)
 static void test_wrap_and_capacity(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiGpuRingConfig config;
     uint32_t fence_value = 0;
     uint32_t words[3000];
@@ -168,7 +168,7 @@ static void test_wrap_and_capacity(void)
 static void test_rptr_sources_and_errors(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiGpuRingConfig config;
     uint32_t rptr = 0, fence_value = 0;
 
@@ -202,7 +202,7 @@ static void test_rptr_sources_and_errors(void)
 static void test_idle_and_irq(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiGpuRingConfig config;
     FakeClock clock;
     uint32_t fence_value = 0, status = 0;
@@ -234,7 +234,7 @@ static void test_idle_and_irq(void)
 static void test_invalid_program(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiGpuRingConfig config;
     const YudiGpuMemOps *ops = fake_mem_init(&mem);
     const YudiGpuRegOps *rops = fake_regs_init(&regs);
@@ -277,7 +277,7 @@ static void test_invalid_program(void)
 static void test_alias_rejection(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0}, alias_bo = {0};
-    YudiGpuRing ring, probe;
+    YudiGpuRing ring = {0}, probe = {0};
     YudiGpuRingConfig config;
     const YudiGpuRegOps *rops;
 
@@ -335,7 +335,7 @@ static void test_pm4_vectors(void)
 static void test_unfenced_submit(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiGpuRingConfig config;
     FakeClock clock;
     uint32_t fence_value = 0xff;
@@ -361,7 +361,7 @@ static void test_unfenced_submit(void)
 static void test_known_ib_chain(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0}, ib_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiGpuRingConfig config;
     YudiFence fence;
     YudiGpuBoQuiesce proof;
@@ -422,7 +422,7 @@ static void test_known_ib_chain(void)
 static void test_failure_retention_and_duplicate_submit(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiGpuRingConfig config;
     uint32_t seq = 0, rptr = 0;
     uint32_t words[2] = { 0x70100001u, 0xdeadbeefu };
@@ -493,7 +493,7 @@ static void test_failure_retention_and_duplicate_submit(void)
 static void test_idle_timeout_latches_inflight(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiGpuRingConfig config;
     FakeClock clock;
     uint32_t seq = 0;
@@ -531,7 +531,7 @@ static void test_idle_timeout_latches_inflight(void)
 static void test_fence_timeout_latches_ring(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiGpuRingConfig config;
     YudiFence fence;
     FakeClock clock;
@@ -571,7 +571,7 @@ static void test_fence_timeout_latches_ring(void)
 static void test_smmu_fault_latches_retention(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiGpuRingConfig config;
     uint32_t seq = 0;
     unsigned writes;
@@ -609,7 +609,7 @@ static void test_smmu_fault_latches_retention(void)
 static void test_reinit_and_active_bo_cannot_bypass_retention(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring, replacement;
+    YudiGpuRing ring = {0}, replacement = {0};
     YudiGpuRingConfig config;
     uint32_t seq = 0;
     unsigned writes;
@@ -672,7 +672,7 @@ static void test_reinit_and_active_bo_cannot_bypass_retention(void)
 static void test_shadow_idle_needs_consumption_proof(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiGpuRingConfig config;
     FakeClock clock;
     uint32_t seq = 0;
@@ -727,7 +727,7 @@ static void test_shadow_idle_needs_consumption_proof(void)
 static void test_lifecycle_generation_guard(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiGpuRingConfig config;
     uint32_t generation;
     uint32_t seq = 0;
@@ -770,7 +770,7 @@ static void test_lifecycle_generation_guard(void)
 static void test_retire_starts_a_new_lifecycle(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiGpuRingConfig config;
     uint32_t generation;
 
@@ -797,7 +797,7 @@ static void test_retire_starts_a_new_lifecycle(void)
 static void test_released_backing_is_refused(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiGpuRingConfig config;
     uint32_t seq = 0;
     unsigned writes;

@@ -109,7 +109,7 @@ static void test_config_defaults(void)
 static void test_cp_init(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiA730CpConfig config;
     YudiA730Cp cp = {0};
     YudiFence fence;
@@ -153,7 +153,7 @@ static void test_cp_init(void)
 static void test_stale_state_reset(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiA730CpConfig config;
     YudiA730Cp cp;
     uint32_t seq = 0;
@@ -181,7 +181,7 @@ static void test_stale_state_reset(void)
 static void test_refused_calls_preserve_evidence(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiA730CpConfig config;
     YudiA730Cp cp;
     uint32_t seq = 0;
@@ -248,7 +248,7 @@ static void test_refused_calls_preserve_evidence(void)
 static void test_installed_sqe_and_cntl(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiA730CpConfig config;
     YudiA730Cp cp = {0};
     uint32_t seq = 0;
@@ -299,7 +299,7 @@ static void test_installed_sqe_and_cntl(void)
 static void test_dms_mask(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiA730CpConfig config;
     YudiA730Cp cp = {0};
     uint32_t seq = 0;
@@ -327,7 +327,7 @@ static void test_dms_mask(void)
 static void test_unfenced_init(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiA730CpConfig config;
     YudiA730Cp cp = {0};
     FakeClock clock;
@@ -352,10 +352,10 @@ static void test_unfenced_init(void)
 static void test_failures(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiA730CpConfig config;
     YudiA730Cp cp = {0};
-    YudiGpuRing unprogrammed;
+    YudiGpuRing unprogrammed = {0};
     uint32_t seq = 0;
 
     CHECK(setup(&ring_bo, &fence_bo, &ring) == YUDI_GPU_RING_OK);
@@ -405,8 +405,8 @@ static void test_memset_cannot_restart(void)
 {
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
     YudiGpuBo new_ring_bo = {0}, new_fence_bo = {0};
-    YudiGpuRing ring;
-    YudiGpuRing fresh_ring;
+    YudiGpuRing ring = {0};
+    YudiGpuRing fresh_ring = {0};
     YudiA730CpConfig config;
     YudiA730Cp cp = {0};
     uint32_t seq = 0;
@@ -457,6 +457,119 @@ static void test_memset_cannot_restart(void)
 
     cp_recycle(&cp);
     ring_recycle(&fresh_ring);
+    ring_recycle(&ring);
+}
+
+/* The live table is fixed at 32 slots and never evicts.  Each CP lifecycle
+ * needs its own ring, so the ring is quiesced (reset-owner retire) after every
+ * start while the CP object stays live; that reaches 32 CP lifecycles without
+ * exhausting the 32-slot ring table.  The 33rd is STATE, and retiring exactly
+ * one generation admits exactly one new lifecycle. */
+static void test_cp_live_table_capacity(void)
+{
+    YudiGpuBo ring_bo = {0}, fence_bo = {0};
+    YudiGpuRing ring = {0};
+    YudiA730CpConfig config;
+    YudiA730Cp cps[32];
+    YudiA730Cp extra = {0};
+    YudiA730Cp another = {0};
+    uint32_t seq = 0;
+    uint32_t generation;
+
+    memset(cps, 0, sizeof(cps));
+    memset(&extra, 0, sizeof(extra));
+    memset(&another, 0, sizeof(another));
+    yudi_a730_cp_config_init(&config, 0x40000000u, 0x40001000u);
+
+    for (unsigned i = 0; i < 32; ++i) {
+        CHECK(setup(&ring_bo, &fence_bo, &ring) == YUDI_GPU_RING_OK);
+        CHECK(yudi_a730_cp_init(&cps[i], ring.regs, &ring, &config, &seq) ==
+              YUDI_A730_CP_OK);
+        CHECK(cps[i].done && yudi_a730_cp_generation(&cps[i]) != 0);
+        /* The ring is retired as a reset-owner quiesce so its slot can be
+         * reused; ring retire leaves cp_touched and BO dma_active alone. */
+        ring_recycle(&ring);
+    }
+
+    /* The 33rd lifecycle is refused before the object or a register is touched. */
+    CHECK(setup(&ring_bo, &fence_bo, &ring) == YUDI_GPU_RING_OK);
+    {
+        unsigned writes = regs.writes;
+        CHECK(yudi_a730_cp_init(&extra, ring.regs, &ring, &config, &seq) ==
+              YUDI_A730_CP_STATE);
+        CHECK(regs.writes == writes);
+        CHECK(!extra.done && !extra.poisoned && extra.writes == 0);
+        CHECK(yudi_a730_cp_generation(&extra) == 0);
+        CHECK(!ring.cp_touched && ring.submissions == 0);
+    }
+    /* Nothing was evicted to make room. */
+    for (unsigned i = 0; i < 32; ++i)
+        CHECK(yudi_a730_cp_generation(&cps[i]) != 0);
+
+    /* Retiring one generation admits exactly one new lifecycle. */
+    generation = yudi_a730_cp_generation(&cps[0]);
+    CHECK(yudi_a730_cp_reset(&cps[0], generation) == YUDI_A730_CP_OK);
+    CHECK(yudi_a730_cp_init(&extra, ring.regs, &ring, &config, &seq) ==
+          YUDI_A730_CP_OK);
+    CHECK(extra.done && yudi_a730_cp_generation(&extra) != 0);
+
+    /* Full again: a different object on a fresh ring is refused. */
+    CHECK(setup(&ring_bo, &fence_bo, &ring) == YUDI_GPU_RING_OK);
+    CHECK(yudi_a730_cp_init(&another, ring.regs, &ring, &config, &seq) ==
+          YUDI_A730_CP_STATE);
+    CHECK(yudi_a730_cp_generation(&another) == 0);
+    CHECK(!ring.cp_touched);
+
+    cp_recycle(&extra);
+    for (unsigned i = 0; i < 32; ++i) cp_recycle(&cps[i]);
+    ring_recycle(&ring);
+}
+
+/* Contract note: yudi_a730_cp_reset(generation) is the only supported cleanup
+ * path.  Directly clearing done/poisoned does not retire the generation this
+ * module issued, so the object is still owned by the old lifecycle and the
+ * ring still records the start.  The reset owner path also clears only CP
+ * state: ring cp_touched and BO dma_active survive it. */
+static void test_manual_field_edit_is_out_of_contract(void)
+{
+    YudiGpuBo ring_bo = {0}, fence_bo = {0};
+    YudiGpuRing ring = {0};
+    YudiA730CpConfig config;
+    YudiA730Cp cp = {0};
+    uint32_t seq = 0;
+    uint32_t generation;
+
+    CHECK(setup(&ring_bo, &fence_bo, &ring) == YUDI_GPU_RING_OK);
+    yudi_a730_cp_config_init(&config, 0x40000000u, 0x40001000u);
+    CHECK(yudi_a730_cp_init(&cp, ring.regs, &ring, &config, &seq) ==
+          YUDI_A730_CP_OK);
+    generation = yudi_a730_cp_generation(&cp);
+    CHECK(generation != 0 && cp.done && ring.cp_touched);
+    CHECK(ring_bo.dma_active && fence_bo.dma_active);
+
+    /* An out-of-contract edit: the caller erases the visible evidence by hand. */
+    cp.done = 0;
+    cp.poisoned = 0;
+    cp.writes = 0;
+
+    /* The lifecycle is still owned: the issued generation survives, a guessed
+     * generation cannot release it, and the ring still records the start. */
+    CHECK(yudi_a730_cp_generation(&cp) == generation);
+    CHECK(yudi_a730_cp_reset(&cp, generation + 1u) == YUDI_A730_CP_STATE);
+    CHECK(yudi_a730_cp_init(&cp, ring.regs, &ring, &config, &seq) ==
+          YUDI_A730_CP_STATE);
+    CHECK(yudi_a730_cp_generation(&cp) == generation);
+
+    /* Only the documented path retires the address. */
+    CHECK(yudi_a730_cp_reset(&cp, generation) == YUDI_A730_CP_OK);
+    CHECK(yudi_a730_cp_generation(&cp) == 0);
+    CHECK(!cp.done && !cp.poisoned && cp.writes == 0);
+    /* Reset scope: CP-side state only.  The ring and the BOs keep their own
+     * retention evidence until their legal owners clear it. */
+    CHECK(ring.cp_touched);
+    CHECK(ring_bo.dma_active && fence_bo.dma_active);
+
+    cp_recycle(&cp);
     ring_recycle(&ring);
 }
 
@@ -519,6 +632,8 @@ int main(void)
     test_unfenced_init();
     test_failures();
     test_memset_cannot_restart();
+    test_cp_live_table_capacity();
+    test_manual_field_edit_is_out_of_contract();
     test_difference_table();
 
     if (failures) {

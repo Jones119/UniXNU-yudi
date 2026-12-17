@@ -8,6 +8,7 @@ guard.  Every suite is built for every mutant so a guard cannot pass merely
 because its own test file stopped linking.  No device access.
 
 Usage:
+    CC=clang scripts/yudi-gpu/run-s2-mutations.sh
     CC=clang scripts/yudi-gpu/mutate-s2-lifecycle.py
 """
 import os
@@ -79,10 +80,12 @@ MUTATIONS = [
     ),
     (
         "M05",
-        "B3: adapter idle accepts a non-owned ring",
+        "B3: adapter idle accepts a ring it never adopted",
         "yudi_gpu_adapter.c",
-        "    if (!yudi_gpu_ring_live(ring)) return YUDI_GPU_ADAPTER_STATE;\n",
-        "    if (0) return YUDI_GPU_ADAPTER_STATE;\n",
+        "    if (!adapter->ring || adapter->ring != ring ||\n"
+        "        adapter->ring_generation != ring->generation)\n"
+        "        return YUDI_GPU_ADAPTER_STATE;\n",
+        "    if (0)\n        return YUDI_GPU_ADAPTER_STATE;\n",
     ),
     (
         "M06",
@@ -130,6 +133,25 @@ MUTATIONS = [
         "yudi_a730_cp.c",
         "    slot = cp_slot_find(cp);\n    if (slot >= 0) {\n",
         "    slot = -1;\n    if (slot >= 0) {\n",
+    ),
+    (
+        "M12",
+        "minor2: ring rebinding replaces the adopted ring",
+        "yudi_gpu_adapter.c",
+        "    if (adapter->ring) {\n",
+        "    if (0) {\n",
+    ),
+    (
+        "M13",
+        "minor1: audit attributes map refusals across backends",
+        "yudi_gpu_adapter.c",
+        "        if (bo->allocated && bo->ops == adapter->mem) {\n"
+        "            /* The refusal counter lives on the object, not on the "
+        "backend it\n",
+        "        out->public_map_refusals += bo->map_refused;\n"
+        "        if (bo->allocated && bo->ops == adapter->mem) {\n"
+        "            /* The refusal counter lives on the object, not on the "
+        "backend it\n",
     ),
 ]
 

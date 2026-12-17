@@ -29,6 +29,17 @@
  * requires that owner to have restored the ring and MMIO preconditions; the
  * module cannot verify that on its own.
  *
+ * yudi_a730_cp_reset(generation) is the only supported cleanup path.  Writing
+ * done/poisoned/writes (or memset) by hand is outside this module's contract:
+ * it does not retire the generation the module issued for the address, so the
+ * object is still owned by that lifecycle and the next start is refused or, at
+ * best, undefined for the caller.
+ *
+ * Reset scope: yudi_a730_cp_reset() clears CP-side state only.  The ring's
+ * cp_touched mark and the ring/fence BO dma_active marks belong to other
+ * owners and still require a ring retire and a legal BO clear; this call does
+ * not and cannot clear them.
+ *
  * Defaults below are A7XX-family reference values from the pinned Adreno740
  * sources, not yudi hardware evidence.  They are configuration inputs and
  * must be confirmed against yudi's gen7 register table before any device use.
@@ -192,11 +203,15 @@ int yudi_a730_cp_init(YudiA730Cp *cp, const YudiGpuRegOps *regs,
  * memset object.  Read-only. */
 uint32_t yudi_a730_cp_generation(const YudiA730Cp *cp);
 
-/* Clear done/poison/writes and return the object to the fresh state.  Reserved
- * for an independent reset owner that has stopped the CP and restored the ring;
+/* Clear done/poison/writes and return the object to the fresh state.  This is
+ * the only supported cleanup path: editing done/poisoned directly is outside
+ * the contract and does not retire the issued generation.  Reserved for an
+ * independent reset owner that has stopped the CP and restored the ring;
  * generation must match the value this module issued for the address, so a
  * wiped object can still be released while a guessed or stale generation
- * cannot.  Performs no MMIO. */
+ * cannot.  It clears CP-side state only: the ring's cp_touched and the BO
+ * dma_active marks still require a ring retire and a legal BO clear.  Performs
+ * no MMIO. */
 int yudi_a730_cp_reset(YudiA730Cp *cp, uint32_t generation);
 
 /* Testable and reviewable A730-vs-A740 difference table. */
