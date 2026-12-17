@@ -91,6 +91,10 @@ done
 # S0 ICC/transport release-source provenance, seal and retained negative
 # cases.  Own script so integration cannot silently skip it.
 YUDI_GPU_BUILD="$OUT" bash "$HERE/run-icc-release-tests.sh"
+# S0 RPMh/RSC host transport contract: fake-backend normal, timeout, partial,
+# re-entry, wrong TCS and invalid-argument cases.  Own script so integration
+# cannot silently skip it; no real MMIO or device access.
+YUDI_GPU_BUILD="$OUT" bash "$HERE/run-rpmh-transport-tests.sh"
 python3 "$ROOT/scripts/test-yudi-rsc-runtime-build.py"
 python3 "$ROOT/scripts/test-yudi-gpu-power-probe.py"
 python3 "$ROOT/scripts/test-yudi-gpu-power.py"
