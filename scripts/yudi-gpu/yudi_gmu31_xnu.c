@@ -31,8 +31,11 @@ static void reset_run_state(YudiGmu31Run *run)
 static int session_sources_independent(const YudiGmu31Platform *platform)
 {
     if (!platform->session_sources_independent) return 0;
-    if (platform->boot_session_source && platform->memory_session_source &&
-        platform->boot_session_source == platform->memory_session_source)
+    /* Fail closed: an independence claim requires both source ids to be
+     * present and distinct. */
+    if (!platform->boot_session_source || !platform->memory_session_source)
+        return 0;
+    if (platform->boot_session_source == platform->memory_session_source)
         return 0;
     return 1;
 }
@@ -311,7 +314,7 @@ int yudi_gmu31_run(const YudiGmu31Platform *platform, YudiGmu31Run *run,
         zero_bytes(run->record.session, YUDI_GES_SESSION_BYTES);
         run->record.session_valid = 0;
     }
-    if (run->expected_session_captured &&
+    if (run->expected_session_captured && run->memory_session_captured &&
         session_sources_independent(platform)) {
         copy_bytes(run->record.expected_session, run->expected_session,
                    YUDI_GES_SESSION_BYTES);

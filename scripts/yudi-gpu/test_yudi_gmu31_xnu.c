@@ -652,6 +652,60 @@ static void test_same_source_never_self_matches(void)
     CHECK(strstr(log, "session_match=1") == NULL);
 }
 
+static void test_null_session_sources_fail_closed(void)
+{
+    Fake f;
+    YudiGmu31Platform p;
+    YudiGmu31Run run;
+    char log[YUDI_LOG31_MIN_BYTES];
+    int rc;
+
+    /* Flag set but boot source id missing: not provably independent. */
+    good(&f);
+    platform_init(&p, &f);
+    p.session_sources_independent = 1;
+    p.boot_session_source = NULL;
+    memset(&run, 0, sizeof(run));
+    rc = yudi_gmu31_run(&p, &run, log, sizeof(log));
+    CHECK(rc == YUDI_GMU31_OK);
+    CHECK(run.record.session_valid == 1);
+    CHECK(run.record.expected_session_valid == 0);
+    CHECK(run.emit_rc == YUDI_LOG31_OK);
+    CHECK(strstr(log, "boot_session=absent") != NULL);
+    CHECK(strstr(log, "gmu31 evidence session_match=0") != NULL);
+    CHECK(strstr(log, "session_match=1") == NULL);
+
+    /* Flag set but memory source id missing: not provably independent. */
+    good(&f);
+    platform_init(&p, &f);
+    p.session_sources_independent = 1;
+    p.memory_session_source = NULL;
+    memset(&run, 0, sizeof(run));
+    rc = yudi_gmu31_run(&p, &run, log, sizeof(log));
+    CHECK(rc == YUDI_GMU31_OK);
+    CHECK(run.record.session_valid == 1);
+    CHECK(run.record.expected_session_valid == 0);
+    CHECK(run.emit_rc == YUDI_LOG31_OK);
+    CHECK(strstr(log, "boot_session=absent") != NULL);
+    CHECK(strstr(log, "gmu31 evidence session_match=0") != NULL);
+    CHECK(strstr(log, "session_match=1") == NULL);
+
+    /* Both source ids missing: fail closed as well. */
+    good(&f);
+    platform_init(&p, &f);
+    p.session_sources_independent = 1;
+    p.boot_session_source = NULL;
+    p.memory_session_source = NULL;
+    memset(&run, 0, sizeof(run));
+    rc = yudi_gmu31_run(&p, &run, log, sizeof(log));
+    CHECK(rc == YUDI_GMU31_OK);
+    CHECK(run.record.expected_session_valid == 0);
+    CHECK(run.emit_rc == YUDI_LOG31_OK);
+    CHECK(strstr(log, "boot_session=absent") != NULL);
+    CHECK(strstr(log, "gmu31 evidence session_match=0") != NULL);
+    CHECK(strstr(log, "session_match=1") == NULL);
+}
+
 static void test_pre_callback_failure_never_fabricates_uuid(void)
 {
     Fake f;
@@ -674,9 +728,10 @@ static void test_pre_callback_failure_never_fabricates_uuid(void)
     CHECK(run.memory_session_captured == 0);
     CHECK(f.memory_calls == 0);
     CHECK(run.record.session_valid == 0);
+    CHECK(run.record.expected_session_valid == 0);
     for (unsigned i = 0; i < YUDI_GES_SESSION_BYTES; ++i)
         CHECK(run.record.session[i] == 0);
-    CHECK(run.emit_rc != YUDI_LOG31_OK);
+    CHECK(run.emit_rc == YUDI_LOG31_ERR_INPUT);
     CHECK(run.log_len == 0);
     for (size_t i = 0; i < sizeof(log); ++i) CHECK(log[i] == '\0');
     CHECK(run.start_stage31_calls == 0);
@@ -694,7 +749,8 @@ static void test_pre_callback_failure_never_fabricates_uuid(void)
     CHECK(run.memory_session_calls == 1);
     CHECK(run.memory_session_captured == 0);
     CHECK(run.record.session_valid == 0);
-    CHECK(run.emit_rc != YUDI_LOG31_OK);
+    CHECK(run.record.expected_session_valid == 0);
+    CHECK(run.emit_rc == YUDI_LOG31_ERR_INPUT);
     CHECK(run.log_len == 0);
     for (size_t i = 0; i < sizeof(log); ++i) CHECK(log[i] == '\0');
 
@@ -710,7 +766,8 @@ static void test_pre_callback_failure_never_fabricates_uuid(void)
     CHECK(run.collector_rc == YUDI_GES_OK);
     CHECK(run.memory_session_captured == 0);
     CHECK(run.record.session_valid == 0);
-    CHECK(run.emit_rc != YUDI_LOG31_OK);
+    CHECK(run.record.expected_session_valid == 0);
+    CHECK(run.emit_rc == YUDI_LOG31_ERR_INPUT);
     CHECK(run.log_len == 0);
     for (size_t i = 0; i < sizeof(log); ++i) CHECK(log[i] == '\0');
     CHECK(run.start_stage31_calls == 0);
@@ -756,6 +813,7 @@ int main(void)
     test_poison_domains_are_distinct();
     test_session_mismatch_independent_sources();
     test_same_source_never_self_matches();
+    test_null_session_sources_fail_closed();
     test_pre_callback_failure_never_fabricates_uuid();
     test_stage31_write_gate();
     puts("PASS: yudi gmu31 XNU adapter/decision core and stage31 write gate");
