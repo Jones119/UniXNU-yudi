@@ -631,55 +631,10 @@ static int map_irs_error(int rc, uint32_t *reason)
     }
 }
 
-static int map_il_or_irs_error(int rc, uint32_t *reason)
-{
-    if (rc <= YUDI_IRS_ERR_INPUT && rc >= YUDI_IRS_ERR_RETAINED)
-        return map_irs_error(rc, reason);
-    switch (rc) {
-    case YUDI_IL_OK:
-        *reason = YUDI_GMU_BLOCK_NONE;
-        return YUDI_GMU31_GATE_OK;
-    case YUDI_IL_ERR_INPUT:
-        *reason = YUDI_GMU_BLOCK_ABI;
-        return YUDI_GMU31_GATE_ERR_ICC_SEAL;
-    case YUDI_IL_ERR_SESSION:
-        *reason = YUDI_GMU_BLOCK_SESSION;
-        return YUDI_GMU31_GATE_ERR_ICC_SEAL;
-    case YUDI_IL_ERR_STALE_SEQUENCE:
-    case YUDI_IL_ERR_GENERATION:
-    case YUDI_IL_ERR_TOPOLOGY:
-    case YUDI_IL_ERR_HARDWARE_GENERATION:
-        *reason = YUDI_GMU_BLOCK_GENERATION;
-        return YUDI_GMU31_GATE_ERR_MAPPING;
-    case YUDI_IL_ERR_COMMAND_MISMATCH:
-    case YUDI_IL_ERR_TRANSACTION:
-        *reason = YUDI_GMU_BLOCK_ABI;
-        return YUDI_GMU31_GATE_ERR_ICC_SEAL;
-    case YUDI_IL_ERR_RUNTIME_TCS_RETAINED:
-        *reason = YUDI_GMU_BLOCK_TRANSPORT;
-        return YUDI_GMU31_GATE_ERR_BLOCKED;
-    case YUDI_IL_ERR_LEASE:
-    case YUDI_IL_ERR_LEASE_CONFLICT:
-    case YUDI_IL_ERR_LOCK:
-    case YUDI_IL_ERR_UNKNOWN_WRITER:
-    case YUDI_IL_ERR_SAME_DRV_UNREGISTERED:
-    case YUDI_IL_ERR_RUNTIME_UNINITIALIZED:
-    case YUDI_IL_ERR_RUNTIME_DOMAIN:
-    case YUDI_IL_ERR_RUNTIME_NESTED:
-    case YUDI_IL_ERR_RUNTIME_OWNER:
-    case YUDI_IL_ERR_RUNTIME_RELEASE:
-    case YUDI_IL_ERR_PURPOSE:
-        *reason = YUDI_GMU_BLOCK_WRITERS;
-        return YUDI_GMU31_GATE_ERR_ICC_NOT_READY;
-    case YUDI_IL_ERR_UNSUPPORTED_TRANSPORT:
-        *reason = YUDI_GMU_BLOCK_TRANSPORT;
-        return YUDI_GMU31_GATE_ERR_ICC_NOT_READY;
-    default:
-        *reason = YUDI_GMU_BLOCK_ABI;
-        return YUDI_GMU31_GATE_ERR_ICC_SEAL;
-    }
-}
-
+/* S0 yudi_irs_revalidate() only returns YUDI_IRS_ERR_* codes (runtime/lease/
+ * writer failures are folded into YUDI_IRS_ERR_RUNTIME/WRITERS); YUDI_IL_*
+ * never comes from that path, so no IL error mapping exists here. IL lease
+ * fields are still validated directly in step 5. */
 static int map_local_error(int rc, int poison_reason, uint32_t *reason)
 {
     switch (rc) {
@@ -788,6 +743,78 @@ static int gate_owner_epoch_available(const YudiGmu31GateRequest *request)
     return 0;
 }
 
+typedef struct {
+    int prepare_status;
+    unsigned prepared;
+    uint32_t cm3_reset;
+    uint32_t hfi_init;
+    unsigned device_poisoned;
+} GateDecisionInputs;
+
+static void gate_decision_defaults(GateDecisionInputs *inputs)
+{
+    inputs->prepare_status = (int)YUDI_GES_OK;
+    inputs->prepared = 1u;
+    inputs->cm3_reset = 1u;
+    inputs->hfi_init = 0u;
+    inputs->device_poisoned = 0u;
+}
+
+/* Phase B production keeps these defaults behind the owner_epoch fail-closed
+ * gate; Phase C replaces them with real platform state and adds an
+ * owner_epoch producer instead of relaxing this contract. */
+static int gate_release_and_decision(const YudiGmu31GateRequest *request,
+                                     const GateDerived *derived,
+                                     const YudiGmu31LocalBinding *binding,
+                                     const GateDecisionInputs *inputs,
+                                     uint32_t *reason)
+{
+    YudiGmuStatus status = YUDI_GMU_OK;
+    uint32_t check_reason = yudi_gmu_release_evidence_check(
+        &derived->want, &derived->ev, &status);
+    if (check_reason != YUDI_GMU_BLOCK_NONE) {
+        *reason = check_reason;
+        if (check_reason == YUDI_GMU_BLOCK_DDR ||
+            check_reason == YUDI_GMU_BLOCK_TRANSPORT ||
+            check_reason == YUDI_GMU_BLOCK_CLEANUP ||
+            check_reason == YUDI_GMU_BLOCK_GENERATION ||
+            check_reason == YUDI_GMU_BLOCK_WRITERS)
+            return YUDI_GMU31_GATE_ERR_BLOCKED;
+        return YUDI_GMU31_GATE_ERR_LOCAL;
+    }
+    if (yudi_gmu31_decide_release(YUDI_GES_OK, binding->state, check_reason,
+                                  inputs->prepare_status, inputs->prepared,
+                                  inputs->cm3_reset, inputs->hfi_init,
+                                  inputs->device_poisoned,
+                                  request->gmu_local_collector->poisoned) !=
+        YUDI_GMU31_DECISION_CALL) {
+        *reason = YUDI_GMU_BLOCK_ABI;
+        return YUDI_GMU31_GATE_ERR_LOCAL;
+    }
+    return YUDI_GMU31_GATE_OK;
+}
+
+#if defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS)
+static GateDecisionInputs g_test_decision_inputs;
+static unsigned g_test_decision_configured;
+
+void yudi_gmu31_test_decision_set(unsigned prepared, uint32_t cm3_reset,
+                                  unsigned device_poisoned)
+{
+    gate_decision_defaults(&g_test_decision_inputs);
+    g_test_decision_inputs.prepared = prepared;
+    g_test_decision_inputs.cm3_reset = cm3_reset;
+    g_test_decision_inputs.device_poisoned = device_poisoned;
+    g_test_decision_configured = 1u;
+}
+
+void yudi_gmu31_test_decision_reset(void)
+{
+    gate_decision_defaults(&g_test_decision_inputs);
+    g_test_decision_configured = 0u;
+}
+#endif
+
 static int gate_precheck(const YudiGmu31GateRequest *request,
                          GateDerived *derived, uint32_t *reason)
 {
@@ -803,8 +830,6 @@ static int gate_precheck(const YudiGmu31GateRequest *request,
     uint64_t pre_baseline, binding_baseline, floor, max_sequence = 0;
     uint64_t previous = 0;
     int rc, ok;
-    uint32_t release_check_reason;
-    YudiGmuStatus release_check_status = YUDI_GMU_OK;
 
     if (!request || !derived || !reason) {
         if (reason) *reason = YUDI_GMU_BLOCK_ABI;
@@ -857,7 +882,7 @@ static int gate_precheck(const YudiGmu31GateRequest *request,
     /* Step 3: provider re-read, plan/topology/cmd-db hashes and live state. */
     rc = yudi_irs_revalidate(source, expected, binding, request->icc_runtime,
                              request->icc_writers, request->now);
-    if (rc != YUDI_IRS_OK) return map_il_or_irs_error(rc, reason);
+    if (rc != YUDI_IRS_OK) return map_irs_error(rc, reason);
 
     /* Step 4: release_ready must be 1 (production always 0). */
     if (yudi_irs_release_ready(source, binding) != 1u) {
@@ -1199,6 +1224,23 @@ static int gate_precheck(const YudiGmu31GateRequest *request,
     derived->ev.memory_session_state =
         fresh_evidence.memory_session_state;
 
+#if defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS)
+    /* Host-test-only coverage path: run release evidence + decision core with
+     * injected prepared/cm3_reset/device_poisoned before §3.1 owner_epoch so
+     * tests exercise both DO_NOT_CALL and CALL outcomes. CALL still falls
+     * through to the owner_epoch fail-closed check below. */
+    {
+        GateDecisionInputs test_inputs;
+        if (g_test_decision_configured)
+            test_inputs = g_test_decision_inputs;
+        else
+            gate_decision_defaults(&test_inputs);
+        rc = gate_release_and_decision(request, derived, &local_binding,
+                                       &test_inputs, reason);
+        if (rc != YUDI_GMU31_GATE_OK) return rc;
+    }
+#endif
+
     /* §3.1 owner_epoch fail-closed: ICC runtime/binding has no owner_epoch
      * producer in Phase B; never substitute owner_id/lease_id/constants. */
     if (!gate_owner_epoch_available(request)) {
@@ -1206,30 +1248,17 @@ static int gate_precheck(const YudiGmu31GateRequest *request,
         return YUDI_GMU31_GATE_ERR_MAPPING;
     }
 
-    /* Release check, decision core and gated low-level call remain for the
-     * future phase; owner_epoch above stays fail-closed in Phase B. */
-    release_check_reason = yudi_gmu_release_evidence_check(
-        &derived->want, &derived->ev, &release_check_status);
-    if (release_check_reason != YUDI_GMU_BLOCK_NONE) {
-        *reason = release_check_reason;
-        if (release_check_reason == YUDI_GMU_BLOCK_DDR ||
-            release_check_reason == YUDI_GMU_BLOCK_TRANSPORT ||
-            release_check_reason == YUDI_GMU_BLOCK_CLEANUP ||
-            release_check_reason == YUDI_GMU_BLOCK_GENERATION ||
-            release_check_reason == YUDI_GMU_BLOCK_WRITERS)
-            return YUDI_GMU31_GATE_ERR_BLOCKED;
-        return YUDI_GMU31_GATE_ERR_LOCAL;
-    }
+#if !(defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS))
+    /* Production path stays behind the fail-closed owner_epoch gate; defaults
+     * are placeholders until Phase C wires real state. */
     {
-        YudiGmu31Decision decision = yudi_gmu31_decide_release(
-            YUDI_GES_OK, local_binding.state, release_check_reason,
-            (int)release_check_status, 1u, 1u, 0u, 0u,
-            request->gmu_local_collector->poisoned);
-        if (decision != YUDI_GMU31_DECISION_CALL) {
-            *reason = YUDI_GMU_BLOCK_ABI;
-            return YUDI_GMU31_GATE_ERR_LOCAL;
-        }
+        GateDecisionInputs inputs;
+        gate_decision_defaults(&inputs);
+        rc = gate_release_and_decision(request, derived, &local_binding,
+                                       &inputs, reason);
+        if (rc != YUDI_GMU31_GATE_OK) return rc;
     }
+#endif
     *reason = YUDI_GMU_BLOCK_NONE;
     return YUDI_GMU31_GATE_OK;
 }

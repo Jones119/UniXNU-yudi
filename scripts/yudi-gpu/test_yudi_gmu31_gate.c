@@ -1068,8 +1068,10 @@ static void test_gate_clean_owner_epoch_and_ticket(void)
     local_setup(&lf, NULL);
     req = make_request(&fx, &lf, &out);
 
-    /* clean receipt passes steps 2-5 and local checks; owner_epoch is absent
-     * in Phase B so §3.1 fails closed before any release_check/CM3 write. */
+    /* clean receipt passes steps 2-5 and local checks; test-only decision path
+     * uses defaults (CALL), then §3.1 owner_epoch fails closed before any
+     * CM3 write. */
+    yudi_gmu31_test_decision_reset();
     memset(&ticket, 0, sizeof(ticket));
     assert(yudi_gmu31_ticket_prepare(&req, &ticket, &res) ==
            YUDI_GMU31_GATE_ERR_MAPPING);
@@ -1130,6 +1132,79 @@ static void test_gate_clean_owner_epoch_and_ticket(void)
     memset(&ticket, 0, sizeof(ticket));
     assert(yudi_gmu31_ticket_prepare(&req, &ticket, NULL) ==
            YUDI_GMU31_GATE_ERR_INPUT);
+}
+
+static void test_gate_decision_core_inputs(void)
+{
+    IccFixture fx;
+    LocalFixture lf;
+    YudiGmu31GateRequest req;
+    YudiGmu31ReleaseTicket ticket;
+    YudiGmuResult res;
+    YudiIccReleaseBinding out;
+
+    setup_fixture(&fx, 0);
+    out = construct_clean(&fx);
+    assert(yudi_irs_test_release_authorize(&fx.source, &out) == YUDI_IRS_OK);
+    assert(yudi_irs_release_ready(&fx.source, &out) == 1u);
+    local_setup(&lf, NULL);
+    req = make_request(&fx, &lf, &out);
+
+    /* prepared=0 makes the decision core return DO_NOT_CALL before the
+     * owner_epoch fail-closed check can run. */
+    yudi_gmu31_test_decision_set(0u, 1u, 0u);
+    memset(&ticket, 0, sizeof(ticket));
+    assert(yudi_gmu31_ticket_prepare(&req, &ticket, &res) ==
+           YUDI_GMU31_GATE_ERR_LOCAL);
+    assert(res.release_reason == YUDI_GMU_BLOCK_ABI);
+    assert(res.cm3_release_attempted == 0u && res.release_blocked == 1u);
+    assert(ticket.state == YUDI_GMU31_TICKET_FAILED_PRE_WRITE);
+    assert(g_start_stage31_calls == 0u);
+
+    /* cm3_reset != 1 yields DO_NOT_CALL. */
+    local_setup(&lf, NULL);
+    yudi_gmu31_test_decision_set(1u, 0u, 0u);
+    memset(&ticket, 0, sizeof(ticket));
+    assert(yudi_gmu31_ticket_prepare(&req, &ticket, &res) ==
+           YUDI_GMU31_GATE_ERR_LOCAL);
+    assert(res.release_reason == YUDI_GMU_BLOCK_ABI);
+    assert(res.cm3_release_attempted == 0u);
+    assert(ticket.state == YUDI_GMU31_TICKET_FAILED_PRE_WRITE);
+    assert(g_start_stage31_calls == 0u);
+
+    /* device_poisoned yields DO_NOT_CALL. */
+    local_setup(&lf, NULL);
+    yudi_gmu31_test_decision_set(1u, 1u, 1u);
+    memset(&ticket, 0, sizeof(ticket));
+    assert(yudi_gmu31_ticket_prepare(&req, &ticket, &res) ==
+           YUDI_GMU31_GATE_ERR_LOCAL);
+    assert(res.release_reason == YUDI_GMU_BLOCK_ABI);
+    assert(res.cm3_release_attempted == 0u);
+    assert(ticket.state == YUDI_GMU31_TICKET_FAILED_PRE_WRITE);
+    assert(g_start_stage31_calls == 0u);
+
+    /* All-clean injected inputs let the decision core return CALL; the Phase B
+     * owner_epoch gate still fails closed and start_stage31 stays at 0. */
+    local_setup(&lf, NULL);
+    yudi_gmu31_test_decision_set(1u, 1u, 0u);
+    memset(&ticket, 0, sizeof(ticket));
+    assert(yudi_gmu31_ticket_prepare(&req, &ticket, &res) ==
+           YUDI_GMU31_GATE_ERR_MAPPING);
+    assert(res.release_reason == YUDI_GMU_BLOCK_WRITERS);
+    assert(res.cm3_release_attempted == 0u && res.release_blocked == 1u);
+    assert(ticket.state == YUDI_GMU31_TICKET_FAILED_PRE_WRITE);
+    assert(g_start_stage31_calls == 0u);
+
+    /* Reset restores defaults: CALL then owner_epoch fail-closed, still 0. */
+    local_setup(&lf, NULL);
+    yudi_gmu31_test_decision_reset();
+    memset(&ticket, 0, sizeof(ticket));
+    assert(yudi_gmu31_ticket_prepare(&req, &ticket, &res) ==
+           YUDI_GMU31_GATE_ERR_MAPPING);
+    assert(res.release_reason == YUDI_GMU_BLOCK_WRITERS);
+    assert(res.cm3_release_attempted == 0u);
+    assert(ticket.state == YUDI_GMU31_TICKET_FAILED_PRE_WRITE);
+    assert(g_start_stage31_calls == 0u);
 }
 
 static void test_local_digest_and_bind_sequence(void)
@@ -1238,6 +1313,8 @@ int main(void)
                        test_gate_local_session_and_poison);
     failed += run_test("gate-clean-owner-epoch-ticket",
                        test_gate_clean_owner_epoch_and_ticket);
+    failed += run_test("gate-decision-core-inputs",
+                       test_gate_decision_core_inputs);
     failed += run_test("local-digest-bind-sequence",
                        test_local_digest_and_bind_sequence);
     if (failed) {
