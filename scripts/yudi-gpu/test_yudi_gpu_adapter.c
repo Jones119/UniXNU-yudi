@@ -60,13 +60,16 @@ static void adapter_recycle(YudiGpuAdapter *adapter)
 
 /* The host fake stands in for the platform backend.  Ring programming needs
  * mapped BOs, which the adapter itself refuses to produce, so this test binds
- * the fake operations directly; that is the documented platform-side path. */
-static const YudiGpuMemOps *setup_ring(YudiGpuBo *ring_bo, YudiGpuBo *fence_bo,
-                                       YudiGpuRing *ring, uint32_t rb_rptr)
+ * the fake operations directly; that is the documented platform-side path.
+ * The explicit backends let one test hold two independent live rings. */
+static const YudiGpuMemOps *setup_ring_with(FakeMem *m, FakeRegs *r,
+                                            YudiGpuBo *ring_bo,
+                                            YudiGpuBo *fence_bo,
+                                            YudiGpuRing *ring, uint32_t rb_rptr)
 {
     YudiGpuRingConfig config;
-    const YudiGpuMemOps *ops = fake_mem_init(&mem);
-    const YudiGpuRegOps *rops = fake_regs_init(&regs);
+    const YudiGpuMemOps *ops = fake_mem_init(m);
+    const YudiGpuRegOps *rops = fake_regs_init(r);
 
     ring_config(&config, rb_rptr);
     ring_recycle(ring);
@@ -88,6 +91,12 @@ static const YudiGpuMemOps *setup_ring(YudiGpuBo *ring_bo, YudiGpuBo *fence_bo,
     CHECK(yudi_gpu_ring_program(ring, rops, ring_bo, fence_bo, &config) ==
           YUDI_GPU_RING_OK);
     return ops;
+}
+
+static const YudiGpuMemOps *setup_ring(YudiGpuBo *ring_bo, YudiGpuBo *fence_bo,
+                                       YudiGpuRing *ring, uint32_t rb_rptr)
+{
+    return setup_ring_with(&mem, &regs, ring_bo, fence_bo, ring, rb_rptr);
 }
 
 static void adapter_init(YudiGpuAdapter *adapter, const YudiGpuMemOps *ops,
@@ -397,7 +406,7 @@ static void test_state_paths_clear_outputs(void)
 {
     YudiGpuAdapter adapter, fresh;
     YudiFence fence;
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     FakeClock clock;
     uint32_t observed = 0xdeadbeefu;
     uint32_t rptr = 0xdeadbeefu;
@@ -482,7 +491,7 @@ static void test_timeout_and_backend_failures(void)
     /* Register RPTR read failure poisons the ring and reports IO. */
     {
         YudiGpuBo ring_bo = {0}, fence_bo = {0};
-        YudiGpuRing ring;
+        YudiGpuRing ring = {0};
         const YudiGpuMemOps *ring_ops = setup_ring(&ring_bo, &fence_bo,
                                                    &ring, 0x806);
         CHECK(ring_ops != 0);
@@ -654,6 +663,65 @@ static void test_bypass_release_then_realloc(void)
     adapter_recycle(&adapter);
 }
 
+/* The refusal counter lives on the BO object, so a lease that was bypassed and
+ * reallocated on a different backend carries a map_refused this adapter never
+ * caused.  The audit may only attribute refusals to objects that are actually
+ * allocated on this adapter's backend. */
+static void test_public_map_refusal_backend_scope(void)
+{
+    YudiGpuAdapter adapter;
+    YudiGpuAdapterAudit audit;
+    YudiGpuBo bo = {0};
+    static FakeMem other;
+    const YudiGpuMemOps *ops = fake_mem_init(&mem);
+    const YudiGpuMemOps *other_ops;
+
+    memset(&bo, 0, sizeof(bo));
+    adapter_init(&adapter, ops, 0);
+    CHECK(yudi_gpu_adapter_alloc(&adapter, &bo, 4096) ==
+          YUDI_GPU_ADAPTER_OK);
+    /* Bypass the adapter, then reallocate the same object on another backend. */
+    CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_OK);
+    other_ops = fake_mem_init(&other);
+    CHECK(yudi_gpu_bo_alloc(&bo, other_ops, 4096, 0,
+                            YUDI_GPU_BO_READ | YUDI_GPU_BO_WRITE) ==
+          YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_bind_owner(&bo, YUDI_GPU_BO_OWNER_ADAPTER) ==
+          YUDI_GPU_BO_OK);
+    CHECK(yudi_gpu_bo_map(&bo, 0x10000000u) == YUDI_GPU_BO_STATE);
+    CHECK(bo.map_refused == 1);
+
+    /* The adapter blocked nothing here: the lease is not on its backend. */
+    CHECK(yudi_gpu_adapter_audit(&adapter, 0, &bo, 0, &audit) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(audit.public_map_refusals == 0);
+    CHECK(audit.owned_stale == 1 && audit.owned_tag_mismatch == 0);
+    CHECK(audit.owned_bos == 0);
+
+    /* A same-backend refusal is still attributed, so the new position does not
+     * simply drop every count. */
+    {
+        YudiGpuBo claimed = {0};
+        memset(&claimed, 0, sizeof(claimed));
+        CHECK(yudi_gpu_adapter_alloc(&adapter, &claimed, 4096) ==
+              YUDI_GPU_ADAPTER_OK);
+        CHECK(yudi_gpu_bo_map(&claimed, 0x20000000u) == YUDI_GPU_BO_STATE);
+        CHECK(claimed.map_refused == 1);
+        CHECK(yudi_gpu_adapter_audit(&adapter, 0, &claimed, 0, &audit) ==
+              YUDI_GPU_ADAPTER_OK);
+        CHECK(audit.public_map_refusals == 1);
+        CHECK(audit.owned_bos == 1);
+        CHECK(yudi_gpu_adapter_free(&adapter, &claimed) ==
+              YUDI_GPU_ADAPTER_OK);
+    }
+
+    /* adapter_free drops the cross-backend entry without a backend call. */
+    CHECK(yudi_gpu_adapter_free(&adapter, &bo) == YUDI_GPU_ADAPTER_STATE);
+    CHECK(bo.allocated && bo.map_refused == 1);
+    CHECK(yudi_gpu_bo_release(&bo) == YUDI_GPU_BO_OK);
+    adapter_recycle(&adapter);
+}
+
 static void test_map_unmap_blocked(void)
 {
     YudiGpuAdapter adapter;
@@ -758,7 +826,7 @@ static void test_shadow_rptr_blocked(void)
 {
     YudiGpuAdapter adapter;
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     uint32_t rptr = 0xffffffffu;
     unsigned invalidates;
     const YudiGpuMemOps *ops;
@@ -828,7 +896,7 @@ static void test_consumption_is_not_global_idle(void)
     YudiGpuAdapter adapter;
     YudiGpuAdapterAudit before, after;
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     FakeClock clock;
     uint32_t seq = 0;
     const YudiGpuMemOps *ops;
@@ -892,7 +960,7 @@ static void test_faulted_ring_is_not_reset_by_adapter(void)
     YudiGpuAdapter adapter;
     YudiGpuAdapterAudit audit;
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     uint32_t seq = 0;
     uint32_t rptr = 0;
     unsigned writes;
@@ -942,7 +1010,7 @@ static void test_audit_is_read_only(void)
     YudiGpuAdapter adapter;
     YudiGpuAdapterAudit first, second, empty;
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     YudiGpuAdapter fresh;
     uint32_t seq = 0;
     unsigned reads, writes, allocs, frees, maps, unmaps, caches;
@@ -1016,7 +1084,7 @@ static void test_adapter_idle_gate(void)
     YudiGpuAdapter adapter;
     YudiGpuAdapterAudit audit;
     YudiGpuBo ring_bo = {0}, fence_bo = {0};
-    YudiGpuRing ring;
+    YudiGpuRing ring = {0};
     FakeClock clock;
     uint32_t seq = 0;
     const YudiGpuMemOps *ops;
@@ -1029,6 +1097,8 @@ static void test_adapter_idle_gate(void)
           YUDI_GPU_RING_OK);
     *fake_bo_word(&fence_bo, 0) = ring.next;
     adapter_init(&adapter, ops, 0);
+    CHECK(yudi_gpu_adapter_bind_ring(&adapter, &ring) ==
+          YUDI_GPU_ADAPTER_OK);
     fake_clock_init(&clock, 1);
     CHECK(yudi_gpu_adapter_idle(&adapter, &ring, &clock.ops, 100) ==
           YUDI_GPU_ADAPTER_BLOCKED);
@@ -1040,11 +1110,14 @@ static void test_adapter_idle_gate(void)
     CHECK(yudi_gpu_adapter_audit(&adapter, &ring, 0, 0, &audit) ==
           YUDI_GPU_ADAPTER_OK);
     CHECK(audit.idle_blocked == 1 && audit.ring_idle_blocked == 0);
+    CHECK(audit.ring_bound == 1);
     CHECK(!audit.consumption_observed && !audit.global_idle);
 
     /* Capability without bound evidence: still blocked. */
     adapter_init(&adapter, ops,
                  YUDI_GPU_ADAPTER_CAP_DEVICE_TO_CPU_INVALIDATE);
+    CHECK(yudi_gpu_adapter_bind_ring(&adapter, &ring) ==
+          YUDI_GPU_ADAPTER_OK);
     CHECK(yudi_gpu_adapter_idle(&adapter, &ring, &clock.ops, 100) ==
           YUDI_GPU_ADAPTER_BLOCKED);
     CHECK(ring.inflight && adapter.idle_blocked == 1);
@@ -1074,6 +1147,8 @@ static void test_adapter_idle_gate(void)
           YUDI_GPU_RING_OK);
     regs.words[0x806] = ring.next;
     adapter_init(&adapter, ops, 0);
+    CHECK(yudi_gpu_adapter_bind_ring(&adapter, &ring) ==
+          YUDI_GPU_ADAPTER_OK);
     fake_clock_init(&clock, 1);
     CHECK(yudi_gpu_adapter_idle(&adapter, &ring, &clock.ops, 100) ==
           YUDI_GPU_ADAPTER_OK);
@@ -1096,6 +1171,8 @@ static void test_adapter_idle_gate(void)
     ops = setup_ring(&ring_bo, &fence_bo, &ring, 0x806);
     CHECK(ops != 0);
     adapter_init(&adapter, ops, 0);
+    CHECK(yudi_gpu_adapter_bind_ring(&adapter, &ring) ==
+          YUDI_GPU_ADAPTER_OK);
     CHECK(yudi_gpu_ring_live(&ring));
     {
         YudiGpuRing borrowed = ring;
@@ -1105,6 +1182,65 @@ static void test_adapter_idle_gate(void)
         CHECK(adapter.idle_blocked == 0);
     }
     adapter_recycle(&adapter);
+    ring_recycle(&ring);
+}
+
+/* Two independent live rings: only the one this adapter adopted may be polled.
+ * Before binding was recorded, the ring-liveness check accepted either ring, so
+ * a second programmed ring could be reported drained under this adapter. */
+static void test_adapter_idle_rejects_second_ring(void)
+{
+    static FakeMem mem2;
+    static FakeRegs regs2;
+    YudiGpuAdapter adapter;
+    YudiGpuAdapterAudit audit;
+    YudiGpuBo ring1_bo = {0}, fence1_bo = {0};
+    YudiGpuBo ring2_bo = {0}, fence2_bo = {0};
+    YudiGpuRing ring1 = {0}, ring2 = {0};
+    FakeClock clock;
+    const YudiGpuMemOps *ops1, *ops2;
+
+    ops1 = setup_ring_with(&mem, &regs, &ring1_bo, &fence1_bo, &ring1, 0x806);
+    ops2 = setup_ring_with(&mem2, &regs2, &ring2_bo, &fence2_bo, &ring2, 0x806);
+    CHECK(ops1 != 0 && ops2 != 0);
+    CHECK(yudi_gpu_ring_live(&ring1) && yudi_gpu_ring_live(&ring2));
+    CHECK(&ring1 != &ring2 && ring1.generation != ring2.generation);
+
+    /* Binding is a lifecycle operation, not a live-ring scan. */
+    adapter_init(&adapter, ops1, 0);
+    CHECK(yudi_gpu_adapter_bind_ring(&adapter, 0) ==
+          YUDI_GPU_ADAPTER_INVALID);
+    CHECK(yudi_gpu_adapter_bind_ring(&adapter, &ring1) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(adapter.ring == &ring1 &&
+          adapter.ring_generation == ring1.generation);
+
+    fake_clock_init(&clock, 1);
+    CHECK(yudi_gpu_adapter_idle(&adapter, &ring1, &clock.ops, 100) ==
+          YUDI_GPU_ADAPTER_OK);
+
+    /* The second ring is live, programmed and register-RPTR based, so the old
+     * liveness-only guard accepted it.  It must now be STATE and must not be
+     * counted as a blocked poll. */
+    CHECK(yudi_gpu_adapter_idle(&adapter, &ring2, &clock.ops, 100) ==
+          YUDI_GPU_ADAPTER_STATE);
+    CHECK(adapter.idle_blocked == 0);
+    CHECK(yudi_gpu_adapter_audit(&adapter, &ring2, 0, 0, &audit) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(audit.ring_present == 1 && audit.ring_bound == 0 &&
+          audit.ring_live == 1);
+    CHECK(audit.ring_submissions == 0);
+
+    /* No silent hand-off to the other ring, and no rebinding while one is set. */
+    CHECK(yudi_gpu_adapter_bind_ring(&adapter, &ring2) ==
+          YUDI_GPU_ADAPTER_STATE);
+    CHECK(adapter.ring == &ring1);
+    CHECK(yudi_gpu_adapter_bind_ring(&adapter, &ring1) ==
+          YUDI_GPU_ADAPTER_OK);
+
+    adapter_recycle(&adapter);
+    ring_recycle(&ring2);
+    ring_recycle(&ring1);
 }
 
 static void test_adapter_lifecycle_guard(void)
@@ -1202,6 +1338,7 @@ int main(void)
     test_free_rejects_foreign_and_copies();
     test_registry_self_heal();
     test_bypass_release_then_realloc();
+    test_public_map_refusal_backend_scope();
     test_audit_declared_capability();
     test_map_unmap_blocked();
     test_fence_cannot_fake_success();
@@ -1211,6 +1348,7 @@ int main(void)
     test_consumption_is_not_global_idle();
     test_faulted_ring_is_not_reset_by_adapter();
     test_adapter_idle_gate();
+    test_adapter_idle_rejects_second_ring();
     test_adapter_lifecycle_guard();
     test_audit_is_read_only();
     test_block_reasons();

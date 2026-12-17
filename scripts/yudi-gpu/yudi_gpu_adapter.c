@@ -283,6 +283,27 @@ int yudi_gpu_adapter_read_rptr(YudiGpuAdapter *adapter, YudiGpuRing *ring,
                                       : YUDI_GPU_ADAPTER_STATE;
 }
 
+int yudi_gpu_adapter_bind_ring(YudiGpuAdapter *adapter, const YudiGpuRing *ring)
+{
+    if (!adapter || !ring) return YUDI_GPU_ADAPTER_INVALID;
+    if (!adapter->initialized) return YUDI_GPU_ADAPTER_STATE;
+    /* A wiped or foreign ring carries no lifecycle this adapter can trust. */
+    if (!yudi_gpu_ring_live(ring) || !ring->programmed)
+        return YUDI_GPU_ADAPTER_STATE;
+    if (adapter->ring) {
+        if (adapter->ring == ring &&
+            adapter->ring_generation == ring->generation)
+            return YUDI_GPU_ADAPTER_OK;
+        /* Another ring lifecycle is already bound.  Accepting this one would
+         * make idle() report drain for a ring whose evidence this adapter does
+         * not hold. */
+        return YUDI_GPU_ADAPTER_STATE;
+    }
+    adapter->ring = ring;
+    adapter->ring_generation = ring->generation;
+    return YUDI_GPU_ADAPTER_OK;
+}
+
 int yudi_gpu_adapter_idle(YudiGpuAdapter *adapter, YudiGpuRing *ring,
                           const YudiFenceClock *clock, uint32_t timeout_us)
 {
@@ -290,9 +311,13 @@ int yudi_gpu_adapter_idle(YudiGpuAdapter *adapter, YudiGpuRing *ring,
 
     if (!adapter || !ring) return YUDI_GPU_ADAPTER_INVALID;
     if (!adapter->initialized) return YUDI_GPU_ADAPTER_STATE;
-    /* A wiped or foreign ring carries no lifecycle this adapter can trust: the
-     * ring module must have issued the generation the object carries. */
-    if (!yudi_gpu_ring_live(ring)) return YUDI_GPU_ADAPTER_STATE;
+    /* Ownership, not self-description: only the ring this adapter adopted may
+     * be polled, and a later lifecycle at the same address is a different
+     * owner.  Another live ring is refused even when it would pass the ring
+     * module's checks, because this adapter holds no evidence for it. */
+    if (!adapter->ring || adapter->ring != ring ||
+        adapter->ring_generation != ring->generation)
+        return YUDI_GPU_ADAPTER_STATE;
     if (!ring->programmed) return YUDI_GPU_ADAPTER_STATE;
     if (!ring->uses_register_rptr) {
         /* Both halves are required: a declared platform capability and the
@@ -347,11 +372,12 @@ static void audit_registry(const YudiGpuAdapter *adapter,
             ++out->owned_stale;
             continue;
         }
-        /* Every entry whose object still exists reports its refusals, even when
-         * the lease was bypassed, reallocated on another backend or retired:
-         * dropping them there would hide mapping attempts the adapter blocked. */
-        out->public_map_refusals += bo->map_refused;
         if (bo->allocated && bo->ops == adapter->mem) {
+            /* The refusal counter lives on the object, not on the backend it
+             * was refused for.  Counting it here means a lease reallocated on a
+             * different backend (whose public map was refused by a different
+             * owner) is not attributed to this adapter. */
+            out->public_map_refusals += bo->map_refused;
             if (bo->lease_tag != adapter->owned[i].lease_tag) {
                 ++out->owned_tag_mismatch;
                 continue;
@@ -397,6 +423,9 @@ int yudi_gpu_adapter_audit(const YudiGpuAdapter *adapter,
 
     if (ring) {
         out->ring_present = 1;
+        out->ring_bound = (adapter->ring == ring &&
+                           adapter->ring_generation == ring->generation) ? 1u
+                                                                        : 0u;
         out->ring_live = (ring->magic == YUDI_GPU_RING_MAGIC &&
                           ring->generation != 0) ? 1u : 0u;
         out->ring_programmed = ring->programmed ? 1u : 0u;

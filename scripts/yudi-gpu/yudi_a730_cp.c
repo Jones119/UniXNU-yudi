@@ -335,7 +335,11 @@ int yudi_a730_cp_reset(YudiA730Cp *cp, uint32_t generation)
         return YUDI_A730_CP_STATE;
     }
     /* The reset owner asserts that the CP is stopped and the ring restored;
-     * this performs no MMIO and touches nothing outside the object. */
+     * this performs no MMIO and touches nothing outside the object.  "Fresh"
+     * here means only the CP-side fields: the ring still records cp_touched
+     * and the ring/fence BOs still carry dma_active, which need a ring retire
+     * and a legal BO clear respectively.  This call is the only supported
+     * cleanup path; editing done/poisoned directly is out of contract. */
     zero_bytes(cp, sizeof(*cp));
     cp_live[slot].cp = 0;
     cp_live[slot].generation = 0;
