@@ -33,7 +33,7 @@
 
 - `drivers/DitingAdreno/submit/NativeAdrenoPublish.cpp:695-712`：AGX 外部方法 wrapper 在方法号为 BoImport（16）时，先检查输入/输出记录尺寸（697-698），再在连接存活且未关闭时调用核心 `importBo`，并把 `current_task()` 作为调用任务传入（704）；成功后才写回输出记录（710）。
 - `drivers/DitingAdreno/submit/NativeAdrenoPublish.cpp:729-749`：外部方法分派表为 BoImport 声明了记录尺寸（745），因此该 selector 可以到达上面的 wrapper 分支。
-- 同文件 `713` 的兜底路径才是 `runCore`；`537-713` 的 `runCore` 内部没有为 16 提供 task 导入实现。
+- 同文件 `713` 的兜底路径才是 `runCore`；`537-651` 的 `runCore` 内部没有为 16 提供 task 导入实现。
 
 这说明 diting 的“可导入”来自 **wrapper 的调用上下文与显式 `current_task()`**，不是核心 `dispatch` 自动具备的能力。
 
@@ -69,10 +69,10 @@ yudi 的固定源码不在本设备仓内；下表只引用本仓库既有报告
 
 | 维度 | yudi（21H461 / `Adreno740` ABI2） | diting（22H374 / ABI1） | 对本方案的影响 |
 | --- | --- | --- | --- |
-| OS 构建 | iPadOS 17.7.11 / 21H461（`porting.toml`、`21h461-iogpu-abi.md`） | iPadOS 18.7.10 / 22H374（`DitingMetalPlugin.mm` 的 guest 构建检查） | IOGPU/Metal/QuartzCore 元数据不可互用；21H461 需独立取证 |
+| OS 构建 | iPadOS 17.7.11 / 21H461（`porting.toml`、`21h461-iogpu-abi.md`） | iPadOS 18.7.10 / 22H374（`DitingMetalPlugin.mm:73-81` 的 guest 构建检查；`proprietary-files.txt:1` 的 OS 声明） | IOGPU/Metal/QuartzCore 元数据不可互用；21H461 需独立取证 |
 | Adreno wire ABI 版本 | ABI2（`run-results.txt` 的 `abi-layout`：`version=2`；`metal/patches/adreno-metal-yudi-a730.patch:720` 的 fake transport 测试断言 `NativeAdrenoAbiVersion == 2`） | ABI1（`NativeAdrenoABI.h:14`） | 不可直接移植 diting 的记录或方法编号 |
-| 方法枚举 | 1..18 连续：Query、BoAlloc、BoMap、BoFree、Submit、WaitFence、GetTimestamp、GetStatus、SetMetadata、GetMetadata、CreateQueue、CloseQueue、BoCpuMap、BoCpuUnmap、GetDeviceInfo(15)、BoImport(16)、SetPriority(17)、Note(18)（`check_abi_contract.py` 的 `NAMES`/`EXPECTED`） | 1..20：15 GetDeviceInfo、16 BoImport、17 SubmitBatch、18 SetPriority、19 SyncHostRange、20 SyncHostBatch（`NativeAdrenoABI.h:19-36`） | diting 的 17/18 不是 yudi 的 17/18；diting 的 SubmitBatch/SyncHost 记录与 yudi ABI2 不一一对应 |
-| 记录尺寸 | Params 24 B、DeviceInfo 64 B、Submit 3104 B（128 buffers）、Metadata 80 B（`run-results.txt`、`check_abi_contract.py`） | Params 24 B、DeviceInfo 64 B、Submit 416 B（16 buffers）、SubmitBatch 3104 B（128 buffers）、Metadata 80 B（`NativeAdrenoABI.h:178-190`） | 即使部分尺寸巧合一致，也不能据此复用 diting 的 Submit/扩展方法 |
+| 方法枚举 | 1..18 连续：Query、BoAlloc、BoMap、BoFree、Submit、WaitFence、GetTimestamp、GetStatus、SetMetadata、GetMetadata、CreateQueue、CloseQueue、BoCpuMap、BoCpuUnmap、GetDeviceInfo(15)、BoImport(16)、SetPriority(17)、Note(18)（`check_abi_contract.py` 的 `NAMES`/`EXPECTED`） | 1..20：15 GetDeviceInfo、16 BoImport、17 SubmitBatch、18 SetPriority、19 SyncHostRange、20 SyncHostBatch（`NativeAdrenoABI.h:18-37`，Query=1 在 `18`、SyncHostBatch=20 在 `37`） | diting 的 17/18 不是 yudi 的 17/18；diting 的 SubmitBatch/SyncHost 记录与 yudi ABI2 不一一对应 |
+| 记录尺寸 | Params 24 B、DeviceInfo 64 B、Submit 3104 B（128 buffers）、Metadata 80 B（`run-results.txt`、`check_abi_contract.py`） | Params 24 B、DeviceInfo 64 B、Submit 416 B（16 buffers）、SubmitBatch 3104 B（128 buffers）、Metadata 80 B（`NativeAdrenoABI.h:182-200`，Metadata 断言在 `196`） | 即使部分尺寸巧合一致，也不能据此复用 diting 的 Submit/扩展方法 |
 | Query 实现 | 核心 `query()` 每次无条件置 `NativeAdrenoParamsHostImport`（`missing-selectors-structures.md` §3.5.2；`NativeAdrenoUserClient.cpp:204-213`） | 同样在 `NativeAdrenoUserClient.cpp:174-183` 无条件置位（`181`） | 两者都有同一类矛盾；diting 不是修复范例 |
 | 核心 dispatch 16 | `NativeAdrenoUserClient::dispatch` 显式返回 `kIOReturnUnsupported`（`missing-selectors-structures.md` §3.5.1；`NativeAdrenoUserClient.cpp:570-571,595-597`） | 同 `NativeAdrenoUserClient.cpp:629-631` | 核心层都不能把 size 表存在当成支持 |
 | AGX wrapper 16 | `NativeAdrenoPublish.cpp:1089-1106,1144-1158` 在 `runTimed` 特判并调用 `core_->importBo(request,current_task(),reply)`；Publish 表 18 项（`run-results.txt`） | `NativeAdrenoPublish.cpp:695-712`，表 20 项（`745`） | yudi 可以沿用“wrapper 持 task 导入”的语义模式，但必须按 ABI2 的 18 项表与记录尺寸实现和验证 |
@@ -80,7 +80,7 @@ yudi 的固定源码不在本设备仓内；下表只引用本仓库既有报告
 | 独立 service/client | `NativeAdrenoGpuClient` 外部表只有 1..14，15/16 在范围检查处拒绝；Query 仍由同一核心 `query()` 无条件置位（`missing-selectors-structures.md` §3.5.1） | `NativeAdrenoService.cpp:595-618`，表 14 项，`615` 拒绝超范围；`action` 调 `core_->dispatch`（`591-593`） | 独立 client 有 `task_` 字段（yudi 报告记录 `NativeAdrenoService.cpp:557-581`；diting `561-567`）但未用于导入；不能只改 flag |
 | hostsim | `tests/hostsim/host_gpu_service.cpp:141-151` 在 `client.dispatch` 前特判 16 并调 `importBo`，与 AGX wrapper 类似；不是直连路径证据 | 不涉及 | hostsim 需显式选择“模拟支持入口/不支持入口”两组 Query profile |
 | Turnip 消费 | Query 后以 `NativeAdrenoParamsHostImport` 决定 `has_host_import`，进而控制 `EXT_external_memory_host`/`darwin_bo_init_host`（`missing-selectors-structures.md` §3.5.2） | diting 的消费链不在本方案吸收范围 | 标志必须按入口如实回答；不得把 `has_host_import` 当成 IOSurface/呈现已验证 |
-| IOGPU/Metal ABI | IOGPU provider 736 B/215 项、user client 304 B/189 项、start 槽 86、shared descriptor 槽 170、device factory 槽 189、首个必需回调槽 195（`21h461-iogpu-abi.md`，E1/E2 metadata-only） | `_MTLDevice` 528 B（20G81）或 600 B（22H374）；`DitingMetalAbi.h:8-36`；`DitingMetalPlugin.mm` 针对 22H374/20G81 | yudi 的 21H461 `_MTLDevice` 尺寸/selector 未固定，必须另取证据；不得用 600/528 或 22H374 插件结构 |
+| IOGPU/Metal ABI | IOGPU provider 736 B/215 项、user client 304 B/189 项、start 槽 86、shared descriptor 槽 170、device factory 槽 189、首个必需回调槽 195（`21h461-iogpu-abi.md`，E1/E2 metadata-only） | `_MTLDevice` 528 B（20G81）或 600 B（22H374）；`DitingMetalAbi.h:8-36`；`DitingMetalPlugin.mm:73-81,96-103` 针对 22H374/20G81 | yudi 的 21H461 `_MTLDevice` 尺寸/selector 未固定，必须另取证据；不得用 600/528 或 22H374 插件结构 |
 
 ### 2.1 yudi 当前能力缺口（已有报告结论）
 
@@ -224,11 +224,11 @@ yudi 的固定源码不在本设备仓内；下表只引用本仓库既有报告
 
 | 禁止项 | diting 事实/位置 | 原因与 yudi 做法 |
 | --- | --- | --- |
-| 22H374 ABI 与 guest 构建假设 | `drivers/DitingMetal/DitingMetalAbi.h:8-36`；`DitingMetalPlugin.mm:74-100` 检查 guest 构建并区分 22H374/20G81 | yudi 是 17.7.11/21H461；OS 版本、Metal/QuartzCore 元数据和 IOGPU 类布局不同，必须用 21H461 证据 |
+| 22H374 ABI 与 guest 构建假设 | `drivers/DitingMetal/DitingMetalAbi.h:8-36`；`DitingMetalPlugin.mm:73-81,96-103` 检查 guest 构建并区分 22H374/20G81 | yudi 是 17.7.11/21H461；OS 版本、Metal/QuartzCore 元数据和 IOGPU 类布局不同，必须用 21H461 证据 |
 | `_MTLDevice` 600 B（或 528 B）实例尺寸/私有布局 | `DitingMetalAbi.h:9-17` | 这是 diting 目标 OS 的元数据；yudi 的 21H461 `_MTLDevice` 尺寸与 selector 尚未固定，不得套用，也不得写私有父类 ivar |
-| `DitingMetalPlugin` 结构 | `drivers/DitingMetal/DitingMetalPlugin.mm:22-100` 的 `DitingAdrenoMetalDevice` 子类、自定义诊断 sysctl、`DitingAdrenoCPReady`/`DitingMetal22H374Enabled` 属性与 bundle 发现流程 | 这是 diting 的插件/属性/诊断设计，不是 yudi 的 21H461 发现契约；yudi 的插件名、principal class、`initWithAcceleratorPort:` 与属性需按 21H461 重新取证 |
+| `DitingMetalPlugin` 结构 | `drivers/DitingMetal/DitingMetalPlugin.mm:22-26,37-44,96-103,126-266,296-308` 的 `DitingAdrenoMetalDevice` 子类、自定义诊断 sysctl、`DitingAdrenoCPReady`/`DitingMetal22H374Enabled` 属性与 bundle 发现流程 | 这是 diting 的插件/属性/诊断设计，不是 yudi 的 21H461 发现契约；yudi 的插件名、principal class、`initWithAcceleratorPort:` 与属性需按 21H461 重新取证 |
 | QuartzCore18 偏移与 22H374 前端 SPI | `drivers/DitingMetal/DitingQuartzCore18.h:1-50`；`DitingMetal/PrimeShaders.h`；`NativeBridgeMetalFrontend.mm` 中的 22H374 条件分支 | 属于 diting 的 18.x/22H374 用户态兼容层，不能当 yudi 21H461 的 ABI 或硬件证据 |
-| diting 的 ABI1 方法号/记录/flags | `NativeAdrenoABI.h:14-36,178-190`：17 SubmitBatch、18 SetPriority、19/20 SyncHost*；Submit 416 B | yudi ABI2 是 1..18（17 SetPriority、18 Note）、Submit 3104 B；照搬会导致方法号/记录尺寸/能力位错位 |
+| diting 的 ABI1 方法号/记录/flags | `NativeAdrenoABI.h:18-37,182-200`：17 SubmitBatch、18 SetPriority、19/20 SyncHost*；Submit 416 B | yudi ABI2 是 1..18（17 SetPriority、18 Note）、Submit 3104 B；照搬会导致方法号/记录尺寸/能力位错位 |
 | diting 的平台窗口/客户端槽/固件路径/诊断统计 | `DitingAdrenoClient.cpp:14-33` 等 diting 专属窗口布局、槽位与后端；`NativeAdrenoPublish.cpp` 的 diting 专属诊断与策略 | 属于 diting 板级/产品策略，不是 yudi FDT/固件/板级证据；yudi 需按自己的 FDT、固件哈希与证据实现 |
 | 把 diting 的 Query 无条件置位当正确实现 | `NativeAdrenoUserClient.cpp:174-183,629-631`；`NativeAdrenoService.cpp:595-618`；`NativeAdrenoPublish.cpp:217-246` | 这是本方案要修复的矛盾；只能吸收 wrapper 持 task 导入的模式，不能复制其能力声明 |
 | 复制 diting 源码或注释 | 上游固定提交 `8451e9de...` | 任务要求禁止复制源码或注释；本文只以行为概括与文件行号引用 |
@@ -268,14 +268,14 @@ yudi 的固定源码不在本设备仓内；下表只引用本仓库既有报告
 ## 10. 引用
 
 - diting 上游固定提交：`nagatoquin33/UniXNU-diting@8451e9de61c5eb6144bcb888609bff5a5efc34d6`
-  - `drivers/DitingAdreno/submit/NativeAdrenoPublish.cpp:217-246,537-713,729-749`
+  - `drivers/DitingAdreno/submit/NativeAdrenoPublish.cpp:217-246,537-651,713,729-749`
   - `drivers/DitingAdreno/submit/NativeAdrenoUserClient.h:113-115`
   - `drivers/DitingAdreno/submit/NativeAdrenoUserClient.cpp:174-183,244-276,615-631`
   - `drivers/DitingAdreno/submit/NativeAdrenoService.cpp:555-631`
   - `drivers/DitingAdreno/DitingAdrenoClient.cpp:195-207`
-  - `drivers/DitingAdreno/submit/NativeAdrenoABI.h:14-36,178-190`
+  - `drivers/DitingAdreno/submit/NativeAdrenoABI.h:18-37,182-200`
   - `drivers/DitingMetal/DitingMetalAbi.h:8-36`
-  - `drivers/DitingMetal/DitingMetalPlugin.mm:22-100`
+  - `drivers/DitingMetal/DitingMetalPlugin.mm:22-26,37-44,96-103,126-266,296-308`
   - `drivers/DitingMetal/DitingQuartzCore18.h:1-50`
 - yudi 仓库内既有报告与检查：
   - `metal/reports/21h461-iogpu-abi.md`

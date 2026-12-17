@@ -1,0 +1,134 @@
+diff --git a/NativeAdrenoABI.h b/NativeAdrenoABI.h
+index 48d7280..3df8bfc 100644
+--- a/NativeAdrenoABI.h
++++ b/NativeAdrenoABI.h
+@@ -37,11 +37,11 @@ struct NativeAdrenoAbiParams {
+     uint32_t abi_version;
+     uint32_t input_bits;          /* GPU VA bits below 2^input_bits */
+     uint32_t output_bits;         /* physical address bits */
+-    uint32_t flags;               /* NativeAdrenoParamsHostImport or zero */
++    uint32_t flags;               /* capability bits of this external-method connection */
+     uint64_t max_bo_bytes;
+ };
+ enum {
+-    NativeAdrenoParamsHostImport = 1,  /* BoImport pins the caller's own pages (an IOSurface's) as a BO */
++    NativeAdrenoParamsHostImport = 1,  /* this connection can BoImport the calling task's own pages (task-bearing wrapper only; core, mailbox and direct service clear it) */
+     NativeAdrenoParamsOwnedCoherent = 2, /* BOs are cacheable for the CPU and mapped write-back inner-shareable for the GPU (IO coherence): map them with the default cache mode, not write-combined */
+     NativeAdrenoParamsMemoryPressure = 4   /* now: the system could not give the last user BO its memory; give cached BOs back */
+ };
+diff --git a/NativeAdrenoPublish.cpp b/NativeAdrenoPublish.cpp
+index 1e9e1ea..1fbe915 100644
+--- a/NativeAdrenoPublish.cpp
++++ b/NativeAdrenoPublish.cpp
+@@ -1095,7 +1095,9 @@ IOReturn AGXDeviceUserClient::runTimed(uint32_t method,const void *input,size_t
+         NativeAdrenoAbiBoAllocReply reply{};
+         native_adreno_metal_diag.inflight=method+1;
+         lockTimed(lockWait);
+-        const IOReturn status=live_?core_->importBo(&request,current_task(),&reply):kIOReturnNotReady;
++        void *task=current_task();
++        const bool capable=live_ && !handoffOnly_ && !kernel_ && core_;
++        const IOReturn status=!capable?kIOReturnNotReady:task?core_->importBo(&request,task,&reply):kIOReturnBadArgument;
+         unlockTimed(lockWait);
+         native_adreno_metal_diag.inflight=0;
+         native_adreno_metal_diag.calls=native_adreno_metal_diag.calls+1;
+@@ -1104,7 +1106,14 @@ IOReturn AGXDeviceUserClient::runTimed(uint32_t method,const void *input,size_t
+         if(!status)memcpy(output,&reply,sizeof(reply));
+         return status;
+     }
+-    return runCore(this,method,input,input_size,output,output_size,lockWait);
++    const IOReturn status=runCore(this,method,input,input_size,output,output_size,lockWait);
++    if(!status && method==NativeAdrenoMethodQuery && output && output_size==sizeof(NativeAdrenoAbiParams)) {
++        lockTimed(lockWait);
++        const bool capable=live_ && !handoffOnly_ && !kernel_ && core_ && current_task();
++        unlockTimed(lockWait);
++        if(capable)static_cast<NativeAdrenoAbiParams *>(output)->flags|=NativeAdrenoParamsHostImport;
++    }
++    return status;
+ }
+ IOReturn AGXDeviceUserClient::action(OSObject *target,void *,IOExternalMethodArguments *arguments)
+ {
+diff --git a/NativeAdrenoUserClient.cpp b/NativeAdrenoUserClient.cpp
+index 88f98c7..3cff384 100644
+--- a/NativeAdrenoUserClient.cpp
++++ b/NativeAdrenoUserClient.cpp
+@@ -208,7 +208,8 @@ IOReturn NativeAdrenoUserClient::query(NativeAdrenoAbiParams *params)
+     if(!open_)return kIOReturnNotReady;
+     params->abi_version=NativeAdrenoAbiVersion;
+     params->input_bits=input_bits_;params->output_bits=output_bits_;
+-    params->flags=NativeAdrenoParamsHostImport|(ownedCoherent()?NativeAdrenoParamsOwnedCoherent:0u)|
++    /* Core has no task or entry context: HostImport is answered by the task-bearing wrapper that owns BoImport. */
++    params->flags=(ownedCoherent()?NativeAdrenoParamsOwnedCoherent:0u)|
+         (NativeAdrenoMemory::memoryPressure()?NativeAdrenoParamsMemoryPressure:0u);params->max_bo_bytes=maxBoBytes();
+     return kIOReturnSuccess;
+ }
+diff --git a/NativeAdrenoUserClient.h b/NativeAdrenoUserClient.h
+index 9ef8b8c..013dcfc 100644
+--- a/NativeAdrenoUserClient.h
++++ b/NativeAdrenoUserClient.h
+@@ -113,6 +113,8 @@ public:
+     NativeAdrenoMemory *memoryForToken(uint32_t token);
+     /* CPU mappings of the BO of this token that BoCpuMap handed out and BoCpuUnmap has not given back; 0 for no such BO. */
+     uint32_t mappingLeases(uint32_t token) const;
++    /* Core capability flags only: HostImport stays clear here because this object has no entry or task context;
++     * the task-bearing IOKit wrapper sets it on a successful Query reply. */
+     IOReturn query(NativeAdrenoAbiParams *);
+     IOReturn allocBo(const NativeAdrenoAbiBoAlloc *,NativeAdrenoAbiBoAllocReply *);
+     /* BoAlloc's system pages prepared before the driver's lock (NativeAdrenoMemory::prepareSystem), offered to the next allocBo under the
+diff --git a/tests/hostsim/host_gpu_service.cpp b/tests/hostsim/host_gpu_service.cpp
+index d275437..40a82f2 100644
+--- a/tests/hostsim/host_gpu_service.cpp
++++ b/tests/hostsim/host_gpu_service.cpp
+@@ -138,8 +138,12 @@ int host_gpu_call(uint32_t method,const void *in,size_t in_size,void *out,size_t
+     if(!opened)return kIOReturnNotReady;
+     if(method<32)++calls[method];
+     if(method<32 && faultRemaining[method]){--faultRemaining[method];return faultStatus[method];}
++    /* Explicit entry profiles: default models the task-bearing AGX-like wrapper; HOSTSIM_HOST_IMPORT=0 models the core/direct
++     * entry whose Query clears HostImport and whose selector 16 stays rejected. */
++    const char *importProfile=std::getenv("HOSTSIM_HOST_IMPORT");
++    const bool hostImport=!importProfile || std::strcmp(importProfile,"0")!=0;
+     /* As the IOKit wrapper does (NativeAdrenoPublish.cpp): an import is the calling task's pages, here a stand-in task. */
+-    if(method==NativeAdrenoMethodBoImport) {
++    if(method==NativeAdrenoMethodBoImport && hostImport) {
+         if(!in || in_size!=sizeof(NativeAdrenoAbiBoImport) || !out || out_size!=sizeof(NativeAdrenoAbiBoAllocReply))return kIOReturnBadArgument;
+         NativeAdrenoAbiBoImport request{};std::memcpy(&request,in,sizeof(request));
+         NativeAdrenoAbiBoAllocReply reply{};
+@@ -148,6 +152,8 @@ int host_gpu_call(uint32_t method,const void *in,size_t in_size,void *out,size_t
+         return translate(status);
+     }
+     const IOReturn status=client.dispatch(method,in,in_size,out,out_size,&clock_);
++    if(!status && method==NativeAdrenoMethodQuery && hostImport && out && out_size==sizeof(NativeAdrenoAbiParams))
++        static_cast<NativeAdrenoAbiParams *>(out)->flags|=NativeAdrenoParamsHostImport;
+     if(!status && method<32)++successes[method];
+     if(!status && method==NativeAdrenoMethodBoMap && in)
+         lastMapIova=static_cast<const NativeAdrenoAbiBoMap *>(in)->iova;
+diff --git a/tests/test_userclient.cpp b/tests/test_userclient.cpp
+index bff4d38..74c7b5c 100644
+--- a/tests/test_userclient.cpp
++++ b/tests/test_userclient.cpp
+@@ -162,6 +162,7 @@ int main()
+         fixture.gpu_role=6;
+         NativeAdrenoAbiParams params{};
+         CHECK(p.client.query(&params)==kIOReturnSuccess && params.abi_version==NativeAdrenoAbiVersion);
++        CHECK(!(params.flags&NativeAdrenoParamsHostImport));   /* core has no task/entry context; the wrapper answers HostImport */
+         CHECK(params.input_bits==32 && params.output_bits==40);
+         CHECK(params.max_bo_bytes==(UINT64_C(1)<<32));   /* the GPU address window: the whole 32-bit input range here */
+         NativeAdrenoAbiTimestamp no_timer{};
+@@ -239,12 +240,15 @@ int main()
+         CHECK(p.client.liveObjects()==0 && !p.client.mapped(allocated.handle));
+         CHECK(p.client.close()==kIOReturnSuccess);
+     }
+-    /* Host import: a caller's pages become a BO with scattered spans, map into the GPU, refuse a CPU-map token and the task-less
+-     * dispatch path, and unpin on free. */
++    /* Host import: core Query stays clear (no entry/task), while a caller's pages become a BO with scattered spans, map into the GPU,
++     * refuse a CPU-map token and the task-less dispatch path, and unpin on free. */
+     {
+         Path p;CHECK(exposed(p)==kIOReturnSuccess);
+         NativeAdrenoAbiParams params{};
+-        CHECK(p.client.query(&params)==kIOReturnSuccess && (params.flags&NativeAdrenoParamsHostImport));
++        CHECK(p.client.query(&params)==kIOReturnSuccess && !(params.flags&NativeAdrenoParamsHostImport));
++        NativeAdrenoAbiParams dispatched{};
++        CHECK(p.client.dispatch(NativeAdrenoMethodQuery,nullptr,0,&dispatched,sizeof(dispatched),&ringclock)==kIOReturnSuccess);
++        CHECK(!(dispatched.flags&NativeAdrenoParamsHostImport));
+         void *task=reinterpret_cast<void *>(0x77);
+         NativeAdrenoAbiBoAllocReply imported{};
+         NativeAdrenoAbiBoImport bad{0x10000001,8192};
