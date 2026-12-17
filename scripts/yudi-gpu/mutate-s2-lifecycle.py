@@ -161,6 +161,35 @@ MUTATIONS = [
         "        return YUDI_GPU_ADAPTER_STATE;\n",
         "    if (0)\n        return YUDI_GPU_ADAPTER_STATE;\n",
     ),
+    (
+        "M15",
+        "CP capacity: slot_free always returns slot 0",
+        "yudi_a730_cp.c",
+        "    for (unsigned i = 0; i < YUDI_A730_CP_MAX_LIVE; ++i)\n"
+        "        if (!cp_live[i].cp) return (int)i;\n"
+        "    return -1;\n",
+        "    for (unsigned i = 0; i < YUDI_A730_CP_MAX_LIVE; ++i)\n"
+        "        if (!cp_live[i].cp) return 0;\n"
+        "    return -1;\n",
+    ),
+    (
+        "M16",
+        "CP capacity: live table grows past 32 slots",
+        "yudi_a730_cp.c",
+        "#define YUDI_A730_CP_MAX_LIVE 32u\n",
+        "#define YUDI_A730_CP_MAX_LIVE 64u\n",
+    ),
+    (
+        "M17",
+        "CP capacity: reset does not release the live slot",
+        "yudi_a730_cp.c",
+        "    zero_bytes(cp, sizeof(*cp));\n"
+        "    cp_live[slot].cp = 0;\n"
+        "    cp_live[slot].generation = 0;\n"
+        "    return YUDI_A730_CP_OK;\n",
+        "    zero_bytes(cp, sizeof(*cp));\n"
+        "    return YUDI_A730_CP_OK;\n",
+    ),
 ]
 
 
