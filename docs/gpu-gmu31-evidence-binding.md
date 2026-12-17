@@ -209,3 +209,25 @@ mutation 结果（14/14 被捕获，均在 `/tmp` 副本上做，未入库）：
 | N3 | §2.2 `ddr` 清单漏写 `completed>submitted→FAILED` | 补上（代码在上一轮已按 `FAILED` 处理） | 文档与 `test_commit_count_inconsistency` 一致 |
 
 第二轮 mutation：在原有 14 项上增加「`read_sequence` 退回 `uint32_t`」与「删除 boot digest 比较」两项，共 16/16 被捕获。
+
+## 9. 阶段 B 边界（2026-12-18，S1；S4 复核后合并修订）
+
+- 本轮 A 项仅修 `yudi_hfi_contract.*` 的 4 个 HFI minor 与 `yudi_hfi.c` 外层 ACK
+  sequence 校验；未改 `yudi_gmu.c/.h`、`yudi_gmu_evidence_source.*`、
+  `yudi_gmu_log31.*`、`yudi_gmu_platform.*` 和既有补丁语义。
+- gate 与 `test_yudi_gmu31_gate.c` 以 S0 分支 `8584a4ea…` 为准（普通 merge 合入）：
+  32 槽完整 ticket identity、独立 collector magic/version、`owner_epoch`
+  fail-closed、13 个链接真实 ICC 的测试；`run-gmu-tests.sh` 已删除重复 gate 编译，
+  gate 测试统一在 `run-icc-release-tests.sh` 运行。
+- 仅移植 v7 必需且 S0 缺少的 S1 能力：digest 一致性重算、bind 时严格序列校验、
+  IL 错误/lease 字段映射、`yudi_gmu31_decide_release` decision core 调用。
+  `owner_epoch` fail-closed 仍位于这些调用之前，Phase B 无成功释放路径，
+  `start_stage31` 由测试断言 0 次；S1 的 8 槽 ticket、tag-digest、stub ICC 测试与
+  `g_low_calls==1` 成功路径已删除。
+- `yudi_irs_release_ready()` 生产路径仍恒 0；`stage31_release_eligible` 保持 0。
+  v7 owner_epoch 字段当前 ICC binding 尚无对应字段，gate 不伪造该字段，留待 S0
+  落字段后闭合。
+- XNU 侧仅增加 `patches/xnu-ipados18/` 可审阅补丁（weak 入口、平台初始化后
+  boot-arg opt-in、stage31→32 顺序、失败 retained），未加入 `board.toml` 活动
+  series；详见 `docs/gpu-stageb-xnu-wiring.md`。
+- 所有验证仍是 host/离线/arm64 对象检查；没有真机构建、刷机、启动或硬件证据。

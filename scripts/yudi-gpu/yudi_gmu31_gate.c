@@ -7,6 +7,7 @@
  * stage gate is changed.
  */
 #include "yudi_gmu31_gate.h"
+#include "yudi_gmu31_xnu.h"
 
 #include <stddef.h>
 
@@ -250,16 +251,28 @@ int yudi_gmu31_local_collector_init(YudiGmu31LocalCollector *collector)
     return YUDI_GES_OK;
 }
 
-static int local_binding_check(const YudiGmu31LocalCollector *collector,
-                               const YudiGmu31LocalBinding *binding)
+static uint64_t local_stable_digest_from_parts(uint32_t direct_valid_mask,
+                                               uint32_t firmware_valid,
+                                               uint32_t memory_valid,
+                                               uint64_t direct_digest,
+                                               uint64_t firmware_digest,
+                                               uint64_t memory_digest)
 {
-    if (!binding) return YUDI_GES_ERR_INPUT;
-    if (binding->magic != YUDI_GMU31_LOCAL_BINDING_MAGIC ||
-        binding->version != YUDI_GMU31_LOCAL_BINDING_VERSION ||
-        binding->state != 1u)
-        return YUDI_GES_ERR_DIGEST;
-    if (binding->source_mask != YUDI_GMU31_LOCAL_SRC_ALL)
-        return YUDI_GES_ERR_DIGEST;
+    GateFnv f;
+    fnv_init(&f);
+    fnv_u32(&f, direct_valid_mask);
+    fnv_u32(&f, firmware_valid);
+    fnv_u32(&f, memory_valid);
+    fnv_u64(&f, direct_digest);
+    fnv_u64(&f, firmware_digest);
+    fnv_u64(&f, memory_digest);
+    return f.value;
+}
+
+/* Recompute the binding's aggregate digests without invoking a provider. */
+static int local_digests_consistent(const YudiGmu31LocalBinding *binding)
+{
+    uint64_t expected;
     if (!binding->stable_digest || !binding->direct_digest ||
         !binding->firmware_digest || !binding->memory_digest ||
         !binding->local_receipt)
@@ -267,9 +280,43 @@ static int local_binding_check(const YudiGmu31LocalCollector *collector,
     if (binding->local_receipt !=
         local_receipt_value(binding->stable_digest, binding->source_mask))
         return YUDI_GES_ERR_DIGEST;
+    /* A full bind always reads all four DIRECT kinds plus firmware/memory. */
+    expected = local_stable_digest_from_parts(
+        0xfu, 1u, 1u, binding->direct_digest, binding->firmware_digest,
+        binding->memory_digest);
+    if (expected != binding->stable_digest) return YUDI_GES_ERR_DIGEST;
+    return YUDI_GES_OK;
+}
+
+static int local_binding_check(const YudiGmu31LocalCollector *collector,
+                               const YudiGmu31LocalBinding *binding)
+{
+    int rc;
+    if (!binding) return YUDI_GES_ERR_INPUT;
+    if (binding->magic != YUDI_GMU31_LOCAL_BINDING_MAGIC ||
+        binding->version != YUDI_GMU31_LOCAL_BINDING_VERSION ||
+        binding->state != 1u)
+        return YUDI_GES_ERR_DIGEST;
+    if (binding->source_mask != YUDI_GMU31_LOCAL_SRC_ALL)
+        return YUDI_GES_ERR_DIGEST;
+    rc = local_digests_consistent(binding);
+    if (rc != YUDI_GES_OK) return rc;
     if (!collector || !local_collector_valid(collector))
         return YUDI_GES_ERR_INPUT;
     if (collector->poisoned) return YUDI_GES_ERR_POISONED;
+    return YUDI_GES_OK;
+}
+
+static int local_validate_batch_sequences(const YudiGmuLocalRawEvidence *raw,
+                                          uint64_t floor)
+{
+    uint64_t previous = floor;
+    for (unsigned i = 0; i < YUDI_GES_DIRECT_COUNT; ++i) {
+        uint64_t sequence = raw->direct[i].read_sequence;
+        if (sequence <= floor || sequence <= previous)
+            return YUDI_GES_ERR_SEQUENCE;
+        previous = sequence;
+    }
     return YUDI_GES_OK;
 }
 
@@ -295,12 +342,12 @@ int yudi_gmu31_local_bind(YudiGmu31LocalCollector *collector,
     rc = local_read_raw(collector, sources, &raw);
     if (rc != YUDI_GES_OK) return rc;
 
-    for (unsigned i = 0; i < YUDI_GES_DIRECT_COUNT; ++i) {
-        if (raw.direct_valid_mask & (1u << i)) {
-            if (raw.direct[i].read_sequence > baseline)
-                baseline = raw.direct[i].read_sequence;
-        }
+    rc = local_validate_batch_sequences(&raw, collector->last_local_sequence);
+    if (rc != YUDI_GES_OK) {
+        local_poison(collector, rc);
+        return rc;
     }
+    baseline = raw.direct[YUDI_GES_DIRECT_COUNT - 1u].read_sequence;
     if (!baseline) {
         local_poison(collector, YUDI_GES_ERR_WILDCARD);
         return YUDI_GES_ERR_WILDCARD;
@@ -584,6 +631,55 @@ static int map_irs_error(int rc, uint32_t *reason)
     }
 }
 
+static int map_il_or_irs_error(int rc, uint32_t *reason)
+{
+    if (rc <= YUDI_IRS_ERR_INPUT && rc >= YUDI_IRS_ERR_RETAINED)
+        return map_irs_error(rc, reason);
+    switch (rc) {
+    case YUDI_IL_OK:
+        *reason = YUDI_GMU_BLOCK_NONE;
+        return YUDI_GMU31_GATE_OK;
+    case YUDI_IL_ERR_INPUT:
+        *reason = YUDI_GMU_BLOCK_ABI;
+        return YUDI_GMU31_GATE_ERR_ICC_SEAL;
+    case YUDI_IL_ERR_SESSION:
+        *reason = YUDI_GMU_BLOCK_SESSION;
+        return YUDI_GMU31_GATE_ERR_ICC_SEAL;
+    case YUDI_IL_ERR_STALE_SEQUENCE:
+    case YUDI_IL_ERR_GENERATION:
+    case YUDI_IL_ERR_TOPOLOGY:
+    case YUDI_IL_ERR_HARDWARE_GENERATION:
+        *reason = YUDI_GMU_BLOCK_GENERATION;
+        return YUDI_GMU31_GATE_ERR_MAPPING;
+    case YUDI_IL_ERR_COMMAND_MISMATCH:
+    case YUDI_IL_ERR_TRANSACTION:
+        *reason = YUDI_GMU_BLOCK_ABI;
+        return YUDI_GMU31_GATE_ERR_ICC_SEAL;
+    case YUDI_IL_ERR_RUNTIME_TCS_RETAINED:
+        *reason = YUDI_GMU_BLOCK_TRANSPORT;
+        return YUDI_GMU31_GATE_ERR_BLOCKED;
+    case YUDI_IL_ERR_LEASE:
+    case YUDI_IL_ERR_LEASE_CONFLICT:
+    case YUDI_IL_ERR_LOCK:
+    case YUDI_IL_ERR_UNKNOWN_WRITER:
+    case YUDI_IL_ERR_SAME_DRV_UNREGISTERED:
+    case YUDI_IL_ERR_RUNTIME_UNINITIALIZED:
+    case YUDI_IL_ERR_RUNTIME_DOMAIN:
+    case YUDI_IL_ERR_RUNTIME_NESTED:
+    case YUDI_IL_ERR_RUNTIME_OWNER:
+    case YUDI_IL_ERR_RUNTIME_RELEASE:
+    case YUDI_IL_ERR_PURPOSE:
+        *reason = YUDI_GMU_BLOCK_WRITERS;
+        return YUDI_GMU31_GATE_ERR_ICC_NOT_READY;
+    case YUDI_IL_ERR_UNSUPPORTED_TRANSPORT:
+        *reason = YUDI_GMU_BLOCK_TRANSPORT;
+        return YUDI_GMU31_GATE_ERR_ICC_NOT_READY;
+    default:
+        *reason = YUDI_GMU_BLOCK_ABI;
+        return YUDI_GMU31_GATE_ERR_ICC_SEAL;
+    }
+}
+
 static int map_local_error(int rc, int poison_reason, uint32_t *reason)
 {
     switch (rc) {
@@ -761,7 +857,7 @@ static int gate_precheck(const YudiGmu31GateRequest *request,
     /* Step 3: provider re-read, plan/topology/cmd-db hashes and live state. */
     rc = yudi_irs_revalidate(source, expected, binding, request->icc_runtime,
                              request->icc_writers, request->now);
-    if (rc != YUDI_IRS_OK) return map_irs_error(rc, reason);
+    if (rc != YUDI_IRS_OK) return map_il_or_irs_error(rc, reason);
 
     /* Step 4: release_ready must be 1 (production always 0). */
     if (yudi_irs_release_ready(source, binding) != 1u) {
@@ -802,6 +898,14 @@ static int gate_precheck(const YudiGmu31GateRequest *request,
         binding->registered_writers_lock_bound != 1u) {
         *reason = YUDI_GMU_BLOCK_WRITERS;
         return YUDI_GMU31_GATE_ERR_BLOCKED;
+    }
+    if (binding->lease_state != (uint32_t)YUDI_IL_LEASE_HELD ||
+        !binding->lease_id || !binding->owner_id ||
+        binding->domain != YUDI_IRS_DOMAIN_APPS ||
+        binding->drv != YUDI_RSC_DRV_APPS ||
+        binding->tcs >= YUDI_IL_TCS_COUNT) {
+        *reason = YUDI_GMU_BLOCK_WRITERS;
+        return YUDI_GMU31_GATE_ERR_ICC_NOT_READY;
     }
     {
         int backend_ok;
@@ -1102,7 +1206,8 @@ static int gate_precheck(const YudiGmu31GateRequest *request,
         return YUDI_GMU31_GATE_ERR_MAPPING;
     }
 
-    /* Release check and gated low-level call remain for the future phase. */
+    /* Release check, decision core and gated low-level call remain for the
+     * future phase; owner_epoch above stays fail-closed in Phase B. */
     release_check_reason = yudi_gmu_release_evidence_check(
         &derived->want, &derived->ev, &release_check_status);
     if (release_check_reason != YUDI_GMU_BLOCK_NONE) {
@@ -1114,6 +1219,16 @@ static int gate_precheck(const YudiGmu31GateRequest *request,
             release_check_reason == YUDI_GMU_BLOCK_WRITERS)
             return YUDI_GMU31_GATE_ERR_BLOCKED;
         return YUDI_GMU31_GATE_ERR_LOCAL;
+    }
+    {
+        YudiGmu31Decision decision = yudi_gmu31_decide_release(
+            YUDI_GES_OK, local_binding.state, release_check_reason,
+            (int)release_check_status, 1u, 1u, 0u, 0u,
+            request->gmu_local_collector->poisoned);
+        if (decision != YUDI_GMU31_DECISION_CALL) {
+            *reason = YUDI_GMU_BLOCK_ABI;
+            return YUDI_GMU31_GATE_ERR_LOCAL;
+        }
     }
     *reason = YUDI_GMU_BLOCK_NONE;
     return YUDI_GMU31_GATE_OK;

@@ -101,6 +101,11 @@ int yudi_hfi_gen7_ack_parse(const uint32_t *ack, unsigned dwords,
     expected_dwords = response.size_bytes / 4;
     if (dwords != expected_dwords)
         return YUDI_HFI_GEN7_ACK_BAD_HEADER;
+    /* Both the outer ACK sequence and the echoed request sequence must match
+     * the pending request; otherwise an old ACK with a matching echo could be
+     * accepted under a different transaction header. */
+    if (response.sequence != ((request >> 20) & 0xfffu))
+        return YUDI_HFI_GEN7_ACK_SEQ_MISMATCH;
     if (((ack[1] ^ request) >> 20) & 0xfff)
         return YUDI_HFI_GEN7_ACK_SEQ_MISMATCH;
     if (ack[1] != request)

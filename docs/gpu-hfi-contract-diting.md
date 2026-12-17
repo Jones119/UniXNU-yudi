@@ -42,14 +42,24 @@ yudi 现状与缺口：
   每队列 1024 dwords、read/write 下标对齐/范围，以及所有队列 span 落在
   `[table_iova, table_iova + extent_bytes)` 且不越过 32 位。
 - `yudi_hfi_contract_stage31_check()` / `yudi_hfi_contract_stage31_release()`：
-  stage31 只允许 CM3 release + FW_INIT；任何 HFI INIT/ready/status/request 迹象返回
-  `ERR_STAGE`；FW_INIT `0xe00` 错误位返回 `ERR_FIRMWARE`。
-- `yudi_hfi_contract_stage32_init()`：要求当前 session `fw_ready`、合法表/边界、
-  STATUS bit0；HFI INIT 只允许一次；stage31 状态调用直接拒绝且不改 HFI 字段。
-- `yudi_hfi_contract_stage32_request()` / `_ack()`：request 必须 CMD、sequence 在
-  4095 模内前进（4095 拒绝，4094→0 允许，回退拒绝）；ACK 必须外层 id/type 与请求
-  匹配、request header 完全回显、长度 3 或 4 dwords、result=0；重复 ACK header 返回
-  `ERR_DUPLICATE`。协议违规 poison，失败不写输出。
+  stage31 只允许 CM3 release + FW_INIT；`stage31_release()` 直接检查 state 自身的
+  全部 HFI 字段（`hfi_init_attempted/ready/status/status_valid`、`pending*`、
+  `sequence*`、`ack_valid/last_ack_header/ack_count`），任一非零返回 `ERR_STAGE` 并
+  poison；FW_INIT `0xe00` 错误位返回 `ERR_FIRMWARE`。成功时写入 session-bound
+  `stage31_digest`（由 `bind_session` 的 16 B session 和规范化 readback/result 派生）。
+- `yudi_hfi_contract_bind_session()`：绑定非全零 16 B boot session，一次性；未绑定
+  release/init 返回 `ERR_SESSION`。
+- `yudi_hfi_contract_stage32_init()`：要求 `fw_ready`、同一 session 及匹配的 stage31
+  digest（仅布尔不再足够）、合法表/边界、STATUS bit0；HFI INIT 只允许一次；stage31
+  状态调用直接拒绝且不改 HFI 字段；session/digest 不匹配返回 `ERR_SESSION` 并 poison。
+- `yudi_hfi_contract_stage32_request()` / `_ack()`：request 必须 CMD（非 CMD 返回新增
+  的 `ERR_TYPE`，不再误报 `ERR_ACK`）、sequence 在 4095 模内前进（4095 拒绝，
+  4094→0 允许，回退拒绝）；ACK 必须外层 id/type 与请求匹配、**外层 sequence 与 pending
+  request 一致**、request header 完全回显、长度 3 或 4 dwords、result=0；`yudi_hfi_gen7_ack_parse()`
+  也校验外层 ACK sequence；状态用 4095-bit 历史位图记录每个已消费 ACK sequence，
+  因此完整回绕后重放旧 ACK（即使请求/ACK header 完全相同）返回 `ERR_DUPLICATE`；
+  一个 state 内每个 ACK sequence 只能消费一次，跨回绕复用需新 session/state。协议
+  违规 poison，失败不写输出。
 
 现有 `yudi_gmu.c/.h`、`yudi_gmu_evidence_source.*`、`yudi_gmu31_xnu.*`、
 `yudi_gmu_log31.*`、`yudi_gmu_platform.*` 的语义与 eligibility 均未改变；新模块
@@ -67,8 +77,12 @@ freestanding 对象/未定义符号门）。覆盖：
   拒绝；FW_INIT 未完成/错误位；重复 release poison；stage31 尝试 stage32 API。
 - stage32：缺 `fw_ready`、HFI STATUS bit0=0、重复 INIT、非法表；请求前未 INIT；
   pending 时再次请求；sequence 4095、首次 0、回退 7→6；4094→0→1 回绕正例。
-- ACK：外层 id/type 错配、request header 错配、ACK sequence 回退、重复 ACK、
-  2/5 dwords 与 header/长度不一致、非零 result、4-dword GMU status 正例。
+- ACK：外层 id/type 错配、**外层 sequence 错配**、request header 错配、ACK sequence
+  回退、重复 ACK、**4095 回绕后重放旧 ACK（`ERR_DUPLICATE`）**、2/5 dwords 与
+  header/长度不一致、非零 result、4-dword GMU status 正例。
+- S4 minor：stage31 state 自身 12 个 HFI 字段逐个注入均拒绝；session 未绑定/全零/
+  重复绑定/错 session/错 digest/错 stage31 digest 均拒绝；请求 type=ACK/V1_ACK/0xf
+  返回 `ERR_TYPE`（负例覆盖三种非 CMD type 与 poison）。
 
 本沙箱没有 clang/gcc，使用环境内 `zig 0.16.0` 的 `zig cc` 执行；结果：
 
@@ -91,8 +105,11 @@ PASS: yudi HFI contract host tests
 rc=0
 ```
 
-同时重跑现有纯 host 套件（ASan+UBSan）均 rc=0：`test-yudi-hfi`、
+同时重跑现有纯 host 套件均 rc=0：`test-yudi-hfi`、
 `test-yudi-gmu-evidence-source`、`test-yudi-gmu-log31`、`test-yudi-gmu31-xnu`。
+注：后续复核确认本沙箱 `zig 0.16.0` 无可用 ASan runtime（`-fsanitize=address`
+链接 `__asan_*` 失败，含逗号的组合会被静默忽略），上述 host 运行实际有效的是
+UBSan；真实 ASan 需本地/CI clang 补跑。
 arm64 freestanding 对象用 `zig cc -target aarch64-freestanding -O2 -ffreestanding -c`
 编译 `yudi_hfi_contract.c` rc=0；`run-gmu-tests.sh` 中的 `xcrun` 路径需在本地 macOS
 环境复核。

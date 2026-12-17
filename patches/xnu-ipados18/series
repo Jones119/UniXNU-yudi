@@ -1,0 +1,4 @@
+# Stage B yudi GMU stage31/32 XNU wiring patch (reviewable, not enabled by
+# board.toml in Phase B). Apply on top of the pinned xnu-ipados18 tree after
+# any base series; see docs/gpu-stageb-xnu-wiring.md for apply/build commands.
+yudi-gmu31-stage31-32-wiring.patch
