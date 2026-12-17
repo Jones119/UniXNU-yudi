@@ -21,6 +21,7 @@ enum {
     FAKE_FRESH_IRQ_INCOMPLETE = 5,
     FAKE_FRESH_IRQ_BUSY = 6,
     FAKE_FRESH_IRQ_COMPLETE_BUSY = 7,
+    FAKE_PROGRESSED_NO_IRQ = 8,
 };
 
 typedef struct {
@@ -225,12 +226,14 @@ static int fake_delay(void *cookie, uint32_t us)
         --f->pending;
         if (!f->pending) {
             f->triggered = 0;
-            if (f->mode == FAKE_NORMAL) {
+            if (f->mode == FAKE_NORMAL ||
+                f->mode == FAKE_PROGRESSED_NO_IRQ) {
                 f->regs[f->status_off / 4u] = 1;
                 for (unsigned i = 0; i < f->cmd_count; ++i)
                     f->regs[cmd_status_offset(f, i) / 4u] =
                         YUDI_RPMH_CMD_STATUS_DONE_MASK;
-                f->regs[f->irq_status_off / 4u] |= f->tcs_bit;
+                if (f->mode == FAKE_NORMAL)
+                    f->regs[f->irq_status_off / 4u] |= f->tcs_bit;
             } else if (f->mode == FAKE_PARTIAL) {
                 f->regs[f->status_off / 4u] = 1;
                 if (f->cmd_count)
@@ -754,6 +757,39 @@ static void test_fresh_irq_without_completion_fails(void)
     }
 }
 
+/* M10 success path: issued|compl completion with idle and progressed evidence
+ * must pass even when no fresh IRQ bit is latched. */
+static void test_progressed_without_fresh_irq_succeeds(void)
+{
+    YudiRpmhTransport t = {0};
+    YudiRpmhTcsDesc d = make_desc(1u);
+    YudiRpmhCommand commands[2];
+    YudiRpmhResult r;
+    Fake f;
+    YudiRpmhRegOps ops;
+
+    standard_commands(commands);
+    fake_configure(&f, &d, commands, 2u);
+    f.mode = FAKE_PROGRESSED_NO_IRQ;
+    f.completion_delay = 2u;
+    ops = fake_ops(&f);
+    CHECK(yudi_rpmh_transport_init(&t) == YUDI_RPMH_OK);
+    CHECK(yudi_rpmh_transport_execute(&t, &d, &ops, commands, 2u,
+                                      1000u, &r) == YUDI_RPMH_OK);
+    CHECK(r.error == YUDI_RPMH_OK);
+    CHECK(r.issued_mask == 3u);
+    CHECK(r.complete_mask == 3u);
+    CHECK(r.progressed == 1u);
+    CHECK(r.idle_seen == 1u);
+    CHECK(r.last_irq_status == 0u);
+    CHECK(r.retained == 0u);
+    CHECK(r.cleanup_complete == 1u);
+    CHECK(r.polls == 3u);
+    CHECK(f.trigger_count == 1u);
+    CHECK(f.regs[f.irq_status_off / 4u] == 0u);
+    CHECK(t.state == YUDI_RPMH_STATE_DONE);
+}
+
 /* Delayed IRQ clear: a prior completion leaves the latched IRQ bit set until
  * the next transfer's pre-clear. The stale bit must be cleared before trigger
  * and must never satisfy this transfer's fresh-IRQ completion evidence. */
@@ -831,6 +867,7 @@ int main(void)
     test_io_and_cleanup_retained();
     test_amc_timeout_exact_code();
     test_fresh_irq_without_completion_fails();
+    test_progressed_without_fresh_irq_succeeds();
     test_delayed_irq_clear_not_fresh();
     test_nested_reentry_rejected();
     puts("PASS: yudi RPMh host transport contract and retained negative cases");
