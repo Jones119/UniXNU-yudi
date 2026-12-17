@@ -99,10 +99,65 @@ rm -f "$PUBLIC_PROBE" "$PUBLIC_ATTACH" "$OUT/public-install-probe" \
       "$OUT/public-attach-probe.o"
 echo "trusted-attach gate: PASS"
 
+# Ordinary build (no trusted platform): revalidate must be an explicit stub
+# returning ERR_SOURCE, not a silent success or a provider lookup.
+UNTRUSTED_PROBE="$OUT/untrusted-revalidate-probe.c"
+cat > "$UNTRUSTED_PROBE" <<'EOF'
+#include "yudi_icc_release_source.h"
+int main(void)
+{
+    YudiIccReleaseSource s;
+    YudiIccReleaseExpected e;
+    YudiIccReleaseBinding b;
+    YudiIccRuntime r;
+    YudiRscRegistrySnapshot w;
+    unsigned char zero[sizeof(YudiIccReleaseSource)];
+    (void)zero;
+    s = (YudiIccReleaseSource){0};
+    e = (YudiIccReleaseExpected){0};
+    b = (YudiIccReleaseBinding){0};
+    r = (YudiIccRuntime){0};
+    w = (YudiRscRegistrySnapshot){0};
+    return yudi_irs_revalidate(&s, &e, &b, &r, &w, 1) ==
+                   YUDI_IRS_ERR_SOURCE
+               ? 0
+               : 1;
+}
+EOF
+if ! "$CC" -std=c11 -Wall -Wextra -Werror -I "$HERE" -I "$ROOT/scripts" \
+    "$UNTRUSTED_PROBE" yudi_icc_release_source.c yudi_icc_lease.c \
+    -o "$OUT/untrusted-revalidate-probe" >/dev/null 2>&1; then
+  echo "untrusted revalidate gate: FAIL (probe did not build)" >&2
+  exit 1
+fi
+if ! "$OUT/untrusted-revalidate-probe"; then
+  echo "untrusted revalidate gate: FAIL (stub did not return ERR_SOURCE)" >&2
+  exit 1
+fi
+rm -f "$UNTRUSTED_PROBE" "$OUT/untrusted-revalidate-probe"
+echo "untrusted revalidate gate: PASS"
+
 "$CC" "${CFLAGS[@]}" test_yudi_icc_release_source.c \
   yudi_icc_release_source.c yudi_icc_lease.c \
   -o "$OUT/test-yudi-icc-release-source"
 "$OUT/test-yudi-icc-release-source"
+
+"$CC" "${CFLAGS[@]}" -O2 test_yudi_icc_release_source.c \
+  yudi_icc_release_source.c yudi_icc_lease.c \
+  -o "$OUT/test-yudi-icc-release-source-o2"
+"$OUT/test-yudi-icc-release-source-o2"
+
+# Phase B: ICC revalidate / readiness seam / host-only CM3-pre-write gate.
+GATE_CFLAGS=("${CFLAGS[@]}" -DYUDI_IRS_HOST_TEST_READINESS)
+"$CC" "${GATE_CFLAGS[@]}" test_yudi_gmu31_gate.c \
+  yudi_icc_release_source.c yudi_icc_lease.c yudi_gmu31_gate.c \
+  -o "$OUT/test-yudi-gmu31-gate-san"
+"$OUT/test-yudi-gmu31-gate-san"
+
+"$CC" "${GATE_CFLAGS[@]}" -O2 test_yudi_gmu31_gate.c \
+  yudi_icc_release_source.c yudi_icc_lease.c yudi_gmu31_gate.c \
+  -o "$OUT/test-yudi-gmu31-gate-o2"
+"$OUT/test-yudi-gmu31-gate-o2"
 
 if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
   CROSS_CC=${CROSS_CC:-clang}
@@ -152,7 +207,30 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
       echo "arm64 attach-symbol gate: FAIL (trusted object lost attach)" >&2
       exit 1
     fi
+    if ! grep -q 'yudi_irs_revalidate' <<<"$normal_symbols"; then
+      echo "arm64 revalidate-symbol gate: FAIL (normal stub missing)" >&2
+      exit 1
+    fi
+    if ! grep -q 'yudi_irs_revalidate' <<<"$trusted_symbols"; then
+      echo "arm64 revalidate-symbol gate: FAIL (trusted revalidate missing)" >&2
+      exit 1
+    fi
+    for syms in "$normal_symbols" "$trusted_symbols"; do
+      if grep -q 'yudi_irs_test_' <<<"$syms"; then
+        echo "arm64 readiness-symbol gate: FAIL (test seam in production object)" >&2
+        exit 1
+      fi
+    done
+    GATE_OBJ="$ARCH/yudi_gmu31_gate.o"
+    "$CROSS_CC" -target "$TARGET" -std=c11 -O2 -Wall -Wextra -Werror \
+      -Wno-incompatible-sysroot -ffreestanding -DYUDI_IRS_TRUSTED_PLATFORM \
+      -I "$HERE" -I "$ROOT/scripts" \
+      -c "$HERE/yudi_gmu31_gate.c" -o "$GATE_OBJ"
+    if command -v file >/dev/null 2>&1; then
+      file "$GATE_OBJ"
+    fi
     echo "arm64 attach-symbol gate: PASS ($NM_BIN; normal absent, trusted present)"
+    echo "arm64 readiness-symbol gate: PASS (no test seam symbols in production objects)"
   else
     printf 'SKIP: arm64 object check (%s not found)\n' "$CROSS_CC" >&2
   fi

@@ -9,12 +9,21 @@
  *
  * One execute() call drives one caller-selected active TCS:
  *   - verify the TCS reports idle before any write;
- *   - clear stale trigger/AMC/command-enable/IRQ state with bounded polls;
- *   - program the caller's command list, wait mask and enable mask;
- *   - enable AMC, poll it, then assert trigger while preserving AMC;
- *   - require every command status to show ISSUED|COMPL, the TCS to report
- *     idle, and either an observed busy/incomplete transition or a fresh IRQ
- *     status bit after the pre-clear;
+ *   - pre-clear with bounded polls: clear the driver wait bit for this TCS,
+ *     write CONTROL without TRIGGER and poll CONTROL for an exact full-register
+ *     match, write CONTROL without AMC_ENABLE and poll CONTROL for an exact
+ *     full-register match, write CMD_ENABLE=0 (written once, not polled), then
+ *     write IRQ_CLEAR for this TCS and poll IRQ_STATUS until only this TCS bit
+ *     is clear;
+ *   - write each command MSGID/ADDR/DATA (one write per field), then write
+ *     WAIT_COMPLETE and CMD_ENABLE masks (each written once, not polled);
+ *   - write CONTROL=AMC_ENABLE and poll CONTROL until it reads exactly
+ *     AMC_ENABLE (a bounded timeout is YUDI_RPMH_ERR_AMC_TIMEOUT), then write
+ *     CONTROL=AMC_ENABLE|TRIGGER so AMC is preserved;
+ *   - require every enabled command status to show ISSUED|COMPL, the TCS to
+ *     report idle, and either an observed busy/incomplete transition or a
+ *     fresh IRQ status bit after the pre-clear; a fresh IRQ alone without
+ *     every command completing and the TCS idle is never success;
  *   - on success clear command-enable, IRQ and trigger;
  *   - on any failure after the first attempted write, mark the instance
  *     retained and refuse re-entry or re-initialization. A retained result is
@@ -23,6 +32,13 @@
  * Pre-write validation and a busy-TCS refusal leave the instance idle and do
  * not count as retained. No function here changes eligibility, stage gates,
  * releases CM3 or touches CM3_SYSRESET.
+ *
+ * Serialization contract: one YudiRpmhTransport instance must be driven by one
+ * caller at a time. The module has no internal lock; true concurrent calls are
+ * a data race and outside the contract. A nested call that observes a
+ * transport whose execute() is already in progress is rejected with
+ * YUDI_RPMH_ERR_REENTRY before any register access; that guard detects
+ * re-entry, it does not make cross-thread races safe.
  */
 #ifndef YUDI_RPMH_TRANSPORT_H
 #define YUDI_RPMH_TRANSPORT_H
@@ -121,6 +137,8 @@ typedef enum {
     YUDI_RPMH_STATE_IDLE = 1,
     YUDI_RPMH_STATE_DONE = 2,
     YUDI_RPMH_STATE_RETAINED = 3,
+    /* Execute is in progress on this instance; any re-entry is refused. */
+    YUDI_RPMH_STATE_BUSY = 4,
 } YudiRpmhState;
 
 typedef struct {
