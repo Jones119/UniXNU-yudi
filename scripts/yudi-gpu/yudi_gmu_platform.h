@@ -60,6 +60,12 @@ int yudi_gmu_platform_reg_offset(unsigned window, uint32_t dword,
  * all reset/clock-controller windows and unlisted registers. */
 int yudi_gmu_platform_prepare_write_allowed(unsigned window, uint32_t reg);
 
+/* Stage31 release-only write gate: only WINDOW_GMU + CM3_SYSRESET with
+ * value==0 (release) is allowed.  Rejects CM3_SYSRESET=1, HFI_CTRL_INIT,
+ * every other register/window. */
+int yudi_gmu_platform_stage31_write_allowed(unsigned window, uint32_t reg,
+                                            uint32_t value);
+
 /* Classify a firmware prealloc VA into YUDI_GMU_REGION_*; INVALID when the
  * range is empty, wraps or falls outside all five stock regions. */
 int yudi_gmu_platform_classify(uint32_t address, uint32_t bytes);

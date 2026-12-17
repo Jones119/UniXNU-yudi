@@ -38,7 +38,8 @@ extern "C" {
 #define YUDI_LOG31_SCHEMA "gmu31-v1"
 
 /* 2048 bytes holds the full stage31 block even with every 64-bit field at
- * UINT64_MAX (measured 1309 bytes for that worst case). */
+ * UINT64_MAX (measured 1309 bytes for that worst case) plus the optional
+ * poison_detail line. */
 enum {
     YUDI_LOG31_MIN_BYTES = 2048,
     YUDI_LOG31_MODE_STAGE31 = 1,
@@ -77,6 +78,13 @@ typedef struct {
     unsigned hfi_ready;
     uint32_t hfi_status;
     unsigned hfi_status_valid;
+    /* Optional poison-domain detail.  The extra line is emitted only when
+     * poison_detail_valid is set, so existing records keep the same line set. */
+    unsigned poison_detail_valid;
+    unsigned device_poisoned;
+    unsigned collector_poisoned;
+    int collector_poison_reason;
+    uint32_t tcs_index;
 } YudiGmuLog31Record;
 
 /* Emits the complete block into buffer.  Returns YUDI_LOG31_OK and the byte
