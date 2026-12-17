@@ -1243,6 +1243,69 @@ static void test_adapter_idle_rejects_second_ring(void)
     ring_recycle(&ring1);
 }
 
+/* bind_ring adopts only a live, programmed ring.  An initialized-but-never-
+ * programmed ring and an already-retired ring are both refused as STATE, and
+ * the audit must not report either of them as bound. */
+static void test_bind_ring_requires_programmed_live(void)
+{
+    YudiGpuAdapter adapter;
+    YudiGpuAdapterAudit audit;
+    YudiGpuBo ring_bo = {0}, fence_bo = {0};
+    YudiGpuRing unprogrammed = {0}, retired = {0}, good = {0};
+    const YudiGpuMemOps *ops = fake_mem_init(&mem);
+    uint32_t generation;
+
+    /* Live but never programmed: init succeeded, programmed is still zero. */
+    ring_recycle(&unprogrammed);
+    CHECK(yudi_gpu_ring_init(&unprogrammed) == YUDI_GPU_RING_OK);
+    CHECK(yudi_gpu_ring_live(&unprogrammed));
+    CHECK(!unprogrammed.programmed);
+    CHECK(yudi_gpu_ring_generation(&unprogrammed) != 0);
+
+    /* Programmed once, then retired by the reset owner: the object is wiped
+     * and the module slot is released. */
+    CHECK(setup_ring(&ring_bo, &fence_bo, &retired, 0x806) != 0);
+    generation = yudi_gpu_ring_generation(&retired);
+    CHECK(generation != 0 && retired.programmed);
+    CHECK(yudi_gpu_ring_retire(&retired, generation) == YUDI_GPU_RING_OK);
+    CHECK(!yudi_gpu_ring_live(&retired));
+    CHECK(yudi_gpu_ring_generation(&retired) == 0);
+
+    adapter_init(&adapter, ops, 0);
+    CHECK(yudi_gpu_adapter_bind_ring(&adapter, &unprogrammed) ==
+          YUDI_GPU_ADAPTER_STATE);
+    CHECK(adapter.ring == 0 && adapter.ring_generation == 0);
+    CHECK(yudi_gpu_adapter_audit(&adapter, &unprogrammed, 0, 0, &audit) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(audit.ring_present == 1 && audit.ring_live == 1 &&
+          audit.ring_bound == 0);
+
+    CHECK(yudi_gpu_adapter_bind_ring(&adapter, &retired) ==
+          YUDI_GPU_ADAPTER_STATE);
+    CHECK(adapter.ring == 0 && adapter.ring_generation == 0);
+    CHECK(yudi_gpu_adapter_audit(&adapter, &retired, 0, 0, &audit) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(audit.ring_present == 1 && audit.ring_live == 0 &&
+          audit.ring_bound == 0);
+
+    /* The refusals did not consume the binding slot: a live programmed ring
+     * still binds, and only then does the audit report ring_bound. */
+    CHECK(setup_ring(&ring_bo, &fence_bo, &good, 0x806) != 0);
+    CHECK(yudi_gpu_adapter_bind_ring(&adapter, &good) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(adapter.ring == &good &&
+          adapter.ring_generation == yudi_gpu_ring_generation(&good));
+    CHECK(yudi_gpu_adapter_audit(&adapter, &good, 0, 0, &audit) ==
+          YUDI_GPU_ADAPTER_OK);
+    CHECK(audit.ring_present == 1 && audit.ring_live == 1 &&
+          audit.ring_bound == 1);
+
+    adapter_recycle(&adapter);
+    ring_recycle(&good);
+    ring_recycle(&unprogrammed);
+    ring_recycle(&retired);
+}
+
 static void test_adapter_lifecycle_guard(void)
 {
     YudiGpuAdapter adapter;
@@ -1349,6 +1412,7 @@ int main(void)
     test_faulted_ring_is_not_reset_by_adapter();
     test_adapter_idle_gate();
     test_adapter_idle_rejects_second_ring();
+    test_bind_ring_requires_programmed_live();
     test_adapter_lifecycle_guard();
     test_audit_is_read_only();
     test_block_reasons();

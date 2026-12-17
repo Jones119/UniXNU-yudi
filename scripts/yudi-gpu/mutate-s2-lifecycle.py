@@ -153,6 +153,14 @@ MUTATIONS = [
         "            /* The refusal counter lives on the object, not on the "
         "backend it\n",
     ),
+    (
+        "M14",
+        "minor2: bind_ring adopts an unprogrammed or retired ring",
+        "yudi_gpu_adapter.c",
+        "    if (!yudi_gpu_ring_live(ring) || !ring->programmed)\n"
+        "        return YUDI_GPU_ADAPTER_STATE;\n",
+        "    if (0)\n        return YUDI_GPU_ADAPTER_STATE;\n",
+    ),
 ]
 
 
