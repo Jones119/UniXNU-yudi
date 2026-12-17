@@ -1,7 +1,7 @@
-# GPU stage31 Phase 0 权威冻结 v6（S0，2026-12-17，纯文档）
+# GPU stage31 Phase 0 权威冻结 v7（S0，2026-12-17，纯文档）
 
 基线：`route30-baseline` @ `0eb0d814e2f6ac69c29f837780c244a065262f93`。
-状态：**Phase 0 文档冻结（v6，回应 S4 1 Major/2 Minor；v1–v5 已关闭项保持）；未实现桥接，未修改生产代码、测试、构建脚本、archive、probe、pin、DTS/board。**
+状态：**Phase 0 文档冻结（v7，回应 S4 3 Minor；v1–v6 已关闭项保持）；未实现桥接，未修改生产代码、测试、构建脚本、archive、probe、pin、DTS/board。**
 
 证据等级：本文对现有接口、字段和返回值的描述来自当前仓库源码/头文件（STATIC）；
 没有新增 HOST 测试结果，没有真机 DIRECT 证据。
@@ -514,15 +514,20 @@ int yudi_irs_test_release_reset(YudiIccReleaseSource *source);
 #endif
 ```
 
-- `yudi_irs_test_binding_construct()` 采用**“先成功 execute、再从 `slot->binding`
-  复制”**的可实现路径（不改签名，不要求额外 runtime/writers 入参）：
-  - **前置条件**：测试必须先用同一 `source`、同一 runtime/writer 快照成功调用
-    `yudi_irs_execute()`，使 `slot->execute_finished==1`、`slot->binding_emitted==1`、
-    `slot->binding` 已由 `arrived_binding()` 填入；`IrsSlot` 不保存 `YudiIccRuntime *`、
-    `lease_id/owner_id/lease_state` 或 writer 观测值，这些只存在于已 emit 的
-    `slot->binding`（由 execute 时的 runtime/writers 填入），因此 construct 必须先
-    `yudi_irs_binding_validate(source, &slot->binding)==YUDI_IRS_OK` 再复制，**不得**
-    在未 execute 时凭 `fields` 自造这些字段。
+- `yudi_irs_test_binding_construct()` 采用**“先 execute 完成并已 emit、再从
+  `slot->binding` 复制”**的可实现路径（不改签名，不要求额外 runtime/writers 入参）：
+  - **前置条件**：测试必须先用同一 `source`、同一 runtime/writer 快照调用
+    `yudi_irs_execute()`，并要求
+    `slot->execute_finished==1 && slot->binding_emitted==1 &&
+    yudi_irs_binding_validate(source, &slot->binding)==YUDI_IRS_OK`。
+    **允许 execute 返回 `YUDI_IRS_ERR_RETAINED`**（`generation_changed=1` 或
+    retained 场景下 `classify()` 置 `retained=1`、execute 返回
+    `YUDI_IRS_ERR_RETAINED`，但仍已 emit binding）；不要求 execute 返回
+    `YUDI_IRS_OK`。未 execute/未 emit 或 binding 校验失败 → `ERR_STATE`/`ERR_SEAL`。
+    `IrsSlot` 不保存 `YudiIccRuntime *`、`lease_id/owner_id/lease_state` 或 writer
+    观测值，这些只存在于已 emit 的 `slot->binding`（由 execute 时的 runtime/writers
+    经 `arrived_binding()` 填入），因此 construct 必须从 `slot->binding` 复制，
+    **不得**在未 execute 时凭 `fields` 自造这些字段。
   - **逐字段复制**：`*out_binding = slot->binding`，复制全部字段，特别是
     `lease_id/owner_id/tcs/domain/drv/lease_state`、`read_sequence`、
     `software_ledger_generation/observed_software_generation`、
@@ -533,9 +538,7 @@ int yudi_irs_test_release_reset(YudiIccReleaseSource *source);
   - **允许覆盖的目标 outcome 字段**：仅
     `transport_state`/`ddr_state`/`cleanup_state`/`submission`/`retained`/
     `partial_seen`（以及 `generation_changed`，但必须与复制来的 generation 字段
-    自洽，见下）；`fields->binding_seal` 被忽略，按 slot 重算 seal。若
-    `fields->partial_seen=1` 则必须 `retained=1`（与 classify 的 partial→retained
-    语义一致），否则 `ERR_INPUT`/`ERR_SEAL`。
+    自洽，见下）；`fields->binding_seal` 被忽略，按 slot 重算 seal。
   - **`generation_before/after` 合法来源**：`expected` 没有这两个字段，slot 只有单一
     `software_ledger_generation`；合法来源固定为同一次 execute 的
     `generation_before = runtime->software_generation`（execute 在调用 transport 前
@@ -546,44 +549,83 @@ int yudi_irs_test_release_reset(YudiIccReleaseSource *source);
     **不得自造**；`fields->generation_changed` 若与复制值推导不一致 → `ERR_SEAL`/
     `ERR_INPUT`。要测试 `generation_changed=1`，测试必须先让 fake transport 的
     execute 结果返回非零且不等于 `slot->software_ledger_generation` 的
-    `generation_after`，再 construct 复制；`generation_after==0` 视为未知/不完整，
-    不得当作 generation 未变化的安全完成。
-  - **写回范围**：写入 `out_binding` 后同步 `slot->binding = *out_binding`、
-    `slot->binding_emitted=1`、`slot->execute_finished=1`（仅 test build），使
-    `yudi_irs_binding_validate()` 的逐字节比较与 seal 校验通过。若构造的 outcome 为
-    `retained=1`/`partial_seen=1`/`cleanup_state!=COMPLETE`/`transport_state!=COMPLETE`/
-    `ddr_state!=COMPLETE`/`generation_changed=1`，同步置 `slot->retained=1`、
-    `slot->tcs_blocked=1`，并调用内部 `irs_block_tcs(slot->drv, slot->tcs)` 写入 TCS
-    quarantine（**只增不清**）；`authorize()`/`reset()` 不修改 `slot->retained`、
-    `slot->tcs_blocked` 或 `g_irs_blocked`，retained 场景下 TCS quarantine 必须保持。
+    `generation_after`（此时 execute 返回 `ERR_RETAINED` 但已 emit），再 construct
+    复制；`generation_after==0` 视为未知/不完整，不得当作 generation 未变化的安全完成。
+  - **retained/quarantine 条件与 `classify()` 完全一致**（`yudi_icc_release_source.c`
+    的 classify/execute 路径）：
+    - **不置 retained/quarantine 的两种情况**（与 classify 的早返回一致）：
+      1. 确定性 pre-write 拒绝：`submission==NOT_SUBMITTED(1)`、
+         `transport_state==NOT_RUN`、`ddr_state==REJECTED`、
+         `cleanup_state==NOT_RUN`、`retained==0`、`partial_seen==0`、
+         `generation_changed==0`，且 `generation_after==0` 或
+         `generation_after==slot->software_ledger_generation`；
+      2. clean complete：`submission==SUBMITTED(2)`、`transport_state==COMPLETE`、
+         `ddr_state==COMPLETE`、`cleanup_state==COMPLETE`、`retained==0`、
+         `partial_seen==0`、`generation_changed==0`，且
+         `generation_before==generation_after==slot->software_ledger_generation`。
+      上述两种情况下 construct **不置** `slot->retained`/`slot->tcs_blocked`、不调用
+      `irs_block_tcs`。
+    - **其余所有 outcome**（`retained=1`/`partial_seen=1`/`UNKNOWN(0)`/cleanup 失败/
+      transport/ddr 非 COMPLETE/`generation_changed=1` 等）与 classify 一致，均属于
+      retained：construct 必须要求调用方 `fields->retained=1`（若传 0 或 tuple 与
+      classify 不符 → `ERR_INPUT`/`ERR_SEAL`，不得静默改成 retained；`partial_seen=1`
+      也必须 `retained=1`），并同步置 `slot->retained=1`、`slot->tcs_blocked=1`，
+      调用内部 `irs_block_tcs(slot->drv, slot->tcs)` 写入全局 TCS quarantine
+      （**只增不清**）。
+    - **runtime 侧 quarantine 副作用归属**：`yudi_il_runtime_quarantine_tcs()` 只在
+      `yudi_irs_execute()` 的 retained 路径（`yudi_icc_release_source.c:989-994`）
+      调用；construct 无 `YudiIccRuntime *` 入参，**不调用**该函数，也不改写
+      runtime 的 `tcs_blocked`。synthetic retained 测试只写 `slot->retained`/
+      `slot->tcs_blocked` + 全局 `irs_block_tcs`，由 `test_constructed` 标记和步骤 5
+      `GATE_ERR_BLOCKED` 闭合；若测试需要 runtime 侧 `tcs_blocked`，必须使用
+      execute 自身产生的 retained 结果（runtime quarantine 已由 execute 完成）或另设
+      test-only helper，不得把该副作用算在 construct 上。生产构建无 construct，真实
+      retained 的 runtime quarantine 始终归 `yudi_irs_execute()`。
+  - **`test_constructed` 私有标记（test-build 宏保护）**：在
+    `YUDI_IRS_TRUSTED_PLATFORM && YUDI_IRS_HOST_TEST_READINESS` 测试构建的 `IrsSlot`
+    增加私有 `uint32_t test_constructed`（生产构建不定义/恒 0）。construct 成功后置
+    `slot->test_constructed=1`；`yudi_irs_execute()` 在入口先清零
+    `slot->test_constructed=0`（真实 execute 产生的 retained/unknown/partial binding
+    永远不带该标记）；`yudi_irs_test_release_reset()` 也清零
+    `slot->test_constructed=0`。`authorize()` 不清除它（仅写授权/seal）。
   - **`yudi_irs_revalidate()` 如何通过**：construct 后 `slot->binding` 与
     `out_binding` 逐字节一致且 seal 正确，因此步骤 2 `binding_validate()` 通过。
     test build 的 `yudi_irs_revalidate()` 在完成 seal/session/plan/topology/cmd-db/
-    provider 重读校验后，对上述 test-constructed 的 blocked outcome
-    （`retained/partial_seen/cleanup_state!=COMPLETE/transport_state!=COMPLETE/
-    ddr_state!=COMPLETE/generation_changed`）**跳过 live `lease_current()`/
-    `writers_current()` 检查**并返回 `YUDI_IRS_OK`（因为 retained/quarantine 本就会
-    使 live 检查失败，且测试目标是把 BLOCKED 路径送到步骤 5）；生产构建无 construct，
-    revalidate 仍强制 live lease/writers 检查，不得走此分支。
-  - **构造后负例**：未 execute 直接 construct → `YUDI_IRS_ERR_STATE`；execute 失败/
-    `binding_emitted==0` → `ERR_STATE`；构造后篡改 `out_binding` 任一字节（不改
-    `slot->binding`）→ `binding_validate()` `ERR_SEAL`；只改 `slot->binding` 不改
-    `out_binding` → `ERR_SEAL`；`fields` 提供与 `slot->binding` 不一致的
-    lease/TCS/domain/drv/身份字段 → `ERR_SESSION`/`ERR_SEAL`；`fields` 试图伪造
-    `generation_changed` 与复制值不符 → `ERR_SEAL`/`ERR_INPUT`；未调用 construct
-    直接伪造 partial binding → `ERR_SEAL`；生产构建调用
+    provider 重读校验后，**仅当 `slot->test_constructed==1` 且 constructed outcome
+    属于上述 retained 类**时，才跳过 live `lease_current()`/`writers_current()` 检查
+    并返回 `YUDI_IRS_OK`（因为 retained/quarantine 本就会使 live 检查失败，且测试目标
+    是把 BLOCKED 路径送到步骤 5）。**不得只按 outcome 字段判定**：真实 `execute()`
+    产生的 retained/unknown/partial binding 因 execute 已清零
+    `test_constructed=0`，在 test build 也必须走 live lease/writers 检查，不得被
+    误跳过；生产构建无 construct/test 分支，revalidate 始终强制 live 检查。
+    gate 步骤 5 仍逐项检查 outcome 并返回 `GATE_ERR_BLOCKED`，这不是生产 fail-open。
+  - **构造后负例**：未 execute 直接 construct → `YUDI_IRS_ERR_STATE`；execute 未
+    emit/`binding_emitted==0` → `ERR_STATE`；execute 返回 `ERR_RETAINED` 但已 emit
+    且 `binding_validate()==OK` → 允许继续 construct；execute 返回错误且未 emit →
+    `ERR_STATE`；真实 execute 产生 retained 后不 construct 直接 revalidate →
+    `test_constructed==0`，不得跳过 live 检查；construct 后再次 execute →
+    `test_constructed` 被清零；reset 后 `test_constructed==0`；构造后篡改
+    `out_binding` 任一字节（不改 `slot->binding`）→ `binding_validate()` `ERR_SEAL`；
+    只改 `slot->binding` 不改 `out_binding` → `ERR_SEAL`；`fields` 提供与
+    `slot->binding` 不一致的 lease/TCS/domain/drv/身份字段 → `ERR_SESSION`/`ERR_SEAL`；
+    `fields` 试图伪造 `generation_changed` 与复制值不符 → `ERR_SEAL`/`ERR_INPUT`；
+    `partial_seen=1` 但 `retained=0` 或非 retained tuple 传 `retained=1` 矛盾 →
+    `ERR_INPUT`/`ERR_SEAL`；确定性 pre-write tuple 被误置 retained/quarantine →
+    断言未置位；未调用 construct 直接伪造 partial binding → `ERR_SEAL`；生产构建调用
     `yudi_irs_test_binding_construct` 链接失败/符号不存在。
 - `authorize()` 只校验 `yudi_irs_binding_validate()`（seal/source/session/与 slot
   逐字节一致）并只写 `slot->release_authorized=1` 与
   `slot->test_authorized_binding_seal = binding->binding_seal`，**不要求** binding 为
-  complete/clean，也不修改 `slot->binding`、`slot->retained`、`slot->tcs_blocked` 或
-  `g_irs_blocked`；因此 partial/retained/cleanup 失败 binding 也能通过 gate 步骤 2 的
-  `binding_validate()`、步骤 3 的 test-build revalidate 和步骤 4 的 `release_ready()`
-  （test build 下仅当 `binding_seal` 等于已记录 seal 时返回 1），真正到达步骤 5 并由
-  gate 返回 `GATE_ERR_BLOCKED` + `BLOCK_DDR/CLEANUP/TRANSPORT/GENERATION`。
-  `reset()` 只清零 `slot->release_authorized` 与 `slot->test_authorized_binding_seal`，
-  **不清除** `slot->retained`、`slot->tcs_blocked`、`g_irs_blocked`/TCS quarantine；
-  独立 clean 用例须使用新的 source/slot。生产构建没有该符号、`release_ready()` 恒 0。
+  complete/clean，也不修改 `slot->binding`、`slot->retained`、`slot->tcs_blocked`、
+  `test_constructed` 或 `g_irs_blocked`；因此 partial/retained/cleanup 失败 binding
+  也能通过 gate 步骤 2 的 `binding_validate()`、步骤 3 的 test-build revalidate 和
+  步骤 4 的 `release_ready()`（test build 下仅当 `binding_seal` 等于已记录 seal 时
+  返回 1），真正到达步骤 5 并由 gate 返回 `GATE_ERR_BLOCKED` +
+  `BLOCK_DDR/CLEANUP/TRANSPORT/GENERATION`。`reset()` 清零
+  `slot->release_authorized`、`slot->test_authorized_binding_seal` 和
+  `slot->test_constructed`，但**不清除** `slot->retained`、`slot->tcs_blocked`、
+  `g_irs_blocked`/TCS quarantine；独立 clean 用例须使用新的 source/slot。生产构建
+  没有该符号、`release_ready()` 恒 0。
 - `authorize()` 不替代 gate 步骤 5：即使 binding 在 test build 通过 readiness，gate
   仍逐项检查 `submission/transport/cleanup/ddr/retained/partial/generation_changed`，
   任一不满足必须 `GATE_ERR_BLOCKED`，不得进入低层写路径。
@@ -605,8 +647,8 @@ int yudi_irs_test_release_reset(YudiIccReleaseSource *source);
 | B（host，seam） | 双权威 | 调用方自填 `YudiGmuReleaseExpected`/`YudiGmuReleaseEvidence`；同时伪造 GMU receipt 与 ICC seal；GMU local binding 单独存在；把旧 `YudiGmuEvidenceBinding` 内存强转为 local binding | 全部拒绝；旧 binding 由运行时 magic/version/state/receipt 校验拒绝（C 无类型安全）；证明 GMU seal 不能替代 ICC 校验；低层 0 次；`cm3_release_attempted=0` |
 | B（host，seam） | 字段映射冲突 | `session_id` 派生不一致；`owner_epoch=0`/缺失/与 lease 不符；32→64 revision 高位非零；DDR PENDING/TIMEOUT 无 raw 证据；未知错误码；缺 cmd-db/plan hash；`minimum_read_sequence` 为 0/被篡改 | 0/篡改 → `GATE_ERR_ICC_SEAL`（`BLOCK_ABI`）；`binding.read_sequence < minimum` → `GATE_ERR_MAPPING`（`BLOCK_GENERATION`）；其余 `GATE_ERR_MAPPING`/`GATE_ERR_ICC_NOT_READY`/`BLOCK_GENERATION`/`BLOCK_WRITERS`；不得按数值巧合或常量补缺 |
 | B（host，seam） | 本地稳定字段/sequence 分离 | 旧 `gmu_local_raw` 与 fresh `local_collect` 的 mask/expected/observed/firmware/memory 稳定字段相同、仅 direct `read_sequence` 严格递增；对比 stable 字段改动；对比 sequence 相等/回退/≤floor（binding baseline/pre-collect 快照/ICC binding）/批内非递增/collector 未推进到 max/32 位截断 | 仅 sequence 递增 → local 校验通过（仍须过 ICC gate）；stable 字段不一致 → `GATE_ERR_LOCAL`（`BLOCK_ABI`）；sequence 违规 → `GATE_ERR_MAPPING`（`BLOCK_GENERATION`） |
-| B（host，seam） | partial/retained | 先用同一 source/runtime/writers 成功 execute（使 `slot->binding` 已由 `arrived_binding()` 填入）；再用 `yudi_irs_test_binding_construct()` 从 `slot->binding` 逐字段复制并覆盖 outcome 为 `PARTIAL`/`RETAINED`/`UNKNOWN`/cleanup 失败/`partial_seen=1`/`retained=1`（写回 `slot->binding`、`binding_emitted=1`、`execute_finished=1`，并置 `slot->retained=1`、`slot->tcs_blocked=1`、`irs_block_tcs`）；`authorize()` 后走步骤 5；另测 GMU collector poison；`reset()` 后确认 quarantine 仍保持 | 步骤 2 `binding_validate()`、步骤 3 test-build `revalidate()`（对 test-constructed blocked outcome 跳过 live lease/writers）与步骤 4 `release_ready()` 均通过，随后步骤 5 gate 返回 `GATE_ERR_BLOCKED`（`BLOCK_DDR/CLEANUP/TRANSPORT/GENERATION`）；poison → `GATE_ERR_LOCAL`；TCS quarantine 在 authorize/reset 后仍保持；同一/新 ticket 不得重试；低层 0 次 |
-| B（host，seam） | seam 构造/写回负例 | 未 execute 直接 construct；execute 失败/binding 未 emit；construct 后篡改 `out_binding` 任一字节；只改 `slot->binding`；`fields` 注入与 `slot->binding` 不一致的 lease/TCS/domain/drv/身份字段；`fields->generation_changed` 与复制 `generation_before/after` 推导不一致；未 construct 直接伪造 partial binding | 未 execute/未 emit → `ERR_STATE`；篡改 → `yudi_irs_binding_validate()` `ERR_SEAL` → `GATE_ERR_ICC_SEAL`；fields 不一致 → `ERR_SESSION`/`ERR_SEAL`；generation 不一致 → `ERR_SEAL`/`ERR_INPUT`；未 construct → `ERR_SEAL`；均低层 0 次、`cm3_release_attempted=0`；生产构建无 construct 符号 |
+| B（host，seam） | partial/retained | 先用同一 source/runtime/writers execute，满足 `execute_finished==1 && binding_emitted==1 && binding_validate()==OK`（允许 execute 返回 `ERR_RETAINED` 但已 emit）；再用 `yudi_irs_test_binding_construct()` 从 `slot->binding` 逐字段复制并覆盖 retained 类 outcome 为 `PARTIAL`/`RETAINED`/`UNKNOWN`/cleanup 失败/`partial_seen=1`/`retained=1`（写回 `slot->binding`、`binding_emitted=1`、`execute_finished=1`、`test_constructed=1`，并置 `slot->retained=1`、`slot->tcs_blocked=1`、`irs_block_tcs`）；`authorize()` 后走步骤 5；另测 GMU collector poison；`reset()` 后确认 quarantine 仍保持、`test_constructed` 清零 | 步骤 2 `binding_validate()`、步骤 3 test-build `revalidate()`（仅 `test_constructed==1` 且 retained 类 outcome 跳过 live lease/writers）与步骤 4 `release_ready()` 均通过，随后步骤 5 gate 返回 `GATE_ERR_BLOCKED`（`BLOCK_DDR/CLEANUP/TRANSPORT/GENERATION`）；poison → `GATE_ERR_LOCAL`；TCS quarantine 在 authorize/reset 后仍保持；同一/新 ticket 不得重试；低层 0 次 |
+| B（host，seam） | seam 构造/写回负例 | 未 execute 直接 construct；execute 未 emit；execute 返回 `ERR_RETAINED` 但已 emit/validate OK 后 construct；真实 execute 产生 retained 后不 construct 直接 revalidate；construct 后再次 execute；reset 后检查 `test_constructed`；construct 后篡改 `out_binding`/只改 `slot->binding`；`fields` 注入与 `slot->binding` 不一致的 lease/TCS/domain/drv/身份字段；`fields->generation_changed` 与复制 `generation_before/after` 推导不一致；确定性 pre-write `NOT_SUBMITTED` tuple 被误置 retained/quarantine；`partial_seen=1` 但 `retained=0`；未 construct 直接伪造 partial binding | 未 execute/未 emit → `ERR_STATE`；`ERR_RETAINED`+已 emit+validate OK → 允许；真实 execute retained（`test_constructed==0`）revalidate 不得跳过 live 检查；再次 execute/reset 后 `test_constructed==0`；篡改 → `ERR_SEAL` → `GATE_ERR_ICC_SEAL`；fields 不一致 → `ERR_SESSION`/`ERR_SEAL`；generation 不一致 → `ERR_SEAL`/`ERR_INPUT`；pre-write tuple 不置 retained/quarantine；矛盾 tuple → `ERR_INPUT`/`ERR_SEAL`；未 construct → `ERR_SEAL`；均低层 0 次、`cm3_release_attempted=0`；生产构建无 construct 符号 |
 | B（host，seam） | 同源 session | `memory_session` 与 boot 快照同一来源/同一 UUID；`memory_session` 回调失败/全零/不同 UUID；source id 缺失或相等 | `GATE_ERR_LOCAL`（`BLOCK_SESSION`）；`expected_session_valid=0`、`session_match=0`；不得伪造 UUID |
 | B（host，seam） | `commit_report` 前置 | GMU local sources 无 commit 回调/快照且 `YudiGmuReleaseEvidence` 无 `commit` 成员；旧 `commit_report` 回调在 `YudiGmuEvidenceSources`（`yudi_gmu_evidence_source.h:205-216`），`YudiGmuEvidenceBinding`（`:225-241`）无此成员；测试尝试把旧 `YudiGmuEvidenceSources.commit_report` 接入或把旧 `YudiGmuEvidenceBinding` 作为 local binding 传入；ICC 现有 `transport_state/ddr_state/cleanup_state` 与 `submission` 分别为 deterministic pre-write `NOT_SUBMITTED(1)`/`UNKNOWN(0)`/`SUBMITTED(2)` | 旧 sources 回调不接入 gate；旧 binding 由 local binding 运行时 magic/version/state/receipt 拒绝（不是靠不存在的 commit 字段）；真实 transport 前 `NOT_SUBMITTED(1)` 只映射未提交/未运行，`UNKNOWN(0)` 按可能已写 → `GATE_ERR_BLOCKED`/`BLOCK_TRANSPORT`、quarantine、禁止重试；`SUBMITTED(2)` 或非预期状态 → `GATE_ERR_BLOCKED`/`BLOCK_DDR/TRANSPORT/CLEANUP`；`CMD_STATUS=COMPLETE` 不产生 DDR 完成 |
 | B（host，seam） | ticket 状态机 | 同一 ticket 二次 `start_checked`；`prepare`/`check` 失败后重用；`check` 后直接 start 与乱序；低层返回写前/写后失败 | 非法状态返回 `GATE_ERR_TICKET`，低层 0 次；写前失败 `FAILED_PRE_WRITE` 且 `cm3_release_attempted=0`；写后失败 `FAILED_POST_WRITE` 且保留 attempted=1/poison；不可复用 |
@@ -624,15 +666,15 @@ int yudi_irs_test_release_reset(YudiIccReleaseSource *source);
 
 **本文件不授权阶段 B/C，也不授权任何硬件操作或候选生成。**
 
-## 6. S4 1 Major / 2 Minor 关闭清单（v6）与未闭合 open 项
+## 6. S4 3 Minor 关闭清单（v7）与未闭合 open 项
 
-### 6.1 S4 Major/Minor 关闭清单（Phase 0 v6 文档层）
+### 6.1 S4 Minor 关闭清单（Phase 0 v7 文档层）
 
-| 项 | 问题摘要 | Phase 0 v6 动作 | 文档状态 | 代码状态 |
+| 项 | 问题摘要 | Phase 0 v7 动作 | 文档状态 | 代码状态 |
 | --- | --- | --- | --- | --- |
-| Major：seam construct 缺 runtime/writers，partial/retained 未闭合 | construct 现签名无 runtime/writers；`IrsSlot` 不保存 runtime/lease/writer 观测，只在 execute→`arrived_binding()` 填入；doc 称字段来自 slot 及 live runtime，未要求先 execute 再从旧 `slot->binding` 复制；generation_before/after 来源未定义 | §4.1 改为“先成功 execute、再从 `slot->binding` 逐字段复制”路径：前置 execute 完成/已 emit，复制全部字段（lease/owner/tcs/domain/drv/lease_state、writer 状态、generation 等），`fields` 仅覆盖允许 outcome；明确 `generation_before=runtime->software_generation`、`generation_after=result->generation_after`、`generation_changed` 推导规则，seam 不得自造；说明 test-build revalidate 对 blocked outcome 跳过 live lease/writers 检查以到达步骤 5；补未 execute/篡改/fields 冲突/generation 不一致负例 | **已关闭（设计层）** | 未关闭：Phase B 实现 test-only construct 复制/写回与符号门 |
-| Minor-1：`commit_report` 成员归属 | doc 写成旧 `YudiGmuEvidenceBinding` 成员，实际在 `YudiGmuEvidenceSources`（`:205-216`），binding（`:225-241`）无此成员 | §3.1/§4 矩阵改正：`YudiGmuEvidenceSources.commit_report` 回调不接入 local sources/gate；`YudiGmuEvidenceBinding` 无该成员，旧 binding 仅由运行时 magic/version/state/receipt 拒绝 | 已关闭 | 无需代码改动 |
-| Minor-2：retained/quarantine/授权写回与 `submission=0` | 需补 construct/authorize 对 `slot->retained`、`tcs_blocked`、授权 seal 写回范围；说明 retained 下 TCS quarantine；doc 将 `submission=0` 与 `NOT_RUN` 并列不当 | §4.1 明确 retained/partial 构造同步置 `slot->retained=1`、`slot->tcs_blocked=1`、`irs_block_tcs`；`authorize()` 只写 `release_authorized`/`test_authorized_binding_seal`，`reset()` 不清除 retained/tcs_blocked/quarantine；§2.4/§3.1 明确 `submission` 枚举：`UNKNOWN=0` 为可能已写出（非安全未提交，必须 BLOCKED/quarantine/禁止重试）、`NOT_SUBMITTED=1` 为确定性写前拒绝、`SUBMITTED=2` | 已关闭 | 无需代码改动 |
+| Minor-1：`test_constructed` 私有标记 | revalidate 跳过 live lease/writers 不能只按 blocked outcome 判定，否则 test build 真实 execute 的 retained/unknown/partial 也会命中 | §4.1 增加仅 `YUDI_IRS_TRUSTED_PLATFORM && YUDI_IRS_HOST_TEST_READINESS` 构建存在的私有 `slot->test_constructed`：construct 置 1，`yudi_irs_execute()` 入口清零、`reset()` 清零；revalidate 仅当 `test_constructed==1` 且 retained 类 outcome 才跳过 live 检查；真实 execute retained（标记 0）不得跳过；gate 步骤 5 仍返回 `GATE_ERR_BLOCKED`，非生产 fail-open | 已关闭 | 未关闭：Phase B 实现 test-only 标记与负例 |
+| Minor-2：construct quarantine 条件与 classify 对齐 | 用 `transport/ddr/cleanup != COMPLETE` 触发 retained/quarantine 会误伤确定性 pre-write `NOT_SUBMITTED`；且 construct 未调用 `yudi_il_runtime_quarantine_tcs` | §4.1 按 `classify()` 精确列出两种不置 retained/quarantine 的情况（确定性 pre-write `NOT_SUBMITTED(1)` + `NOT_RUN/REJECTED/NOT_RUN`；clean `SUBMITTED` complete），其余 outcome 必须 `retained=1` 才置 `slot->retained/tcs_blocked` 与 `irs_block_tcs`；明确 construct 无 runtime 入参、不调用 `yudi_il_runtime_quarantine_tcs`，runtime 侧 quarantine 归 `yudi_irs_execute()` retained 路径；补 pre-write/矛盾 tuple 负例 | 已关闭 | 未关闭：Phase B 实现 construct 条件与测试 |
+| Minor-3：execute 前置表述 | `generation_changed=1` 时 classify 置 `retained=1`、execute 返回 `YUDI_IRS_ERR_RETAINED`（非 OK）；旧文“execute 失败→ERR_STATE”有歧义 | §4.1 前置改为 `execute_finished==1 && binding_emitted==1 && binding_validate()==OK`，明确允许 execute 返回 `ERR_RETAINED` 但已 emit；仅未 execute/未 emit/校验失败才 `ERR_STATE`/`ERR_SEAL`；矩阵负例同步 | 已关闭 | 无需代码改动 |
 
 > 上述“已关闭”仅指 Phase 0 设计冻结，不代表实现完成或已获硬件证据；不得把本文
 > 当作 stage31 放行依据。
