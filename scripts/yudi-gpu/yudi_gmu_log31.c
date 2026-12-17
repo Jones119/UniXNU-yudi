@@ -315,6 +315,18 @@ int yudi_gmu_log31_emit(const YudiGmuLog31Record *record, char *buffer,
     put_u64(&w, record->poisoned);
     put_char(&w, '\n');
 
+    if (record->poison_detail_valid) {
+        put_prefix(&w, "poison_detail device_poisoned=");
+        put_u64(&w, record->device_poisoned);
+        put_text(&w, " collector_poisoned=");
+        put_u64(&w, record->collector_poisoned);
+        put_text(&w, " collector_poison_reason=");
+        put_i32(&w, (int32_t)record->collector_poison_reason);
+        put_text(&w, " tcs_index=");
+        put_u64(&w, record->tcs_index);
+        put_char(&w, '\n');
+    }
+
     if (record->mode == YUDI_LOG31_MODE_STAGE31) {
         put_line(&w, "hfi_init state=not_attempted");
     } else if (record->hfi_status_valid) {

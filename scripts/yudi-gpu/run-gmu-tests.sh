@@ -26,6 +26,12 @@ LOCAL_FLAGS=(-std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   "$HERE/yudi_gmu_evidence_source.c"
 "$OUT/test-yudi-gmu-log31"
 
+"$CC" "${LOCAL_FLAGS[@]}" -o "$OUT/test-yudi-gmu31-xnu" \
+  "$HERE/test_yudi_gmu31_xnu.c" "$HERE/yudi_gmu31_xnu.c" \
+  "$HERE/yudi_gmu_evidence_source.c" "$HERE/yudi_gmu_log31.c" \
+  "$HERE/yudi_gmu_platform.c"
+"$OUT/test-yudi-gmu31-xnu"
+
 if [ -z "${UNIXNU:-}" ]; then
   for candidate in "$ROOT/../UniXNU" "$ROOT/../../UniXNU"; do
     if [ -d "$candidate/kits/AdrenoFirmware" ]; then UNIXNU=$candidate; break; fi
@@ -67,19 +73,25 @@ HOST_FLAGS=(-std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 
 if [ "${YUDI_GMU_ARM64:-1}" = 1 ]; then
   mkdir -p "$OUT/arm64"
-  for src in yudi_gmu yudi_hfi yudi_gmu_evidence_source yudi_gmu_log31; do
+  for src in yudi_gmu yudi_hfi yudi_gmu_evidence_source yudi_gmu_log31 \
+             yudi_gmu31_xnu yudi_gmu_platform; do
     xcrun clang -target arm64-apple-ios17.0 -std=c11 -O2 -Wall -Wextra -Werror \
       -Wno-incompatible-sysroot -ffreestanding \
       -I "$HERE" -I "$UNIXNU/kits/AdrenoFirmware" \
       -c "$HERE/$src.c" -o "$OUT/arm64/$src.o"
   done
   file "$OUT/arm64/yudi_gmu.o" "$OUT/arm64/yudi_hfi.o" \
-    "$OUT/arm64/yudi_gmu_evidence_source.o" "$OUT/arm64/yudi_gmu_log31.o"
-  # Both new modules must be freestanding: no libc, no runtime helpers.
-  for obj in yudi_gmu_evidence_source yudi_gmu_log31; do
-    for symbol in $(xcrun llvm-nm -u "$OUT/arm64/$obj.o"); do
+    "$OUT/arm64/yudi_gmu_evidence_source.o" "$OUT/arm64/yudi_gmu_log31.o" \
+    "$OUT/arm64/yudi_gmu31_xnu.o" "$OUT/arm64/yudi_gmu_platform.o"
+  # New modules must be freestanding: only project-internal references and
+  # stack guards may remain undefined (no libc, no runtime helpers).
+  for obj in yudi_gmu_evidence_source yudi_gmu_log31 yudi_gmu31_xnu \
+             yudi_gmu_platform; do
+    for symbol in $(xcrun llvm-nm -u "$OUT/arm64/$obj.o" | awk '{print $NF}'); do
       case "$symbol" in
-        U|___stack_chk_fail|___stack_chk_guard) ;;
+        U|___stack_chk_fail|___stack_chk_guard|\
+        _yudi_ges_*|yudi_ges_*|\
+        _yudi_gmu_log31_emit|yudi_gmu_log31_emit) ;;
         *)
           printf 'Unexpected %s undefined symbol: %s\n' "$obj" "$symbol" >&2
           exit 1

@@ -89,6 +89,42 @@ static void test_gpu_window_translation_and_invalid(void)
           YUDI_GMU_PLATFORM_INVALID);
 }
 
+static void test_stage31_write_gate(void)
+{
+    CHECK(yudi_gmu_platform_stage31_write_allowed(YUDI_GMU_WINDOW_GMU,
+          YUDI_GMU_CM3_SYSRESET, 0) == 1);
+    CHECK(yudi_gmu_platform_stage31_write_allowed(YUDI_GMU_WINDOW_GMU,
+          YUDI_GMU_CM3_SYSRESET, 1) == 0);
+    CHECK(yudi_gmu_platform_stage31_write_allowed(YUDI_GMU_WINDOW_GMU,
+          YUDI_GMU_CM3_SYSRESET, 2) == 0);
+    CHECK(yudi_gmu_platform_stage31_write_allowed(YUDI_GMU_WINDOW_GMU,
+          YUDI_GMU_CM3_SYSRESET, 0xffffffffu) == 0);
+    CHECK(yudi_gmu_platform_stage31_write_allowed(YUDI_GMU_WINDOW_GMU,
+          YUDI_GMU_HFI_CTRL_INIT, 0) == 0);
+    CHECK(yudi_gmu_platform_stage31_write_allowed(YUDI_GMU_WINDOW_GMU,
+          YUDI_GMU_CM3_FW_INIT_RESULT, 0) == 0);
+    CHECK(yudi_gmu_platform_stage31_write_allowed(YUDI_GMU_WINDOW_GMU,
+          YUDI_GMU_HFI_QTBL_ADDR, 0) == 0);
+    CHECK(yudi_gmu_platform_stage31_write_allowed(YUDI_GMU_WINDOW_GPU,
+          YUDI_GMU_CM3_SYSRESET, 0) == 0);
+    CHECK(yudi_gmu_platform_stage31_write_allowed(YUDI_GMU_WINDOW_GPU,
+          YUDI_GPU_GBIF_HALT, 0) == 0);
+    CHECK(yudi_gmu_platform_stage31_write_allowed(YUDI_GMU_WINDOW_CX_MISC,
+          YUDI_GPU_CX_MISC_TCM_RET_CNTL, 0) == 0);
+    CHECK(yudi_gmu_platform_stage31_write_allowed(YUDI_GMU_WINDOW_RSCC,
+          YUDI_GMU_CM3_SYSRESET, 0) == 0);
+    CHECK(yudi_gmu_platform_stage31_write_allowed(YUDI_GMU_WINDOW_PDC,
+          YUDI_GMU_CM3_SYSRESET, 0) == 0);
+    CHECK(yudi_gmu_platform_stage31_write_allowed(YUDI_GMU_WINDOW_COUNT,
+          YUDI_GMU_CM3_SYSRESET, 0) == 0);
+
+    /* The prepare gate keeps rejecting CM3 release and HFI INIT. */
+    CHECK(yudi_gmu_platform_prepare_write_allowed(YUDI_GMU_WINDOW_GMU,
+          YUDI_GMU_CM3_SYSRESET) == 0);
+    CHECK(yudi_gmu_platform_prepare_write_allowed(YUDI_GMU_WINDOW_GMU,
+          YUDI_GMU_HFI_CTRL_INIT) == 0);
+}
+
 static void test_firmware_regions(void)
 {
     CHECK(yudi_gmu_platform_classify(0x1000u, 0x1000u) ==
@@ -205,6 +241,7 @@ int main(void)
 {
     test_gmu_window_translation();
     test_gpu_window_translation_and_invalid();
+    test_stage31_write_gate();
     test_firmware_regions();
     test_hfi_iova_and_routes();
     test_audit_table_and_dispatch();

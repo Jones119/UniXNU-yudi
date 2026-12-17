@@ -80,6 +80,13 @@ int yudi_gmu_platform_prepare_write_allowed(unsigned window, uint32_t reg)
     }
 }
 
+int yudi_gmu_platform_stage31_write_allowed(unsigned window, uint32_t reg,
+                                            uint32_t value)
+{
+    return window == YUDI_GMU_WINDOW_GMU && reg == YUDI_GMU_CM3_SYSRESET &&
+           value == 0;
+}
+
 int yudi_gmu_platform_classify(uint32_t address, uint32_t bytes)
 {
     uint64_t end;
