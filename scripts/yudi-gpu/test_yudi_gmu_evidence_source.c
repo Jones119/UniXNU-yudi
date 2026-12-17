@@ -977,6 +977,128 @@ static void test_binding_abi_and_digest(void)
     CHECK(yudi_ges_collector_init(NULL) == YUDI_GES_ERR_INPUT);
 }
 
+/* Step 4: each of the 10 collector roles missing its producer must fail
+ * closed with ERR_INPUT and leave outputs untouched (no zero/fake fill). */
+static void test_step4_missing_collector_producers_fail_closed(void)
+{
+    for (unsigned role = 0; role < 10; ++role) {
+        Fake f;
+        YudiGmuEvidenceCollector c;
+        YudiGmuEvidenceBinding b;
+        YudiGmuEvidenceSources s;
+        YudiGmuReleaseEvidence ev;
+
+        good(&f);
+        fresh(&c);
+        s = sources(&f);
+        switch (role) {
+        case 0: s.boot_session = NULL; break;
+        case 1: s.read_sequence = NULL; break;
+        case 2: s.ledger_snapshot = NULL; break;
+        case 3: s.topology_snapshot = NULL; break;
+        case 4: s.lease_snapshot = NULL; break;
+        case 5: s.commit_report = NULL; break;
+        case 6: s.writer_registry = NULL; break;
+        case 7: s.direct_read = NULL; break;
+        case 8: s.firmware_report = NULL; break;
+        default: s.memory_session = NULL; break;
+        }
+        if (role < 5) {
+            memset(&b, 0xA5, sizeof(b));
+            CHECK(yudi_ges_bind(&c, &s, &b) == YUDI_GES_ERR_INPUT);
+            CHECK(c.poisoned == 0);
+            CHECK(b.state == 0xA5A5A5A5u);
+            CHECK(c.binds == 0);
+        } else {
+            CHECK(yudi_ges_bind(&c, &s, &b) == YUDI_GES_OK);
+            memcpy(f.memory.boot_session, f.uuid, YUDI_GES_SESSION_BYTES);
+            f.memory.owned = 1;
+            memset(&ev, 0xA5, sizeof(ev));
+            CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_ERR_INPUT);
+            CHECK(c.poisoned == 0);
+            CHECK(ev.struct_version == 0xA5A5A5A5u);
+            CHECK(c.collects == 0);
+        }
+    }
+}
+
+/* Step 4: zero-valued producers must degrade to UNKNOWN/NOT_RUN, never
+ * VERIFIED/COMPLETE. */
+static void test_step4_zero_producers_never_verified(void)
+{
+    Fake f;
+    YudiGmuEvidenceCollector c;
+    YudiGmuEvidenceBinding b;
+    YudiGmuEvidenceSources s;
+    YudiGmuReleaseEvidence ev;
+
+    /* Never-run commit report: NOT_RUN, not COMPLETE. */
+    bound(&f, &c, &b);
+    s = sources(&f);
+    memset(&f.commit, 0, sizeof(f.commit));
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_OK);
+    CHECK(ev.transport_state == YUDI_GMU_TRANSPORT_NOT_RUN);
+    CHECK(ev.cleanup_state == YUDI_GMU_CLEANUP_NOT_RUN);
+    CHECK(ev.ddr_state == YUDI_GMU_DDR_STATE_NOT_RUN);
+    CHECK(ev.transport_state != YUDI_GMU_TRANSPORT_COMPLETE);
+    CHECK(ev.ddr_state != YUDI_GMU_DDR_STATE_COMPLETE);
+    CHECK(ev.generation_before == ev.software_ledger_generation);
+    CHECK(ev.generation_after == ev.software_ledger_generation);
+
+    /* Zero writer census: UNKNOWN, not VERIFIED. */
+    bound(&f, &c, &b);
+    s = sources(&f);
+    memset(&f.writers, 0, sizeof(f.writers));
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_OK);
+    CHECK(ev.writer_registry_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+
+    /* Zero firmware report: UNKNOWN. */
+    bound(&f, &c, &b);
+    s = sources(&f);
+    memset(&f.firmware, 0, sizeof(f.firmware));
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_OK);
+    CHECK(ev.firmware_prealloc_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+
+    /* Zero memory session token: UNKNOWN. */
+    bound(&f, &c, &b);
+    s = sources(&f);
+    memset(&f.memory, 0, sizeof(f.memory));
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_OK);
+    CHECK(ev.memory_session_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+
+    /* Zero direct readbacks for every kind: all UNKNOWN. */
+    bound(&f, &c, &b);
+    s = sources(&f);
+    memset(f.direct, 0, sizeof(f.direct));
+    CHECK(yudi_ges_collect(&c, &s, &b, &ev) == YUDI_GES_OK);
+    CHECK(ev.pdc_aop_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+    CHECK(ev.gbif_halt_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+    CHECK(ev.clock_reset_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+    CHECK(ev.smmu_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+}
+
+/* Step 4: duplicate/extra role bits in a binding are rejected rather than
+ * accepted as an equivalent role mask. */
+static void test_step4_duplicate_extra_role_mask_rejected(void)
+{
+    Fake f;
+    YudiGmuEvidenceCollector c;
+    YudiGmuEvidenceBinding b;
+    YudiGmuEvidenceBinding bad;
+    YudiGmuEvidenceSources s;
+
+    bound(&f, &c, &b);
+    s = sources(&f);
+    bad = b;
+    bad.source_mask = YUDI_GES_SRC_BINDING | YUDI_GES_SRC_COMMIT;
+    CHECK(yudi_ges_verify(&c, &s, &bad) == YUDI_GES_ERR_INPUT);
+    bad = b;
+    bad.source_mask = YUDI_GES_SRC_ALL;
+    CHECK(yudi_ges_verify(&c, &s, &bad) == YUDI_GES_ERR_INPUT);
+    CHECK(c.poisoned == 0);
+    CHECK(yudi_ges_verify(&c, &s, &b) == YUDI_GES_OK);
+}
+
 int main(void)
 {
     test_bind_derives_every_expected_field();
@@ -998,6 +1120,9 @@ int main(void)
     test_empty_writer_census_is_not_verified();
     test_poison_cannot_be_bypassed();
     test_binding_abi_and_digest();
+    test_step4_missing_collector_producers_fail_closed();
+    test_step4_zero_producers_never_verified();
+    test_step4_duplicate_extra_role_mask_rejected();
     puts("PASS: yudi GMU stage31 evidence source binding "
          "(derived expected, monotonic sequence, digest, wildcard, poison)");
     return 0;

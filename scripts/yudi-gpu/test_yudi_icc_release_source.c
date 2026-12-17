@@ -48,6 +48,16 @@ static int provider_snapshot(void *ctx, YudiIccReleasePlanSource *out)
     return 0;
 }
 
+static unsigned g_other_provider_calls;
+
+static int other_provider(void *ctx, YudiIccReleasePlanSource *out)
+{
+    (void)ctx;
+    ++g_other_provider_calls;
+    *out = g_plan;
+    return 0;
+}
+
 typedef struct {
     unsigned calls;
     int rc;
@@ -891,6 +901,126 @@ static void test_transaction_binding(void)
     assert(fake.calls == 1);
 }
 
+/* Step 4: duplicate provider/transport attachments must be rejected and the
+ * first attached provider/transport must remain the only one used. */
+static void test_step4_duplicate_provider_and_transport_rejected(void)
+{
+    YudiIccReleaseSource source;
+    YudiIccReleaseSnapshotOps provider_two;
+    YudiIccReleaseTransportOps transport_two;
+    YudiIccReleaseDiagnostics d;
+    YudiRscRegistrySnapshot writers;
+    YudiIccRuntime runtime;
+    YudiIccReleaseBinding binding;
+    FakeAdapter first, second;
+
+    memset(&source, 0, sizeof(source));
+    assert(yudi_irs_begin(&source) == YUDI_IRS_OK);
+    attach_provider(&source);
+    memset(&provider_two, 0, sizeof(provider_two));
+    provider_two.snapshot = other_provider;
+    g_other_provider_calls = 0;
+    assert(yudi_irs_attach_snapshot_source(&source, &provider_two) ==
+           YUDI_IRS_ERR_STATE);
+    assert(g_other_provider_calls == 0);
+
+    make_plan(topology_bytes, sizeof(topology_bytes));
+    assert(yudi_irs_install_plan(&source) == YUDI_IRS_OK);
+    assert(g_other_provider_calls == 0);
+    assert(yudi_irs_observe_read(&source, 100, 77, 77) == YUDI_IRS_OK);
+    diagnostics(&source, &d);
+    assert(d.provider_calls == 1);
+
+    fake_init(&first);
+    fake_init(&second);
+    attach_fake(&source, &first);
+    memset(&transport_two, 0, sizeof(transport_two));
+    transport_two.backend = YUDI_IRS_BACKEND_FAKE_HOST;
+    transport_two.adapter_id = "host-fake-two";
+    transport_two.execute = fake_execute;
+    transport_two.ctx = &second;
+    assert(yudi_irs_attach_transport(&source, &transport_two) ==
+           YUDI_IRS_ERR_STATE);
+
+    make_writers(&source, &writers);
+    make_runtime(&source, 0x1234, &runtime);
+    assert(yudi_irs_execute(&source, &runtime, &writers, 5000, 1000,
+                            &binding) == YUDI_IRS_OK);
+    assert(first.calls == 1);
+    assert(second.calls == 0);
+}
+
+/* Step 4: commit_report not submitted (no real transport) must never become
+ * COMPLETE; a zero transport_rc is a contradiction and stays retained/UNKNOWN. */
+static void test_step4_commit_not_submitted_never_complete(void)
+{
+    YudiIccReleaseSource source;
+    YudiRscRegistrySnapshot writers;
+    YudiIccRuntime runtime;
+    YudiIccReleaseBinding binding;
+    FakeAdapter fake;
+
+    setup_source(&source);
+    make_writers(&source, &writers);
+    make_runtime(&source, 0x1234, &runtime);
+    fake_init(&fake);
+    fake.submission = YUDI_IRS_SUBMISSION_NOT_SUBMITTED;
+    fake.complete = 0;
+    fake.cleanup_complete = 0;
+    fake.transport_rc = 0; /* contradiction: no submit but rc==0 */
+    attach_fake(&source, &fake);
+    assert(yudi_irs_execute(&source, &runtime, &writers, 5000, 1000,
+                            &binding) == YUDI_IRS_ERR_RETAINED);
+    assert(binding.transport_state == YUDI_IRS_TRANSPORT_UNKNOWN);
+    assert(binding.ddr_state == YUDI_IRS_DDR_UNKNOWN);
+    assert(binding.cleanup_state == YUDI_IRS_CLEANUP_UNKNOWN);
+    assert(binding.transport_state != YUDI_IRS_TRANSPORT_COMPLETE);
+    assert(binding.ddr_state != YUDI_IRS_DDR_COMPLETE);
+    assert(binding.retained == 1);
+    assert(yudi_irs_release_ready(&source, &binding) == 0);
+}
+
+/* Step 4: writer drv mismatch is rejected before the adapter runs; a clean
+ * writer census with zero unregistered/unknown writers is still PRESENT, not
+ * NO_OTHER_WRITERS. */
+static void test_step4_writer_drv_and_other_writers_fail_closed(void)
+{
+    YudiIccReleaseSource source;
+    YudiRscRegistrySnapshot writers;
+    YudiIccRuntime runtime;
+    YudiIccReleaseBinding binding;
+    FakeAdapter fake;
+
+    setup_source(&source);
+    make_writers(&source, &writers);
+    make_runtime(&source, 0x1234, &runtime);
+    fake_init(&fake);
+    attach_fake(&source, &fake);
+    writers.writers[1].drv = 1; /* plan/runtime drv is YUDI_RSC_DRV_APPS (2) */
+    assert(writers.writers[1].drv != runtime.drv);
+    assert(yudi_irs_execute(&source, &runtime, &writers, 5000, 1000,
+                            &binding) == YUDI_IRS_ERR_WRITERS);
+    assert(fake.calls == 0);
+    assert(binding.writer_registry_verified == 0);
+    assert(binding.transport_state != YUDI_IRS_TRANSPORT_COMPLETE);
+
+    {
+        YudiIccReleaseSource clean;
+        setup_source(&clean);
+        make_writers(&clean, &writers);
+        make_runtime(&clean, 0x1234, &runtime);
+        fake_init(&fake);
+        attach_fake(&clean, &fake);
+        assert(writers.unregistered_known_writers == 0);
+        assert(yudi_irs_execute(&clean, &runtime, &writers, 5000, 1000,
+                                &binding) == YUDI_IRS_OK);
+        assert(binding.same_drv_unregistered_writers == 0);
+        assert(binding.other_writers_state != YUDI_IRS_OTHER_WRITERS_NONE);
+        assert(binding.other_writers_state == YUDI_IRS_OTHER_WRITERS_PRESENT);
+        assert(yudi_irs_release_ready(&clean, &binding) == 0);
+    }
+}
+
 typedef void (*TestFn)(void);
 
 /* Each case runs in a child so boot-lifetime module state (slots, retained
@@ -938,6 +1068,12 @@ int main(void)
     failed += run_test("production-lease-unreachable",
                        test_production_lease_unreachable);
     failed += run_test("transaction-binding", test_transaction_binding);
+    failed += run_test("step4-duplicate-provider-transport",
+                       test_step4_duplicate_provider_and_transport_rejected);
+    failed += run_test("step4-commit-not-submitted",
+                       test_step4_commit_not_submitted_never_complete);
+    failed += run_test("step4-writer-drv-other-writers",
+                       test_step4_writer_drv_and_other_writers_fail_closed);
     if (failed) {
         fprintf(stderr, "icc release-source host negative tests: %d FAILED\n",
                 failed);

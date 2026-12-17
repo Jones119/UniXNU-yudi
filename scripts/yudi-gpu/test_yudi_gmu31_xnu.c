@@ -20,7 +20,9 @@ typedef struct {
     uint64_t sequence;
     unsigned boot_reads;
     unsigned fail_boot_at_read;
+    unsigned swap_boot_at_read;
     int fail_boot;
+    int sequence_mode; /* 0=increment, 1=freeze, 2=zero, 3=regress */
 
     const uint8_t *ledger;
     size_t ledger_len;
@@ -117,6 +119,8 @@ static int cb_boot(void *cookie, uint8_t out[YUDI_GES_SESSION_BYTES],
     if (f->fail_boot ||
         (f->fail_boot_at_read && f->boot_reads >= f->fail_boot_at_read))
         return -1;
+    if (f->swap_boot_at_read && f->boot_reads == f->swap_boot_at_read)
+        f->boot_uuid[0] ^= 0x5au;
     memcpy(out, f->boot_uuid, YUDI_GES_SESSION_BYTES);
     *generation = f->boot_generation;
     return 0;
@@ -125,7 +129,17 @@ static int cb_boot(void *cookie, uint8_t out[YUDI_GES_SESSION_BYTES],
 static int cb_sequence(void *cookie, uint64_t *out)
 {
     Fake *f = (Fake *)cookie;
-    ++f->sequence;
+
+    if (f->sequence_mode == 1) {
+        /* freeze: repeat the current value */
+    } else if (f->sequence_mode == 2) {
+        f->sequence = 0;
+    } else if (f->sequence_mode == 3) {
+        if (f->sequence > 1) --f->sequence;
+        else f->sequence = 0;
+    } else {
+        ++f->sequence;
+    }
     *out = f->sequence;
     return 0;
 }
@@ -774,6 +788,279 @@ static void test_pre_callback_failure_never_fabricates_uuid(void)
     CHECK(f.start_calls == 0);
 }
 
+static void clear_source_role(YudiGmuEvidenceSources *s, unsigned role)
+{
+    switch (role) {
+    case 0: s->boot_session = NULL; break;
+    case 1: s->read_sequence = NULL; break;
+    case 2: s->ledger_snapshot = NULL; break;
+    case 3: s->topology_snapshot = NULL; break;
+    case 4: s->lease_snapshot = NULL; break;
+    case 5: s->commit_report = NULL; break;
+    case 6: s->writer_registry = NULL; break;
+    case 7: s->direct_read = NULL; break;
+    case 8: s->firmware_report = NULL; break;
+    default: s->memory_session = NULL; break;
+    }
+}
+
+/* Step 4: any of the 10 collector roles missing its producer must fail closed
+ * (no zero/constant/fake fill, no start hook). */
+static void test_step4_missing_roles_never_call_start(void)
+{
+    for (unsigned role = 0; role < 10; ++role) {
+        Fake f;
+        YudiGmu31Platform p;
+        YudiGmu31Run run;
+        char log[YUDI_LOG31_MIN_BYTES];
+        int rc;
+
+        good(&f);
+        platform_init(&p, &f);
+        clear_source_role(&p.sources, role);
+        memset(&run, 0, sizeof(run));
+        memset(log, 'x', sizeof(log));
+        rc = yudi_gmu31_run(&p, &run, log, sizeof(log));
+        /* Adapter wrapping-layer behaviour: setup_wrapped_sources() always
+         * installs a non-NULL wrap_direct, and the collector's direct_state()
+         * maps a failing direct_read callback to UNKNOWN rather than a collect
+         * error.  So a missing direct producer is blocked by the adapter with
+         * collector_rc==OK and an emitted blocked log.  The raw collector's
+         * NULL-direct ERR_INPUT contract is asserted separately in
+         * test_yudi_gmu_evidence_source.c. */
+        if (role == 7) {
+            CHECK(rc == YUDI_GMU31_ERR_BLOCKED);
+            CHECK(run.collector_rc == YUDI_GES_OK);
+            CHECK(run.decision == YUDI_GMU31_DECISION_DO_NOT_CALL);
+            CHECK(run.start_stage31_calls == 0);
+            CHECK(f.start_calls == 0);
+            CHECK(run.evidence.pdc_aop_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+            CHECK(run.evidence.gbif_halt_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+            CHECK(run.evidence.clock_reset_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+            CHECK(run.evidence.smmu_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+            CHECK(run.record.session_valid == 1);
+            CHECK(run.record.expected_session_valid == 1);
+            CHECK(run.emit_rc == YUDI_LOG31_OK);
+            CHECK(run.log_len > 0);
+            CHECK(strstr(log, "gmu31 preflight pdc_aop=0 gbif_halt=0 "
+                              "clock_reset=0 smmu=0 ") != NULL);
+            CHECK(strstr(log, "gmu31 release attempted=0 blocked=1 "
+                              "reason=00000080") != NULL);
+            CHECK(strstr(log, "boot_session=absent") == NULL);
+            continue;
+        }
+        CHECK(rc == YUDI_GMU31_ERR_COLLECTOR);
+        CHECK(run.collector_rc != YUDI_GES_OK);
+        CHECK(run.decision == YUDI_GMU31_DECISION_DO_NOT_CALL);
+        CHECK(run.start_stage31_calls == 0);
+        CHECK(f.start_calls == 0);
+        CHECK(run.record.session_valid == 0);
+        CHECK(run.record.expected_session_valid == 0);
+        CHECK(run.emit_rc != YUDI_LOG31_OK);
+        CHECK(run.log_len == 0);
+        for (size_t i = 0; i < sizeof(log); ++i) CHECK(log[i] == '\0');
+    }
+}
+
+/* Step 4: zero-valued producers must degrade to UNKNOWN/NOT_RUN, never to
+ * VERIFIED/COMPLETE and never to a start hook call. */
+static void test_step4_zero_producers_never_start(void)
+{
+    Fake f;
+    YudiGmu31Platform p;
+    YudiGmu31Run run;
+    char log[YUDI_LOG31_MIN_BYTES];
+    int rc;
+
+    /* Zero commit report: NOT_RUN, not COMPLETE. */
+    good(&f);
+    memset(&f.commit, 0, sizeof(f.commit));
+    platform_init(&p, &f);
+    memset(&run, 0, sizeof(run));
+    rc = yudi_gmu31_run(&p, &run, log, sizeof(log));
+    CHECK(rc == YUDI_GMU31_ERR_BLOCKED);
+    CHECK(run.collector_rc == YUDI_GES_OK);
+    CHECK(run.evidence.transport_state == YUDI_GMU_TRANSPORT_NOT_RUN);
+    CHECK(run.evidence.cleanup_state == YUDI_GMU_CLEANUP_NOT_RUN);
+    CHECK(run.evidence.ddr_state == YUDI_GMU_DDR_STATE_NOT_RUN);
+    CHECK(run.evidence.transport_state != YUDI_GMU_TRANSPORT_COMPLETE);
+    CHECK(run.evidence.ddr_state != YUDI_GMU_DDR_STATE_COMPLETE);
+    CHECK(run.evidence.generation_before == run.evidence.software_ledger_generation);
+    CHECK(run.evidence.generation_after == run.evidence.software_ledger_generation);
+    CHECK(run.decision == YUDI_GMU31_DECISION_DO_NOT_CALL);
+    CHECK(run.start_stage31_calls == 0);
+    CHECK(f.start_calls == 0);
+    CHECK(run.emit_rc == YUDI_LOG31_OK);
+
+    /* Zero writer census: UNKNOWN, not verified. */
+    good(&f);
+    memset(&f.writers, 0, sizeof(f.writers));
+    platform_init(&p, &f);
+    memset(&run, 0, sizeof(run));
+    rc = yudi_gmu31_run(&p, &run, log, sizeof(log));
+    CHECK(rc == YUDI_GMU31_ERR_BLOCKED);
+    CHECK(run.collector_rc == YUDI_GES_OK);
+    CHECK(run.evidence.writer_registry_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+    CHECK(run.decision == YUDI_GMU31_DECISION_DO_NOT_CALL);
+    CHECK(run.start_stage31_calls == 0);
+    CHECK(f.start_calls == 0);
+
+    /* Zero firmware report: UNKNOWN. */
+    good(&f);
+    memset(&f.firmware, 0, sizeof(f.firmware));
+    platform_init(&p, &f);
+    memset(&run, 0, sizeof(run));
+    rc = yudi_gmu31_run(&p, &run, log, sizeof(log));
+    CHECK(rc == YUDI_GMU31_ERR_BLOCKED);
+    CHECK(run.collector_rc == YUDI_GES_OK);
+    CHECK(run.evidence.firmware_prealloc_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+    CHECK(run.decision == YUDI_GMU31_DECISION_DO_NOT_CALL);
+    CHECK(run.start_stage31_calls == 0);
+    CHECK(f.start_calls == 0);
+
+    /* Zero direct readbacks: all four kinds UNKNOWN. */
+    good(&f);
+    memset(f.direct, 0, sizeof(f.direct));
+    platform_init(&p, &f);
+    memset(&run, 0, sizeof(run));
+    rc = yudi_gmu31_run(&p, &run, log, sizeof(log));
+    CHECK(rc == YUDI_GMU31_ERR_BLOCKED);
+    CHECK(run.collector_rc == YUDI_GES_OK);
+    CHECK(run.evidence.pdc_aop_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+    CHECK(run.evidence.gbif_halt_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+    CHECK(run.evidence.clock_reset_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+    CHECK(run.evidence.smmu_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+    CHECK(run.decision == YUDI_GMU31_DECISION_DO_NOT_CALL);
+    CHECK(run.start_stage31_calls == 0);
+    CHECK(f.start_calls == 0);
+
+    /* Zero memory token: UNKNOWN; no UUID fabricated and no log emitted. */
+    good(&f);
+    memset(&f.memory, 0, sizeof(f.memory));
+    memset(f.memory_uuid, 0, sizeof(f.memory_uuid));
+    platform_init(&p, &f);
+    memset(&run, 0, sizeof(run));
+    memset(log, 'x', sizeof(log));
+    rc = yudi_gmu31_run(&p, &run, log, sizeof(log));
+    CHECK(rc == YUDI_GMU31_ERR_BLOCKED);
+    CHECK(run.collector_rc == YUDI_GES_OK);
+    CHECK(run.evidence.memory_session_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+    CHECK(run.memory_session_captured == 0);
+    CHECK(run.record.session_valid == 0);
+    CHECK(run.record.expected_session_valid == 0);
+    CHECK(run.emit_rc == YUDI_LOG31_ERR_INPUT);
+    CHECK(run.log_len == 0);
+    CHECK(run.decision == YUDI_GMU31_DECISION_DO_NOT_CALL);
+    CHECK(run.start_stage31_calls == 0);
+    CHECK(f.start_calls == 0);
+}
+
+/* Step 4: sequence 0, repeated or regressed must never look fresh; direct
+ * readbacks with sequence 0/at binding must remain UNKNOWN. */
+static void test_step4_nonmonotonic_sequence_fails_closed(void)
+{
+    for (unsigned mode = 1; mode <= 3; ++mode) {
+        Fake f;
+        YudiGmu31Platform p;
+        YudiGmu31Run run;
+        char log[YUDI_LOG31_MIN_BYTES];
+        int rc;
+
+        good(&f);
+        f.sequence_mode = (int)mode;
+        platform_init(&p, &f);
+        memset(&run, 0, sizeof(run));
+        memset(log, 'x', sizeof(log));
+        rc = yudi_gmu31_run(&p, &run, log, sizeof(log));
+        CHECK(rc == YUDI_GMU31_ERR_COLLECTOR);
+        CHECK(run.collector_rc ==
+              (mode == 2 ? YUDI_GES_ERR_WILDCARD : YUDI_GES_ERR_SEQUENCE));
+        CHECK(run.decision == YUDI_GMU31_DECISION_DO_NOT_CALL);
+        CHECK(run.start_stage31_calls == 0);
+        CHECK(f.start_calls == 0);
+        CHECK(run.emit_rc != YUDI_LOG31_OK);
+        CHECK(run.log_len == 0);
+    }
+
+    {
+        Fake f;
+        YudiGmu31Platform p;
+        YudiGmu31Run run;
+        char log[YUDI_LOG31_MIN_BYTES];
+        int rc;
+
+        good(&f);
+        for (unsigned i = 0; i < YUDI_GES_DIRECT_COUNT; ++i)
+            f.direct[i].read_sequence = 0;
+        platform_init(&p, &f);
+        memset(&run, 0, sizeof(run));
+        rc = yudi_gmu31_run(&p, &run, log, sizeof(log));
+        CHECK(rc == YUDI_GMU31_ERR_BLOCKED);
+        CHECK(run.collector_rc == YUDI_GES_OK);
+        CHECK(run.evidence.pdc_aop_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+        CHECK(run.evidence.gbif_halt_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+        CHECK(run.evidence.clock_reset_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+        CHECK(run.evidence.smmu_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+        CHECK(run.decision == YUDI_GMU31_DECISION_DO_NOT_CALL);
+        CHECK(run.start_stage31_calls == 0);
+        CHECK(f.start_calls == 0);
+    }
+}
+
+/* Step 4: commit_report never run (all zero) stays NOT_RUN, never COMPLETE. */
+static void test_step4_commit_not_run_never_complete(void)
+{
+    Fake f;
+    YudiGmu31Platform p;
+    YudiGmu31Run run;
+    char log[YUDI_LOG31_MIN_BYTES];
+    int rc;
+
+    good(&f);
+    memset(&f.commit, 0, sizeof(f.commit));
+    platform_init(&p, &f);
+    memset(&run, 0, sizeof(run));
+    rc = yudi_gmu31_run(&p, &run, log, sizeof(log));
+    CHECK(rc == YUDI_GMU31_ERR_BLOCKED);
+    CHECK(run.collector_rc == YUDI_GES_OK);
+    CHECK(run.evidence.transport_state == YUDI_GMU_TRANSPORT_NOT_RUN);
+    CHECK(run.evidence.cleanup_state == YUDI_GMU_CLEANUP_NOT_RUN);
+    CHECK(run.evidence.ddr_state == YUDI_GMU_DDR_STATE_NOT_RUN);
+    CHECK(run.evidence.transport_state != YUDI_GMU_TRANSPORT_COMPLETE);
+    CHECK(run.evidence.ddr_state != YUDI_GMU_DDR_STATE_COMPLETE);
+    CHECK(run.release_check_reason != YUDI_GMU_BLOCK_NONE);
+    CHECK(run.decision == YUDI_GMU31_DECISION_DO_NOT_CALL);
+    CHECK(run.start_stage31_calls == 0);
+    CHECK(f.start_calls == 0);
+    CHECK(run.emit_rc == YUDI_LOG31_OK);
+}
+
+/* Step 4: boot source changing between bind and collect fails closed. */
+static void test_step4_source_swap_fails_closed(void)
+{
+    Fake f;
+    YudiGmu31Platform p;
+    YudiGmu31Run run;
+    char log[YUDI_LOG31_MIN_BYTES];
+    int rc;
+
+    good(&f);
+    f.swap_boot_at_read = 2;
+    platform_init(&p, &f);
+    memset(&run, 0, sizeof(run));
+    memset(log, 'x', sizeof(log));
+    rc = yudi_gmu31_run(&p, &run, log, sizeof(log));
+    CHECK(rc == YUDI_GMU31_ERR_COLLECTOR);
+    CHECK(run.collector_rc == YUDI_GES_ERR_DIGEST);
+    CHECK(run.decision == YUDI_GMU31_DECISION_DO_NOT_CALL);
+    CHECK(run.start_stage31_calls == 0);
+    CHECK(f.start_calls == 0);
+    CHECK(run.record.session_valid == 0);
+    CHECK(run.record.expected_session_valid == 0);
+    CHECK(run.emit_rc != YUDI_LOG31_OK);
+    CHECK(run.log_len == 0);
+}
+
 static void test_stage31_write_gate(void)
 {
     CHECK(yudi_gmu_platform_stage31_write_allowed(YUDI_GMU_WINDOW_GMU,
@@ -815,6 +1102,11 @@ int main(void)
     test_same_source_never_self_matches();
     test_null_session_sources_fail_closed();
     test_pre_callback_failure_never_fabricates_uuid();
+    test_step4_missing_roles_never_call_start();
+    test_step4_zero_producers_never_start();
+    test_step4_nonmonotonic_sequence_fails_closed();
+    test_step4_commit_not_run_never_complete();
+    test_step4_source_swap_fails_closed();
     test_stage31_write_gate();
     puts("PASS: yudi gmu31 XNU adapter/decision core and stage31 write gate");
     return 0;
