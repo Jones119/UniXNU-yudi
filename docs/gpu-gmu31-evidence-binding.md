@@ -220,10 +220,15 @@ mutation 结果（14/14 被捕获，均在 `/tmp` 副本上做，未入库）：
   fail-closed、13 个链接真实 ICC 的测试；`run-gmu-tests.sh` 已删除重复 gate 编译，
   gate 测试统一在 `run-icc-release-tests.sh` 运行。
 - 仅移植 v7 必需且 S0 缺少的 S1 能力：digest 一致性重算、bind 时严格序列校验、
-  IL 错误/lease 字段映射、`yudi_gmu31_decide_release` decision core 调用。
-  `owner_epoch` fail-closed 仍位于这些调用之前，Phase B 无成功释放路径，
-  `start_stage31` 由测试断言 0 次；S1 的 8 槽 ticket、tag-digest、stub ICC 测试与
-  `g_low_calls==1` 成功路径已删除。
+  step 5 IL lease 字段校验、`yudi_gmu31_decide_release` decision core 调用。
+  S4 Minor 修订：删除不可达的 `map_il_or_irs_error()` 及 `YUDI_IL_ERR_*` 分支
+  （S0 `yudi_irs_revalidate()` 只返回 `YUDI_IRS_ERR_*`，IL 错误不会从该路径出现，
+  revalidate 失败统一走 `map_irs_error()`）；新增受 `YUDI_IRS_TRUSTED_PLATFORM`
+  + `YUDI_IRS_HOST_TEST_READINESS` 保护的 test-only seam 注入
+  `prepared/cm3_reset/device_poisoned`，host 测试覆盖 `DO_NOT_CALL`/`CALL`，
+  生产 `owner_epoch` fail-closed 不变，真实状态接线留待 Phase C。
+  Phase B 无成功释放路径，`start_stage31` 由测试断言 0 次；S1 的 8 槽 ticket、
+  tag-digest、stub ICC 测试与 `g_low_calls==1` 成功路径已删除。
 - `yudi_irs_release_ready()` 生产路径仍恒 0；`stage31_release_eligible` 保持 0。
   v7 owner_epoch 字段当前 ICC binding 尚无对应字段，gate 不伪造该字段，留待 S0
   落字段后闭合。

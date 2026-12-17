@@ -45,8 +45,8 @@ S4 复核指出 S1 与 S0 各自实现了一份 gate（add/add）。
 | --- | --- | --- |
 | digest 一致性重算 | `local_digests_consistent()` 由 `direct/firmware/memory_digest` + 有效掩码重算 `stable_digest`，并与 `local_receipt` 一并校验；`local_binding_check()` 调用 | 篡改 `direct_digest` 后 `local_verify`/`local_collect` 返回 `ERR_DIGEST` |
 | bind 时序列校验 | `local_validate_batch_sequences()` 在 `local_bind()` 要求四个 DIRECT sequence 相对 collector 基线及彼此严格递增；失败 poison；baseline 取最后一个 sequence | 相同/递减/低于既有 baseline 的 bind 返回 `ERR_SEQUENCE` + poison；高 64 位测试改为 bind 严格递增 |
-| IL 映射 | 移植 `map_il_or_irs_error()`（`YUDI_IL_ERR_*` → GMU block/rc），`revalidate()` 返回码使用该映射；step 5 校验 `lease_state=HELD`、lease/owner 非零、domain/drv=APPS、tcs 范围 | 由真实 ICC 测试路径覆盖合法 lease；IL 映射保持 fail-closed |
-| decision core 调用 | `gate_precheck()` 在 `release_evidence_check()` 后调用既有 `yudi_gmu31_decide_release()`；`owner_epoch` fail-closed 仍在其前，Phase B 不会走到该调用或 `start_stage31()` | `gate-clean-owner-epoch-ticket` 断言 `GATE_ERR_MAPPING/WRITERS`、ticket 失败、`start_stage31` 0 次 |
+| IL/lease 字段校验 | S4 Minor 修订：删除不可达的 `map_il_or_irs_error()` 及其 `YUDI_IL_ERR_*` 分支；S0 `yudi_irs_revalidate()` 只返回 `YUDI_IRS_ERR_*`（runtime/lease/writer 失败折叠为 `YUDI_IRS_ERR_RUNTIME/WRITERS`），IL 错误不会从该路径出现；revalidate 失败统一走 `map_irs_error()`。step 5 保留 `lease_state=HELD`、lease/owner 非零、domain/drv=APPS、tcs 范围校验 | 真实 ICC 测试路径覆盖合法 lease；全部拒绝分支保持 fail-closed |
+| decision core 调用与测试 seam | S4 Minor 修订：新增 test-only `yudi_gmu31_test_decision_set/reset`（仅同时定义 `YUDI_IRS_TRUSTED_PLATFORM` 与 `YUDI_IRS_HOST_TEST_READINESS` 时编译），注入 `prepared`/`cm3_reset`/`device_poisoned`。host 测试路径在 `owner_epoch` 前执行 `release_evidence_check()` + `yudi_gmu31_decide_release()` 以覆盖 decision 结果；生产路径保持 `owner_epoch` fail-closed 在前，参数仍为默认占位，Phase C 才接真实状态与 `owner_epoch` producer | `gate-decision-core-inputs` 覆盖三个注入参数各自 `DO_NOT_CALL`、全清洁 `CALL` 后仍被 `owner_epoch` 阻断；`gate-clean-owner-epoch-ticket` 断言 `GATE_ERR_MAPPING/WRITERS`、ticket 失败、`start_stage31` 0 次 |
 
 显式删除/改写的 S1 非 v7 或重复项（写入说明，不重新引入）：
 
@@ -56,13 +56,18 @@ S4 复核指出 S1 与 S0 各自实现了一份 gate（add/add）。
   `owner_epoch` 缺失下没有 host 成功释放路径，`start_stage31` 始终 0 次。
 - 删除 `run-gmu-tests.sh` 中的重复 gate 编译/测试；gate 仅在
   `run-icc-release-tests.sh` 中链接真实 ICC 编译。
-- `test_yudi_gmu31_gate.c` 采用 S0 的 13 个语义用例，另加 1 个
-  `local-digest-bind-sequence` 用例；不使用 `YUDI_GES_MAGIC`、
-  `g_evidence_block` 或 S1 专属 `YUDI_IL_*` 断言。
+- `test_yudi_gmu31_gate.c` 采用 S0 的 13 个语义用例，另加
+  `gate-decision-core-inputs` 与 `local-digest-bind-sequence` 两个用例；不使用
+  `YUDI_GES_MAGIC`、`g_evidence_block` 或 S1 专属 `YUDI_IL_*` 断言。
+- 删除不可达的 `map_il_or_irs_error()` 与 `YUDI_IL_ERR_*` 分支：S0
+  `yudi_irs_revalidate()` 的返回空间只有 `YUDI_IRS_ERR_*`，IL 错误不会从该路径
+  出现；step 5 的 IL lease 字段直接校验保留，生产 fail-closed 不变。
 - `run-icc-release-tests.sh` 的 gate 链接补上 `yudi_gmu31_xnu.c`、
   `yudi_gmu_evidence_source.c`、`yudi_gmu_log31.c` 以提供 decision core。
-- `yudi_gmu31_gate.h/.c` 未修改 S0 版本号/公开结构/错误码；`owner_epoch` 仍无
-  producer，`gate_owner_epoch_available()` 保持恒 0，不伪造字段、不放宽落点。
+- `yudi_gmu31_gate.h/.c` 未修改 S0 版本号/公开结构/错误码，仅新增受双宏保护的
+  test-only decision seam；`owner_epoch` 仍无 producer，
+  `gate_owner_epoch_available()` 保持恒 0，不伪造字段、不放宽落点。生产对象编译
+  不包含 `yudi_gmu31_test_*` 符号。
 
 ## 3. XNU 接线补丁（可审阅，未启用）
 
@@ -112,26 +117,31 @@ apply，也不是构建成功；真实 apply/build 需在本地执行。
 `run-icc-release-tests.sh` 内置 ASan self-check 会在本沙箱直接失败，真实 ASan 需
 本地/CI clang 复核。
 
-- gate + 真实 ICC（14 用例，含 S0 13 项 + `local-digest-bind-sequence`）：
-  UBSan rc=0，`-O2`+UBSan rc=0；`gate-clean-owner-epoch-ticket` 断言
+- gate + 真实 ICC（15 用例，含 S0 13 项 + `gate-decision-core-inputs` +
+  `local-digest-bind-sequence`）：UBSan rc=0，`-O2`+UBSan rc=0；
+  `gate-clean-owner-epoch-ticket` 与 `gate-decision-core-inputs` 均断言
   `start_stage31` 0 次。
 - ICC release source 套件：UBSan rc=0，`-O2`+UBSan rc=0。
-- `run-gmu-tests.sh` 本地段：evidence-source、log31、gmu31-xnu、HFI contract
-  (UBSan 与 `-O2`)、HFI 均 PASS；随后因沙箱缺 `UNIXNU` 退出；依赖
-  `UNIXNU`/`gmu_gen70000.bin` 的 `test-yudi-gmu`、`test-yudi-gmu-prepare` 与
-  `xcrun` arm64 门未运行，未伪造通过。
+- HFI contract（UBSan 与 `-O2`）与 HFI 套件（UBSan 与 `-O2`）本轮直接重跑均
+  rc=0；`run-gmu-tests.sh` 本地段上轮已 PASS，随后因沙箱缺 `UNIXNU` 退出；
+  依赖 `UNIXNU`/`gmu_gen70000.bin` 的 `test-yudi-gmu`、`test-yudi-gmu-prepare`
+  与 `xcrun` arm64 门未运行，未伪造通过。
 - arm64 freestanding（`-target aarch64-freestanding -ffreestanding -O2`）7 个对象
   `yudi_hfi`、`yudi_hfi_contract`、`yudi_gmu_evidence_source`、`yudi_gmu_log31`、
   `yudi_gmu31_xnu`、`yudi_gmu31_gate`、`yudi_gmu_platform` 编译 rc=0；ELF 未定义
-  符号仅为项目内部符号（gate 只剩 `yudi_irs_*`；`yudi_gmu31_xnu` 剩
-  `yudi_ges_*`/`yudi_gmu_log31_emit`；HFI contract 剩 `yudi_hfi_*`）。
+  符号仅为项目内部符号（gate 只剩 `yudi_irs_*`，且无 `yudi_gmu31_test_*`
+  符号；`yudi_gmu31_xnu` 剩 `yudi_ges_*`/`yudi_gmu_log31_emit`；HFI contract
+  剩 `yudi_hfi_*`）。
 - XNU 补丁 fixture `git apply --check --verbose` rc=0（1 hunk，52 insertions）。
 
 ## 5. 未关闭边界
 
 - 全部结论是 HOST/离线/arm64 对象检查；无真机、MMIO、CM3 release、HFI INIT/ACK
   或硬件证据；`stage31_release_eligible` 保持 0。
-- `owner_epoch` producer 仍不存在，gate 保持 fail-closed；decision core 调用与
-  `release_evidence_check` 在 Phase B 均位于 fail-closed 之后，不构成释放路径。
+- `owner_epoch` producer 仍不存在，生产 gate 保持 fail-closed；生产路径的
+  decision core 调用与 `release_evidence_check` 仍位于 fail-closed 之后，不构成
+  释放路径。`prepared`/`cm3_reset`/`device_poisoned` 目前只有默认占位值，
+  仅 test-only seam 可注入；真实平台状态接线属于 Phase C，Phase C 同时需要
+  `owner_epoch` producer，不能通过放宽当前 fail-closed 实现。
 - 真实 ASan 执行、`test-yudi-gmu`/`test-yudi-gmu-prepare`、真实 XNU apply/build
   需在本地/CI 补跑。
