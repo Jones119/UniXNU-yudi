@@ -352,6 +352,9 @@ int yudi_rpmh_transport_execute(YudiRpmhTransport *transport,
     local.wait_mask = wait_mask;
     local.enable_mask = enable_mask;
 
+    /* Refuse re-entry for the whole I/O section. A nested call sees BUSY and
+     * returns REENTRY before touching a register. */
+    transport->state = YUDI_RPMH_STATE_BUSY;
     if (tcs_register(tcs, YUDI_RSC_STATUS, &offset)) {
         rc = YUDI_RPMH_ERR_TCS;
         goto finish;

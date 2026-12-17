@@ -53,8 +53,12 @@ typedef struct {
     uint32_t binding_emitted;
     YudiIccReleaseBinding binding;
 
-    /* Never set by any public API in this round. */
+    /* Never set by any production API; only the host test readiness seam in
+     * test builds can set release_authorized/test_authorized_binding_seal, and
+     * test_constructed is set only by yudi_irs_test_binding_construct(). */
     uint32_t release_authorized;
+    uint32_t test_constructed;
+    uint64_t test_authorized_binding_seal;
 
     uint32_t rejected_caller_sources;
     uint32_t rejected_seals;
@@ -949,6 +953,10 @@ int yudi_irs_execute(YudiIccReleaseSource *source,
 
     if (!slot || !lease_runtime || !writers || !out)
         return YUDI_IRS_ERR_INPUT;
+#if defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS)
+    /* Any real execute clears the constructed marker before any other check. */
+    slot->test_constructed = 0;
+#endif
     irs_zero(out, sizeof(*out));
     if (!slot->plan_installed || !slot->read_seen ||
         !slot->transport_attached)
@@ -1035,11 +1043,167 @@ int yudi_irs_binding_validate(const YudiIccReleaseSource *source,
     return YUDI_IRS_OK;
 }
 
+#if defined(YUDI_IRS_TRUSTED_PLATFORM)
+
+#if defined(YUDI_IRS_HOST_TEST_READINESS)
+/* 3 = retained-class outcome, 1 = deterministic pre-write, 2 = clean complete.
+ * Matches the two no-retain/no-quarantine tuples from Phase 0 v7 §4.1. */
+static int irs_outcome_class(const IrsSlot *slot,
+                             const YudiIccReleaseBinding *b)
+{
+    uint64_t ledger = slot->software_ledger_generation;
+    if (b->submission == YUDI_IRS_SUBMISSION_NOT_SUBMITTED &&
+        b->transport_state == YUDI_IRS_TRANSPORT_NOT_RUN &&
+        b->ddr_state == YUDI_IRS_DDR_REJECTED &&
+        b->cleanup_state == YUDI_IRS_CLEANUP_NOT_RUN && !b->retained &&
+        !b->partial_seen && !b->generation_changed &&
+        (b->generation_after == 0 || b->generation_after == ledger))
+        return 1;
+    if (b->submission == YUDI_IRS_SUBMISSION_SUBMITTED &&
+        b->transport_state == YUDI_IRS_TRANSPORT_COMPLETE &&
+        b->ddr_state == YUDI_IRS_DDR_COMPLETE &&
+        b->cleanup_state == YUDI_IRS_CLEANUP_COMPLETE && !b->retained &&
+        !b->partial_seen && !b->generation_changed &&
+        b->generation_before == ledger && b->generation_after == ledger)
+        return 2;
+    return 3;
+}
+#endif
+
+int yudi_irs_revalidate(const YudiIccReleaseSource *source,
+                        const YudiIccReleaseExpected *expected,
+                        const YudiIccReleaseBinding *binding,
+                        YudiIccRuntime *runtime,
+                        const YudiRscRegistrySnapshot *writers,
+                        uint64_t now)
+{
+    IrsSlot *slot;
+    YudiIccReleasePlanSource plan;
+    uint8_t plan_hash[YUDI_IRS_HASH_BYTES];
+    uint8_t topology_hash[YUDI_IRS_HASH_BYTES];
+    uint8_t cmd_db_hash[YUDI_IRS_HASH_BYTES];
+    int rc;
+
+    if (!source || !expected || !binding || !runtime || !writers)
+        return YUDI_IRS_ERR_INPUT;
+    slot = irs_slot(source);
+    if (!slot) return YUDI_IRS_ERR_STATE;
+    if (!slot->plan_installed || !slot->provider_attached ||
+        !slot->provider.snapshot)
+        return YUDI_IRS_ERR_SOURCE;
+
+    rc = yudi_irs_expected_validate(source, expected);
+    if (rc != YUDI_IRS_OK) return rc;
+    rc = yudi_irs_binding_validate(source, binding);
+    if (rc != YUDI_IRS_OK) return rc;
+
+    if (!expected->minimum_read_sequence) return YUDI_IRS_ERR_SEAL;
+    if (!binding->read_sequence ||
+        binding->read_sequence < expected->minimum_read_sequence)
+        return YUDI_IRS_ERR_SEQUENCE;
+    if (expected->boot_session_generation == 0 ||
+        binding->boot_session_generation != expected->boot_session_generation ||
+        !irs_same(binding->boot_session, expected->boot_session,
+                  sizeof(binding->boot_session)))
+        return YUDI_IRS_ERR_SESSION;
+    if (!expected->software_ledger_generation ||
+        expected->software_ledger_generation !=
+            binding->software_ledger_generation ||
+        expected->topology_revision != binding->topology_revision ||
+        expected->cmd_db_revision != binding->cmd_db_revision ||
+        !irs_same(expected->plan_hash, binding->plan_hash,
+                  sizeof(expected->plan_hash)) ||
+        !irs_same(expected->topology_hash, binding->topology_hash,
+                  sizeof(expected->topology_hash)) ||
+        !irs_same(expected->cmd_db_hash, binding->cmd_db_hash,
+                  sizeof(expected->cmd_db_hash)))
+        return YUDI_IRS_ERR_GENERATION;
+
+    /* Re-read from the provider installed in the private slot. There is no
+     * caller-supplied provider path. */
+    irs_zero(&plan, sizeof(plan));
+    ++g_irs_provider_calls;
+    rc = slot->provider.snapshot(slot->provider.ctx, &plan);
+    if (rc) return YUDI_IRS_ERR_SOURCE;
+    if (!plan_valid(&plan)) return YUDI_IRS_ERR_TOPOLOGY;
+    if (irs_plan_digest(&plan, plan_hash) != YUDI_IRS_OK ||
+        yudi_irs_digest(plan.topology_snapshot, plan.topology_bytes,
+                        topology_hash) != YUDI_IRS_OK ||
+        yudi_irs_digest(plan.cmd_db_snapshot, plan.cmd_db_bytes,
+                        cmd_db_hash) != YUDI_IRS_OK)
+        return YUDI_IRS_ERR_INPUT;
+    if (!irs_same(plan.boot_session, expected->boot_session,
+                  sizeof(plan.boot_session)))
+        return YUDI_IRS_ERR_SESSION;
+    if (plan.software_ledger_generation !=
+        expected->software_ledger_generation)
+        return YUDI_IRS_ERR_GENERATION;
+    if (plan.domain != slot->domain || plan.drv != slot->drv ||
+        plan.tcs != slot->tcs ||
+        plan.topology_revision != expected->topology_revision ||
+        plan.cmd_db_revision != expected->cmd_db_revision ||
+        plan.command_count != binding->command_count ||
+        !irs_same(plan_hash, expected->plan_hash, sizeof(plan_hash)) ||
+        !irs_same(topology_hash, expected->topology_hash,
+                  sizeof(topology_hash)) ||
+        !irs_same(cmd_db_hash, expected->cmd_db_hash, sizeof(cmd_db_hash)))
+        return YUDI_IRS_ERR_TOPOLOGY;
+
+#if defined(YUDI_IRS_HOST_TEST_READINESS)
+    /* Only a construct-marked retained-class binding in the host test build
+     * skips live lease/writer checks; real execute() always cleared the
+     * marker and still goes through live checks below. */
+    if (slot->test_constructed == 1 &&
+        irs_outcome_class(slot, binding) == 3)
+        return YUDI_IRS_OK;
+#endif
+
+    if (!writers_current(slot, writers)) return YUDI_IRS_ERR_WRITERS;
+    if (!lease_current(slot, runtime, now)) return YUDI_IRS_ERR_RUNTIME;
+    if (binding->lease_id != runtime->lease_id ||
+        binding->owner_id != runtime->owner_id ||
+        binding->tcs != runtime->tcs || binding->domain != slot->domain ||
+        binding->drv != runtime->drv ||
+        binding->lease_state != (uint32_t)runtime->state)
+        return YUDI_IRS_ERR_RUNTIME;
+    return YUDI_IRS_OK;
+}
+
+#else /* !YUDI_IRS_TRUSTED_PLATFORM */
+
+int yudi_irs_revalidate(const YudiIccReleaseSource *source,
+                        const YudiIccReleaseExpected *expected,
+                        const YudiIccReleaseBinding *binding,
+                        YudiIccRuntime *runtime,
+                        const YudiRscRegistrySnapshot *writers,
+                        uint64_t now)
+{
+    (void)source;
+    (void)expected;
+    (void)binding;
+    (void)runtime;
+    (void)writers;
+    (void)now;
+    return YUDI_IRS_ERR_SOURCE;
+}
+
+#endif /* YUDI_IRS_TRUSTED_PLATFORM */
+
 unsigned yudi_irs_release_ready(const YudiIccReleaseSource *source,
                                 const YudiIccReleaseBinding *binding)
 {
     IrsSlot *slot = irs_slot(source);
     if (!slot || !binding) return 0;
+#if defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS)
+    /* Test-only readiness seam: authorized seal bit plus binding validation.
+     * The gate still applies the full outcome checks at its own step 5. */
+    if (!slot->release_authorized) return 0;
+    if (!slot->test_authorized_binding_seal ||
+        binding->binding_seal != slot->test_authorized_binding_seal)
+        return 0;
+    if (yudi_irs_binding_validate(source, binding) != YUDI_IRS_OK) return 0;
+    return 1u;
+#else
     /* Private authorization is never set by any API in this round. Public
      * binding fields cannot substitute for it. */
     if (!slot->release_authorized) return 0;
@@ -1054,7 +1218,216 @@ unsigned yudi_irs_release_ready(const YudiIccReleaseSource *source,
                    binding->generation_after == binding->generation_before
                ? 1u
                : 0u;
+#endif
 }
+
+#if defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS)
+
+static unsigned irs_zero_or_equal_u32(uint32_t field, uint32_t expected)
+{
+    return field == 0 || field == expected;
+}
+
+static unsigned irs_zero_or_equal_u64(uint64_t field, uint64_t expected)
+{
+    return field == 0 || field == expected;
+}
+
+static unsigned irs_zero_or_equal_bytes(const uint8_t *field,
+                                        const uint8_t *expected,
+                                        unsigned bytes)
+{
+    if (!irs_any_nonzero(field, bytes)) return 1;
+    return irs_same(field, expected, bytes);
+}
+
+int yudi_irs_test_binding_construct(YudiIccReleaseSource *source,
+                                    const YudiIccReleaseExpected *expected,
+                                    const YudiIccReleaseBinding *fields,
+                                    YudiIccReleaseBinding *out_binding)
+{
+    IrsSlot *slot;
+    YudiIccReleaseBinding binding;
+    unsigned derived_generation_changed;
+    int rc;
+
+    if (out_binding) irs_zero(out_binding, sizeof(*out_binding));
+    if (!source || !expected || !fields || !out_binding)
+        return YUDI_IRS_ERR_INPUT;
+    slot = irs_slot(source);
+    if (!slot) return YUDI_IRS_ERR_STATE;
+    if (!slot->plan_installed) return YUDI_IRS_ERR_STATE;
+    rc = yudi_irs_expected_validate(source, expected);
+    if (rc != YUDI_IRS_OK) return rc;
+    if (!slot->execute_finished || !slot->binding_emitted)
+        return YUDI_IRS_ERR_STATE;
+    rc = yudi_irs_binding_validate(source, &slot->binding);
+    if (rc != YUDI_IRS_OK) return rc;
+
+    /* Identity/shared fields must be zero or exactly equal to slot->binding. */
+    if (!irs_zero_or_equal_u32(fields->struct_version,
+                               slot->binding.struct_version) ||
+        !irs_zero_or_equal_u32(fields->struct_size,
+                               slot->binding.struct_size))
+        return YUDI_IRS_ERR_INPUT;
+    if (!irs_zero_or_equal_bytes(fields->boot_session,
+                                 slot->binding.boot_session,
+                                 sizeof(fields->boot_session)) ||
+        !irs_zero_or_equal_u64(fields->boot_session_generation,
+                               slot->binding.boot_session_generation))
+        return YUDI_IRS_ERR_SESSION;
+    if (!irs_zero_or_equal_u64(fields->read_sequence,
+                               slot->binding.read_sequence) ||
+        !irs_zero_or_equal_u64(fields->software_ledger_generation,
+                               slot->binding.software_ledger_generation) ||
+        !irs_zero_or_equal_u64(fields->observed_software_generation,
+                               slot->binding.observed_software_generation) ||
+        !irs_zero_or_equal_u64(fields->generation_before,
+                               slot->binding.generation_before) ||
+        !irs_zero_or_equal_u64(fields->generation_after,
+                               slot->binding.generation_after))
+        return YUDI_IRS_ERR_SEAL;
+    if (!irs_zero_or_equal_u32(fields->topology_revision,
+                               slot->binding.topology_revision) ||
+        !irs_zero_or_equal_u32(fields->cmd_db_revision,
+                               slot->binding.cmd_db_revision) ||
+        !irs_zero_or_equal_bytes(fields->plan_hash, slot->binding.plan_hash,
+                                 sizeof(fields->plan_hash)) ||
+        !irs_zero_or_equal_bytes(fields->topology_hash,
+                                 slot->binding.topology_hash,
+                                 sizeof(fields->topology_hash)) ||
+        !irs_zero_or_equal_bytes(fields->cmd_db_hash,
+                                 slot->binding.cmd_db_hash,
+                                 sizeof(fields->cmd_db_hash)))
+        return YUDI_IRS_ERR_SEAL;
+    if (!irs_zero_or_equal_u64(fields->lease_id, slot->binding.lease_id) ||
+        !irs_zero_or_equal_u64(fields->owner_id, slot->binding.owner_id) ||
+        !irs_zero_or_equal_u32(fields->tcs, slot->binding.tcs) ||
+        !irs_zero_or_equal_u32(fields->domain, slot->binding.domain) ||
+        !irs_zero_or_equal_u32(fields->drv, slot->binding.drv) ||
+        !irs_zero_or_equal_u32(fields->lease_state, slot->binding.lease_state))
+        return YUDI_IRS_ERR_SESSION;
+    if (!irs_zero_or_equal_u32(fields->source_kind,
+                               slot->binding.source_kind) ||
+        !irs_zero_or_equal_u32(fields->backend, slot->binding.backend) ||
+        !irs_zero_or_equal_u32(fields->writer_registry_verified,
+                               slot->binding.writer_registry_verified) ||
+        !irs_zero_or_equal_u32(fields->same_drv_unregistered_writers,
+                               slot->binding.same_drv_unregistered_writers) ||
+        !irs_zero_or_equal_u32(fields->registered_writers_lock_bound,
+                               slot->binding.registered_writers_lock_bound) ||
+        !irs_zero_or_equal_u32(fields->other_writers_state,
+                               slot->binding.other_writers_state) ||
+        !irs_zero_or_equal_u32(fields->global_owner,
+                               slot->binding.global_owner) ||
+        !irs_zero_or_equal_u32(fields->cross_voter_order,
+                               slot->binding.cross_voter_order) ||
+        !irs_zero_or_equal_u32(fields->authenticated,
+                               slot->binding.authenticated) ||
+        !irs_zero_or_equal_u32(fields->host_only, slot->binding.host_only) ||
+        !irs_zero_or_equal_u32(fields->command_count,
+                               slot->binding.command_count))
+        return YUDI_IRS_ERR_SEAL;
+
+    if (fields->submission > YUDI_IRS_SUBMISSION_SUBMITTED ||
+        fields->transport_state > YUDI_IRS_TRANSPORT_UNKNOWN ||
+        fields->cleanup_state > YUDI_IRS_CLEANUP_UNKNOWN ||
+        fields->retained > 1u || fields->partial_seen > 1u ||
+        fields->generation_changed > 1u)
+        return YUDI_IRS_ERR_INPUT;
+    if (fields->ddr_state != YUDI_IRS_DDR_NOT_RUN &&
+        fields->ddr_state != YUDI_IRS_DDR_COMPLETE &&
+        fields->ddr_state != YUDI_IRS_DDR_REJECTED &&
+        fields->ddr_state != YUDI_IRS_DDR_FAILED &&
+        fields->ddr_state != YUDI_IRS_DDR_UNKNOWN)
+        return YUDI_IRS_ERR_INPUT;
+
+    binding = slot->binding;
+    binding.transport_state = fields->transport_state;
+    binding.ddr_state = fields->ddr_state;
+    binding.cleanup_state = fields->cleanup_state;
+    binding.submission = fields->submission;
+    binding.retained = fields->retained;
+    binding.partial_seen = fields->partial_seen;
+    binding.generation_changed = fields->generation_changed;
+    binding.binding_seal = 0;
+
+    derived_generation_changed =
+        binding.generation_after != 0 &&
+                binding.generation_after != slot->software_ledger_generation
+            ? 1u
+            : 0u;
+    if (binding.generation_changed != derived_generation_changed ||
+        slot->binding.generation_changed != derived_generation_changed)
+        return YUDI_IRS_ERR_SEAL;
+
+    {
+        uint64_t ledger = slot->software_ledger_generation;
+        int prewrite_states =
+            binding.submission == YUDI_IRS_SUBMISSION_NOT_SUBMITTED &&
+            binding.transport_state == YUDI_IRS_TRANSPORT_NOT_RUN &&
+            binding.ddr_state == YUDI_IRS_DDR_REJECTED &&
+            binding.cleanup_state == YUDI_IRS_CLEANUP_NOT_RUN &&
+            !binding.generation_changed &&
+            (binding.generation_after == 0 ||
+             binding.generation_after == ledger);
+        int clean_states =
+            binding.submission == YUDI_IRS_SUBMISSION_SUBMITTED &&
+            binding.transport_state == YUDI_IRS_TRANSPORT_COMPLETE &&
+            binding.ddr_state == YUDI_IRS_DDR_COMPLETE &&
+            binding.cleanup_state == YUDI_IRS_CLEANUP_COMPLETE &&
+            !binding.generation_changed && binding.generation_before == ledger &&
+            binding.generation_after == ledger;
+
+        if (prewrite_states || clean_states) {
+            if (binding.retained || binding.partial_seen || slot->retained)
+                return YUDI_IRS_ERR_SEAL;
+        } else {
+            if (!binding.retained) return YUDI_IRS_ERR_SEAL;
+        }
+    }
+
+    binding.binding_seal = irs_binding_seal(slot, &binding);
+    if (!binding.binding_seal) return YUDI_IRS_ERR_SEAL;
+
+    if (irs_outcome_class(slot, &binding) == 3) {
+        slot->retained = 1u;
+        slot->tcs_blocked = 1u;
+        irs_block_tcs(slot->drv, slot->tcs);
+    }
+    slot->binding = binding;
+    slot->binding_emitted = 1;
+    slot->execute_finished = 1;
+    slot->test_constructed = 1;
+    irs_copy(out_binding, &binding, sizeof(binding));
+    return YUDI_IRS_OK;
+}
+
+int yudi_irs_test_release_authorize(YudiIccReleaseSource *source,
+                                    const YudiIccReleaseBinding *binding)
+{
+    IrsSlot *slot = irs_slot(source);
+    int rc;
+    if (!slot || !binding) return YUDI_IRS_ERR_INPUT;
+    rc = yudi_irs_binding_validate(source, binding);
+    if (rc != YUDI_IRS_OK) return rc;
+    slot->release_authorized = 1;
+    slot->test_authorized_binding_seal = binding->binding_seal;
+    return YUDI_IRS_OK;
+}
+
+int yudi_irs_test_release_reset(YudiIccReleaseSource *source)
+{
+    IrsSlot *slot = irs_slot(source);
+    if (!slot) return YUDI_IRS_ERR_STATE;
+    slot->release_authorized = 0;
+    slot->test_authorized_binding_seal = 0;
+    slot->test_constructed = 0;
+    /* retained/tcs_blocked and global TCS quarantine are intentionally kept. */
+    return YUDI_IRS_OK;
+}
+
+#endif /* TRUSTED_PLATFORM && HOST_TEST_READINESS */
 
 int yudi_irs_diagnostics(const YudiIccReleaseSource *source,
                          YudiIccReleaseDiagnostics *out)

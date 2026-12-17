@@ -18,6 +18,9 @@ enum {
     FAKE_PARTIAL = 2,
     FAKE_FRESH_IRQ = 3,
     FAKE_STALE = 4,
+    FAKE_FRESH_IRQ_INCOMPLETE = 5,
+    FAKE_FRESH_IRQ_BUSY = 6,
+    FAKE_FRESH_IRQ_COMPLETE_BUSY = 7,
 };
 
 typedef struct {
@@ -29,8 +32,20 @@ typedef struct {
     uint32_t regs[FAKE_REG_BYTES / 4u];
     unsigned reads, writes, barriers, delays;
     unsigned fail_read_at, fail_write_at, fail_barrier_at;
-    unsigned fail_delay, fail_cleanup, sticky_control;
+    unsigned fail_delay, fail_cleanup, sticky_control, drop_amc;
+    unsigned latch_irq;
     uint64_t clock_us;
+
+    /* Nested re-entry probe: invoke execute() during the Nth read. */
+    unsigned reenter_at_read;
+    YudiRpmhTransport *reenter_transport;
+    const YudiRpmhTcsDesc *reenter_desc;
+    const YudiRpmhRegOps *reenter_ops;
+    const YudiRpmhCommand *reenter_cmd;
+    unsigned reenter_called;
+    int reenter_rc;
+    unsigned reenter_writes_before;
+    unsigned reenter_writes_after;
 
     uint32_t tcs_base, control_off, status_off, enable_off, wait_off;
     uint32_t irq_status_off, irq_clear_off, tcs_bit;
@@ -95,6 +110,16 @@ static int fake_read(void *cookie, uint32_t offset, uint32_t *value)
     Fake *f = cookie;
     ++f->reads;
     if (f->fail_read_at && f->reads == f->fail_read_at) return -1;
+    if (f->reenter_transport && f->reenter_at_read &&
+        f->reads == f->reenter_at_read) {
+        YudiRpmhResult nested;
+        ++f->reenter_called;
+        f->reenter_writes_before = f->writes;
+        f->reenter_rc = yudi_rpmh_transport_execute(
+            f->reenter_transport, f->reenter_desc, f->reenter_ops,
+            f->reenter_cmd, 2u, 100u, &nested);
+        f->reenter_writes_after = f->writes;
+    }
     if (!value || (offset & 3u) || offset > FAKE_REG_BYTES - 4u) return -1;
     *value = f->regs[offset / 4u];
     return 0;
@@ -115,6 +140,10 @@ static int fake_write(void *cookie, uint32_t offset, uint32_t value)
         f->trigger_count > 0)
         return -1;
     if (f->sticky_control && offset == f->control_off) return 0;
+    /* Swallow the AMC-only control write so the AMC poll times out. */
+    if (f->drop_amc && offset == f->control_off &&
+        value == YUDI_RSC_TCS_AMC_ENABLE)
+        return 0;
 
     f->regs[offset / 4u] = value;
     if (offset == f->wait_off) f->last_wait_mask = value;
@@ -128,7 +157,8 @@ static int fake_write(void *cookie, uint32_t offset, uint32_t value)
         f->regs[f->status_off / 4u] = 0; /* busy */
         for (unsigned i = 0; i < f->cmd_count; ++i)
             f->regs[cmd_status_offset(f, i) / 4u] = 0;
-        f->regs[f->irq_status_off / 4u] &= ~f->tcs_bit;
+        if (!f->latch_irq)
+            f->regs[f->irq_status_off / 4u] &= ~f->tcs_bit;
         f->pending = f->completion_delay;
         f->triggered = 1;
         if (f->mode == FAKE_FRESH_IRQ) {
@@ -144,6 +174,24 @@ static int fake_write(void *cookie, uint32_t offset, uint32_t value)
             for (unsigned i = 0; i < f->cmd_count; ++i)
                 f->regs[cmd_status_offset(f, i) / 4u] =
                     YUDI_RPMH_CMD_STATUS_DONE_MASK;
+        } else if (f->mode == FAKE_FRESH_IRQ_INCOMPLETE ||
+                   f->mode == FAKE_FRESH_IRQ_BUSY ||
+                   f->mode == FAKE_FRESH_IRQ_COMPLETE_BUSY) {
+            f->triggered = 0;
+            if (f->mode == FAKE_FRESH_IRQ_INCOMPLETE) {
+                /* Fresh IRQ, TCS idle, commands not complete. */
+                f->regs[f->status_off / 4u] = 1;
+            } else if (f->mode == FAKE_FRESH_IRQ_BUSY) {
+                /* Fresh IRQ, TCS busy, commands not complete. */
+                f->regs[f->status_off / 4u] = 0;
+            } else {
+                /* Fresh IRQ, commands complete, but TCS still busy. */
+                f->regs[f->status_off / 4u] = 0;
+                for (unsigned i = 0; i < f->cmd_count; ++i)
+                    f->regs[cmd_status_offset(f, i) / 4u] =
+                        YUDI_RPMH_CMD_STATUS_DONE_MASK;
+            }
+            f->regs[f->irq_status_off / 4u] |= f->tcs_bit;
         } else if (f->mode == FAKE_TIMEOUT) {
             f->triggered = 0;
         }
@@ -627,6 +675,150 @@ static void test_io_and_cleanup_retained(void)
                                       1000u, &r) == YUDI_RPMH_ERR_RETAINED);
 }
 
+/* M7: AMC poll timeout must be reported with the exact AMC_TIMEOUT code. */
+static void test_amc_timeout_exact_code(void)
+{
+    YudiRpmhTransport t = {0};
+    YudiRpmhTcsDesc d = make_desc(1u);
+    YudiRpmhCommand commands[2];
+    YudiRpmhResult r;
+    Fake f;
+    YudiRpmhRegOps ops;
+
+    standard_commands(commands);
+    fake_configure(&f, &d, commands, 2u);
+    f.mode = FAKE_NORMAL;
+    f.completion_delay = 2u;
+    f.drop_amc = 1u;
+    ops = fake_ops(&f);
+    CHECK(yudi_rpmh_transport_init(&t) == YUDI_RPMH_OK);
+    CHECK(yudi_rpmh_transport_execute(&t, &d, &ops, commands, 2u,
+                                      1000u, &r) == YUDI_RPMH_ERR_AMC_TIMEOUT);
+    CHECK(r.error == YUDI_RPMH_ERR_AMC_TIMEOUT);
+    CHECK(r.retained == 1u);
+    CHECK(r.cleanup_complete == 0u);
+    CHECK(t.state == YUDI_RPMH_STATE_RETAINED);
+    /* The AMC poll failed before trigger was ever written. */
+    CHECK(f.trigger_count == 0u);
+    CHECK(f.regs[f.control_off / 4u] == 0u);
+    CHECK(yudi_rpmh_transport_execute(&t, &d, &ops, commands, 2u,
+                                      1000u, &r) == YUDI_RPMH_ERR_RETAINED);
+}
+
+/* M10: a fresh IRQ without ISSUED|COMPL + idle/progressed must never pass. */
+static void test_fresh_irq_without_completion_fails(void)
+{
+    static const unsigned modes[] = {
+        FAKE_FRESH_IRQ_INCOMPLETE,
+        FAKE_FRESH_IRQ_BUSY,
+        FAKE_FRESH_IRQ_COMPLETE_BUSY,
+    };
+    static const int expected[] = {
+        YUDI_RPMH_ERR_TIMEOUT,
+        YUDI_RPMH_ERR_TIMEOUT,
+        YUDI_RPMH_ERR_PARTIAL,
+    };
+
+    for (unsigned c = 0; c < sizeof(modes) / sizeof(modes[0]); ++c) {
+        YudiRpmhTransport t = {0};
+        YudiRpmhTcsDesc d = make_desc(1u);
+        YudiRpmhCommand commands[2];
+        YudiRpmhResult r;
+        Fake f;
+        YudiRpmhRegOps ops;
+
+        standard_commands(commands);
+        fake_configure(&f, &d, commands, 2u);
+        f.mode = modes[c];
+        ops = fake_ops(&f);
+        CHECK(yudi_rpmh_transport_init(&t) == YUDI_RPMH_OK);
+        CHECK(yudi_rpmh_transport_execute(&t, &d, &ops, commands, 2u,
+                                          100u, &r) == expected[c]);
+        CHECK(r.error == expected[c]);
+        CHECK(r.retained == 1u);
+        CHECK(r.cleanup_complete == 0u);
+        CHECK(r.progressed == 1u);
+        CHECK(f.trigger_count == 1u);
+        CHECK((f.regs[f.irq_status_off / 4u] & d.tcs_bit) != 0u);
+        CHECK(t.state == YUDI_RPMH_STATE_RETAINED);
+        if (modes[c] == FAKE_FRESH_IRQ_INCOMPLETE) {
+            CHECK(r.idle_seen == 1u);
+            CHECK(r.issued_mask == 0u && r.complete_mask == 0u);
+        } else if (modes[c] == FAKE_FRESH_IRQ_BUSY) {
+            CHECK(r.idle_seen == 0u);
+            CHECK(r.issued_mask == 0u && r.complete_mask == 0u);
+        } else {
+            CHECK(r.idle_seen == 0u);
+            CHECK(r.issued_mask == 3u && r.complete_mask == 3u);
+        }
+    }
+}
+
+/* Delayed IRQ clear: a prior completion leaves the latched IRQ bit set until
+ * the next transfer's pre-clear. The stale bit must be cleared before trigger
+ * and must never satisfy this transfer's fresh-IRQ completion evidence. */
+static void test_delayed_irq_clear_not_fresh(void)
+{
+    YudiRpmhTransport t = {0};
+    YudiRpmhTcsDesc d = make_desc(1u);
+    YudiRpmhCommand commands[2];
+    YudiRpmhResult r;
+    Fake f;
+    YudiRpmhRegOps ops;
+
+    standard_commands(commands);
+    fake_configure(&f, &d, commands, 2u);
+    f.latch_irq = 1u;
+    f.mode = FAKE_STALE;
+    /* Prior completed transaction left its IRQ bit latched. */
+    f.regs[f.irq_status_off / 4u] = d.tcs_bit;
+    ops = fake_ops(&f);
+    CHECK(yudi_rpmh_transport_init(&t) == YUDI_RPMH_OK);
+    CHECK(yudi_rpmh_transport_execute(&t, &d, &ops, commands, 2u,
+                                      100u, &r) == YUDI_RPMH_ERR_UNCONFIRMED);
+    CHECK(r.error == YUDI_RPMH_ERR_UNCONFIRMED);
+    CHECK(r.retained == 1u);
+    CHECK(r.progressed == 0u);
+    CHECK(r.idle_seen == 1u);
+    CHECK(r.complete_mask == 3u);
+    CHECK(r.last_irq_status == 0u);
+    CHECK(f.trigger_count == 1u);
+    CHECK((f.regs[f.irq_status_off / 4u] & d.tcs_bit) == 0u);
+    CHECK(f.last_irq_clear == d.tcs_bit);
+    CHECK(t.state == YUDI_RPMH_STATE_RETAINED);
+}
+
+/* Serialization: nested execute during an in-progress transaction is refused
+ * before any register access; the outer call still completes normally. */
+static void test_nested_reentry_rejected(void)
+{
+    YudiRpmhTransport t = {0};
+    YudiRpmhTcsDesc d = make_desc(1u);
+    YudiRpmhCommand commands[2];
+    YudiRpmhResult r;
+    Fake f;
+    YudiRpmhRegOps ops;
+
+    standard_commands(commands);
+    fake_configure(&f, &d, commands, 2u);
+    f.mode = FAKE_NORMAL;
+    f.completion_delay = 2u;
+    ops = fake_ops(&f);
+    f.reenter_transport = &t;
+    f.reenter_desc = &d;
+    f.reenter_ops = &ops;
+    f.reenter_cmd = commands;
+    f.reenter_at_read = 3u;
+    CHECK(yudi_rpmh_transport_init(&t) == YUDI_RPMH_OK);
+    CHECK(yudi_rpmh_transport_execute(&t, &d, &ops, commands, 2u,
+                                      1000u, &r) == YUDI_RPMH_OK);
+    CHECK(f.reenter_called == 1u);
+    CHECK(f.reenter_rc == YUDI_RPMH_ERR_REENTRY);
+    CHECK(f.reenter_writes_after == f.reenter_writes_before);
+    CHECK(f.trigger_count == 1u);
+    CHECK(r.retained == 0u);
+}
+
 int main(void)
 {
     test_normal_progressed();
@@ -637,6 +829,10 @@ int main(void)
     test_wrong_tcs_and_busy();
     test_invalid_arguments();
     test_io_and_cleanup_retained();
+    test_amc_timeout_exact_code();
+    test_fresh_irq_without_completion_fails();
+    test_delayed_irq_clear_not_fresh();
+    test_nested_reentry_rejected();
     puts("PASS: yudi RPMh host transport contract and retained negative cases");
     return 0;
 }

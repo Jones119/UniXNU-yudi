@@ -364,10 +364,38 @@ int yudi_irs_execute(YudiIccReleaseSource *source,
 int yudi_irs_binding_validate(const YudiIccReleaseSource *source,
                               const YudiIccReleaseBinding *binding);
 
+/* Re-read the platform snapshot through the provider installed in the private
+ * slot (trusted builds only), recompute plan/topology/cmd-db hashes, compare
+ * them with expected/binding, recheck minimum_read_sequence and live lease,
+ * expiry and writer state. Ordinary builds compile an explicit stub returning
+ * YUDI_IRS_ERR_SOURCE; callers cannot pass a callback, bytes or platform flag.
+ * The test-only readiness build may skip the live lease/writer checks for a
+ * constructed retained-class binding (see Phase 0 v7 §4.1). */
+int yudi_irs_revalidate(const YudiIccReleaseSource *source,
+                        const YudiIccReleaseExpected *expected,
+                        const YudiIccReleaseBinding *binding,
+                        YudiIccRuntime *runtime,
+                        const YudiRscRegistrySnapshot *writers,
+                        uint64_t now);
+
 /* 1 only if the binding validates and the private release authorization bit is
- * set. Always 0 in this round; no API can set that bit. */
+ * set. Always 0 in production builds; no production API can set that bit. */
 unsigned yudi_irs_release_ready(const YudiIccReleaseSource *source,
                                 const YudiIccReleaseBinding *binding);
+
+/* Host test-only readiness seam (Phase 0 v7 §4.1). Present only when both
+ * YUDI_IRS_TRUSTED_PLATFORM and YUDI_IRS_HOST_TEST_READINESS are defined in a
+ * test build. Production archives must not define the readiness macro and must
+ * not export these symbols. */
+#if defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS)
+int yudi_irs_test_binding_construct(YudiIccReleaseSource *source,
+                                    const YudiIccReleaseExpected *expected,
+                                    const YudiIccReleaseBinding *fields,
+                                    YudiIccReleaseBinding *out_binding);
+int yudi_irs_test_release_authorize(YudiIccReleaseSource *source,
+                                    const YudiIccReleaseBinding *binding);
+int yudi_irs_test_release_reset(YudiIccReleaseSource *source);
+#endif
 
 int yudi_irs_diagnostics(const YudiIccReleaseSource *source,
                          YudiIccReleaseDiagnostics *out);
