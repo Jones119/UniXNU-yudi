@@ -273,7 +273,7 @@ static void local_fill_evidence(LocalFixture *lf)
            YUDI_GES_SESSION_BYTES);
 }
 
-static void local_setup(LocalFixture *lf, const uint8_t *mem_token)
+static void local_prepare(LocalFixture *lf, const uint8_t *mem_token)
 {
     memset(lf, 0, sizeof(*lf));
     lf->increment = 1;
@@ -282,7 +282,8 @@ static void local_setup(LocalFixture *lf, const uint8_t *mem_token)
     memcpy(lf->mem_session,
            mem_token ? mem_token : session, YUDI_GES_SESSION_BYTES);
     for (unsigned i = 0; i < YUDI_GES_DIRECT_COUNT; ++i) {
-        lf->next_seq[i] = 100u;
+        /* Each kind has its own counter; bind reads them in kind order. */
+        lf->next_seq[i] = 100u + i;
         lf->direct_mask[i] = 3u;
         lf->direct_expected[i] = 1u;
         lf->direct_observed[i] = 1u;
@@ -291,6 +292,11 @@ static void local_setup(LocalFixture *lf, const uint8_t *mem_token)
     lf->sources.direct_read = local_direct;
     lf->sources.firmware_report = local_firmware;
     lf->sources.memory_session = local_memory;
+}
+
+static void local_setup(LocalFixture *lf, const uint8_t *mem_token)
+{
+    local_prepare(lf, mem_token);
     assert(yudi_gmu31_local_collector_init(&lf->collector) == YUDI_GES_OK);
     assert(yudi_gmu31_local_bind(&lf->collector, &lf->sources, &lf->binding,
                                  &lf->raw) == YUDI_GES_OK);
@@ -937,24 +943,18 @@ static void test_gate_local_stable_and_sequence(void)
      * 64-bit sequence even when low 32 bits increase. */
     {
         LocalFixture hi;
-        memset(&hi, 0, sizeof(hi));
-        hi.increment = 0; /* bind all four at the same 64-bit baseline */
-        hi.fail_direct_kind = -1;
-        hi.mem_owned = 1;
-        memcpy(hi.mem_session, session, YUDI_GES_SESSION_BYTES);
+        local_prepare(&hi, NULL);
+        hi.increment = 0;
         for (unsigned i = 0; i < YUDI_GES_DIRECT_COUNT; ++i) {
-            hi.next_seq[i] = 0x100000064ull;
+            hi.next_seq[i] = 0x100000064ull + i;
             hi.direct_mask[i] = 1u;
             hi.direct_expected[i] = 1u;
             hi.direct_observed[i] = 1u;
         }
-        hi.sources.cookie = &hi;
-        hi.sources.direct_read = local_direct;
-        hi.sources.firmware_report = local_firmware;
-        hi.sources.memory_session = local_memory;
         assert(yudi_gmu31_local_collector_init(&hi.collector) == YUDI_GES_OK);
         assert(yudi_gmu31_local_bind(&hi.collector, &hi.sources, &hi.binding,
                                      &hi.raw) == YUDI_GES_OK);
+        assert(hi.binding.local_baseline_sequence == 0x100000067ull);
         for (unsigned i = 0; i < YUDI_GES_DIRECT_COUNT; ++i) {
             hi.next_seq[i] = 0x000000065ull + i;
             hi.increment = 1;
@@ -1132,6 +1132,63 @@ static void test_gate_clean_owner_epoch_and_ticket(void)
            YUDI_GMU31_GATE_ERR_INPUT);
 }
 
+static void test_local_digest_and_bind_sequence(void)
+{
+    LocalFixture lf;
+    YudiGmuLocalRawEvidence raw2;
+    YudiGmuLocalEvidence ev2;
+
+    /* Binding digest consistency is recomputed, not only receipt-checked. */
+    local_setup(&lf, NULL);
+    assert(yudi_gmu31_local_verify(&lf.collector, &lf.sources, &lf.binding) ==
+           YUDI_GES_OK);
+    lf.binding.direct_digest ^= 1u;
+    assert(yudi_gmu31_local_verify(&lf.collector, &lf.sources, &lf.binding) ==
+           YUDI_GES_ERR_DIGEST);
+    memset(&raw2, 0x5a, sizeof(raw2));
+    memset(&ev2, 0x5a, sizeof(ev2));
+    assert(yudi_gmu31_local_collect(&lf.collector, &lf.sources, &lf.binding,
+                                    &raw2, &ev2) == YUDI_GES_ERR_DIGEST);
+    assert(raw2.direct_valid_mask == 0u && ev2.memory_owned == 0u);
+
+    /* Bind requires strictly increasing batch sequences; duplicates poison. */
+    local_prepare(&lf, NULL);
+    lf.increment = 0;
+    for (unsigned i = 0; i < YUDI_GES_DIRECT_COUNT; ++i)
+        lf.next_seq[i] = 200u;
+    assert(yudi_gmu31_local_collector_init(&lf.collector) == YUDI_GES_OK);
+    assert(yudi_gmu31_local_bind(&lf.collector, &lf.sources, &lf.binding,
+                                 &lf.raw) == YUDI_GES_ERR_SEQUENCE);
+    assert(lf.collector.poisoned == 1u);
+    assert(yudi_gmu31_local_collector_init(&lf.collector) ==
+           YUDI_GES_ERR_POISONED);
+
+    /* Decreasing sequences at bind are rejected the same way. */
+    local_prepare(&lf, NULL);
+    lf.increment = 0;
+    for (unsigned i = 0; i < YUDI_GES_DIRECT_COUNT; ++i)
+        lf.next_seq[i] = 204u - i;
+    assert(yudi_gmu31_local_collector_init(&lf.collector) == YUDI_GES_OK);
+    assert(yudi_gmu31_local_bind(&lf.collector, &lf.sources, &lf.binding,
+                                 &lf.raw) == YUDI_GES_ERR_SEQUENCE);
+    assert(lf.collector.poisoned == 1u);
+
+    /* A second bind must stay above the collector's existing baseline. */
+    local_prepare(&lf, NULL);
+    assert(yudi_gmu31_local_collector_init(&lf.collector) == YUDI_GES_OK);
+    assert(yudi_gmu31_local_bind(&lf.collector, &lf.sources, &lf.binding,
+                                 &lf.raw) == YUDI_GES_OK);
+    assert(lf.binding.local_baseline_sequence == 103u);
+    lf.next_seq[0] = 103u;
+    lf.next_seq[1] = 104u;
+    lf.next_seq[2] = 105u;
+    lf.next_seq[3] = 106u;
+    assert(yudi_gmu31_local_bind(&lf.collector, &lf.sources, &lf.binding,
+                                 &lf.raw) == YUDI_GES_ERR_SEQUENCE);
+    assert(lf.collector.poisoned == 1u);
+    assert(lf.collector.last_local_sequence == 103u);
+}
+
 typedef void (*TestFn)(void);
 
 static int run_test(const char *name, TestFn fn)
@@ -1181,6 +1238,8 @@ int main(void)
                        test_gate_local_session_and_poison);
     failed += run_test("gate-clean-owner-epoch-ticket",
                        test_gate_clean_owner_epoch_and_ticket);
+    failed += run_test("local-digest-bind-sequence",
+                       test_local_digest_and_bind_sequence);
     if (failed) {
         fprintf(stderr, "gmu31 gate host tests: %d FAILED\n", failed);
         return 1;

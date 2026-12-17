@@ -148,14 +148,16 @@ echo "untrusted revalidate gate: PASS"
 "$OUT/test-yudi-icc-release-source-o2"
 
 # Phase B: ICC revalidate / readiness seam / host-only CM3-pre-write gate.
+# The gate calls the pure-C decision core in yudi_gmu31_xnu.c.
 GATE_CFLAGS=("${CFLAGS[@]}" -DYUDI_IRS_HOST_TEST_READINESS)
-"$CC" "${GATE_CFLAGS[@]}" test_yudi_gmu31_gate.c \
-  yudi_icc_release_source.c yudi_icc_lease.c yudi_gmu31_gate.c \
+GATE_SRCS=(test_yudi_gmu31_gate.c yudi_icc_release_source.c yudi_icc_lease.c
+           yudi_gmu31_gate.c yudi_gmu31_xnu.c yudi_gmu_evidence_source.c
+           yudi_gmu_log31.c)
+"$CC" "${GATE_CFLAGS[@]}" "${GATE_SRCS[@]}" \
   -o "$OUT/test-yudi-gmu31-gate-san"
 "$OUT/test-yudi-gmu31-gate-san"
 
-"$CC" "${GATE_CFLAGS[@]}" -O2 test_yudi_gmu31_gate.c \
-  yudi_icc_release_source.c yudi_icc_lease.c yudi_gmu31_gate.c \
+"$CC" "${GATE_CFLAGS[@]}" -O2 "${GATE_SRCS[@]}" \
   -o "$OUT/test-yudi-gmu31-gate-o2"
 "$OUT/test-yudi-gmu31-gate-o2"
 

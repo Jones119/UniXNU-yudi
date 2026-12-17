@@ -105,8 +105,11 @@ PASS: yudi HFI contract host tests
 rc=0
 ```
 
-同时重跑现有纯 host 套件（ASan+UBSan）均 rc=0：`test-yudi-hfi`、
+同时重跑现有纯 host 套件均 rc=0：`test-yudi-hfi`、
 `test-yudi-gmu-evidence-source`、`test-yudi-gmu-log31`、`test-yudi-gmu31-xnu`。
+注：后续复核确认本沙箱 `zig 0.16.0` 无可用 ASan runtime（`-fsanitize=address`
+链接 `__asan_*` 失败，含逗号的组合会被静默忽略），上述 host 运行实际有效的是
+UBSan；真实 ASan 需本地/CI clang 补跑。
 arm64 freestanding 对象用 `zig cc -target aarch64-freestanding -O2 -ffreestanding -c`
 编译 `yudi_hfi_contract.c` rc=0；`run-gmu-tests.sh` 中的 `xcrun` 路径需在本地 macOS
 环境复核。

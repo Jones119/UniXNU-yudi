@@ -47,22 +47,7 @@ LOCAL_FLAGS=(-std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   "$HERE/test_yudi_hfi.c" "$HERE/yudi_hfi.c"
 "$OUT/test-yudi-hfi"
 
-GATE_FLAGS=(-DYUDI_IRS_TRUSTED_PLATFORM -DYUDI_IRS_HOST_TEST_READINESS
-  -I "$HERE" -I "$ROOT/scripts")
-"$CC" "${LOCAL_FLAGS[@]}" "${GATE_FLAGS[@]}" \
-  -o "$OUT/test-yudi-gmu31-gate" \
-  "$HERE/test_yudi_gmu31_gate.c" "$HERE/yudi_gmu31_gate.c" \
-  "$HERE/yudi_gmu31_xnu.c" "$HERE/yudi_gmu_evidence_source.c" \
-  "$HERE/yudi_gmu_log31.c" "$HERE/yudi_gmu_platform.c"
-"$OUT/test-yudi-gmu31-gate"
-
-"$CC" -std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined \
-  -fno-omit-frame-pointer "${GATE_FLAGS[@]}" \
-  -o "$OUT/test-yudi-gmu31-gate-o2" \
-  "$HERE/test_yudi_gmu31_gate.c" "$HERE/yudi_gmu31_gate.c" \
-  "$HERE/yudi_gmu31_xnu.c" "$HERE/yudi_gmu_evidence_source.c" \
-  "$HERE/yudi_gmu_log31.c" "$HERE/yudi_gmu_platform.c"
-"$OUT/test-yudi-gmu31-gate-o2"
+# The ICC/revalidate/GMU31 gate suite lives in run-icc-release-tests.sh.
 
 if [ -z "${UNIXNU:-}" ]; then
   for candidate in "$ROOT/../UniXNU" "$ROOT/../../UniXNU"; do
