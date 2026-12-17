@@ -821,6 +821,34 @@ static void test_step4_missing_roles_never_call_start(void)
         memset(&run, 0, sizeof(run));
         memset(log, 'x', sizeof(log));
         rc = yudi_gmu31_run(&p, &run, log, sizeof(log));
+        /* Adapter wrapping-layer behaviour: setup_wrapped_sources() always
+         * installs a non-NULL wrap_direct, and the collector's direct_state()
+         * maps a failing direct_read callback to UNKNOWN rather than a collect
+         * error.  So a missing direct producer is blocked by the adapter with
+         * collector_rc==OK and an emitted blocked log.  The raw collector's
+         * NULL-direct ERR_INPUT contract is asserted separately in
+         * test_yudi_gmu_evidence_source.c. */
+        if (role == 7) {
+            CHECK(rc == YUDI_GMU31_ERR_BLOCKED);
+            CHECK(run.collector_rc == YUDI_GES_OK);
+            CHECK(run.decision == YUDI_GMU31_DECISION_DO_NOT_CALL);
+            CHECK(run.start_stage31_calls == 0);
+            CHECK(f.start_calls == 0);
+            CHECK(run.evidence.pdc_aop_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+            CHECK(run.evidence.gbif_halt_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+            CHECK(run.evidence.clock_reset_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+            CHECK(run.evidence.smmu_state == YUDI_GMU_EVIDENCE_UNKNOWN);
+            CHECK(run.record.session_valid == 1);
+            CHECK(run.record.expected_session_valid == 1);
+            CHECK(run.emit_rc == YUDI_LOG31_OK);
+            CHECK(run.log_len > 0);
+            CHECK(strstr(log, "gmu31 preflight pdc_aop=0 gbif_halt=0 "
+                              "clock_reset=0 smmu=0 ") != NULL);
+            CHECK(strstr(log, "gmu31 release attempted=0 blocked=1 "
+                              "reason=00000080") != NULL);
+            CHECK(strstr(log, "boot_session=absent") == NULL);
+            continue;
+        }
         CHECK(rc == YUDI_GMU31_ERR_COLLECTOR);
         CHECK(run.collector_rc != YUDI_GES_OK);
         CHECK(run.decision == YUDI_GMU31_DECISION_DO_NOT_CALL);
