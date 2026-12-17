@@ -469,6 +469,54 @@ static void test_icc_runtime_purpose_is_unsupported_without_transport(void)
            YUDI_IL_ERR_RUNTIME_UNINITIALIZED);
 }
 
+/* Step 4: writer drv/TCS/domain must match the bound plan; unknown_writers=0
+ * is UNKNOWN and must never be interpreted as NO_OTHER_WRITERS. */
+static void test_step4_writer_drv_tcs_mismatch_and_unknown_writers(void)
+{
+    YudiIccLeaseModel model;
+    YudiIccLeaseInput in;
+    YudiIccLeaseResult out;
+
+    setup_model(&model);
+    in = valid_input();
+    in.writers[0].drv = 1;
+    assert(evaluate(&model, &in, &out) == YUDI_IL_ERR_LOCK);
+    assert(out.scoped_preconditions_met == 0);
+    assert_all_ineligible(&out);
+
+    setup_model(&model);
+    in = valid_input();
+    in.writers[1].tcs = 1;
+    assert(evaluate(&model, &in, &out) == YUDI_IL_ERR_LOCK);
+    assert(out.scoped_preconditions_met == 0);
+    assert_all_ineligible(&out);
+
+    setup_model(&model);
+    in = valid_input();
+    in.writers[0].domain = 1;
+    assert(evaluate(&model, &in, &out) == YUDI_IL_ERR_LOCK);
+    assert(out.scoped_preconditions_met == 0);
+    assert_all_ineligible(&out);
+
+    assert(YUDI_IL_UNKNOWN_UNKNOWN == 0);
+    assert(YUDI_IL_UNKNOWN_NO_OTHER_WRITERS == 1);
+    setup_model(&model);
+    in = valid_input();
+    in.unknown_writers = YUDI_IL_UNKNOWN_UNKNOWN;
+    assert(evaluate(&model, &in, &out) == YUDI_IL_ERR_UNKNOWN_WRITER);
+    assert(out.unknown_writers == YUDI_IL_UNKNOWN_UNKNOWN);
+    assert(out.unknown_writers != YUDI_IL_UNKNOWN_NO_OTHER_WRITERS);
+    assert(out.scoped_preconditions_met == 0);
+    assert_all_ineligible(&out);
+
+    setup_model(&model);
+    in = valid_input();
+    in.same_drv_unregistered_writers = 0;
+    in.unknown_writers = YUDI_IL_UNKNOWN_UNKNOWN;
+    assert(evaluate(&model, &in, &out) == YUDI_IL_ERR_UNKNOWN_WRITER);
+    assert_all_ineligible(&out);
+}
+
 int main(void)
 {
     test_valid_scope_conditions_never_release_global_or_stage31();
@@ -485,6 +533,7 @@ int main(void)
     test_zero_plan_topology_and_cmd_db_hashes_are_rejected();
     test_icc_purpose_requires_fresh_finite_bound_evidence();
     test_icc_runtime_purpose_is_unsupported_without_transport();
+    test_step4_writer_drv_tcs_mismatch_and_unknown_writers();
     puts("PASS: test_yudi_icc_lease");
     return 0;
 }
