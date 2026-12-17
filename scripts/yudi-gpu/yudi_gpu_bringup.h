@@ -17,14 +17,20 @@
  * and records the state transition.  An accepted step retains resources; an
  * evidence failure poisons and retains the lifecycle and refuses every later
  * step.  A refused argument, order or duplicate call leaves the existing
- * evidence untouched.  Only the reset owner, presenting the generation this
- * module issued for the object address, may clear the lifecycle.
+ * evidence untouched.  The ZAP step also has a prerequisite distinct from
+ * evidence failure: zap_platform_ready == 0 returns PREREQ before the attempt
+ * starts and leaves the lifecycle unpoisoned, uncounted and resumable at ZAP.
+ * Only the reset owner, presenting the generation this module issued for the
+ * object address, may clear the lifecycle.
  *
  * Lifecycle: an initialized object occupies a slot in the module live table.
  * memset() zeroes the struct but not the slot, so a wiped address is refused
  * as a new lifecycle until the reset owner releases the issued generation.
- * Reset clears this object only; it does not release BOs, ring state, CP
- * state, SMMU contexts or ZAP memory, which remain their owners' duty.
+ * The live table and lifecycle counter are static and have no internal lock.
+ * All calls are therefore non-reentrant and require external serialization by
+ * the single owner that drives the bring-up; concurrent calls are outside the
+ * contract.  Reset clears this object only; it does not release BOs, ring
+ * state, CP state, SMMU contexts or ZAP memory, which remain their owners' duty.
  */
 #ifndef YUDI_GPU_BRINGUP_H
 #define YUDI_GPU_BRINGUP_H
@@ -37,6 +43,12 @@ extern "C" {
 
 #define YUDI_GPU_BRINGUP_MAGIC UINT32_C(0x59424750) /* "YBGP" */
 #define YUDI_GPU_BRINGUP_MAX_STREAMS 4u
+/* Upper bounds for the SMMU geometry inputs.  They match the yudi SMMU
+ * audit arrays (24 SMR groups, 32 context-bank scan slots); the FDT declares
+ * 24 SMRs and 21 context banks, while a caller may configure the observed
+ * in-range counts. */
+#define YUDI_GPU_BRINGUP_MAX_SMR 24u
+#define YUDI_GPU_BRINGUP_MAX_CB 32u
 
 typedef enum {
     YUDI_GPU_BRINGUP_STEP_SMMU = 0,
@@ -53,7 +65,11 @@ enum {
     YUDI_GPU_BRINGUP_INVALID = -1,
     YUDI_GPU_BRINGUP_STATE = -2,
     /* The step evidence was rejected; the object is now poisoned/retained. */
-    YUDI_GPU_BRINGUP_FAILED = -3
+    YUDI_GPU_BRINGUP_FAILED = -3,
+    /* The ZAP platform_ready precondition is not satisfied yet.  No attempt is
+     * counted, the lifecycle is not poisoned or newly retained, and the caller
+     * may retry ZAP with the same state once the platform is ready. */
+    YUDI_GPU_BRINGUP_PREREQ = -4
 };
 
 typedef struct {
@@ -61,6 +77,15 @@ typedef struct {
     uint32_t mask;
     uint32_t slot;
 } YudiGpuBringupStream;
+
+/* Observed per-stream binding in config.streams[] order.  bound must be
+ * nonzero; sid/mask/slot must match the configured stream entry. */
+typedef struct {
+    uint32_t sid;
+    uint32_t mask;
+    uint32_t slot;
+    unsigned bound;
+} YudiGpuBringupStreamBinding;
 
 /* Caller-owned yudi inputs.  Zero-initialize and fill from the board profile;
  * this module supplies no defaults.  Firmware paths are deliberately absent:
@@ -97,12 +122,20 @@ typedef struct {
 /* Observations collected by the caller's platform layer.  Only fields for the
  * requested step are read; zero-initialize the struct before filling them. */
 typedef struct {
-    /* SMMU domain: ACTLR readback/delayed readback, fault status and the
-     * number of streams attached from config.streams[]. */
+    /* SMMU domain: SCTLR readback must be zero (context disabled), ACTLR
+     * immediate/delayed readback, fault status, observed geometry/bank/ASID
+     * and the attached/bound streams from config.streams[]. */
+    uint32_t sctlr;
     uint32_t actlr_readback;
     uint32_t actlr_delayed;
     uint32_t fsr;
+    unsigned smr_count_seen;
+    unsigned cb_count_seen;
+    unsigned bank_seen;
+    unsigned asid_seen;
     unsigned attached_streams;
+    unsigned binding_count;
+    YudiGpuBringupStreamBinding bindings[YUDI_GPU_BRINGUP_MAX_STREAMS];
 
     /* GBIF release: both halt words must read zero.  ACK values are recorded
      * by the caller but are not a release prerequisite. */
@@ -140,9 +173,12 @@ typedef struct {
     unsigned secure_faulted;
 
     /* Real fence: CP-written scratch value plus timestamp fence observation.
-     * idle-only observation is never accepted as the first real fence. */
+     * Observed fence dword offset/byte span must match config.fence_*; idle-only
+     * observation is never accepted as the first real fence. */
     uint64_t fence_iova_seen;
     uint64_t scratch_iova_seen;
+    uint32_t fence_word_offset_seen;
+    uint32_t fence_bytes_seen;
     uint32_t fence_target;
     uint32_t fence_observed;
     uint32_t scratch_expected;
@@ -168,14 +204,17 @@ typedef struct {
 } YudiGpuBringup;
 
 /* Validate config and start one lifecycle.  A non-fresh object, a live address
- * or a config with non-canonical/overlapping SIDs, invalid geometry or bad
+ * or a config with non-canonical/overlapping SIDs, out-of-range SMR/CB counts,
+ * overlapping/aligned-out 48-bit IOVA regions, invalid ZAP geometries or bad
  * address/alignment is refused without touching the object. */
 int yudi_gpu_bringup_init(YudiGpuBringup *bringup,
                           const YudiGpuBringupConfig *config);
 
 /* Execute the next required step.  Out-of-order, duplicate or post-poison
  * calls return STATE and preserve all evidence.  Rejected evidence returns
- * FAILED and leaves the object poisoned/retained; only reset clears it. */
+ * FAILED and leaves the object poisoned/retained; only reset clears it.  A ZAP
+ * call with zap_platform_ready == 0 returns PREREQ and changes nothing, so it
+ * can be retried; it is not an attempted ZAP and never poisons. */
 int yudi_gpu_bringup_step(YudiGpuBringup *bringup, YudiGpuBringupStep step,
                           const YudiGpuBringupEvidence *evidence);
 
