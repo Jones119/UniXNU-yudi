@@ -46,27 +46,21 @@
 在任务沙箱中执行：
 
 ```sh
-# 1) 针对干净 Adreno740 pin 2962e28 的临时 worktree
-git apply --check metal/patches/adreno740-hostimport-semantic-b.patch   # APPLY_CHECK_OK, rc=0
-git apply metal/patches/adreno740-hostimport-semantic-b.patch
-git diff --check                                                        # rc=0
-
-# 2) 仓库内既有与新增静态检查
-python3 metal/tests/check_evidence_boundaries.py                        # rc=0
+# 1) 新增脚本在临时目录 clone/checkout Adreno740 pin 2962e28，真实 git apply 语义 B 补丁，
+#    并在临时布局中运行既有 ABI/证据静态检查
 python3 metal/tests/check_hostimport_semantic_b.py                      # rc=0
 
-# 3) 临时拼出 AdrenoMetal(b25e48e + 现有 a730 patch) 与已应用语义 B 的 Adreno740，
-#    运行既有 ABI 契约检查
-UNIXNU=/tmp/checkroot/UniXNU python3 metal/tests/check_abi_contract.py  # rc=0
+# 2) 仓库内既有证据边界检查
+python3 metal/tests/check_evidence_boundaries.py                        # rc=0
 ```
 
 实际输出摘要：
 
-- `APPLY_CHECK_OK`；`DIFF_CHECK_OK`；补丁 diffstat 为 6 files changed, 31 insertions(+), 9 deletions(-)。
-- `check_abi_contract.py`：`PASS abi-enum`、`PASS dispatch`、`PASS sizes`、`PASS tunnel`、`PASS mirror`、`PASS profile-source`，四个既有 `GAP` 如实保留，`PASS abi-contract`。
+- `check_hostimport_semantic_b.py` 在临时目录 checkout `Adreno740 @ 2962e289...`（tree `76d86591...`），`git apply --check` 与真实 `git apply` 均通过；`git diff --check` rc=0；改动恰为 6 个文件，独立 service/mailbox 路径未被改动；源码契约检查确认核心 Query 清除 HostImport、wrapper Query/16 共用 live/task/handoff/kernel 条件、host 测试期待核心清零。
+- 同一脚本为既有 `check_abi_contract.py` 临时准备 `AdrenoMetal @ b25e48e`（应用现有 a730 补丁作为 fixture）、已应用语义 B 的 `Adreno740` 以及 chip profile；`PASS abi-enum`、`PASS dispatch`、`PASS sizes`、`PASS tunnel`、`PASS mirror`、`PASS profile-source`，四个既有 `GAP` 如实保留，`PASS abi-contract`。
 - `check_evidence_boundaries.py`：4 类证据的硬件/Metal/IOSurface 成功标志均保持 `false`。
-- 新增 `check_hostimport_semantic_b.py`：确认核心 Query 清除 HostImport、wrapper Query/16 共用 live/task/handoff/kernel 条件、独立 service 未被改动、host 测试期待核心清零。
-- **未运行**：完整内核/镜像构建、`Adreno740` C++ host 测试编译（沙箱无编译器）、arm64 对象检查、任何真机或日志操作。
+- 脚本如实报告：`NOTE compile: no C++ compiler found in PATH; Adreno740 host tests were not compiled or run`。
+- **未运行**：完整内核/镜像构建、`Adreno740` C++ host 测试编译与执行（沙箱无编译器）、arm64 对象检查、任何真机或日志操作。
 
 ## 5. 回滚方式
 
