@@ -236,9 +236,12 @@ YUDI_GMU31_ARCHIVE_ABI int yudi_gmu31_xnu_stage32(void)
     if (g_archive_state.phase != ARCHIVE_PHASE_STAGE31_DONE)
         return YUDI_GMU31_ARCHIVE_ERR_RETAINED;
 
-    /* Retain before inputs/HFI begin; stage32 reuses the stage31 prepared
-     * result and never calls boot-arg or platform_prepared again. */
+    /* Retain before the stage32 prepared check/callbacks begin: re-entry
+     * returns RETAINED instead of recursing, while prepared==0 still fails
+     * closed with ERR_NOT_PREPARED. Boot-arg is never re-read here. */
     g_archive_state.phase = ARCHIVE_PHASE_STAGE32_RETAINED;
+    if (backend->platform_prepared(backend->cookie) != 1)
+        return YUDI_GMU31_ARCHIVE_ERR_NOT_PREPARED;
 
     archive_zero(&input, sizeof(input));
     if (backend->stage32_inputs(backend->cookie, &input) != 0)

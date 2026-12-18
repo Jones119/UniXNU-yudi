@@ -18,27 +18,33 @@ if ! command -v "${CC_ARR[0]}" >/dev/null 2>&1; then
 fi
 
 # Detect sanitizer capabilities instead of assuming -fsanitize=address works.
-cat > "$OUT/san-probe.c" <<'EOF'
-#include <stdlib.h>
+cat > "$OUT/ubsan-probe.c" <<'EOF'
 int main(void)
 {
     int x = 2147483647;
     x += 1;
+    return x == 0 ? 0 : 0;
+}
+EOF
+cat > "$OUT/asan-probe.c" <<'EOF'
+#include <stdlib.h>
+int main(void)
+{
     char *p = malloc(4);
     if (!p) return 0;
     p[4] = 1;
     free(p);
-    return x == 0 ? 0 : 0;
+    return 0;
 }
 EOF
 if ! "${CC_ARR[@]}" -std=c11 -fsanitize=undefined -fno-sanitize-recover=all \
-    "$OUT/san-probe.c" -o "$OUT/san-probe-ubsan" >/dev/null 2>&1; then
+    "$OUT/ubsan-probe.c" -o "$OUT/ubsan-probe" >/dev/null 2>&1; then
   echo "NOT_RUN: UBSan runtime unavailable" >&2
   exit "$NOT_RUN_EXIT"
 fi
 set +e
 ubsan_rc=$(bash -c '"$1" >/dev/null 2>&1; printf "%s" "$?"' \
-  _ "$OUT/san-probe-ubsan" 2>/dev/null)
+  _ "$OUT/ubsan-probe" 2>/dev/null)
 set -e
 if [ "$ubsan_rc" -eq 0 ]; then
   echo "NOT_RUN: UBSan instrumentation not enforced" >&2
@@ -47,13 +53,25 @@ fi
 
 ASAN_AVAILABLE=0
 if "${CC_ARR[@]}" -std=c11 -fsanitize=address -fno-sanitize-recover=all \
-    "$OUT/san-probe.c" -o "$OUT/san-probe-asan" >/dev/null 2>&1; then
+    "$OUT/asan-probe.c" -o "$OUT/asan-probe" >/dev/null 2>&1; then
   set +e
   asan_rc=$(bash -c '"$1" >/dev/null 2>&1; printf "%s" "$?"' \
-    _ "$OUT/san-probe-asan" 2>/dev/null)
+    _ "$OUT/asan-probe" 2>/dev/null)
   set -e
   if [ "$asan_rc" -ne 0 ]; then
     ASAN_AVAILABLE=1
+  fi
+else
+  # Record the combined-flag behavior on a heap-only probe: zig links the
+  # binary but does not enforce ASan, so the overflow returns 0.
+  if "${CC_ARR[@]}" -std=c11 -fsanitize=address,undefined \
+      -fno-sanitize-recover=all "$OUT/asan-probe.c" \
+      -o "$OUT/asan-probe-combined" >/dev/null 2>&1; then
+    set +e
+    combined_rc=$(bash -c '"$1" >/dev/null 2>&1; printf "%s" "$?"' \
+      _ "$OUT/asan-probe-combined" 2>/dev/null)
+    set -e
+    echo "ASAN_PROBE: combined heap-only rc=$combined_rc (0 means ASan not enforced)"
   fi
 fi
 if [ "$ASAN_AVAILABLE" -eq 1 ]; then
@@ -186,44 +204,45 @@ check_macho_symbols() {
     echo "NOT_RUN: Mach-O symbol check ($obj): llvm-nm/xcrun/nm unavailable" >&2
     return "$NOT_RUN_EXIT"
   fi
-  local out
-  if ! out=$("${tool[@]}" -g "$obj" 2>&1); then
+  local nmout="$OUT/macho-nm.txt"
+  if ! "${tool[@]}" -g "$obj" > "$nmout" 2> "$OUT/macho-nm.err"; then
     echo "Mach-O symbol check failed for $obj:" >&2
-    echo "$out" >&2
+    cat "$OUT/macho-nm.err" >&2
     return 1
   fi
-  python3 - "$obj" <<PY
+  python3 - "$obj" "$nmout" <<'PY'
 import sys
 obj = sys.argv[1]
-text = """$out"""
+text = open(sys.argv[2], "r", encoding="utf-8", errors="replace").read()
 entries = {"_yudi_gmu31_xnu_stage31", "_yudi_gmu31_xnu_stage32"}
-defined = set()
+defined = {}
 undefined = set()
 for line in text.splitlines():
+    if "yudi_gmu31_archive_test_" in line:
+        print(f"host test symbol leaked into production object: {line}", file=sys.stderr)
+        sys.exit(1)
     parts = line.split()
     if len(parts) < 2:
         continue
     if parts[-2] == "U" or parts[-1] == "U":
         undefined.add(parts[-1] if parts[-1] != "U" else parts[-2])
         continue
-    if "yudi_gmu31_archive_test_" in line:
-        print(f"host test symbol leaked into production object: {line}", file=sys.stderr)
-        sys.exit(1)
-    if len(parts) >= 3 and (parts[-2] in ("T", "t", "D", "d", "S", "s", "B", "b")):
-        if "_yudi_gmu31_xnu_stage" in parts[-1]:
-            defined.add(parts[-1])
-    elif len(parts) >= 3 and parts[1] in ("T", "t", "D", "d", "S", "s", "B", "b"):
-        if "_yudi_gmu31_xnu_stage" in parts[2]:
-            defined.add(parts[2])
-if defined != entries:
+    if len(parts) >= 3:
+        typ, name = parts[-2], parts[-1]
+        defined[name] = typ
+if set(defined) != entries:
     print(f"unexpected production Mach-O symbol set for {obj}: {sorted(defined)}",
           file=sys.stderr)
     sys.exit(1)
-if any("yudi_gmu31_xnu_stage" in u for u in undefined):
-    print(f"unresolved ABI symbol in production object: {sorted(undefined)}",
+for name, typ in defined.items():
+    if typ != "T":
+        print(f"unexpected Mach-O symbol type for {name}: {typ}", file=sys.stderr)
+        sys.exit(1)
+if undefined:
+    print(f"unresolved global symbols in production object: {sorted(undefined)}",
           file=sys.stderr)
     sys.exit(1)
-print("production Mach-O symbol gate: PASS (2 defined ABI symbols, no test seam)")
+print("production Mach-O symbol gate: PASS (2 external text definitions, no undefined/test seam; visibility needs local otool/llvm-nm review)")
 PY
 }
 
@@ -293,13 +312,16 @@ if [ "${YUDI_ARCHIVE_ARM64:-1}" = 1 ]; then
   CROSS_CC_CMD=${CROSS_CC:-$CC_CMD}
   read -r -a CROSS_ARR <<< "$CROSS_CC_CMD"
   if [ -z "${CROSS_TARGET:-}" ]; then
-    if [ "$(basename "${CROSS_ARR[0]}")" = "zig" ]; then
-      CROSS_TARGET=aarch64-freestanding
-    elif [ "$(uname -s)" = "Darwin" ]; then
-      CROSS_TARGET=arm64-apple-ios17.0
-    else
-      CROSS_TARGET=aarch64-linux-gnu
-    fi
+    case "$CROSS_CC_CMD" in
+      *zig*|*ziglang*)
+        CROSS_TARGET=aarch64-freestanding ;;
+      *)
+        if [ "$(uname -s)" = "Darwin" ]; then
+          CROSS_TARGET=arm64-apple-ios17.0
+        else
+          CROSS_TARGET=aarch64-linux-gnu
+        fi ;;
+    esac
   fi
   if ! command -v "${CROSS_ARR[0]}" >/dev/null 2>&1; then
     echo "NOT_RUN: arm64 object check (cross compiler not found: ${CROSS_ARR[0]})" >&2

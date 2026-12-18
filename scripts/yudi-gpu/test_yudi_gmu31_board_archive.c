@@ -429,14 +429,21 @@ static void test_session_digest_mismatch_and_retained(void)
     fake.input.stage31_digest = 0u;
     CHECK(yudi_gmu31_xnu_stage32() == YUDI_GMU31_ARCHIVE_ERR_DIGEST);
     CHECK(yudi_gmu31_xnu_stage32() == YUDI_GMU31_ARCHIVE_ERR_RETAINED);
-    CHECK(fake.boot_arg_calls == 1u && fake.prepared_calls == 1u &&
+    CHECK(fake.boot_arg_calls == 1u && fake.prepared_calls == 2u &&
           fake.inputs_calls == 1u);
 
-    /* Prepared is a stage31-once precondition; stage32 never re-probes it. */
+    /* Platform prepared dropping after stage31 must still fail closed. */
     stage31_ok(&fake);
+    CHECK(fake.prepared_calls == 1u);
     fake.prepared = 0;
-    CHECK(yudi_gmu31_xnu_stage32() == YUDI_GMU31_ARCHIVE_OK);
-    CHECK(fake.prepared_calls == 1u && fake.inputs_calls == 1u);
+    CHECK(yudi_gmu31_xnu_stage32() ==
+          YUDI_GMU31_ARCHIVE_ERR_NOT_PREPARED);
+    CHECK(fake.prepared_calls == 2u && fake.inputs_calls == 0u);
+    CHECK(yudi_gmu31_xnu_stage32() == YUDI_GMU31_ARCHIVE_ERR_RETAINED);
+    CHECK(yudi_gmu31_xnu_stage31() == YUDI_GMU31_ARCHIVE_ERR_RETAINED);
+    CHECK(fake.prepared_calls == 2u && fake.inputs_calls == 0u &&
+          fake.boot_arg_calls == 1u && fake.prepare_calls == 1u &&
+          fake.start_calls == 1u);
 }
 
 static void test_success_host_fake_and_repeat(void)
@@ -448,7 +455,7 @@ static void test_success_host_fake_and_repeat(void)
           fake.request_calls == 1u && fake.inputs_calls == 0u);
 
     CHECK(yudi_gmu31_xnu_stage32() == YUDI_GMU31_ARCHIVE_OK);
-    CHECK(fake.inputs_calls == 1u && fake.prepared_calls == 1u &&
+    CHECK(fake.inputs_calls == 1u && fake.prepared_calls == 2u &&
           fake.boot_arg_calls == 1u);
     CHECK(fake.prepare_calls == 1u && fake.check_calls == 1u &&
           fake.start_calls == 1u);
@@ -459,7 +466,7 @@ static void test_success_host_fake_and_repeat(void)
     CHECK(fake.inputs_calls == 1u && fake.request_calls == 1u &&
           fake.prepare_calls == 1u && fake.start_calls == 1u &&
           fake.check_calls == 1u && fake.boot_arg_calls == 1u &&
-          fake.prepared_calls == 1u);
+          fake.prepared_calls == 2u);
 }
 
 static void test_stage32_hfi_failure_retained(void)
@@ -584,12 +591,14 @@ static void test_reentry_one_shot_counts(void)
     CHECK(fake.reenter_prepared_rc31 == YUDI_GMU31_ARCHIVE_ERR_RETAINED);
     CHECK(fake.reenter_prepared_rc32 == YUDI_GMU31_ARCHIVE_ERR_RETAINED);
     CHECK(yudi_gmu31_xnu_stage32() == YUDI_GMU31_ARCHIVE_OK);
-    CHECK(fake.boot_arg_calls == 1u && fake.prepared_calls == 1u &&
+    CHECK(fake.boot_arg_calls == 1u && fake.prepared_calls == 2u &&
           fake.prepare_calls == 1u && fake.check_calls == 1u &&
           fake.start_calls == 1u && fake.inputs_calls == 1u);
+    CHECK(fake.reenter_prepared_rc31 == YUDI_GMU31_ARCHIVE_ERR_RETAINED);
+    CHECK(fake.reenter_prepared_rc32 == YUDI_GMU31_ARCHIVE_ERR_RETAINED);
     CHECK(yudi_gmu31_xnu_stage31() == YUDI_GMU31_ARCHIVE_ERR_REPEAT);
     CHECK(yudi_gmu31_xnu_stage32() == YUDI_GMU31_ARCHIVE_ERR_REPEAT);
-    CHECK(fake.boot_arg_calls == 1u && fake.prepared_calls == 1u &&
+    CHECK(fake.boot_arg_calls == 1u && fake.prepared_calls == 2u &&
           fake.prepare_calls == 1u && fake.check_calls == 1u &&
           fake.start_calls == 1u && fake.inputs_calls == 1u);
 
@@ -621,9 +630,10 @@ static void test_reentry_one_shot_counts(void)
     CHECK(fake.reenter_boot_arg_rc31 == YUDI_GMU31_ARCHIVE_ERR_RETAINED);
     CHECK(fake.reenter_boot_arg_rc32 == YUDI_GMU31_ARCHIVE_ERR_RETAINED);
     CHECK(yudi_gmu31_xnu_stage32() == YUDI_GMU31_ARCHIVE_OK);
+    CHECK(fake.prepared_calls == 2u && fake.inputs_calls == 1u);
     CHECK(yudi_gmu31_xnu_stage31() == YUDI_GMU31_ARCHIVE_ERR_REPEAT);
     CHECK(yudi_gmu31_xnu_stage32() == YUDI_GMU31_ARCHIVE_ERR_REPEAT);
-    CHECK(fake.boot_arg_calls == 1u && fake.prepared_calls == 1u &&
+    CHECK(fake.boot_arg_calls == 1u && fake.prepared_calls == 2u &&
           fake.prepare_calls == 1u && fake.check_calls == 1u &&
           fake.start_calls == 1u && fake.inputs_calls == 1u);
 }

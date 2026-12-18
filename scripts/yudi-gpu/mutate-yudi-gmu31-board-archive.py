@@ -57,9 +57,12 @@ MUTATIONS = [
     (
         "M03",
         "skip stage31 prepared check",
+        "    /* Already retained before platform_prepared: a re-entrant call from that\n"
+        "     * callback returns RETAINED and cannot call boot-arg/prepared/gate twice. */\n"
         "    if (backend->platform_prepared(backend->cookie) != 1)\n"
         "        return YUDI_GMU31_ARCHIVE_ERR_NOT_PREPARED;\n",
-        "",
+        "    /* Already retained before platform_prepared: a re-entrant call from that\n"
+        "     * callback returns RETAINED and cannot call boot-arg/prepared/gate twice. */\n",
     ),
     (
         "M04",
@@ -150,9 +153,13 @@ MUTATIONS = [
         "M13",
         "do not retain stage32 mismatch",
         "    g_archive_state.phase = ARCHIVE_PHASE_STAGE32_RETAINED;\n"
+        "    if (backend->platform_prepared(backend->cookie) != 1)\n"
+        "        return YUDI_GMU31_ARCHIVE_ERR_NOT_PREPARED;\n"
         "\n"
         "    archive_zero(&input, sizeof(input));\n",
         "    g_archive_state.phase = ARCHIVE_PHASE_STAGE31_DONE;\n"
+        "    if (backend->platform_prepared(backend->cookie) != 1)\n"
+        "        return YUDI_GMU31_ARCHIVE_ERR_NOT_PREPARED;\n"
         "\n"
         "    archive_zero(&input, sizeof(input));\n",
     ),
@@ -165,12 +172,12 @@ MUTATIONS = [
     ),
     (
         "M15",
-        "repeat platform_prepared on stage32",
+        "skip stage32 prepared check",
         "    g_archive_state.phase = ARCHIVE_PHASE_STAGE32_RETAINED;\n"
-        "\n"
-        "    archive_zero(&input, sizeof(input));\n",
         "    if (backend->platform_prepared(backend->cookie) != 1)\n"
         "        return YUDI_GMU31_ARCHIVE_ERR_NOT_PREPARED;\n"
+        "\n"
+        "    archive_zero(&input, sizeof(input));\n",
         "    g_archive_state.phase = ARCHIVE_PHASE_STAGE32_RETAINED;\n"
         "\n"
         "    archive_zero(&input, sizeof(input));\n",

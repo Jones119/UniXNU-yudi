@@ -33,10 +33,10 @@ int yudi_gmu31_xnu_stage32(void);
 | 参数 | 无（`void`）。平台输入只能通过已注册的板级 backend 提供，不由 XNU 传参 |
 | 返回值 | 仅 `0` 表示完整成功；其余一律为固定负错误码（见 §2）。当前唯一成功路径是 host fake；生产无 backend 固定返回 `-2`（UNSUPPORTED）。XNU 侧任何非 0 都置 `retained=1` 且跳过 stage32 |
 | 调用约定 | C linkage；全局默认可见性；板级 archive 提供**强定义**（非 `static`/非 `inline`/非 `weak`/非 `visibility("hidden")`）；每个最终链接恰好一个定义；XNU 侧保持 `weak_import` 声明 |
-| 显式一次性状态机 | 首次进入任一入口先把 phase 置 `ENTRY_BUSY`，只调用一次 `boot_arg_enabled()`；关闭时把 phase 缓存为 `DISABLED` 并返回 `ERR_DISABLED`，之后任何调用都直接返回 `ERR_DISABLED`，不再调用 boot-arg/backend/gate/HFI。启用后 stage31 先把 phase 置 `STAGE31_RETAINED` 再调用 `platform_prepared()`；`platform_prepared()` 每次 boot 至多调用一次（仅 stage31 首次进入），stage32 复用 stage31 成功结果，不再重探 prepared。stage31 成功后 phase=`STAGE31_DONE`；stage32 成功后 phase=`STAGE32_DONE` |
-| 重入保护 | `boot_arg_enabled`、`platform_prepared`、`stage31_request`、`stage32_inputs` 回调中重入 stage31/stage32 时，phase 已为 `ENTRY_BUSY`/`*_RETAINED`/`DONE`，直接返回 `ERR_RETAINED`（或 `ERR_REPEAT`），不递归调用任何回调/gate/HFI；`prepared_calls`/`prepare_calls`/`check_calls`/`start_calls`/`boot_arg_calls` 至多 1 |
+| 显式一次性状态机 | 首次进入任一入口先把 phase 置 `ENTRY_BUSY`，只调用一次 `boot_arg_enabled()`；关闭时把 phase 缓存为 `DISABLED` 并返回 `ERR_DISABLED`，之后任何调用都直接返回 `ERR_DISABLED`，不再调用 boot-arg/backend/gate/HFI。启用后 stage31 先把 phase 置 `STAGE31_RETAINED` 再调用 `platform_prepared()`；stage31 成功后 phase=`STAGE31_DONE`。stage32 入口同样先把 phase 置 `STAGE32_RETAINED`，再重新检查 `platform_prepared()`（掉线返回 `ERR_NOT_PREPARED` 且 retained），通过后才读取 stage32 inputs/HFI；成功后 phase=`STAGE32_DONE`。重入/retained/repeat 不再调用 boot-arg 或 prepared |
+| 重入保护 | `boot_arg_enabled`、`platform_prepared`、`stage31_request`、`stage32_inputs` 回调中重入 stage31/stage32 时，phase 已为 `ENTRY_BUSY`/`*_RETAINED`/`DONE`，直接返回 `ERR_RETAINED`（或 `ERR_REPEAT`），不递归调用任何回调/gate/HFI；每个入口的 `platform_prepared` 各至多 1 次（成功路径 stage31+stage32 共 2 次），`prepare_calls`/`check_calls`/`start_calls`/`boot_arg_calls` 全局至多 1 次 |
 | 重复调用 | 已完成入口的再次调用返回 `ERR_REPEAT`，且不调用 boot-arg/prepared/request/gate/HFI；stage31 完成后再次 stage31 返回 `ERR_REPEAT`；stage32 完成后再次 stage32 返回 `ERR_REPEAT` |
-| 失败 retained | boot-arg 启用后，任何失败（未 prepare、backend 回调失败或返回 NULL、gate 拒绝/未知状态、stage31 token 失败、顺序违规、session/digest 不符、stage32 HFI 失败）都把 phase 置为 retained；之后 stage31/stage32 只返回 `ERR_RETAINED`，不再调用 boot-arg/prepared/gate/HFI。`ERR_DISABLED` 为独立终态；无 backend/未注册返回 `ERR_UNSUPPORTED`，不进入状态机 |
+| 失败 retained | boot-arg 启用后，任何失败（stage31 未 prepare、stage31 后 stage32 的 platform prepared 掉线、backend 回调失败或返回 NULL、gate 拒绝/未知状态、stage31 token 失败、顺序违规、session/digest 不符、stage32 HFI 失败）都把 phase 置为 retained；之后 stage31/stage32 只返回 `ERR_RETAINED`，不再调用 boot-arg/prepared/gate/HFI。`ERR_DISABLED` 为独立终态；无 backend/未注册返回 `ERR_UNSUPPORTED`，不进入状态机 |
 | 禁止重试 | retained 会话不可通过重复调用恢复；XNU 侧静态 `attempted/retained` 与本模块状态机双重阻止重试 |
 | boot-arg 关闭 | `boot_arg_enabled()` 必须严格返回 `1`；`0` 或其他值都会在进入 `platform_prepared`/gate/HFI 之前返回 `ERR_DISABLED`，不调用 backend 准备/请求/inputs、gate 或 HFI，且关闭结果被缓存，后续调用不再重读 boot-arg |
 | stage31→stage32 顺序 | stage32 在 stage31 成功前调用返回 `ERR_ORDER` 并把 phase 置 `STAGE32_RETAINED`；此后 stage31/stage32 均返回 `ERR_RETAINED`，不调用 gate/HFI |
@@ -49,7 +49,8 @@ IDLE --boot_arg!=1--> DISABLED (terminal, 返回 ERR_DISABLED, 不再探测)
 IDLE --boot_arg==1, stage31--> STAGE31_RETAINED --prepared失败/gate拒绝/token失败--> retained
 STAGE31_RETAINED --成功--> STAGE31_DONE
 STAGE31_DONE --stage31--> ERR_REPEAT
-STAGE31_DONE --stage32--> STAGE32_RETAINED --输入/HFI失败--> retained
+STAGE31_DONE --stage32--> STAGE32_RETAINED --prepared!=1--> ERR_NOT_PREPARED (retained)
+STAGE32_RETAINED --输入/HFI失败--> retained
 STAGE32_RETAINED --成功--> STAGE32_DONE --重复调用--> ERR_REPEAT
 IDLE --boot_arg==1, stage32--> STAGE32_RETAINED (返回 ERR_ORDER)
 ENTRY_BUSY/STAGE31_RETAINED/STAGE32_RETAINED 上的其它重入 --> ERR_RETAINED
@@ -62,7 +63,7 @@ ENTRY_BUSY/STAGE31_RETAINED/STAGE32_RETAINED 上的其它重入 --> ERR_RETAINED
 | 0 | `YUDI_GMU31_ARCHIVE_OK` | 完整成功（生产不可达） |
 | -1 | `YUDI_GMU31_ARCHIVE_ERR_DISABLED` | boot-arg `yudi-gmu31-xnu` 未观测为 `1`（缓存终态） |
 | -2 | `YUDI_GMU31_ARCHIVE_ERR_UNSUPPORTED` | 无 board backend / 未注册（生产默认） |
-| -3 | `YUDI_GMU31_ARCHIVE_ERR_NOT_PREPARED` | backend `platform_prepared()` 非 1（仅 stage31 首入检查一次） |
+| -3 | `YUDI_GMU31_ARCHIVE_ERR_NOT_PREPARED` | backend `platform_prepared()` 非 1（stage31 首入与 stage32 入口各检查一次） |
 | -4 | `YUDI_GMU31_ARCHIVE_ERR_RETAINED` | 已进入入口但失败/顺序违规/重入已 retained，禁止重试 |
 | -5 | `YUDI_GMU31_ARCHIVE_ERR_REPEAT` | 已完成入口的重复调用 |
 | -6 | `YUDI_GMU31_ARCHIVE_ERR_ORDER` | stage32 早于成功 stage31 |
@@ -92,7 +93,9 @@ ENTRY_BUSY/STAGE31_RETAINED/STAGE32_RETAINED 上的其它重入 --> ERR_RETAINED
    `yudi_hfi_contract_init(STAGE31)` → `bind_session` →
    `stage31_release(0, result.fw_init_result)` → `stage31_digest`；digest 来自既有
    contract，不另造 hash。
-3. stage32 先做入口顺序与 session/digest 绑定校验，再调用 HFI contract 公开 API：
+3. stage32 先校验 stage31 已完成、把 phase 置 `STAGE32_RETAINED`，重新调用
+   `platform_prepared()`（返回非 1 即 `ERR_NOT_PREPARED` 且 retained，不读 inputs/HFI），
+   再做 session/digest 绑定校验，然后调用 HFI contract 公开 API：
    `init(STAGE32)` → `bind_session` → `stage32_init(fw_ready=1, session,
    stage31_digest, table, iova, extent, hfi_status)` → `stage32_request` →
    `stage32_ack`。所有 table/status/request/ACK 值由 backend 作为“已读出数据”提供，
@@ -103,7 +106,8 @@ ENTRY_BUSY/STAGE31_RETAINED/STAGE32_RETAINED 上的其它重入 --> ERR_RETAINED
    三个 eligibility（`scoped_transfer_eligible`、`global_commit_eligible`、
    `stage31_release_eligible`）保持 0；`release_ready()` 生产路径保持 0。
 5. `YudiGmu31ArchiveBackend` 全部回调必填：`boot_arg_enabled`、
-   `platform_prepared`、`stage31_request`、`stage32_inputs`。结构需
+   `platform_prepared`、`stage31_request`、`stage32_inputs`。`platform_prepared`
+   在 stage31 首入和 stage32 入口各检查一次；结构需
    `struct_version == 1` 且 `struct_size == sizeof(struct)`。
    - 未注册/无 backend：两个入口返回 `ERR_UNSUPPORTED`，不调用任何回调、不改变状态。
    - host `yudi_gmu31_archive_test_register()` 对 malformed backend 或缺失 gate 回调
@@ -125,10 +129,13 @@ ENTRY_BUSY/STAGE31_RETAINED/STAGE32_RETAINED 上的其它重入 --> ERR_RETAINED
   `boot_arg_calls` 至多 1（重复调用命中缓存终态）；
 - 未 prepare → `ERR_NOT_PREPARED`，gate 0 次，随后 `ERR_RETAINED` 不重试；
   `prepared_calls`/`boot_arg_calls` 保持 1；
+- stage31 后平台 prepared 掉线 → stage32 返回 `ERR_NOT_PREPARED` 并 retained，
+  `inputs_calls`/HFI 0 次，重入不再调用 prepared/inputs；prepared=1 时成功路径
+  stage31+stage32 共调用 prepared 2 次（每入口各 1 次）；
 - 重入/一次性计数：`platform_prepared` 回调中重入 stage31/stage32、
   `boot_arg_enabled` 回调中重入、gate 失败后重入、成功后再入均只返回
-  `ERR_RETAINED`/`ERR_REPEAT`，`prepared_calls`/`prepare_calls`/`check_calls`/
-  `start_calls`/`boot_arg_calls` 均 ≤ 1；
+  `ERR_RETAINED`/`ERR_REPEAT`；每个入口 `prepared_calls` ≤ 1（成功总 2），
+  `prepare_calls`/`check_calls`/`start_calls`/`boot_arg_calls` 全局 ≤ 1；
 - gate 拒绝（`prepare/check/start_checked` 各失败点与未知返回码）→ 固定映射，
   失败后 retained、不重试、不进入 stage32；另以真实 S0 gate 对象验证未准备 request
   返回 `ERR_GATE_INPUT`；
@@ -153,15 +160,17 @@ runner 额外做：
    真正链接并强制 sanitizer 时才启用对应标志。zig 环境下 ASan 探针编译失败，脚本
    明确打印 `NOT_RUN: ASan (compiler does not link/enforce -fsanitize=address)`，
    仅以 UBSan 运行；真实 clang 下才启用 ASan+UBSan。
-2. **生产符号门**：ELF 用内建 Python ELF64 解析，Mach-O 单独走
-   `llvm-nm`/`xcrun llvm-nm`/`nm` 分支；验证生产对象仅导出两个 ABI 全局 FUNC
-   符号、默认可见性、无 `yudi_gmu31_archive_test_*` 泄漏。
+2. **生产符号门**：ELF 用内建 Python ELF64 解析，验证仅导出两个 ABI 全局 FUNC
+   符号、默认可见性、无 `yudi_gmu31_archive_test_*` 泄漏。Mach-O 单独走
+   `llvm-nm`/`xcrun llvm-nm`/`nm` 分支，校验恰好两个外部 text 定义、无未解析全局
+   符号、无 test seam 泄漏；Mach-O 的默认可见性/精确导出属性不由 `nm -g` 证明，
+   需本地 `otool`/`llvm-nm` 复核（本沙箱 Mach-O 分支 NOT_RUN）。
 3. **weak 解析 fixture**：未链接 archive 对象时弱符号解析为 NULL（返回 10）；
    链接生产对象后强解析并失败关闭返回 `-2`。
-4. **arm64 对象检查**：默认目标自动选择——`CC` 为 `zig` 时用
-   `aarch64-freestanding`（ELF 检查器）；macOS 上用 `arm64-apple-ios17.0`
-   （Mach-O 检查器）；其它 Linux clang 用 `aarch64-linux-gnu`。可用
-   `CROSS_TARGET`/`CROSS_CC` 覆盖。
+4. **arm64 对象检查**：默认目标自动选择——`CC`/`CROSS_CC` 命令含 `zig` 或
+   `ziglang` 时用 `aarch64-freestanding`（ELF 检查器）；macOS 上用
+   `arm64-apple-ios17.0`（Mach-O 检查器）；其它 Linux clang 用
+   `aarch64-linux-gnu`。可用 `CROSS_TARGET`/`CROSS_CC` 覆盖。
 5. **退出码约定**：`0` = 必需 host/对象检查全部通过（ASan 不可用时明确标注
    `NOT_RUN`，不声称 ASan 通过）；`1` = 实际检查失败；`77` = 请求的编译器/交叉
    工具链/Mach-O 符号工具缺失，输出 `NOT_RUN` 且不打印最终 PASS。
@@ -169,28 +178,35 @@ runner 额外做：
 执行命令与结果（本沙箱实际运行）：
 
 ```sh
-# 独立 clang 不在本沙箱；使用 zig 0.16.0 自带 clang 21.1.0 前端 zig cc。
-# 默认目标无需显式指定 CROSS_TARGET：检测到 zig 后自动用 aarch64-freestanding。
-CC="zig cc" YUDI_GPU_BUILD=build/yudi-gpu-host-zig \
+# 独立 clang 不在本沙箱；使用本沙箱可用的 python3 -m ziglang cc（zig 0.16.0 / clang 21.1.0）。
+# 默认目标无需显式指定 CROSS_TARGET：检测到 ziglang 后自动用 aarch64-freestanding。
+CC="python3 -m ziglang cc" YUDI_GPU_BUILD=build/yudi-gpu-host-zig \
   bash scripts/yudi-gpu/run-board-archive-tests.sh
 # rc=0
 # NOT_RUN: ASan (compiler does not link/enforce -fsanitize=address)
 # SANITIZER: UBSan only
+# ASAN_PROBE: combined heap-only rc=0 (0 means ASan not enforced)
 # host 11 组 PASS；-O2 11 组 PASS
 # production-no-backend-fail-closed：PASS
 # production ELF symbol gate：PASS
 # weak-resolution gate：PASS
 # arm64 freestanding ELF symbol gate：PASS
-# 末行：PASS: board archive host suite (UBSan); NOT_RUN: ASan runtime unavailable
+# 末行：PASS: board archive host suite (UBSan); NOT_RUN: ASan runtime unavailable; arm64: PASS (aarch64-freestanding)
 
-CC="zig cc" python3 scripts/yudi-gpu/mutate-yudi-gmu31-board-archive.py
+CC="python3 -m ziglang cc" python3 scripts/yudi-gpu/mutate-yudi-gmu31-board-archive.py
 # rc=0；mutations killed 21/21（含 M01–M17、N01–N04）
 ```
 
-可复现的 ASan 缺失证据（同一 zig cc）：单独 `-fsanitize=address` 编译失败
-`undefined symbol: __asan_report_store1/__asan_init/...`；同时加
-`-fsanitize=address,undefined` 可链接但越界探针运行返回 0（未插桩/未强制），因此
-runner 将 ASan 标为 NOT_RUN，仅报告 UBSan 通过。本沙箱没有独立 clang，故
+可复现的 ASan 缺失证据（同一 `python3 -m ziglang cc`）：
+
+1. 单独 `-fsanitize=address` 编译对象探针失败：
+   `undefined symbol: __asan_report_store1/__asan_init/...`，因此不启用 ASan。
+2. 同时加 `-fsanitize=address,undefined` 时，对“有符号溢出+堆越界”组合探针运行
+   实际 rc=134（UBSan 先触发 signed-overflow，不等于 ASan 生效）。
+3. 同一组合标志改用仅堆越界探针运行 rc=0（runner 输出
+   `ASAN_PROBE: combined heap-only rc=0`），证明 zig 下 ASan 未插桩/未强制。
+
+因此 runner 将 ASan 标为 NOT_RUN，仅报告 UBSan 通过。本沙箱没有独立 clang，故
 **ASan NOT_RUN（zig 无运行库）**；若本地真实 clang 可用，runner 会自动探测并运行
 ASan+UBSan。
 
@@ -275,3 +291,19 @@ XNU 源码树。zig cc 结果不冒充 macOS 工具链结果。
   stage31 NULL request、ticket_check/start_checked outcome）；补充 callbacks 重入
   计数测试；明确 malformed backend 在 register 阶段被拒绝且不消耗入口状态的措辞；
   删除文档中的沙箱绝对路径。
+
+### S4 增量复核修复（M4）
+
+- **M4**：`yudi_gmu31_board_archive.c` 的 stage32 入口在 `STAGE31_DONE` 后先置
+  `STAGE32_RETAINED`，再恢复 `platform_prepared()` 检查；返回非 1 时返回
+  `ERR_NOT_PREPARED` 且保持 retained，不读取 stage32 inputs/不调用 HFI；重入
+  stage31/stage32 直接返回 `ERR_RETAINED`，不再调用下游。`platform_prepared` 成功
+  路径在 stage31/stage32 各检查一次（总 2 次），保留 M1 的 boot-arg 单次缓存与
+  retained/repeat 不回调语义。测试覆盖 prepared=1 成功走通、stage31 后 prepared=0
+  返回 `ERR_NOT_PREPARED` 且 retained、重入不再调用下游；mutation M15 改为
+  “skip stage32 prepared check”并被 KILLED。
+- **Minor（runner/文档）**：combined sanitizer 探针按实际结果记录（signed+heap
+  组合 rc=134 由 UBSan 先触发；heap-only 组合 rc=0 证明 ASan 未强制）；文档命令改用
+  `CC="python3 -m ziglang cc"`，runner 对含 `zig`/`ziglang` 的 CC 命令自动选
+  `aarch64-freestanding`；Mach-O 符号门收紧为恰好两个外部 text 定义、无未解析全局
+  符号、无 test seam，并降低文档对可见性验证的措辞。
