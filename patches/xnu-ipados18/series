@@ -1,4 +1,8 @@
 # Stage B yudi GMU stage31/32 XNU wiring patch (reviewable, not enabled by
 # board.toml in Phase B). Apply on top of the pinned xnu-ipados18 tree after
 # any base series; see docs/gpu-stageb-xnu-wiring.md for apply/build commands.
+# Stage C yudi stage40 read-only census wiring patch (independent boot-arg
+# yudi-stage40-census=1, default off; applies after the stage31/32 patch).
+# Not enabled by board.toml; see docs/gpu-stage40-board-registration.md.
 yudi-gmu31-stage31-32-wiring.patch
+yudi-stage40-census-wiring.patch

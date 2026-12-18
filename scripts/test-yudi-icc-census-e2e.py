@@ -33,6 +33,7 @@ def build_harness(directory: Path) -> Path:
     sources = [
         "test_yudi_icc_census_xnu_host.cpp",
         "yudi_icc_census_xnu.cpp", "yudi_icc_census_probe.c",
+        "yudi_icc_census_jsonl.c",
         "yudi_icc_census.c", "yudi_icc_sampler.c", "yudi_icc.c",
         "yudi_cmd_db.c", "yudi_cx_power.c", "yudi_session_id.c",
     ]
