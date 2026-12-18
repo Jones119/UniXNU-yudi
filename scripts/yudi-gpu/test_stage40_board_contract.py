@@ -28,6 +28,8 @@ STAGE40_PRODUCTION = [
     "yudi_stage40_census_adapter.h",
     "yudi_stage40_census_adapter.c",
     "yudi_stage40_platform_xnu.cpp",
+    "yudi_icc_census_jsonl.h",
+    "yudi_icc_census_jsonl.c",
 ]
 
 FORBIDDEN_ADDRESS = re.compile(
@@ -73,9 +75,18 @@ def check_sources() -> None:
             assert "yudi_stage40_census_adapter_run" in code
             assert "YUDI_STAGE40_BOARD_BOOT_ARG" in code
         if name == "yudi_stage40_census_adapter.c":
-            assert "write" not in code.lower(), (
-                "adapter must not implement write logic"
-            )
+            assert "ops.write32 = NULL" in code
+            assert "->write32" not in code
+            assert "yudi_stage40_mmio_write32(" not in code
+            assert "yudi_icc_census_core_run" in code
+            assert "yudi_icc_census_jsonl_geometry" in code
+            assert "yudi_icc_census_jsonl_tcs" in code
+            assert "yudi_icc_census_jsonl_cmd" in code
+            assert "yudi_icc_census_jsonl_summary" in code
+            assert "YUDI_ICC_CENSUS_CORE_PROFILE_TCS" in code
+        if name == "yudi_icc_census_jsonl.c":
+            assert "yudi-icc-census " in code
+            assert "YUDI_ICC_CENSUS_DOMAIN" in code
         if name == "yudi_stage40_mmio.h":
             match = re.search(
                 r"typedef struct \{[^}]*\} YudiStage40ReadOps;", code, re.S
@@ -96,16 +107,22 @@ def check_sources() -> None:
     )
     for src in ("yudi_stage40_platform.c", "yudi_stage40_mmio.c",
                 "yudi_stage40_board_archive.c", "yudi_stage40_census_adapter.c",
-                "yudi_stage40_platform_xnu.cpp"):
+                "yudi_stage40_platform_xnu.cpp",
+                "yudi_icc_census_jsonl.c", "yudi_icc_census_core.c",
+                "yudi_rpmh_platform.c"):
         assert f"yudi-gpu/{src}" in builder, f"builder missing {src}"
     for hdr in ("yudi_stage40_platform.h", "yudi_stage40_mmio.h",
                 "yudi_stage40_board_archive.h",
-                "yudi_stage40_census_adapter.h"):
+                "yudi_stage40_census_adapter.h",
+                "yudi_icc_census_jsonl.h", "yudi_icc_census_core.h",
+                "yudi_rpmh_platform.h"):
         assert f"'{hdr}'" in builder, f"builder header pin missing {hdr}"
     assert "stage40_board_read_only_census" not in builder
     assert "'stage40_board_candidate'" in builder
+    assert "S0-core-backed" in builder
     assert "'stage40_board_mmio_binding_read_only': True" in builder
     assert "'stage40_board_census_executable': False" in builder
+    assert "S0 frozen core linked" in builder
 
     # XNU glue contract: selection helper name, fail-closed truncation, and
     # host stubs kept separate from real XNU.

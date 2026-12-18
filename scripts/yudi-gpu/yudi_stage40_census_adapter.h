@@ -20,9 +20,11 @@
 extern "C" {
 #endif
 
-/* Returns 0 only when S0 completed the read-only census. Until the S0 public
- * header/source is merged this returns YUDI_STAGE40_ERR_UNSUPPORTED without
- * performing any MMIO read or write. */
+/* Runs the S0 frozen read-only census core through the caller's read32-only
+ * ops table and emits yudi-icc-census-v1 JSONL through the shared emitter.
+ * Returns 0 on success, or the S0 core failure code (-80 pre-geometry/sink
+ * failure, -81 geometry/profile, -82 read failure). Never supplies or calls a
+ * write callback; requires no MMIO mapping ownership of its own. */
 int yudi_stage40_census_adapter_run(const YudiStage40Geometry *geometry,
                                     const YudiStage40ReadOps *read_ops);
 

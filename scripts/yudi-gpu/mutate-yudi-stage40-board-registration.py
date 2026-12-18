@@ -30,6 +30,29 @@ SOURCES = [
 BOARD = "yudi_stage40_board_archive.c"
 PLATFORM = "yudi_stage40_platform.c"
 MMIO = "yudi_stage40_mmio.c"
+ADAPTER = "yudi_stage40_census_adapter.c"
+JSONL = "yudi_icc_census_jsonl.c"
+
+ADAPTER_SOURCES = [
+    "yudi_stage40_census_adapter.c",
+    "yudi_icc_census_jsonl.c",
+    "yudi_icc_census_core.c",
+    "yudi_rpmh_platform.c",
+    "yudi_icc_census.c",
+    "yudi_icc_sampler.c",
+    "yudi_icc.c",
+    "yudi_cmd_db.c",
+    "yudi_cx_power.c",
+    "yudi_session_id.c",
+    "yudi_stage40_platform.c",
+    "yudi_stage40_mmio.c",
+    "test_yudi_stage40_census_adapter.c",
+]
+ADAPTER_PROFILES = (
+    "success", "total7", "total6", "reverse", "readfail_hw",
+    "readfail_mid", "write", "sinkfail_geometry", "sinkfail_tcs",
+    "sinkfail_cmd", "sinkfail_summary", "badsession",
+)
 
 MUTATIONS = [
     (
@@ -280,13 +303,76 @@ MUTATIONS = [
         "    if (!mmio || !value) return YUDI_STAGE40_ERR_INPUT;\n"
         "    *value = 0;\n",
     ),
+    (
+        "A01",
+        "prefetch command-db before pre-geometry TCS profile validation",
+        ADAPTER,
+        "    for (uint32_t i = 0; i < desc->tcs_count; ++i)\n"
+        "        if (desc->tcs_ids[i] != i) return 0;\n",
+        "",
+    ),
+    (
+        "A02",
+        "publish read_ops garbage on failed platform read",
+        ADAPTER,
+        "    if (rc == YUDI_STAGE40_OK) {\n"
+        "        *value = observed;\n"
+        "        return YUDI_RPMH_PLATFORM_READ_OK;\n"
+        "    }\n",
+        "    if (1) {\n"
+        "        *value = observed;\n"
+        "        return YUDI_RPMH_PLATFORM_READ_OK;\n"
+        "    }\n",
+    ),
+    (
+        "A03",
+        "derive descriptor tcs_count from parsed cells instead of 8-profile",
+        ADAPTER,
+        "    desc->tcs_count = YUDI_ICC_CENSUS_CORE_PROFILE_TCS;\n",
+        "    desc->tcs_count = geometry->total_tcs;\n",
+    ),
+    (
+        "A04",
+        "ignore summary sink failure",
+        ADAPTER,
+        "    if (sink_should_fail(\"summary\", summary->seq)) return -1;\n",
+        "    if (0) return -1;\n",
+    ),
+    (
+        "A05",
+        "treat geometry sink failure as success",
+        ADAPTER,
+        "    if (sink_should_fail(\"geometry\", record->seq)) return -1;\n",
+        "    if (sink_should_fail(\"geometry\", record->seq)) return 0;\n",
+    ),
+    (
+        "A06",
+        "start core sequence at 6 instead of 7 after prefix",
+        ADAPTER,
+        "    core.next_sequence = 7u;\n",
+        "    core.next_sequence = 6u;\n",
+    ),
+    (
+        "A07",
+        "always emit summary rc as zero",
+        ADAPTER,
+        "        sink_ctx->session, summary->seq, summary->rc, summary->tcs_records,\n",
+        "        sink_ctx->session, summary->seq, 0, summary->tcs_records,\n",
+    ),
+    (
+        "A08",
+        "emit failed hardware reads as numeric zero instead of null",
+        JSONL,
+        "    if (status == YUDI_IS_READ_OK) IOLog(\"%u\", value);\n",
+        "    if (status == YUDI_IS_READ_OK || 1) IOLog(\"%u\", value);\n",
+    ),
 ]
 
 
 def main() -> int:
     cc = shlex.split(os.environ.get("CC", "clang"))
     originals = {}
-    for name in (BOARD, PLATFORM, MMIO):
+    for name in (BOARD, PLATFORM, MMIO, ADAPTER, JSONL):
         with open(os.path.join(HERE, name), "r", encoding="utf-8") as handle:
             originals[name] = handle.read()
 
@@ -299,17 +385,29 @@ def main() -> int:
                 print(f"{ident}: BAD MUTATION anchor count={count}",
                       file=sys.stderr)
                 return 2
-            for name in (BOARD, PLATFORM, MMIO):
+            adapter_mutation = target in (ADAPTER, JSONL)
+            group = ((ADAPTER, JSONL) if adapter_mutation
+                     else (BOARD, PLATFORM, MMIO))
+            for name in group:
                 text = originals[name]
                 if name == target:
                     text = text.replace(old, new, 1)
                 with open(os.path.join(tmp, name), "w", encoding="utf-8") as h:
                     h.write(text)
-            sources = [
-                os.path.join(tmp, name) if name in (BOARD, PLATFORM, MMIO)
-                else os.path.join(HERE, name)
-                for name in SOURCES
-            ]
+            if adapter_mutation:
+                sources = [
+                    os.path.join(tmp, name) if name in group
+                    else os.path.join(HERE, name)
+                    for name in ADAPTER_SOURCES
+                ]
+                flags = ["-DYUDI_STAGE40_CENSUS_ADAPTER_HOST_TEST"]
+            else:
+                sources = [
+                    os.path.join(tmp, name) if name in group
+                    else os.path.join(HERE, name)
+                    for name in SOURCES
+                ]
+                flags = ["-DYUDI_STAGE40_BOARD_HOST_TEST"]
             binary = os.path.join(tmp, f"mutant-{ident}")
             compile_cmd = cc + [
                 "-std=c11",
@@ -319,7 +417,7 @@ def main() -> int:
                 "-fsanitize=undefined",
                 "-fno-sanitize-recover=all",
                 "-fno-omit-frame-pointer",
-                "-DYUDI_STAGE40_BOARD_HOST_TEST",
+            ] + flags + [
                 "-I", HERE,
                 "-I", os.path.join(ROOT, "scripts"),
             ] + sources + ["-o", binary]
@@ -330,8 +428,18 @@ def main() -> int:
                       f"rc={compiled.returncode}")
                 print(compiled.stderr[-800:], file=sys.stderr)
                 return 3
-            run = subprocess.run([binary], capture_output=True, text=True)
-            if run.returncode != 0:
+            if adapter_mutation:
+                killed_mutant = False
+                for profile in ADAPTER_PROFILES:
+                    run = subprocess.run([binary, profile],
+                                         capture_output=True, text=True)
+                    if run.returncode != 0:
+                        killed_mutant = True
+                        break
+            else:
+                run = subprocess.run([binary], capture_output=True, text=True)
+                killed_mutant = run.returncode != 0
+            if killed_mutant:
                 print(f"{ident} ({description}): KILLED")
                 killed += 1
             else:

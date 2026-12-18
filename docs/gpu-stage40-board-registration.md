@@ -3,8 +3,13 @@
 基线：`route30-baseline` = `5c5fd2af709ab94a3ce18ac6bd76dd9f3d3f9239`
 （tree `9e4140a529f473a869eacc3b9d2662e1c0b43c46`）；
 分支：`s1/stage40-board-registration`。
-本文件描述**已准备的候选输入与 host-tested 合同**，不是已构建镜像，也不是已应用
-到真实 UniXNU/XNU 或已完成硬件验证的结果。本任务未刷机、未启动设备、未读设备日志。
+S0 的 stage40 census 已合入主线（给定主线 merge `79260b08…`，tree
+`069883b1…`，含 `s0/stage40-census` @ `e5242a9`）。本沙箱无法取得主线 merge
+对象，已用同一 S0 commit `e5242a9` 对分支做普通 `--no-ff` merge，并核对
+merge-tree 与主线给定 tree `069883b1` 一致；实际 merge/集成 commit 以 git log
+和交付报告为准。本文件描述**已接入 S0 core 的候选输入与 host-tested 合同**，
+不是已构建镜像，也不是已应用到真实 UniXNU/XNU 或已完成硬件验证的结果。未刷机、
+未启动设备、未读设备日志。
 
 ## 1. 接入点与变更范围
 
@@ -26,15 +31,18 @@
 | `scripts/yudi-gpu/yudi_stage40_platform.h/.c` | 平台数据 → 几何校验；标准 FDT 解析（RSC/cmd-db，无硬编码地址）；TCS 偏移合法性与越界检查 |
 | `scripts/yudi-gpu/yudi_stage40_mmio.h/.c` | read32-only MMIO 绑定；RSC/command-db 只读窗口映射；读失败不修改输出参数（不伪造 0/sentinel）；写尝试恒返回 `YUDI_STAGE40_ERR_WRITE_BLOCKED` |
 | `scripts/yudi-gpu/yudi_stage40_board_archive.h/.c` | board archive 入口、boot-arg 门、单次生命周期、后端注册顺序、失败 retained |
-| `scripts/yudi-gpu/yudi_stage40_census_adapter.h/.c` | S0 census 公开头的唯一适配缝；S0 分支未合入时 fail-closed 返回 UNSUPPORTED 且不做 MMIO |
+| `scripts/yudi-gpu/yudi_stage40_census_adapter.h/.c` | 已接入 S0 冻结 core：7 条固定前缀后调用 `yudi_icc_census_core_run()`；geometry→descriptor 映射、只读 cmd-db 镜像、四个 sink 回调；不复制 core 解析逻辑，不提供/调用 write32 |
+| `scripts/yudi-gpu/yudi_icc_census_jsonl.h/.c` | 共享现有 `yudi-icc-census-v1` JSONL emitter，由旧 stage40 XNU emitter 与 S0-backed 适配器共同使用，统一 wire 字段/空值规则/固定安全字段 |
 | `scripts/yudi-gpu/yudi_stage40_platform_xnu.cpp` | XNU 平台粘合：从 ADT/IOKit 读属性、`IODeviceMemory::withRange` + `kIOMapReadOnly` 映射、向 board archive 提供 backend；候选/节点/深度超限 fail-closed |
 | `scripts/yudi-gpu/test-xnu-stubs/include/**` | XNU 平台粘合的最小 stub 头（仅用于对象编译/类型检查，不是真实 XNU 头） |
 | `patches/xnu-ipados18/yudi-stage40-census-wiring.patch` | XNU `bsd_init.c` 独立 opt-in weak 调用补丁（在 stage31/32 补丁之后应用） |
 | `scripts/yudi-gpu/test_yudi_stage40_board_archive.c` | host 用例：boot-arg 关闭/开启、MMIO 读失败不改输出、非法 TCS/几何上限、写拒绝、注册顺序、单次/retained |
 | `scripts/yudi-gpu/test_yudi_stage40_board_archive_production.c` | 生产对象无 backend 时 fail-closed；stage31/32 不可达；`release_ready()==0`；直接断言 scoped/global/stage31 三个 eligibility 为 0 |
-| `scripts/yudi-gpu/test_stage40_board_contract.py` | 源码不变式（无硬编码地址/无 write/stage31 隔离/构建报告语义/stub 头）与 XNU 补丁 fixture dry-run |
-| `scripts/yudi-gpu/mutate-yudi-stage40-board-registration.py` | 26 个 board/platform/mmio mutation，全部必须被 host 测试杀死 |
-| `scripts/yudi-gpu/run-stage40-board-tests.sh` | 上述 host、XNU stub 编译、ELF/arm64 符号门、weak 解析门、arm64 对象检查的入口 |
+| `scripts/yudi-gpu/test_yudi_stage40_census_adapter.c` | 端到端 fake read32 MMIO + S0 core + JSONL sink C 驱动：success/total7/total6/reverse/readfail_hw/readfail_mid/write/sinkfail_*/badsession |
+| `scripts/yudi-gpu/test-stage40-census-adapter.py` | 编译上述驱动，用严格 `yudi_icc_census_log.py` 校验每个 JSONL profile；纯 host/fake MMIO |
+| `scripts/yudi-gpu/test_stage40_board_contract.py` | 源码不变式（无硬编码地址/无 write/stage31 隔离/构建报告语义/stub 头/S0 接线）与 XNU 补丁 fixture dry-run |
+| `scripts/yudi-gpu/mutate-yudi-stage40-board-registration.py` | 34 个 board/platform/mmio/adapter/JSONL mutation，全部必须被 host 测试杀死 |
+| `scripts/yudi-gpu/run-stage40-board-tests.sh` | 上述 contract、adapter E2E、host、XNU stub 编译、ELF/arm64 符号门、weak 解析门、arm64 对象检查的入口 |
 | `scripts/build-yudi-gpu-clock-probe.py` | 将 stage40 源文件加入本地 archive 构建清单并记录新头文件 sha256；构建报告使用候选/绑定语义（`stage40_board_candidate`、`stage40_board_mmio_binding_read_only=True`、`stage40_board_census_executable=False`），不表示已可执行 census |
 
 ## 2. 平台 MMIO 绑定与接口契约
@@ -85,11 +93,35 @@
 5. 平台映射 API 使用 XNU 既有 `IODeviceMemory` + `kIOMapReadOnly`；若本地 UniXNU
    要求专用映射 helper，只需要替换 `yudi_stage40_platform_xnu.cpp` 中
    `map_read_only`/`unmap_window`/`read32_window`，board/mmio 接口不变。
-6. S0 的 stage40 只读 census 公开头尚未合入本分支。`yudi_stage40_census_adapter.c`
-   当前在校验 geometry/read_ops 后返回 `YUDI_STAGE40_ERR_UNSUPPORTED`，不进行
-   任何 MMIO 读写（即当前候选在 boot-arg 开启时也会 fail-closed，不能采集数据）。
-   S0 公开头可用后只替换该适配文件的调用体并确认 S0 源文件进入 archive 构建清单；
-   不复制其 census 遍历/分类/日志逻辑，不降低任何 eligibility。
+6. S0 冻结 core 已合入并由适配器调用。`yudi_stage40_census_adapter.c` 只负责：
+   将 `YudiStage40Geometry` 映射为 `YudiRpmhPlatformDesc`（stock-apps profile：
+   8 个顺序 TCS 0..7、TCS stride 沿用既有 `YUDI_RSC_TCS_STRIDE`、HW_CONFIG 偏移
+   沿用既有 `0x0c` 寄存器布局常量，无板级地址）、通过 `read_ops->read32` 只读镜像
+   command-db 字节、把 `read32` 失败映射为平台读取错误、实现四个 JSONL sink 回调。
+   遍历/分类/顺序/计数/eligibility 全由 S0 core 决定，不复制其解析逻辑。
+   adapter 返回 S0 core 结果码（0 / -80 / -81 / -82），board archive 统一映射为
+   `YUDI_STAGE40_BOARD_ERR_CENSUS` 并 retained；`ops.write32` 固定为 NULL，
+   adapter 不调用 `yudi_stage40_mmio_write32()`。
+
+### 2.3 S0 接线与失败 profile（host 已测，真实 XNU 未验证）
+
+- 固定前缀：sink 运行前由 adapter 发出 run + 4 writer + lock + floor（seq 1..7），
+  `core.next_sequence = 7`；随后调用 S0 `yudi_icc_census_core_run()`：
+  - 成功：geometry seq 8，TCS i seq `9+17*i`，CMD `(i,slot)` seq
+    `10+17*i+slot`，summary seq 145；fake MMIO 成功路径为 545 次 RSC read 与
+    1024 次只读 cmd-db word read（测试 fixture cmd-db 窗口 0x1000）。
+  - pre-geometry（非法 descriptor/非 8 顺序 TCS/ops/session 绑定失败/cmd-db 不可用）：
+    只发 prefix 7 + summary seq 8（rc -80 或 -81）；验证在这种路径不进行 RSC/cmd-db
+    MMIO 读（除非校验已通过后读取 cmd-db 本身失败）。
+  - HW_CONFIG 读失败或解析/profile 非法（含 HW_CONFIG 总 TCS=7/6）：geometry seq 8
+    + summary seq 9（rc -82 或 -81）；`hw_config` 失败时发 JSON null。
+  - 采集中途读失败：保留已采集的 geometry/TCS/CMD 记录，追加 summary（rc -82，
+    `read_errors` 与失败状态一致），不补造未读数据。
+  - sink 回调失败：core 返回 -80，adapter 原样返回 -80，失败记录及后续 summary
+    均不再发出；host 覆盖 geometry/tcs/cmd/summary 四类 sink 失败。
+- 安全边界不变：boot-arg 仍为 `yudi-stage40-census=1` 默认关闭；boot-arg 关闭时
+  board archive 不 acquire/map/read；`write32` 恒 BLOCKED；stage31/32 不可达、
+  `release_ready=0`、scoped/global/stage31 三 eligibility=0。
 
 ## 3. 安全与注册语义
 
@@ -141,8 +173,9 @@ nm -g build/yudi-gpu-clock-probe/libYudiGpuClockProbe.a | grep -E \
 # 期望：存在 yudi_stage40_xnu_census、yudi_stage40_xnu_platform_backend，无 test seam
 ```
 
-注意：上述只是本地验证步骤，**不代表本分支已构建或已 apply**。在 S0 适配完成前，
-boot-arg 开启也只能得到 S0 adapter 的 `UNSUPPORTED`。
+注意：上述只是本地验证步骤，**不代表本分支已 apply 或完成真实 XNU 构建**。
+boot-arg 开启后的 host 路径已由 fake MMIO E2E 验证；真实 XNU 平台映射仍未经编译/
+运行验证。
 
 ### 4.2 Host 测试与 mutation 命令（本沙箱已执行）
 
@@ -164,17 +197,28 @@ python3 -m py_compile scripts/build-yudi-gpu-clock-probe.py
   未定义、无 test seam）；沙箱无交叉/llvm nm 工具，cross-nm 门明确记录 NOT_RUN
   （说明内置 ELF64 符号门已执行并通过）。ASan 在本沙箱 zig 不可强制启用，记为
   NOT_RUN。
-- mutation：26/26 KILLED（scoreboard 复位、boot-arg 门、非法几何/TCS/cmd-db
-  上限与 32-bit 边界、FDT match/wait、MMIO 读失败保持输出不变/越界/对齐/写
-  BLOCKED、注册顺序/重复/backend 校验）。
+- 新增 `test-stage40-census-adapter.py`：端到端 fake read32-only MMIO + S0 core +
+  共享 JSONL emitter，使用严格 `yudi_icc_census_log.py` 校验 success（145 序列）、
+  total7/total6（geometry 8 + summary 9）、reverse（仅 summary 8 且零 MMIO）、
+  HW_CONFIG 读失败、采集中途失败、写尝试 BLOCKED、geometry/tcs/cmd/summary 四类
+  sink 失败返回 -80 且无 summary、unbound session 早失败；UBSan 启用。
+- mutation：34/34 KILLED（原 26 个 board/platform/mmio + 8 个 adapter/JSONL：
+  前缀序列、descriptor profile、read 错误、sink 失败传播、summary rc、失败读
+  空值规则等）。
+- 回归：S0 `run-stage40-census-tests.sh` rc=0（含 39/39 core mutation 与 arm64
+  对象/符号门）；S1 `run-stage40-board-tests.sh` rc=0；`run-board-archive-tests.sh`
+  rc=0；旧 `test-yudi-icc-census-e2e.py` 在 zig c++ wrapper 下 7/7 通过。ASan
+  与交叉 nm 仍为 NOT_RUN；真实 XNU 未 apply/build。
 - `test_stage40_board_contract.py`：源码不变式（含 stub 头、构建报告语义、XNU
-  命名/overflow）+ XNU 补丁按 stage31→stage40 顺序在 `bsd_init.c` fixture 上
-  `git apply --check/apply` PASS；这是 fixture dry-run，不是真实 UniXNU 源码 apply。
+  命名/overflow、S0 接线）+ XNU 补丁按 stage31→stage40 顺序在 `bsd_init.c`
+  fixture 上 `git apply --check/apply` PASS；这是 fixture dry-run，不是真实
+  UniXNU 源码 apply。
 
 ## 5. 刷机前只读确认清单（供本地执行，不在本任务执行）
 
-1. 确认 S0 适配已完成（`yudi_stage40_census_adapter.c` 不再返回 UNSUPPORTED）
-   并审查差异；否则开启 boot-arg 也不会产生 census 数据。
+1. 确认 S0 冻结 core 已包含在 archive（`yudi_icc_census_core.c`、
+   `yudi_rpmh_platform.c`）且 adapter 使用 read32-only ops；未在真实 XNU 编译的
+   声明/映射假设仍需本地核对。
 2. 确认本地构建实际产出的 `unixnu.toml`/payload boot-args 默认**不含**
    `yudi-stage40-census`；仅在本次候选需要时显式加入 `yudi-stage40-census=1`。
    确认默认也不含 `yudi-gmu31-xnu=1`。
@@ -192,13 +236,17 @@ python3 -m py_compile scripts/build-yudi-gpu-clock-probe.py
 
 ## 6. 未关闭风险
 
-- S0 stage40 census 公开头/实现尚未合入；当前 adapter 是 fail-closed 占位，
-  因此候选可以编译链接但不能实际执行只读 census 采集。
+- S0 core 已接入适配器并通过 fake MMIO/JSONL E2E；但真实 XNU/UniXNU 未 apply/
+  未构建，adapter 的 cmd-db 镜像当前使用静态 1 MiB 缓冲区（按 geometry 大小只读
+  填充），真实内核内存/延迟未验证。
 - 本地 UniXNU/XNU 源码未在沙箱检出：`yudi_stage40_platform_xnu.cpp` 仅通过
   `test-xnu-stubs/include` stub 头完成对象编译/类型检查，**不是真实 XNU 编译**；
   ADT 路径/属性编码/父 cells/IOKit 映射 API 均为待确认契约；XNU 补丁仅做
   fixture dry-run，未在真实 `bsd_init.c` 上 apply/build。沙箱无交叉 nm 工具，
   arm64 cross-nm 门为 NOT_RUN，仅有内置 ELF64 符号门通过。
+- 主线 merge 对象 `79260b08…` 在沙箱不可得；分支以 S0 `e5242a9` 本地 `--no-ff`
+  merge，并已核对合并内容树与主线给定 tree `069883b1…` 一致；集成时需协调者
+  核对主线 ancestry/merge 结构。
 - 平台数据选择 apps voter 的规则（`reg` 条目最多）需用 yudi 实际 ADT 核实；若
   ADT 未暴露 RSC/cmd-db 节点，候选将 fail-closed 而不是采集。
 - 真机只读确认、构建镜像、刷机与日志读取全部未在本任务执行；任何“通过”仅指
