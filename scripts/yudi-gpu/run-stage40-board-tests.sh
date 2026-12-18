@@ -58,6 +58,7 @@ else
 fi
 
 python3 "$HERE/test_stage40_board_contract.py"
+python3 "$HERE/test-stage40-wiring-script.py"
 
 # Stage40 adapter -> S0 core -> JSONL emitter E2E with fake read32 MMIO only,
 # validated by the existing strict yudi-icc-census-v1 schema parser.

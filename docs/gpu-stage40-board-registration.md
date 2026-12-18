@@ -1,15 +1,15 @@
 # 阶段 C：stage40 只读 census board archive 注册与平台 MMIO 绑定（S1）
 
-基线：`route30-baseline` = `5c5fd2af709ab94a3ce18ac6bd76dd9f3d3f9239`
-（tree `9e4140a529f473a869eacc3b9d2662e1c0b43c46`）；
-分支：`s1/stage40-board-registration`。
-S0 的 stage40 census 已合入主线（给定主线 merge `79260b08…`，tree
-`069883b1…`，含 `s0/stage40-census` @ `e5242a9`）。本沙箱无法取得主线 merge
-对象，已用同一 S0 commit `e5242a9` 对分支做普通 `--no-ff` merge，并核对
-merge-tree 与主线给定 tree `069883b1` 一致；实际 merge/集成 commit 以 git log
-和交付报告为准。本文件描述**已接入 S0 core 的候选输入与 host-tested 合同**，
-不是已构建镜像，也不是已应用到真实 UniXNU/XNU 或已完成硬件验证的结果。未刷机、
-未启动设备、未读设备日志。
+基线：`route30-baseline` = `5c668099a6744960e7b838126314f7ba20966f01`
+（tree `2c210eb583da2cf9e9227bf4a9e39f03ae8f3942`）；
+分支：`s1/stage40-wiring-script`。
+stage40 只读 census 与 board archive 接线已在主线基线 `5c66809` 中（S4 已完成
+host/离线复核）。本分支新增独立插入脚本
+`scripts/yudi-gpu/apply-stage40-wiring.py` 及其 fixture 测试，用于本地已有改动
+（例如 `yudi_aks_run` 块）的 `bsd_init.c`，不要求用户先强套 stage31/32 patch。
+本文件描述**已接入 S0 core 的候选输入与 host-tested 合同**，不是已构建镜像，
+也不是已应用到真实 UniXNU/XNU 或已完成硬件验证的结果。未刷机、未启动设备、
+未读设备日志。
 
 ## 1. 接入点与变更范围
 
@@ -35,7 +35,9 @@ merge-tree 与主线给定 tree `069883b1` 一致；实际 merge/集成 commit �
 | `scripts/yudi-gpu/yudi_icc_census_jsonl.h/.c` | 共享现有 `yudi-icc-census-v1` JSONL emitter，由旧 stage40 XNU emitter 与 S0-backed 适配器共同使用，统一 wire 字段/空值规则/固定安全字段 |
 | `scripts/yudi-gpu/yudi_stage40_platform_xnu.cpp` | XNU 平台粘合：从 ADT/IOKit 读属性、`IODeviceMemory::withRange` + `kIOMapReadOnly` 映射、向 board archive 提供 backend；候选/节点/深度超限 fail-closed |
 | `scripts/yudi-gpu/test-xnu-stubs/include/**` | XNU 平台粘合的最小 stub 头（仅用于对象编译/类型检查，不是真实 XNU 头） |
-| `patches/xnu-ipados18/yudi-stage40-census-wiring.patch` | XNU `bsd_init.c` 独立 opt-in weak 调用补丁（在 stage31/32 补丁之后应用） |
+| `patches/xnu-ipados18/yudi-stage40-census-wiring.patch` | stage40 XNU `bsd_init.c` 独立 opt-in weak 调用补丁；`patches/xnu-ipados18` 保留给干净树/参考，本地非干净树优先使用独立插入脚本 |
+| `scripts/yudi-gpu/apply-stage40-wiring.py` | 独立插入/检查/回滚 stage40 块；只锚定唯一 `load_init_program(p);`，不依赖 `yudi_aks_run` 等前置上下文，不插入任何 stage31/32 代码 |
+| `scripts/yudi-gpu/test-stage40-wiring-script.py` | 干净/带 `yudi_aks_run` fixture 的 apply/check/revert、负例、字节一致恢复与块内容断言 |
 | `scripts/yudi-gpu/test_yudi_stage40_board_archive.c` | host 用例：boot-arg 关闭/开启、MMIO 读失败不改输出、非法 TCS/几何上限、写拒绝、注册顺序、单次/retained |
 | `scripts/yudi-gpu/test_yudi_stage40_board_archive_production.c` | 生产对象无 backend 时 fail-closed；stage31/32 不可达；`release_ready()==0`；直接断言 scoped/global/stage31 三个 eligibility 为 0 |
 | `scripts/yudi-gpu/test_yudi_stage40_census_adapter.c` | 端到端 fake read32 MMIO + S0 core + JSONL sink C 驱动：success/total7/total6/reverse/readfail_hw/readfail_mid/write/sinkfail_*/badsession |
@@ -149,33 +151,57 @@ merge-tree 与主线给定 tree `069883b1` 一致；实际 merge/集成 commit �
 
 ### 4.1 应用到本地 UniXNU/XNU 树（沙箱未执行真实 apply/build）
 
-`yudi-stage40-census-wiring.patch` 的上下文包含 stage31/32 补丁插入后的
-`#endif`，因此应在 stage31/32 补丁之后应用；若本地已应用 stage31/32 补丁则跳过前两步：
+本地候选**优先使用独立插入脚本**，不依赖 `yudi_aks_run` 等前置上下文，也不会
+把 stage31/32 代码插入用户树：
 
 ```sh
-cd "$UNIXNU/xnu"   # 本地 build-all.sh 使用的 xnu checkout
-git apply --check /path/to/UniXNU-yudi/patches/xnu-ipados18/yudi-gmu31-stage31-32-wiring.patch
-git apply         /path/to/UniXNU-yudi/patches/xnu-ipados18/yudi-gmu31-stage31-32-wiring.patch
-git apply --check /path/to/UniXNU-yudi/patches/xnu-ipados18/yudi-stage40-census-wiring.patch
-git apply         /path/to/UniXNU-yudi/patches/xnu-ipados18/yudi-stage40-census-wiring.patch
+cd "$DEV"
+XNU_WORK=${XNU_WORK:-$T/tree/.cache/xnu-work}   # 本地实际 XNU worktree，按 SOURCE_DIR 核对
+python3 scripts/yudi-gpu/apply-stage40-wiring.py \
+  --file "$XNU_WORK/bsd/kern/bsd_init.c" --check
+python3 scripts/yudi-gpu/apply-stage40-wiring.py \
+  --file "$XNU_WORK/bsd/kern/bsd_init.c"
+
+# 构建与检查完成后恢复：
+python3 scripts/yudi-gpu/apply-stage40-wiring.py \
+  --file "$XNU_WORK/bsd/kern/bsd_init.c" --revert --check
+python3 scripts/yudi-gpu/apply-stage40-wiring.py \
+  --file "$XNU_WORK/bsd/kern/bsd_init.c" --revert
 ```
 
-本地验证补丁/构建命令（假设已有 UniXNU 主源码、xnu checkout、固件与
+脚本行为与失败关闭：
+
+- 只插入 `yudi-stage40-census-wiring.patch` 的 stage40 块，以 `bsd_init.c` 中唯一的
+  `load_init_program(p);` 为锚点插在它前面；不带 `yudi-gmu31-stage31-32-wiring.patch`
+  的任何 stage31/32 代码；
+- 锚点缺失、重复、已有 stage40 标记、重复 apply、块不完整均返回非 0 且不写文件；
+- `--check` 只校验，不修改文件；
+- `--revert` 仅删除本脚本插入的精确块并校验锚点位置，恢复后文件与 apply 前逐字节一致。
+
+`patches/xnu-ipados18/` 保留给干净树和 `git apply` 参考流程：在干净 XNU 树上，
+`yudi-stage40-census-wiring.patch` 的上下文仍依赖前面的 stage31/32 patch，因此该
+参考流程需要按 `series` 顺序应用两个补丁（stage31/32 代码在未设置
+`yudi-gmu31-xnu=1` 时不会执行，但本只读候选禁止开启该 boot-arg）。**非干净树
+（例如已有 `yudi_aks_run` 块）不要为了套 stage31 patch 去改动用户已有的
+`bsd_init.c` 改动，直接使用独立插入脚本。**
+
+本地验证和构建命令（假设已有 UniXNU 主源码、xnu checkout、固件与
 `UNIXNU_UNIQUE_CHIP_ID`；不要在本任务沙箱执行）：
 
 ```sh
 cd /path/to/UniXNU-yudi
 scripts/package.sh --check --os 17
+python3 scripts/build-yudi-gpu-clock-probe.py --tree "$T/tree" --enable-link
 scripts/dev/build-all.sh            # 按本地既有流程输出 kernel/payload/vendor_boot
-# 检查 archive 与入口符号（路径按本地 OUT 调整）
-nm -g build/yudi-gpu-clock-probe/libYudiGpuClockProbe.a | grep -E \
+# 检查 archive 与入口符号（路径按本地 OUT 调整；Mach-O 符号带前导下划线）
+xcrun llvm-nm -A build/yudi-gpu-clock-probe/libYudiGpuClockProbe.a | grep -E \
   'yudi_stage40_xnu_census|yudi_stage40_xnu_platform_backend|yudi_stage40_board_test'
 # 期望：存在 yudi_stage40_xnu_census、yudi_stage40_xnu_platform_backend，无 test seam
 ```
 
-注意：上述只是本地验证步骤，**不代表本分支已 apply 或完成真实 XNU 构建**。
-boot-arg 开启后的 host 路径已由 fake MMIO E2E 验证；真实 XNU 平台映射仍未经编译/
-运行验证。
+注意：上述只是本地验证步骤，**不代表本分支已 apply 到真实 XNU 或完成真实 XNU
+构建**。脚本本身只通过合成 `bsd_init.c` fixture 测试；boot-arg 开启后的 host
+路径已由 fake MMIO E2E 验证；真实 XNU 平台映射仍未经编译/运行验证。
 
 ### 4.2 Host 测试与 mutation 命令（本沙箱已执行）
 
@@ -183,7 +209,8 @@ boot-arg 开启后的 host 路径已由 fake MMIO E2E 验证；真实 XNU 平台
 CC="python3 -m ziglang cc" bash scripts/yudi-gpu/run-stage40-board-tests.sh
 CC="python3 -m ziglang cc" python3 scripts/yudi-gpu/mutate-yudi-stage40-board-registration.py
 python3 scripts/yudi-gpu/test_stage40_board_contract.py
-python3 -m py_compile scripts/build-yudi-gpu-clock-probe.py
+python3 scripts/yudi-gpu/test-stage40-wiring-script.py
+python3 -m py_compile scripts/build-yudi-gpu-clock-probe.py scripts/yudi-gpu/apply-stage40-wiring.py
 ```
 
 本沙箱结果（host/离线/arm64 对象，不是硬件验证）：
@@ -210,9 +237,14 @@ python3 -m py_compile scripts/build-yudi-gpu-clock-probe.py
   rc=0；旧 `test-yudi-icc-census-e2e.py` 在 zig c++ wrapper 下 7/7 通过。ASan
   与交叉 nm 仍为 NOT_RUN；真实 XNU 未 apply/build。
 - `test_stage40_board_contract.py`：源码不变式（含 stub 头、构建报告语义、XNU
-  命名/overflow、S0 接线）+ XNU 补丁按 stage31→stage40 顺序在 `bsd_init.c`
-  fixture 上 `git apply --check/apply` PASS；这是 fixture dry-run，不是真实
-  UniXNU 源码 apply。
+  命名/overflow、S0 接线、独立插入脚本契约）+ XNU 补丁按 stage31→stage40 顺序在
+  `bsd_init.c` fixture 上 `git apply --check/apply` PASS；这是 fixture dry-run，
+  不是真实 UniXNU 源码 apply。
+- `test-stage40-wiring-script.py`：11 个 fixture 用例 PASS（干净形状、带
+  `yudi_aks_run` 形状、apply/check/revert、字节一致恢复、重复 apply、缺锚点、
+  重复锚点、已有标记、块不完整、revert 未应用、CRLF 往返）；断言插入块来自
+  stage40 patch 且只含 stage40 入口，不含 `yudi-gmu31-xnu` 或 stage31/32 符号。
+  仍是合成 fixture，不是真实 XNU apply/编译。
 
 ## 5. 刷机前只读确认清单（供本地执行，不在本任务执行）
 

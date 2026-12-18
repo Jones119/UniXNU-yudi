@@ -91,6 +91,11 @@ S4 复核指出 S1 与 S0 各自实现了一份 gate（add/add）。
 
 ### apply / build 命令（沙箱无 UniXNU 主源码，未执行真实构建）
 
+> 仅取证 stage40 只读候选时，本地已修改的 `bsd_init.c`（例如含 `yudi_aks_run`
+> 块）请优先使用 `scripts/yudi-gpu/apply-stage40-wiring.py`，它只插入 stage40
+> 块且不依赖本文件的 stage31/32 patch 上下文。`patches/xnu-ipados18` 保留给
+> 干净树/参考；不要为了套 stage31 patch 去改动用户已有改动。
+
 在本地 UniXNU 主源码/xnu 工作树中：
 
 ```sh

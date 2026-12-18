@@ -147,6 +147,17 @@ def check_sources() -> None:
     assert "select_rsc" not in docs
     assert "read_rsc_geometry" in docs
 
+    script = GPU / "apply-stage40-wiring.py"
+    assert script.is_file(), "missing stage40 wiring insertion script"
+    script_text = script.read_text(encoding="utf-8")
+    assert "load_init_program(p);" in script_text
+    assert "yudi_stage40_xnu_census" in script_text
+    assert "yudi-gmu31-xnu" not in script_text
+    assert "yudi_gmu31_xnu_stage31" not in script_text
+    assert "yudi_gmu31_xnu_stage32" not in script_text
+    assert "test-stage40-wiring-script.py" in docs
+    assert "apply-stage40-wiring.py" in docs
+
 
 def build_fixture(directory: Path) -> Path:
     path = directory / "bsd/kern/bsd_init.c"

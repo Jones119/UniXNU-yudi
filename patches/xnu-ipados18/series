@@ -1,8 +1,16 @@
+# Clean-tree/reference XNU patch series (not enabled by board.toml).
+# For local stage40 read-only census candidates on an already-modified
+# bsd_init.c (for example one carrying yudi_aks_run), prefer:
+#   python3 scripts/yudi-gpu/apply-stage40-wiring.py --file <bsd_init.c>
+# It inserts only the stage40 block before the unique load_init_program(p)
+# anchor and does not insert or require the stage31/32 patch.
+# This series remains for clean trees/reference:
 # Stage B yudi GMU stage31/32 XNU wiring patch (reviewable, not enabled by
 # board.toml in Phase B). Apply on top of the pinned xnu-ipados18 tree after
 # any base series; see docs/gpu-stageb-xnu-wiring.md for apply/build commands.
 # Stage C yudi stage40 read-only census wiring patch (independent boot-arg
-# yudi-stage40-census=1, default off; applies after the stage31/32 patch).
-# Not enabled by board.toml; see docs/gpu-stage40-board-registration.md.
+# yudi-stage40-census=1, default off; applies after the stage31/32 patch on a
+# clean tree). Not enabled by board.toml; see
+# docs/gpu-stage40-board-registration.md.
 yudi-gmu31-stage31-32-wiring.patch
 yudi-stage40-census-wiring.patch
