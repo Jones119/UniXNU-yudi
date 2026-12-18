@@ -84,9 +84,15 @@ host/离线复核）。本分支新增独立插入脚本
 
 1. ADT/IOKit 设备树根路径可经 `/arm-io`（或 `/`）访问，RSC 与 cmd-db 节点在
    `gIODTPlane` 下可递归找到；若实际路径/plane 不同，只需调整 `find_nodes()` 的根路径。
-2. ADT 属性编码为 big-endian 32-bit cells；`reg` 使用父节点
-   `#address-cells`/`#size-cells`；若 UniXNU 的转换器采用不同编码，应调整
-   `reg_entries()`/`property_u32()`，纯 C 几何校验不需要改。
+   本地 `dts/yudi.dts` 已声明 `unixnu,adt-name = "rsc-apps"` 的 `qcom,rpmh-rsc`
+   节点和 `unixnu,adt-name = "cmd-db"` 的 `qcom,cmd-db` 节点（数值来自 yudi stock
+   DTB），ADT 生成器把它们导出为 `/arm-io` 子节点；UniXNU 的 ADT 生成器白名单同时
+   保留 `qcom,drv-id`、`qcom,tcs-offset` 和 `qcom,tcs-config` 数组。
+2. ADT 属性编码为 **little-endian** 32-bit cells；`reg` 固定为两个 little-endian
+   64-bit 值（arm-io 相对偏移、size）一组，物理地址需经 `/arm-io` 的 `ranges`
+   （三个 little-endian 64-bit 值：子地址、父地址、长度）换算。`reg_entries()` 按此格式
+   解码并做范围/溢出检查，`property_u32()`/`property_cells()` 使用 little-endian 读取；
+   纯 C 几何校验不需要改。
 3. `qcom,rpmh-rsc` 节点具备 `qcom,drv-id`、`qcom,tcs-offset`、`qcom,tcs-config`，
    且 apps voter 可通过“`reg` 条目最多”选出（当前 yudi 形状为多 DRV 窗口对比
    display 单窗口）；若 UniXNU 提供显式 voter 选择属性，只需替换 `read_rsc_geometry()`。
@@ -268,18 +274,54 @@ python3 -m py_compile scripts/build-yudi-gpu-clock-probe.py scripts/yudi-gpu/app
 
 ## 6. 未关闭风险
 
-- S0 core 已接入适配器并通过 fake MMIO/JSONL E2E；但真实 XNU/UniXNU 未 apply/
-  未构建，adapter 的 cmd-db 镜像当前使用静态 1 MiB 缓冲区（按 geometry 大小只读
-  填充），真实内核内存/延迟未验证。
-- 本地 UniXNU/XNU 源码未在沙箱检出：`yudi_stage40_platform_xnu.cpp` 仅通过
-  `test-xnu-stubs/include` stub 头完成对象编译/类型检查，**不是真实 XNU 编译**；
-  ADT 路径/属性编码/父 cells/IOKit 映射 API 均为待确认契约；XNU 补丁仅做
-  fixture dry-run，未在真实 `bsd_init.c` 上 apply/build。沙箱无交叉 nm 工具，
-  arm64 cross-nm 门为 NOT_RUN，仅有内置 ELF64 符号门通过。
+- S0 core 已接入适配器并通过 fake MMIO/JSONL E2E；真实 XNU 已构建并完成一次
+  真机只读 census（见 §7）；adapter 的 cmd-db 镜像仍使用静态 1 MiB 缓冲区（按
+  geometry 大小只读填充），真实内核内存/延迟与多次运行稳定性未验证。
+- `yudi_stage40_platform_xnu.cpp` 已按 UniXNU ADT 实际编码（little-endian cells、
+  little-endian 64-bit reg 对、经 arm-io `ranges` 换算物理地址）编译并真机运行；
+  仍只证明只读路径，不证明写入、RPMh/commit、owner/lock/generation/floor/DDR 或
+  eligibility。
 - 主线 merge 对象 `79260b08…` 在沙箱不可得；分支以 S0 `e5242a9` 本地 `--no-ff`
   merge，并已核对合并内容树与主线给定 tree `069883b1…` 一致；集成时需协调者
   核对主线 ancestry/merge 结构。
-- 平台数据选择 apps voter 的规则（`reg` 条目最多）需用 yudi 实际 ADT 核实；若
-  ADT 未暴露 RSC/cmd-db 节点，候选将 fail-closed 而不是采集。
-- 真机只读确认、构建镜像、刷机与日志读取全部未在本任务执行；任何“通过”仅指
-  host/离线测试与 arm64 对象检查。
+- apps voter 仍按“`reg` 条目最多”选择；当前 yudi ADT 仅导出 `rsc-apps` 一个
+  `qcom,rpmh-rsc` 节点（4 个 DRV 窗口）。若未来加入 display RSC 节点，该规则需
+  重新核对。
+- 真机只读确认、构建、刷机与日志读取已在 2026-12-18 单独授权下完成（见 §7）；
+  “通过”仍只指 host/离线测试、arm64 对象检查与一次只读 census，不代表硬件写入
+  或 GPU 执行。
+
+## 7. 2026-12-18 ADT 节点补齐与真机只读 census 结果
+
+- 设备侧改动：`dts/yudi.dts` 新增 `rsc@17a00000`（`unixnu,adt-name = "rsc-apps"`、
+  `compatible = "qcom,rpmh-rsc"`、4 个 DRV 窗口、`qcom,drv-id=2`、
+  `qcom,tcs-offset=0xd00`、`qcom,tcs-config` 10 cells）与
+  `aop_cmd_db_region@80860000`（`unixnu,adt-name = "cmd-db"`、
+  `compatible = "qcom,cmd-db"`）；数值来自 yudi stock DTB。UniXNU
+  `scripts/unixnu/devicetree.py` 白名单补充保留上述 qcom 属性并按 little-endian
+  输出。
+- 平台胶水：`yudi_stage40_platform_xnu.cpp` 读取 little-endian ADT cells 与
+  `(u64 offset, u64 size)` little-endian reg 对，并通过 `/arm-io` 的 `ranges`
+  （3 个 little-endian u64）把 arm-io 相对偏移换算物理地址；host 合同/测试通过。
+- 候选 `out/yudi-gpu-parallel/candidate-stage40-adt-3df29f22/`：kernel
+  `3df29f22ada77d3cef55545ab78239257c259d5424cf04ec0db0584d8aec2405`、payload
+  `b59817f74f092fb5e07f3a21d013ae3de0cf174df4856a7c3c4e878e3a084b11`、
+  vendor_boot `2f1a8e0ff0cd642438222ae26440e46a56c51a01175a67a71807165bace45256`、
+  boot-empty `dce319bc642a8d28f0f62f5b61827b0a5938acca1d3e92e8fa2c9b7d55959b2a`；
+  payload boot-args 仅临时加入 `yudi-stage40-census=1`（board.toml 与 .config 构建后
+  已恢复）。
+- 真机结果（2026-12-18，经单独授权）：候选刷入 `vendor_boot_b` 并单次启动，随后
+  刷回 stock `vendor_boot_b` 启动 root recovery 读取 `unixnu` 日志；新 session
+  `6D0B910D-BA66-4062-8184-560AE6FFC6A5`：
+  - `yudi-stage40: census rc=0 read_only=1 stage31_eligible=0`
+  - `scripts/yudi_icc_census_log.py` 严格校验：`success=true`、
+    `profile=collection`、`sequence=145`、`read_errors=0`
+  - geometry：`controller_base=0x17a00000`、`drv_window_base=0x17a20000`、
+    `drv_id=2`、`tcs_offset=0xd00`、`wait_mask=3`、`hw_config=0x800c8104`、
+    `max_tcs=8`、`total_tcs=8`
+  - 记录计数：run=1、writer=4、lock=1、floor=1、geometry=1、TCS=8、CMD=128、
+    summary=1；summary `rc=0`、`bound=1`、`floor_evidence=1`、
+    `commit_eligible=0`、`send_allowed=0`、`real_ddr_commit=0`、
+    `absolute_commit_allowed=0`
+- 边界：本轮无写入、无 RPMh/CM3/HFI/DDR/SMMU 写入、无所有权/锁/generation/floor/
+  DDR 提交结论；设备已恢复 `slot a` stock Android，B 槽 `vendor_boot_b` 为 stock。

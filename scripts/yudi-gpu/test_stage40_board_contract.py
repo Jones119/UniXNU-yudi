@@ -134,6 +134,15 @@ def check_sources() -> None:
     assert "if (overflow) return false;" in xnu
     assert "if (*count >= kMaxRscCandidates)" in xnu
     assert "kMaxRscCandidates" in xnu and "kMaxTreeNodes" in xnu
+    assert "read_arm_io_window" in xnu
+    assert "read_le64" in xnu
+    dts = (ROOT / "dts/yudi.dts").read_text(encoding="utf-8")
+    for needle in ('unixnu,adt-name = "rsc-apps"',
+                   'unixnu,adt-name = "cmd-db"',
+                   'compatible = "qcom,rpmh-rsc"',
+                   'compatible = "qcom,cmd-db"',
+                   "qcom,drv-id", "qcom,tcs-offset", "qcom,tcs-config"):
+        assert needle in dts, f"dts/yudi.dts missing {needle}"
     stub_root = GPU / "test-xnu-stubs/include"
     for header in ("IOKit/IODeviceMemory.h", "IOKit/IODeviceTreeSupport.h",
                    "IOKit/IOLib.h", "libkern/c++/OSData.h",

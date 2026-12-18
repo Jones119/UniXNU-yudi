@@ -58,10 +58,27 @@ struct XnuMapping {
 
 static XnuMapping gMapping;
 
-static uint32_t read_be32(const uint8_t *p)
+/* ADT properties are little-endian cells and reg pairs pack two little-endian
+ * 64-bit values. Exported arm-io children carry arm-io-relative reg offsets;
+ * the arm-io ranges property gives the physical base to translate them. */
+struct ArmIoWindow {
+    uint64_t child_base;
+    uint64_t parent_base;
+    uint64_t size;
+    bool relative;
+};
+
+static ArmIoWindow gArmIo;
+
+static uint32_t read_le32(const uint8_t *p)
 {
-    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
-           ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint64_t read_le64(const uint8_t *p)
+{
+    return (uint64_t)read_le32(p) | ((uint64_t)read_le32(p + 4u) << 32);
 }
 
 static bool property_bytes(IORegistryEntry *entry, const char *name,
@@ -106,7 +123,7 @@ static bool property_u32(IORegistryEntry *entry, const char *name,
     if (!out || !property_bytes(entry, name, &bytes, &length) ||
         length != sizeof(uint32_t))
         return false;
-    *out = read_be32(bytes);
+    *out = read_le32(bytes);
     return true;
 }
 
@@ -120,40 +137,57 @@ static bool property_cells(IORegistryEntry *entry, const char *name,
         length != (size_t)count * sizeof(uint32_t))
         return false;
     for (unsigned i = 0; i < count; ++i)
-        out[i] = read_be32(bytes + i * sizeof(uint32_t));
+        out[i] = read_le32(bytes + i * sizeof(uint32_t));
     return true;
 }
 
-static bool reg_entries(IORegistryEntry *entry, IORegistryEntry *parent,
-                        RegEntry *out, unsigned max_entries,
-                        unsigned *out_count)
+static bool read_arm_io_window(IORegistryEntry *root)
 {
     const uint8_t *bytes = nullptr;
     size_t length = 0;
-    uint32_t address_cells = 0, size_cells = 0, entry_bytes, count;
 
-    if (!entry || !parent || !out || !out_count) return false;
-    if (!property_u32(parent, "#address-cells", &address_cells) ||
-        !property_u32(parent, "#size-cells", &size_cells))
+    memset(&gArmIo, 0, sizeof(gArmIo));
+    if (!root || !property_bytes(root, "ranges", &bytes, &length) ||
+        length != 3u * sizeof(uint64_t))
         return false;
-    if (address_cells == 0u || address_cells > 2u || size_cells == 0u ||
-        size_cells > 2u)
-        return false;
+    gArmIo.child_base = read_le64(bytes);
+    gArmIo.parent_base = read_le64(bytes + sizeof(uint64_t));
+    gArmIo.size = read_le64(bytes + 2u * sizeof(uint64_t));
+    if (gArmIo.size == 0u) return false;
+    gArmIo.relative = true;
+    return true;
+}
+
+static bool reg_entries(IORegistryEntry *entry, RegEntry *out,
+                        unsigned max_entries, unsigned *out_count)
+{
+    const uint8_t *bytes = nullptr;
+    size_t length = 0;
+    uint32_t count;
+
+    if (!entry || !out || !out_count) return false;
     if (!property_bytes(entry, "reg", &bytes, &length)) return false;
-    entry_bytes = (address_cells + size_cells) * sizeof(uint32_t);
-    if (entry_bytes == 0u || length % entry_bytes != 0u) return false;
-    count = (uint32_t)(length / entry_bytes);
+    if (length == 0u || length % (2u * sizeof(uint64_t)) != 0u)
+        return false;
+    count = (uint32_t)(length / (2u * sizeof(uint64_t)));
     if (count == 0u || count > max_entries) return false;
     for (uint32_t i = 0; i < count; ++i) {
-        const uint8_t *cursor = bytes + (size_t)i * entry_bytes;
-        uint64_t base = 0, size = 0;
-        for (uint32_t c = 0; c < address_cells; ++c)
-            base = (base << 32) | read_be32(cursor + c * sizeof(uint32_t));
-        for (uint32_t c = 0; c < size_cells; ++c)
-            size = (size << 32) |
-                   read_be32(cursor + (address_cells + c) * sizeof(uint32_t));
-        if (base > UINT32_MAX || size > UINT32_MAX || size == 0u)
-            return false;
+        const uint8_t *cursor = bytes + (size_t)i * 2u * sizeof(uint64_t);
+        uint64_t offset = read_le64(cursor);
+        uint64_t size = read_le64(cursor + sizeof(uint64_t));
+        uint64_t base = offset;
+
+        if (size == 0u || size > UINT32_MAX) return false;
+        if (gArmIo.relative) {
+            uint64_t relative;
+            if (offset < gArmIo.child_base) return false;
+            relative = offset - gArmIo.child_base;
+            if (relative > gArmIo.size || size > gArmIo.size - relative)
+                return false;
+            base = gArmIo.parent_base + relative;
+            if (base < gArmIo.parent_base) return false;
+        }
+        if (base == 0u || base > UINT32_MAX) return false;
         out[i].base = (uint32_t)base;
         out[i].size = (uint32_t)size;
     }
@@ -230,6 +264,11 @@ static bool find_nodes(const char *compatible, RscCandidate *out,
                                                          gIODTPlane);
         bool overflow = false;
         if (!root) continue;
+        memset(&gArmIo, 0, sizeof(gArmIo));
+        if (i == 0u && !read_arm_io_window(root)) {
+            root->release();
+            continue;
+        }
         bool found = find_nodes_in_root(root, compatible, out, out_count,
                                         &overflow);
         root->release();
@@ -282,8 +321,7 @@ static bool parse_rsc_candidate(const RscCandidate *candidate,
 
     if (!candidate || !candidate->entry || !candidate->parent || !out)
         return false;
-    if (!reg_entries(candidate->entry, candidate->parent, entries, 8u,
-                     &count))
+    if (!reg_entries(candidate->entry, entries, 8u, &count))
         return false;
     if (!property_u32(candidate->entry, "qcom,drv-id", &drv_id) ||
         !property_u32(candidate->entry, "qcom,tcs-offset", &tcs_offset) ||
@@ -342,8 +380,7 @@ static bool read_cmd_db_geometry(uint32_t *out_base, uint32_t *out_size)
     if (!out_base || !out_size) return false;
     if (!find_nodes("qcom,cmd-db", candidates, &count) || count != 1u)
         return false;
-    if (!reg_entries(candidates[0].entry, candidates[0].parent, entries, 2u,
-                     &entries_count) ||
+    if (!reg_entries(candidates[0].entry, entries, 2u, &entries_count) ||
         entries_count == 0u)
         return false;
     *out_base = entries[0].base;

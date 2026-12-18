@@ -89,6 +89,31 @@
     };
 };
 
+// Stage40 read-only census platform geometry. The ADT generator exports nodes
+// carrying unixnu,adt-name as /arm-io children; values come from yudi's own
+// stock DTB (apps_rsc@17a00000 with drv-id 2 and tcs-offset 0xd00, and the
+// aop_cmd_db_region@80860000 reserved-memory node). No driver is bound here;
+// the stage40 census entry only reads these windows behind its opt-in boot-arg.
+/ {
+    rsc@17a00000 {
+        unixnu,adt-name = "rsc-apps";
+        compatible = "qcom,rpmh-rsc";
+        reg = <0x0 0x17a00000 0x0 0x10000>,
+              <0x0 0x17a10000 0x0 0x10000>,
+              <0x0 0x17a20000 0x0 0x10000>,
+              <0x0 0x17a30000 0x0 0x10000>;
+        qcom,drv-id = <0x2>;
+        qcom,tcs-offset = <0xd00>;
+        qcom,tcs-config = <0x2 0x3 0x0 0x2 0x1 0x2 0x3 0x0 0x4 0x1>;
+    };
+
+    aop_cmd_db_region@80860000 {
+        unixnu,adt-name = "cmd-db";
+        compatible = "qcom,cmd-db";
+        reg = <0x0 0x80860000 0x0 0x20000>;
+    };
+};
+
 // Board hardware read from the stock trees (dtbo entry 34 and vendor_boot), for the later stages:
 //   panel      "xiaomi m80 42 02 0a video mode dual dsi dphy panel", 1440x1800 per DSI
 //              (dual DSI, so 2880x1800), 120 Hz, video mode, DSC not used on this panel node
