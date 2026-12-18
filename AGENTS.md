@@ -113,33 +113,156 @@ for loader stalls and record the last confirmed stage.
 
 ### 标准路径与命令
 
-固定输入（使用前仍重新哈希）：
+固定输入（使用前仍重新哈希）。注意 `OUT_ROOT` 在仓库外，不是仓库内的 `out/`：
 
 ```text
-stock vendor_boot: .cache/firmware/yudi-stock/images/vendor_boot.img  fce671b5…
-root recovery:      build/recovery/recovery-boot.img                 6ff06bbc…
-空 ramdisk boot:    out/.../yudi/boot/boot.img                        dce319bc…
+OUT_ROOT=/home/gaojie/work/out/yudi/ipados-17.7.11-21H461/yudi
+stock vendor_boot:  .cache/firmware/yudi-stock/images/vendor_boot.img  fce671b5…
+root recovery:       build/recovery/recovery-boot.img                  6ff06bbc…
+UniXNU vendor_boot:  OUT_ROOT/vendor_boot/vendor_boot.img               109c06b8…
+空 ramdisk boot:     OUT_ROOT/boot/boot.img                             dce319bc…
 ```
 
 ```sh
 cd /home/gaojie/work/UniXNU-Yudi/UniXNU-yudi
-sudo -n fastboot -s 5329c7f4 devices
-sudo -n fastboot -s 5329c7f4 getvar product
-sudo -n fastboot -s 5329c7f4 getvar current-slot
+fastboot -s 5329c7f4 devices
+fastboot -s 5329c7f4 getvar product
+fastboot -s 5329c7f4 getvar current-slot
 adb devices -l
 sha256sum <待写镜像>
 ```
 
-- **刷 UniXNU/候选**：仅 `fastboot flash vendor_boot_b <本次批准的镜像>`；需要 B 为活动槽时，另行授权 `fastboot set_active b`，随后单次 `fastboot boot <已核验的空 ramdisk boot>`。UniXNU 不用 `fastboot reboot` 进入。
-- **读 UniXNU 持久日志**：通常需临时刷 stock `vendor_boot_b` → `fastboot reboot-bootloader` → `fastboot boot build/recovery/recovery-boot.img`；确认 `uid=0(root)` 和 `/dev/block/by-name/unixnu` 后：
+> 所有 fastboot/adb 命令必须在可访问 USB 设备节点的环境运行（文件/命令沙箱会拦截 `/dev/bus/usb`，需要沙箱外执行）。以下流程中的哈希是 2026-12-13 左右的快照，每次使用前重新计算并记录。
 
-  ```sh
-  python3 scripts/read-yudi-log.py --serial 5329c7f4 --partition unixnu --output logs
-  ```
+#### 固定流程 1：引导进入 Android（A 槽 stock）
 
-  必须比对新 session、boot-args、CRC/流状态和关键行；旧 session 不得冒充本轮结果。读完 `adb reboot bootloader`，再按单独授权恢复指定候选；不要默认恢复 `out` 里的最新镜像。
-- **进 stock Android**：使用已核验的 stock boot/vendor_boot。`fastboot boot` stock 后若进入 recovery，由用户手动选择 **Reboot system now**；普通 stock adb 是 shell，不等同 root。XNU 启动后没有 USB 支持，主机看不到 adb/fastboot 不能判 panic；由用户手动复位 fastboot 后再读日志。
-- **回 fastboot**：adb 可用且获授权时 `adb reboot bootloader`；unauthorized、USB 已消失或命令失败时请用户手动进入 fastboot，不盲刷。adb `no permissions` 可重启一次 adb server；原厂 recovery unauthorized 时优先改用项目 root recovery，不清理/猜测密钥。
+当前双系统约定：A 槽保留 stock `boot_a` / `vendor_boot_a`，B 槽放 UniXNU 候选。进入 Android 不需要刷写，也不需要 `fastboot boot` UniXNU 的镜像。
+
+```sh
+fastboot -s 5329c7f4 devices
+fastboot -s 5329c7f4 getvar current-slot
+
+# 仅当 current-slot 不是 a 时，在用户当次授权后切换：
+fastboot -s 5329c7f4 set_active a
+
+# 重启进入 Android（不是 UniXNU）
+fastboot -s 5329c7f4 reboot
+```
+
+重启后等待 30–120 秒再查 ADB；启动早期 `adb devices` 可能先显示 `unauthorized`，不要立刻判失败，待系统完成启动后重试：
+
+```sh
+adb devices -l
+adb -s 5329c7f4 shell 'getprop sys.boot_completed; getprop ro.boot.slot_suffix'
+# 期望输出：1 和 _a
+```
+
+- 若 `current-slot` 已经是 `a`，直接 `fastboot reboot` 即可，不要无条件重复 `set_active`。
+- 不要用 `fastboot boot out/.../boot/boot.img` 进 Android；那是 UniXNU 的空 ramdisk 入口。
+- 若原厂 recovery 被意外启动，由用户手动选择 **Reboot system now**；普通 stock adb 是 shell，不等同 root。
+
+#### 固定流程 2：刷写并引导进入 UniXNU（B 槽）
+
+前提：已有一份经本次授权的 `vendor_boot_b` 候选镜像，以及同次构建的空 ramdisk `boot.img`。**`boot_b` 仍是 Android 原生 boot，所以 UniXNU 必须每次 `fastboot boot boot.img`，不能 `fastboot reboot`。** 每个写/切换动作（`flash`、`set_active`、`boot`）都要单独获得用户明确授权。
+
+```sh
+cd /home/gaojie/work/UniXNU-Yudi/UniXNU-yudi
+fastboot -s 5329c7f4 devices
+fastboot -s 5329c7f4 getvar current-slot
+
+# 仅在需要更新 B 槽 vendor_boot 时执行；只写 vendor_boot_b，绝不写 A、boot_a/b、GPT、userdata、unixnu
+sha256sum /home/gaojie/work/out/yudi/ipados-17.7.11-21H461/yudi/vendor_boot/vendor_boot.img
+fastboot -s 5329c7f4 flash vendor_boot_b \
+  /home/gaojie/work/out/yudi/ipados-17.7.11-21H461/yudi/vendor_boot/vendor_boot.img
+
+# 让 ABL 使用 B 槽 vendor_boot 的 payload
+fastboot -s 5329c7f4 set_active b
+
+# 单次启动 UniXNU；boot.img 为 --ramdisk none 的入口镜像
+fastboot -s 5329c7f4 boot \
+  /home/gaojie/work/out/yudi/ipados-17.7.11-21H461/yudi/boot/boot.img
+```
+
+启动前应核对本次 payload（`payload/payload.json`）包含：
+
+```text
+native-ufs-root-partition=unixnu
+data-persist=2
+log=1
+```
+
+且**不包含** `data-reset=1`。只有明确要清空并重建 UniXNU Data 时，才允许使用一次性 `data-reset=1` 的镜像。
+
+注意事项：
+
+- `current=a` 时不能假定会加载 B 的 payload；启动前确认 `current-slot: b`。
+- UniXNU 启动阶段没有 USB/adb 是正常的（当前未适配 USB），主机看不到设备不能判 panic。启动到锁屏通常需要数分钟；需要继续操作或读日志时，请用户手动复位到 fastboot，或从 adb 可用时执行 `adb reboot bootloader`。
+- 不要为进入 UniXNU 写 `boot_b`、刷 A 槽、或修改 GPT/`userdata`/`unixnu`。
+
+#### 固定流程 3：进入 recovery 读取 UniXNU 持久日志
+
+推荐流程：**切回 A 槽，借助 stock `vendor_boot_a` + 临时 root recovery 读取**。这样不需要把 stock vendor_boot 临时刷进 B 槽，也不会改动 `unixnu`。
+
+```sh
+cd /home/gaojie/work/UniXNU-Yudi/UniXNU-yudi
+
+# 1) 设备已在 fastboot；确认并切到 A 槽（需当次授权）
+fastboot -s 5329c7f4 devices
+fastboot -s 5329c7f4 getvar current-slot
+fastboot -s 5329c7f4 set_active a
+
+# 2) 临时启动 root recovery（不写入 recovery 分区）
+sha256sum build/recovery/recovery-boot.img   # 当前 6ff06bbc…
+fastboot -s 5329c7f4 boot build/recovery/recovery-boot.img
+```
+
+等待 ADB 上线（通常 30–190 秒；期间可执行一次 `adb kill-server && adb start-server`）：
+
+```sh
+adb devices -l
+adb -s 5329c7f4 shell 'id; ls -l /dev/block/by-name/unixnu'
+# 必须是 uid=0(root)，且 unixnu 节点存在
+```
+
+确认后读取日志：
+
+```sh
+python3 scripts/read-yudi-log.py \
+  --serial 5329c7f4 \
+  --partition unixnu \
+  --output logs
+```
+
+读取结果必须核对：
+
+- 输出中的 `partition unixnu`、`log_lba=61723392`、新 `boot_session`；
+- `crc.status=ok` 且 `snapshot.crc.status=ok`；
+- `kmsg-early.txt` 中有本次启动参数及 `NativeUfs: root partition is unixnu`；
+- 旧 session（如 `6D861859`、`926E5090`）不得冒充本轮结果；
+- `write status incomplete (mirrored ring)` 是镜像更新提示，不是读取失败。
+
+读取后选择下一步（均需重新获得当次授权）：
+
+```sh
+adb -s 5329c7f4 reboot bootloader
+# 等 fastboot 重新上线后：
+# 回 Android：
+fastboot -s 5329c7f4 set_active a
+fastboot -s 5329c7f4 reboot
+
+# 或回 UniXNU（vendor_boot_b 保持候选镜像不动，无需重刷）：
+fastboot -s 5329c7f4 set_active b
+fastboot -s 5329c7f4 boot \
+  /home/gaojie/work/out/yudi/ipados-17.7.11-21H461/yudi/boot/boot.img
+```
+
+例外：如果确实不能切回 A 槽，才采用“临时刷 stock `vendor_boot_b` → `fastboot reboot-bootloader` → `fastboot boot build/recovery/recovery-boot.img`”的旧流程；读完必须在单独授权下把**本次批准的原候选 vendor_boot_b** 刷回，不能默认刷回 `out` 里的最新镜像。
+
+#### 通用回退与排错
+
+- **回 fastboot**：adb 可用且获授权时 `adb reboot bootloader`；`unauthorized`、USB 已消失或命令失败时请用户手动进入 fastboot，不盲刷。
+- **adb no permissions / unauthorized**：当前 root recovery 应直接为 root；若报 `no permissions`，先 `adb kill-server && adb start-server` 一次，不要重复改 udev。原厂 recovery 的 unauthorized 不应通过清密钥解决，优先改用项目 root recovery。
+- **fastboot 残留/超时**：先 `pgrep -a fastboot` 和 `adb devices`，只清理已确认的残留 PID，不要 `pkill -f`；不要失败后循环重试刷写。
 
 ### 脚本注意事项
 
