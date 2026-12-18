@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 #include "yudi_rpmh_adapter.h"
 
+#if defined(YUDI_RPMH_ADAPTER_HOST_TEST)
+#include "yudi_rpmh_adapter_test.h"
+#endif
+
 #include "yudi_cmd_db.h"
 #include "yudi_icc.h"
 
@@ -31,6 +35,13 @@ unsigned yudi_rpmh_adapter_real_mmio_available(void)
 {
     return 0u;
 }
+
+#if defined(YUDI_RPMH_ADAPTER_HOST_TEST)
+unsigned yudi_rpmh_adapter_test_backend_enabled(void)
+{
+    return 1u;
+}
+#endif
 
 int yudi_rpmh_adapter_init(YudiRpmhAdapter *adapter)
 {
@@ -151,7 +162,8 @@ static int adapter_build_commands(const YudiRpmhPlatformData *platform,
             return YUDI_RPMH_ADAPTER_ERR_CMD_DB;
         unit = adapter_rd32(entry.aux);
         width_raw = adapter_rd16(entry.aux + 4);
-        width = width_raw ? width_raw : 1u;
+        if (!width_raw) return YUDI_RPMH_ADAPTER_ERR_CMD_DB;
+        width = width_raw;
         if (!unit) return YUDI_RPMH_ADAPTER_ERR_VOTE;
         if (!entry.address) return YUDI_RPMH_ADAPTER_ERR_CMD_DB;
         address64 = (uint64_t)entry.address + spec->address_delta;
@@ -256,6 +268,12 @@ int yudi_rpmh_adapter_execute(YudiRpmhAdapter *adapter,
         result->outcome = YUDI_RPMH_OUTCOME_INVALID;
         return result->adapter_rc;
     }
+    if (ops->struct_version != YUDI_RPMH_ADAPTER_VERSION ||
+        ops->struct_size != (uint32_t)sizeof(*ops)) {
+        result->adapter_rc = YUDI_RPMH_ADAPTER_ERR_INPUT;
+        result->outcome = YUDI_RPMH_OUTCOME_INVALID;
+        return result->adapter_rc;
+    }
     result->backend = ops->backend;
     if (adapter->magic != YUDI_RPMH_ADAPTER_MAGIC ||
         adapter->version != YUDI_RPMH_ADAPTER_VERSION) {
@@ -276,9 +294,8 @@ int yudi_rpmh_adapter_execute(YudiRpmhAdapter *adapter,
         return result->adapter_rc;
     }
     /* Platform backend isolation: production has no usable real MMIO path. */
-    if (ops->backend == YUDI_RPMH_BACKEND_NONE ||
-        ops->backend == YUDI_RPMH_BACKEND_REAL_MMIO ||
-        ops->backend != YUDI_RPMH_BACKEND_TEST_OPS) {
+#if defined(YUDI_RPMH_ADAPTER_HOST_TEST)
+    if (ops->backend != YUDI_RPMH_BACKEND_TEST_OPS) {
         result->adapter_rc = YUDI_RPMH_ADAPTER_ERR_BACKEND;
         result->outcome = YUDI_RPMH_OUTCOME_BLOCKED;
         return result->adapter_rc;
@@ -288,6 +305,12 @@ int yudi_rpmh_adapter_execute(YudiRpmhAdapter *adapter,
         result->outcome = YUDI_RPMH_OUTCOME_INVALID;
         return result->adapter_rc;
     }
+#else
+    /* No test backend and no real MMIO implementation are compiled here. */
+    result->adapter_rc = YUDI_RPMH_ADAPTER_ERR_BACKEND;
+    result->outcome = YUDI_RPMH_OUTCOME_BLOCKED;
+    return result->adapter_rc;
+#endif
     rc = yudi_rpmh_adapter_derive_tcs(&platform->tcs, &desc);
     if (rc != YUDI_RPMH_ADAPTER_OK) {
         result->adapter_rc = rc;

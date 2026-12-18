@@ -9,6 +9,7 @@
 
 #include "yudi_icc_lease.h"
 #include "yudi_icc_release_source.h"
+#include "yudi_icc_release_source_test.h"
 
 _Static_assert(sizeof(((YudiIccReleaseBinding *)0)->owner_epoch) == 8,
                "owner_epoch must be 64-bit");

@@ -8,6 +8,13 @@
 
 #define YUDI_IRS_WRITER_OBSERVATIONS 3u
 
+/* Test seams require all three macros; production objects define none. */
+#if defined(YUDI_IRS_TRUSTED_PLATFORM) && \
+    defined(YUDI_IRS_HOST_TEST_READINESS) && \
+    defined(YUDI_IRS_HOST_TEST_SEAM)
+#define YUDI_IRS_TEST_SEAM_BUILD 1
+#endif
+
 /* Private ownership fingerprint: an epoch advances only when one of these
  * live runtime/lease/writer-derived fields changes. */
 typedef struct {
@@ -73,12 +80,14 @@ typedef struct {
     uint32_t binding_emitted;
     YudiIccReleaseBinding binding;
 
-    /* Never set by any production API; only the host test readiness seam in
-     * test builds can set release_authorized/test_authorized_binding_seal, and
+    /* Never set by any production API; only the host test seam build can set
+     * release_authorized/test_authorized_binding_seal/test_constructed, and
      * test_constructed is set only by yudi_irs_test_binding_construct(). */
     uint32_t release_authorized;
+#if defined(YUDI_IRS_TEST_SEAM_BUILD)
     uint32_t test_constructed;
     uint64_t test_authorized_binding_seal;
+#endif
 
     uint32_t rejected_caller_sources;
     uint32_t rejected_seals;
@@ -1080,7 +1089,7 @@ int yudi_irs_execute(YudiIccReleaseSource *source,
 
     if (!slot || !lease_runtime || !writers || !out)
         return YUDI_IRS_ERR_INPUT;
-#if defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS)
+#if defined(YUDI_IRS_TEST_SEAM_BUILD)
     /* Any real execute clears the constructed marker before any other check. */
     slot->test_constructed = 0;
 #endif
@@ -1180,7 +1189,7 @@ int yudi_irs_binding_validate(const YudiIccReleaseSource *source,
 
 #if defined(YUDI_IRS_TRUSTED_PLATFORM)
 
-#if defined(YUDI_IRS_HOST_TEST_READINESS)
+#if defined(YUDI_IRS_TEST_SEAM_BUILD)
 /* 3 = retained-class outcome, 1 = deterministic pre-write, 2 = clean complete.
  * Matches the two no-retain/no-quarantine tuples from Phase 0 v7 §4.1. */
 static int irs_outcome_class(const IrsSlot *slot,
@@ -1284,7 +1293,7 @@ int yudi_irs_revalidate(const YudiIccReleaseSource *source,
         !irs_same(cmd_db_hash, expected->cmd_db_hash, sizeof(cmd_db_hash)))
         return YUDI_IRS_ERR_TOPOLOGY;
 
-#if defined(YUDI_IRS_HOST_TEST_READINESS)
+#if defined(YUDI_IRS_TEST_SEAM_BUILD)
     /* Only a construct-marked retained-class binding in the host test build
      * skips live lease/writer checks; real execute() always cleared the
      * marker and still goes through live checks below. */
@@ -1338,7 +1347,7 @@ unsigned yudi_irs_release_ready(const YudiIccReleaseSource *source,
     IrsSlot *slot = irs_slot(source);
     if (!slot || !binding) return 0;
     if (!binding->owner_epoch) return 0;
-#if defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS)
+#if defined(YUDI_IRS_TEST_SEAM_BUILD)
     /* Test-only readiness seam: authorized seal bit plus binding validation.
      * The gate still applies the full outcome checks at its own step 5. */
     if (!slot->release_authorized) return 0;
@@ -1365,7 +1374,7 @@ unsigned yudi_irs_release_ready(const YudiIccReleaseSource *source,
 #endif
 }
 
-#if defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS)
+#if defined(YUDI_IRS_TEST_SEAM_BUILD)
 
 static unsigned irs_zero_or_equal_u32(uint32_t field, uint32_t expected)
 {
@@ -1601,7 +1610,7 @@ int yudi_irs_test_owner_epoch_drift(YudiIccReleaseSource *source,
     return YUDI_IRS_OK;
 }
 
-#endif /* TRUSTED_PLATFORM && HOST_TEST_READINESS */
+#endif /* YUDI_IRS_TEST_SEAM_BUILD */
 
 int yudi_irs_diagnostics(const YudiIccReleaseSource *source,
                          YudiIccReleaseDiagnostics *out)

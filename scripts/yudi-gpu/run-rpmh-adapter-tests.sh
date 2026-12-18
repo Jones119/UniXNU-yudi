@@ -12,6 +12,7 @@ cd "$HERE"
 CC=${CC:-clang}
 SAN_FLAGS=(-std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined
            -fno-sanitize-recover=all -fno-omit-frame-pointer
+           -DYUDI_RPMH_ADAPTER_HOST_TEST
            -I "$HERE" -I "$ROOT/scripts")
 SRCS=(test_yudi_rpmh_adapter.c yudi_rpmh_adapter.c yudi_cmd_db.c
       yudi_rpmh_transport.c)
@@ -51,6 +52,7 @@ echo "sanitizer self-check: PASS"
   -o "$OUT/test-yudi-rpmh-adapter-san"
 "$OUT/test-yudi-rpmh-adapter-san"
 
-"$CC" -std=c11 -O2 -Wall -Wextra -Werror -I "$HERE" -I "$ROOT/scripts" \
+"$CC" -std=c11 -O2 -Wall -Wextra -Werror -DYUDI_RPMH_ADAPTER_HOST_TEST \
+  -I "$HERE" -I "$ROOT/scripts" \
   "${SRCS[@]}" -o "$OUT/test-yudi-rpmh-adapter-o2"
 "$OUT/test-yudi-rpmh-adapter-o2"

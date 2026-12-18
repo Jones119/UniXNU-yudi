@@ -18,6 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = [
     "yudi_rpmh_adapter.c",
     "yudi_rpmh_adapter.h",
+    "yudi_rpmh_adapter_test.h",
     "yudi_rpmh_transport.c",
     "yudi_rpmh_transport.h",
     "yudi_cmd_db.c",
@@ -31,9 +32,7 @@ MUTATIONS = [
     (
         "AD01",
         "accept missing/real MMIO backend",
-        "    if (ops->backend == YUDI_RPMH_BACKEND_NONE ||\n"
-        "        ops->backend == YUDI_RPMH_BACKEND_REAL_MMIO ||\n"
-        "        ops->backend != YUDI_RPMH_BACKEND_TEST_OPS) {\n",
+        "    if (ops->backend != YUDI_RPMH_BACKEND_TEST_OPS) {\n",
         "    if (0) {\n",
     ),
     (
@@ -145,6 +144,19 @@ MUTATIONS = [
         "        return YUDI_RPMH_ADAPTER_ERR_RETAINED;\n",
         "",
     ),
+    (
+        "AD18",
+        "accept mismatched ops struct_version/struct_size",
+        "    if (ops->struct_version != YUDI_RPMH_ADAPTER_VERSION ||\n"
+        "        ops->struct_size != (uint32_t)sizeof(*ops)) {\n",
+        "    if (0) {\n",
+    ),
+    (
+        "AD19",
+        "accept malformed zero command-db width_raw as width 1",
+        "        if (!width_raw) return YUDI_RPMH_ADAPTER_ERR_CMD_DB;\n",
+        "        if (0) return YUDI_RPMH_ADAPTER_ERR_CMD_DB;\n",
+    ),
 ]
 
 
@@ -179,7 +191,8 @@ def main():
                 handle.write(source.replace(old, new, 1))
             binary = os.path.join(work, "test")
             build = run(shlex.split(compiler) + [
-                "-std=c11", "-O0", "-I", work,
+                "-std=c11", "-O0", "-DYUDI_RPMH_ADAPTER_HOST_TEST",
+                "-I", work,
                 os.path.join(work, "test_yudi_rpmh_adapter.c"),
                 source_path,
                 os.path.join(work, "yudi_cmd_db.c"),

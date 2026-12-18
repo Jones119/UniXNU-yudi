@@ -405,27 +405,9 @@ int yudi_irs_owner_epoch_recompute(const YudiIccReleaseSource *source,
 unsigned yudi_irs_release_ready(const YudiIccReleaseSource *source,
                                 const YudiIccReleaseBinding *binding);
 
-/* Host test-only readiness seam (Phase 0 v7 §4.1). Present only when both
- * YUDI_IRS_TRUSTED_PLATFORM and YUDI_IRS_HOST_TEST_READINESS are defined in a
- * test build. Production archives must not define the readiness macro and must
- * not export these symbols. */
-#if defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS)
-int yudi_irs_test_binding_construct(YudiIccReleaseSource *source,
-                                    const YudiIccReleaseExpected *expected,
-                                    const YudiIccReleaseBinding *fields,
-                                    YudiIccReleaseBinding *out_binding);
-int yudi_irs_test_release_authorize(YudiIccReleaseSource *source,
-                                    const YudiIccReleaseBinding *binding);
-int yudi_irs_test_release_reset(YudiIccReleaseSource *source);
-/* Host-only owner-epoch fixtures: seed a near-wrap history or drift the
- * private epoch to prove revalidate/gate recompute and reject. */
-int yudi_irs_test_owner_epoch_seed(YudiIccReleaseSource *source,
-                                   const YudiIccRuntime *runtime,
-                                   const YudiRscRegistrySnapshot *writers,
-                                   uint64_t epoch);
-int yudi_irs_test_owner_epoch_drift(YudiIccReleaseSource *source,
-                                    uint64_t epoch);
-#endif
+/* Host-test-only seam declarations live in yudi_icc_release_source_test.h
+ * under TRUSTED_PLATFORM + HOST_TEST_READINESS + HOST_TEST_SEAM. Production
+ * builds expose no construct/authorize/reset fixture symbol. */
 
 int yudi_irs_diagnostics(const YudiIccReleaseSource *source,
                          YudiIccReleaseDiagnostics *out);

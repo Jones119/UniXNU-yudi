@@ -75,11 +75,11 @@ run_case test-icc-release-source -DYUDI_IRS_TRUSTED_PLATFORM \
   test_yudi_icc_release_source.c yudi_icc_release_source.c yudi_icc_lease.c
 
 run_case test-icc-owner-epoch -DYUDI_IRS_TRUSTED_PLATFORM \
-  -DYUDI_IRS_HOST_TEST_READINESS \
+  -DYUDI_IRS_HOST_TEST_READINESS -DYUDI_IRS_HOST_TEST_SEAM \
   test_yudi_icc_owner_epoch.c yudi_icc_release_source.c yudi_icc_lease.c
 
 run_case test-gmu31-gate -DYUDI_IRS_TRUSTED_PLATFORM \
-  -DYUDI_IRS_HOST_TEST_READINESS \
+  -DYUDI_IRS_HOST_TEST_READINESS -DYUDI_IRS_HOST_TEST_SEAM \
   test_yudi_gmu31_gate.c yudi_icc_release_source.c yudi_icc_lease.c \
   yudi_gmu31_gate.c yudi_gmu31_xnu.c yudi_gmu_evidence_source.c \
   yudi_gmu_log31.c
@@ -92,12 +92,58 @@ run_case test-phasec-production -DYUDI_IRS_TRUSTED_PLATFORM \
 run_case test-rpmh-transport \
   test_yudi_rpmh_transport.c yudi_rpmh_transport.c
 
-run_case test-rpmh-adapter \
+run_case test-rpmh-adapter -DYUDI_RPMH_ADAPTER_HOST_TEST \
   test_yudi_rpmh_adapter.c yudi_rpmh_adapter.c yudi_cmd_db.c \
   yudi_rpmh_transport.c
 
 run_case test-icc-lease \
   test_yudi_icc_lease.c yudi_icc_lease.c
+
+# Test seam visibility probes: production headers do not declare the construct
+# seam, and test-only headers refuse to compile without all test macros.
+PROBE_SEAM="$OUT/probe-production-seam.c"
+PROBE_RELEASE_TEST_H="$OUT/probe-release-test-header.c"
+PROBE_GATE_TEST_H="$OUT/probe-gate-test-header.c"
+PROBE_ADAPTER_TEST_H="$OUT/probe-adapter-test-header.c"
+cat > "$PROBE_SEAM" <<'EOF'
+#include "yudi_icc_release_source.h"
+int main(void)
+{
+    YudiIccReleaseSource *s = 0;
+    return yudi_irs_test_binding_construct(s, 0, 0, 0);
+}
+EOF
+cat > "$PROBE_RELEASE_TEST_H" <<'EOF'
+#include "yudi_icc_release_source_test.h"
+int main(void) { return 0; }
+EOF
+cat > "$PROBE_GATE_TEST_H" <<'EOF'
+#include "yudi_gmu31_gate_test.h"
+int main(void) { return 0; }
+EOF
+cat > "$PROBE_ADAPTER_TEST_H" <<'EOF'
+#include "yudi_rpmh_adapter_test.h"
+int main(void) { return 0; }
+EOF
+if "${CC_CMD[@]}" -std=c11 -Wall -Wextra -Werror \
+    -Werror=implicit-function-declaration -I "$HERE" -I "$ROOT/scripts" \
+    "$PROBE_SEAM" -o "$OUT/probe-production-seam" >/dev/null 2>&1; then
+  echo "production seam visibility probe: FAIL (public header exposes construct)" >&2
+  exit 1
+fi
+for header_probe in "$PROBE_RELEASE_TEST_H" "$PROBE_GATE_TEST_H" \
+                    "$PROBE_ADAPTER_TEST_H"; do
+  if "${CC_CMD[@]}" -std=c11 -Wall -Wextra -Werror \
+      -I "$HERE" -I "$ROOT/scripts" "$header_probe" \
+      -o "$OUT/probe-test-header" >/dev/null 2>&1; then
+    echo "test header macro probe: FAIL ($header_probe compiled without macros)" >&2
+    exit 1
+  fi
+done
+rm -f "$PROBE_SEAM" "$PROBE_RELEASE_TEST_H" "$PROBE_GATE_TEST_H" \
+      "$PROBE_ADAPTER_TEST_H" "$OUT/probe-production-seam" \
+      "$OUT/probe-test-header"
+echo "test seam visibility/header probes: PASS"
 
 if [ "${YUDI_PHASEC_SKIP_MUTATIONS:-0}" != 1 ]; then
   CC="$CC" python3 "$HERE/mutate-yudi-icc-owner-epoch.py"
@@ -134,11 +180,28 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ] &&
     if grep -aq 'yudi_irs_test_' \
         "$ARCH/yudi_icc_release_source.o" \
         "$ARCH/yudi_icc_release_source-trusted.o" \
-        "$ARCH/yudi_gmu31_gate.o"; then
-      echo "arm64 readiness-symbol gate: FAIL (test seam in production)" >&2
+        "$ARCH/yudi_gmu31_gate.o" \
+        "$ARCH/yudi_rpmh_adapter.o"; then
+      echo "arm64 readiness-symbol gate: FAIL (ICC test seam in production)" >&2
       exit 1
     fi
-    echo "arm64 object/symbol check: PASS (target $TARGET_OK)"
+    if grep -aq 'yudi_gmu31_test_' \
+        "$ARCH/yudi_icc_release_source.o" \
+        "$ARCH/yudi_icc_release_source-trusted.o" \
+        "$ARCH/yudi_gmu31_gate.o" \
+        "$ARCH/yudi_rpmh_adapter.o"; then
+      echo "arm64 gate-symbol gate: FAIL (gate test seam in production)" >&2
+      exit 1
+    fi
+    if grep -aq 'yudi_rpmh_adapter_test_' \
+        "$ARCH/yudi_icc_release_source.o" \
+        "$ARCH/yudi_icc_release_source-trusted.o" \
+        "$ARCH/yudi_gmu31_gate.o" \
+        "$ARCH/yudi_rpmh_adapter.o"; then
+      echo "arm64 adapter-symbol gate: FAIL (adapter test backend in production)" >&2
+      exit 1
+    fi
+    echo "arm64 object/symbol check: PASS (target $TARGET_OK; no yudi_*_test_* in production objects)"
   else
     echo "arm64 object/symbol check: NOT_RUN (no arm64 iOS target)"
   fi

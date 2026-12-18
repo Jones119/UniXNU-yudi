@@ -9,8 +9,10 @@
  * The real MMIO backend is deliberately unavailable. Register access is
  * isolated behind YudiRpmhAdapterOps: NONE and REAL_MMIO both return
  * YUDI_RPMH_ADAPTER_ERR_BACKEND (unsupported/blocked) before any command work.
- * Only host tests supply YUDI_RPMH_BACKEND_TEST_OPS with fake callbacks; this
- * module exports no real register read/write or mapping function.
+ * Only host test builds define YUDI_RPMH_ADAPTER_HOST_TEST and include
+ * yudi_rpmh_adapter_test.h to obtain the TEST_OPS backend with fake callbacks;
+ * production builds compile no test backend branch, refuse every backend as
+ * UNSUPPORTED/BLOCKED, and export no real register read/write function.
  */
 #ifndef YUDI_RPMH_ADAPTER_H
 #define YUDI_RPMH_ADAPTER_H
@@ -44,8 +46,8 @@ enum {
 
 enum {
     YUDI_RPMH_BACKEND_NONE = 0,
-    /* Host test fake callbacks; no real MMIO implementation. */
-    YUDI_RPMH_BACKEND_TEST_OPS = 1,
+    /* Reserved value 1 is the host-test fake backend and is declared only in
+     * yudi_rpmh_adapter_test.h; production refuses value 1 like any unknown. */
     /* Reserved but always refused by production adapter logic. */
     YUDI_RPMH_BACKEND_REAL_MMIO = 2,
 };

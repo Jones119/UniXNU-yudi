@@ -122,6 +122,31 @@ int main(void)
     YudiGmu31GateRequest zero_req;
 
     assert(yudi_rpmh_adapter_real_mmio_available() == 0u);
+    /* Production compiles no host-test backend branch: reserved test backend
+     * value 1 is refused as UNSUPPORTED/BLOCKED even with valid ops ABI. */
+    {
+        YudiRpmhAdapter adapter;
+        YudiRpmhAdapterOps test_ops;
+        YudiRpmhPlatformData platform;
+        YudiRpmhBcmVoteSpec vote;
+        YudiRpmhAdapterResult adapter_result;
+        memset(&adapter, 0, sizeof(adapter));
+        assert(yudi_rpmh_adapter_init(&adapter) == YUDI_RPMH_ADAPTER_OK);
+        memset(&test_ops, 0, sizeof(test_ops));
+        test_ops.struct_version = YUDI_RPMH_ADAPTER_VERSION;
+        test_ops.struct_size = (uint32_t)sizeof(test_ops);
+        test_ops.backend = 1u; /* reserved TEST_OPS value, no macro here */
+        memset(&platform, 0, sizeof(platform));
+        memset(&vote, 0, sizeof(vote));
+        memset(&adapter_result, 0, sizeof(adapter_result));
+        assert(yudi_rpmh_adapter_execute(&adapter, &platform, &test_ops,
+                                         &vote, 1u, 100u,
+                                         &adapter_result) ==
+               YUDI_RPMH_ADAPTER_ERR_BACKEND);
+        assert(adapter_result.outcome == YUDI_RPMH_OUTCOME_BLOCKED);
+        assert(adapter_result.backend == 1u);
+        assert(adapter_result.retained == 0u);
+    }
     setup_source(&source);
     assert(yudi_irs_expected(&source, &expected) == YUDI_IRS_OK);
     assert(yudi_irs_diagnostics(&source, &d) == YUDI_IRS_OK);

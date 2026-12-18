@@ -10,6 +10,8 @@
 #include <unistd.h>
 
 #include "yudi_gmu31_gate.h"
+#include "yudi_gmu31_gate_test.h"
+#include "yudi_icc_release_source_test.h"
 
 static const uint8_t session[YUDI_IRS_SESSION_BYTES] = {
     0x4a, 0x3b, 0x58, 0x37, 0xeb, 0xe0, 0x48, 0xb7,
@@ -90,13 +92,13 @@ typedef struct {
     int execute_rc;
 } IccFixture;
 
-static void make_plan(void)
+static void make_plan_tcs(unsigned tcs)
 {
     memset(&g_plan, 0, sizeof(g_plan));
     memcpy(g_plan.boot_session, session, YUDI_IRS_SESSION_BYTES);
     g_plan.domain = 0;
     g_plan.drv = YUDI_RSC_DRV_APPS;
-    g_plan.tcs = 1;
+    g_plan.tcs = tcs;
     g_plan.topology_revision = 41;
     g_plan.cmd_db_revision = 9;
     g_plan.topology_snapshot = topology_bytes;
@@ -106,11 +108,16 @@ static void make_plan(void)
     g_plan.software_ledger_generation = 77;
     g_plan.command_count = 2;
     g_plan.commands[0] = (YudiIccLeaseCommand){
-        1, 0, 0x10108, 0x12e00, 0x180
+        tcs, 0, 0x10108, 0x12e00, 0x180
     };
     g_plan.commands[1] = (YudiIccLeaseCommand){
-        1, 0, 0x10108, 0x12e08, 3
+        tcs, 0, 0x10108, 0x12e08, 3
     };
+}
+
+static void make_plan(void)
+{
+    make_plan_tcs(1u);
 }
 
 static void begin_with_provider(YudiIccReleaseSource *source)
@@ -159,12 +166,13 @@ static void make_runtime(IccFixture *fx, uint64_t lease_id)
     fx->runtime.expires_at = 10000;
 }
 
-static void setup_fixture(IccFixture *fx, uint64_t generation_delta)
+static void setup_fixture_tcs(IccFixture *fx, unsigned tcs,
+                              uint64_t generation_delta)
 {
     YudiIccReleaseTransportOps ops;
     memset(fx, 0, sizeof(*fx));
     begin_with_provider(&fx->source);
-    make_plan();
+    make_plan_tcs(tcs);
     assert(yudi_irs_install_plan(&fx->source) == YUDI_IRS_OK);
     assert(yudi_irs_observe_read(&fx->source, 100, 77, 77) == YUDI_IRS_OK);
     assert(yudi_irs_expected(&fx->source, &fx->expected) == YUDI_IRS_OK);
@@ -184,6 +192,11 @@ static void setup_fixture(IccFixture *fx, uint64_t generation_delta)
         assert(fx->execute_rc == YUDI_IRS_OK);
     else
         assert(fx->execute_rc == YUDI_IRS_ERR_RETAINED);
+}
+
+static void setup_fixture(IccFixture *fx, uint64_t generation_delta)
+{
+    setup_fixture_tcs(fx, 1u, generation_delta);
 }
 
 typedef struct {
@@ -1226,6 +1239,57 @@ static void test_gate_decision_core_inputs(void)
     assert(g_start_stage31_calls == 0u);
 }
 
+static void test_gate_tcs_zero_and_bounds(void)
+{
+    IccFixture fx;
+    LocalFixture lf;
+    YudiGmu31GateRequest req;
+    YudiGmu31ReleaseTicket ticket;
+    YudiGmuResult res;
+
+    /* yudi stock FDT apps RSC DRV2 qcom,tcs-config=<2 3,...> maps ACTIVE3 to
+     * TCS0..2; TCS0 is legal and must not be rejected as a zero sentinel. */
+    setup_fixture_tcs(&fx, 0u, 0u);
+    assert(fx.runtime.tcs == 0u && fx.binding.tcs == 0u);
+    assert(fx.binding.owner_epoch == 1u);
+    assert(yudi_irs_test_release_authorize(&fx.source, &fx.binding) ==
+           YUDI_IRS_OK);
+    local_setup(&lf, NULL);
+    req = make_request(&fx, &lf, &fx.binding);
+    memset(&ticket, 0, sizeof(ticket));
+    assert(yudi_gmu31_ticket_prepare(&req, &ticket, &res) ==
+           YUDI_GMU31_GATE_OK);
+    assert(res.release_reason == YUDI_GMU_BLOCK_NONE);
+    assert(ticket.state == YUDI_GMU31_TICKET_CHECKED);
+    assert(res.cm3_release_attempted == 0u);
+    assert(g_start_stage31_calls == 0u);
+
+    /* Upper legal bound TCS2 also passes caller descriptor/range checks. */
+    setup_fixture_tcs(&fx, 2u, 0u);
+    assert(fx.runtime.tcs == 2u && fx.binding.tcs == 2u);
+    assert(yudi_irs_test_release_authorize(&fx.source, &fx.binding) ==
+           YUDI_IRS_OK);
+    local_setup(&lf, NULL);
+    req = make_request(&fx, &lf, &fx.binding);
+    memset(&ticket, 0, sizeof(ticket));
+    assert(yudi_gmu31_ticket_prepare(&req, &ticket, &res) ==
+           YUDI_GMU31_GATE_OK);
+    assert(res.release_reason == YUDI_GMU_BLOCK_NONE);
+    assert(res.cm3_release_attempted == 0u);
+    assert(g_start_stage31_calls == 0u);
+
+    /* TCS3 is outside apps ACTIVE3 range [0, YUDI_IL_TCS_COUNT) and is
+     * rejected at plan install before any execute/gate path. */
+    {
+        YudiIccReleaseSource invalid;
+        memset(&invalid, 0, sizeof(invalid));
+        begin_with_provider(&invalid);
+        make_plan_tcs(3u);
+        assert(yudi_irs_install_plan(&invalid) ==
+               YUDI_IRS_ERR_TOPOLOGY);
+    }
+}
+
 static void test_gate_owner_epoch_64bit_and_bypass(void)
 {
     IccFixture fx;
@@ -1410,6 +1474,8 @@ int main(void)
                        test_gate_decision_core_inputs);
     failed += run_test("gate-owner-epoch-64bit-bypass",
                        test_gate_owner_epoch_64bit_and_bypass);
+    failed += run_test("gate-tcs-zero-and-bounds",
+                       test_gate_tcs_zero_and_bounds);
     failed += run_test("local-digest-bind-sequence",
                        test_local_digest_and_bind_sequence);
     if (failed) {

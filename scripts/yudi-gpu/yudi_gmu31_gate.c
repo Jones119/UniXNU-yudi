@@ -12,6 +12,13 @@
 
 #include <stddef.h>
 
+/* Test seams require all three macros; production objects define none. */
+#if defined(YUDI_IRS_TRUSTED_PLATFORM) && \
+    defined(YUDI_IRS_HOST_TEST_READINESS) && \
+    defined(YUDI_IRS_HOST_TEST_SEAM)
+#define YUDI_GMU31_TEST_SEAM_BUILD 1
+#endif
+
 #define YUDI_GMU31_FNV_OFFSET 1469598103934665603ull
 #define YUDI_GMU31_FNV_PRIME 1099511628211ull
 
@@ -738,7 +745,13 @@ typedef struct {
 
 /* Recompute the real 64-bit owner epoch from private ICC runtime/lease/writer
  * state and require it to match the sealed binding. No caller-supplied epoch,
- * owner_id, lease_id or constant can substitute for the producer. */
+ * owner_id, lease_id or constant can substitute for the producer.
+ *
+ * TCS validation follows yudi's own stock FDT, not a diting slot assumption:
+ * apps RSC DRV2 qcom,tcs-config=<2 3,0 2,1 2,3 0,4 1> assigns ACTIVE3 to
+ * TCS0..2 (offset 0), so TCS0 is a legal active descriptor. Never reject
+ * tcs==0 as an empty sentinel; require caller binding/runtime agreement and
+ * the legal < YUDI_IL_TCS_COUNT range (0..2). */
 static int gate_owner_epoch_available(const YudiGmu31GateRequest *request)
 {
     uint64_t epoch = 0;
@@ -747,7 +760,14 @@ static int gate_owner_epoch_available(const YudiGmu31GateRequest *request)
         !request->icc_runtime || !request->icc_writers)
         return 0;
     if (!request->icc_binding->lease_id || !request->icc_binding->owner_id ||
-        !request->icc_binding->tcs || !request->icc_binding->owner_epoch)
+        !request->icc_binding->owner_epoch)
+        return 0;
+    if (request->icc_binding->domain != YUDI_IRS_DOMAIN_APPS ||
+        request->icc_binding->drv != YUDI_RSC_DRV_APPS ||
+        request->icc_binding->tcs >= YUDI_IL_TCS_COUNT)
+        return 0;
+    if (request->icc_runtime->drv != request->icc_binding->drv ||
+        request->icc_runtime->tcs != request->icc_binding->tcs)
         return 0;
     rc = yudi_irs_owner_epoch_recompute(request->icc_source,
                                         request->icc_runtime,
@@ -810,7 +830,7 @@ static int gate_release_and_decision(const YudiGmu31GateRequest *request,
     return YUDI_GMU31_GATE_OK;
 }
 
-#if defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS)
+#if defined(YUDI_GMU31_TEST_SEAM_BUILD)
 static GateDecisionInputs g_test_decision_inputs;
 static unsigned g_test_decision_configured;
 
@@ -950,7 +970,7 @@ static int gate_precheck(const YudiGmu31GateRequest *request,
     }
     {
         int backend_ok;
-#if defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS)
+#if defined(YUDI_GMU31_TEST_SEAM_BUILD)
         backend_ok =
             binding->backend == YUDI_IRS_BACKEND_REAL_RPMH ||
             (binding->backend == YUDI_IRS_BACKEND_FAKE_HOST &&
@@ -1240,7 +1260,7 @@ static int gate_precheck(const YudiGmu31GateRequest *request,
     derived->ev.memory_session_state =
         fresh_evidence.memory_session_state;
 
-#if defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS)
+#if defined(YUDI_GMU31_TEST_SEAM_BUILD)
     /* Host-test-only coverage path: run release evidence + decision core with
      * injected prepared/cm3_reset/device_poisoned before §3.1 owner_epoch so
      * tests exercise both DO_NOT_CALL and CALL outcomes. CALL still falls
@@ -1265,7 +1285,7 @@ static int gate_precheck(const YudiGmu31GateRequest *request,
         return YUDI_GMU31_GATE_ERR_MAPPING;
     }
 
-#if !(defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS))
+#if !defined(YUDI_GMU31_TEST_SEAM_BUILD)
     /* Production path stays behind the fail-closed release_ready/backend
      * checks; defaults remain non-release placeholders. */
     {

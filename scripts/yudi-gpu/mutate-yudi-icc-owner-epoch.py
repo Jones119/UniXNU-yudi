@@ -19,12 +19,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = [
     "yudi_icc_release_source.c",
     "yudi_icc_release_source.h",
+    "yudi_icc_release_source_test.h",
     "yudi_icc_lease.c",
     "yudi_icc_lease.h",
     "yudi_rsc_runtime.h",
     "test_yudi_icc_owner_epoch.c",
     "yudi_gmu31_gate.c",
     "yudi_gmu31_gate.h",
+    "yudi_gmu31_gate_test.h",
     "yudi_gmu31_xnu.c",
     "yudi_gmu31_xnu.h",
     "yudi_gmu_evidence_source.c",
@@ -122,6 +124,13 @@ MUTATIONS = [
         "    if (epoch > 0xffffffffull) return 0;\n",
         "",
     ),
+    (
+        "G03", "yudi_gmu31_gate.c", "gate",
+        "gate rejects legal TCS0 as zero sentinel",
+        "        request->icc_binding->tcs >= YUDI_IL_TCS_COUNT)\n",
+        "        !request->icc_binding->tcs ||\n"
+        "        request->icc_binding->tcs >= YUDI_IL_TCS_COUNT)\n",
+    ),
 ]
 
 
@@ -136,7 +145,8 @@ def build_cmd(compiler, work, test_kind, binary):
     if test_kind == "owner":
         return shlex.split(compiler) + [
             "-std=c11", "-O0", "-DYUDI_IRS_TRUSTED_PLATFORM",
-            "-DYUDI_IRS_HOST_TEST_READINESS", "-I", work,
+            "-DYUDI_IRS_HOST_TEST_READINESS",
+            "-DYUDI_IRS_HOST_TEST_SEAM", "-I", work,
             os.path.join(work, "test_yudi_icc_owner_epoch.c"),
             os.path.join(work, "yudi_icc_release_source.c"),
             os.path.join(work, "yudi_icc_lease.c"),
@@ -144,7 +154,8 @@ def build_cmd(compiler, work, test_kind, binary):
         ]
     return shlex.split(compiler) + [
         "-std=c11", "-O0", "-DYUDI_IRS_TRUSTED_PLATFORM",
-        "-DYUDI_IRS_HOST_TEST_READINESS", "-I", work,
+        "-DYUDI_IRS_HOST_TEST_READINESS",
+        "-DYUDI_IRS_HOST_TEST_SEAM", "-I", work,
         os.path.join(work, "test_yudi_gmu31_gate.c"),
         os.path.join(work, "yudi_icc_release_source.c"),
         os.path.join(work, "yudi_icc_lease.c"),

@@ -1,6 +1,7 @@
 /* Host-only tests for the offline RPMh/ICC adapter. No hardware, no mapping,
  * no real MMIO backend and no CM3 access: registers live in a fake array. */
 #include "yudi_rpmh_adapter.h"
+#include "yudi_rpmh_adapter_test.h"
 
 #include "yudi_cmd_db.h"
 #include "yudi_icc.h"
@@ -148,6 +149,7 @@ static unsigned make_cmd_db(uint8_t db[DB_SIZE], unsigned kind)
     put32(db + 384 + 8, 12345u);
     put16(db + 384 + 12, 16u);
     put16(db + 384 + 14, 1u);
+    if (kind == 3) put16(db + 384 + 4, 0u); /* malformed zero width raw */
     return DB_SIZE;
 }
 
@@ -401,6 +403,9 @@ static void test_vote_encoding_boundaries(void)
     CHECK(yudi_rpmh_bcm_vote_encode(1000u, 1000u, 0u, 1u, 1u, 1u,
                                     0u, 1, 1, &data) ==
           YUDI_RPMH_ADAPTER_ERR_VOTE);
+    CHECK(yudi_rpmh_bcm_vote_encode(1000u, 1000u, 1u, 0u, 1u, 1u,
+                                    0u, 1, 1, &data) ==
+          YUDI_RPMH_ADAPTER_ERR_VOTE);
     CHECK(yudi_rpmh_bcm_vote_encode(1000u, 1000u, 1u, 1u, 1u, 1u,
                                     0u, 1, 1, NULL) ==
           YUDI_RPMH_ADAPTER_ERR_INPUT);
@@ -578,8 +583,8 @@ static void test_bad_cmd_db_and_votes(void)
     Fake f;
     YudiRpmhBcmVoteSpec bad_votes[2];
 
-    /* Bad cmd-db header, malformed aux, missing resource, non-BCM slave. */
-    static const unsigned bad_kinds[] = {1u, 2u, 4u};
+    /* Bad cmd-db header, malformed aux/zero width, missing resource, non-BCM. */
+    static const unsigned bad_kinds[] = {1u, 2u, 3u, 4u};
     for (unsigned i = 0; i < sizeof(bad_kinds) / sizeof(bad_kinds[0]); ++i) {
         setup_ctx(&c, bad_kinds[i]);
         bind_fake(&c, &f);
@@ -657,6 +662,7 @@ static void test_backend_unavailable(void)
     YudiRpmhAdapterOps real = {0};
 
     CHECK(yudi_rpmh_adapter_real_mmio_available() == 0u);
+    CHECK(yudi_rpmh_adapter_test_backend_enabled() == 1u);
     setup_ctx(&c, 0u);
     bind_fake(&c, &f);
     none = c.ops;
@@ -695,6 +701,49 @@ static void test_backend_unavailable(void)
           YUDI_RPMH_OK);
 }
 
+static void test_ops_abi_format(void)
+{
+    Ctx c;
+    Fake f;
+    YudiRpmhAdapterOps bad = {0};
+
+    setup_ctx(&c, 0u);
+    bind_fake(&c, &f);
+
+    /* Mismatched/zero ops ABI fields are rejected before backend/tcs/cmd-db. */
+    bad = c.ops;
+    bad.struct_version = 0u;
+    CHECK(yudi_rpmh_adapter_execute(&c.adapter, &c.platform, &bad,
+                                    k_votes, 2u, 100u, &c.result) ==
+          YUDI_RPMH_ADAPTER_ERR_INPUT);
+    CHECK(c.result.outcome == YUDI_RPMH_OUTCOME_INVALID);
+    CHECK(f.reads == 0u && f.writes == 0u);
+
+    bad = c.ops;
+    bad.struct_version = YUDI_RPMH_ADAPTER_VERSION + 1u;
+    CHECK(yudi_rpmh_adapter_execute(&c.adapter, &c.platform, &bad,
+                                    k_votes, 2u, 100u, &c.result) ==
+          YUDI_RPMH_ADAPTER_ERR_INPUT);
+    CHECK(c.result.outcome == YUDI_RPMH_OUTCOME_INVALID);
+    CHECK(f.reads == 0u && f.writes == 0u);
+
+    bad = c.ops;
+    bad.struct_size = (uint32_t)sizeof(bad) - 1u;
+    CHECK(yudi_rpmh_adapter_execute(&c.adapter, &c.platform, &bad,
+                                    k_votes, 2u, 100u, &c.result) ==
+          YUDI_RPMH_ADAPTER_ERR_INPUT);
+    CHECK(c.result.outcome == YUDI_RPMH_OUTCOME_INVALID);
+    CHECK(f.reads == 0u && f.writes == 0u);
+
+    bad = c.ops;
+    bad.struct_size = 0u;
+    CHECK(yudi_rpmh_adapter_execute(&c.adapter, &c.platform, &bad,
+                                    k_votes, 2u, 100u, &c.result) ==
+          YUDI_RPMH_ADAPTER_ERR_INPUT);
+    CHECK(c.result.outcome == YUDI_RPMH_OUTCOME_INVALID);
+    CHECK(f.reads == 0u && f.writes == 0u);
+}
+
 int main(void)
 {
     test_derive_tcs_from_platform();
@@ -704,6 +753,7 @@ int main(void)
     test_busy_reentry_and_cleanup();
     test_bad_cmd_db_and_votes();
     test_backend_unavailable();
+    test_ops_abi_format();
     puts("PASS: yudi RPMh adapter host contract (offline, no real MMIO)");
     return 0;
 }

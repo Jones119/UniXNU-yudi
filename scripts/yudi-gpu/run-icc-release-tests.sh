@@ -149,7 +149,8 @@ echo "untrusted revalidate gate: PASS"
 
 # Phase B: ICC revalidate / readiness seam / host-only CM3-pre-write gate.
 # The gate calls the pure-C decision core in yudi_gmu31_xnu.c.
-GATE_CFLAGS=("${CFLAGS[@]}" -DYUDI_IRS_HOST_TEST_READINESS)
+GATE_CFLAGS=("${CFLAGS[@]}" -DYUDI_IRS_HOST_TEST_READINESS
+             -DYUDI_IRS_HOST_TEST_SEAM)
 GATE_SRCS=(test_yudi_gmu31_gate.c yudi_icc_release_source.c yudi_icc_lease.c
            yudi_gmu31_gate.c yudi_gmu31_xnu.c yudi_gmu_evidence_source.c
            yudi_gmu_log31.c)
@@ -255,6 +256,17 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
       -c "$HERE/yudi_gmu31_gate.c" -o "$GATE_OBJ"
     if command -v file >/dev/null 2>&1; then
       file "$GATE_OBJ"
+    fi
+    for syms in "$normal_symbols" "$trusted_symbols"; do
+      if grep -q 'yudi_gmu31_test_' <<<"$syms"; then
+        echo "arm64 gate-symbol gate: FAIL (gate test seam in production object)" >&2
+        exit 1
+      fi
+    done
+    gate_symbols=$("$NM_BIN" -g "$GATE_OBJ")
+    if grep -q 'yudi_gmu31_test_\|yudi_irs_test_' <<<"$gate_symbols"; then
+      echo "arm64 gate-symbol gate: FAIL (test seam in gate production object)" >&2
+      exit 1
     fi
     echo "arm64 attach-symbol gate: PASS ($NM_BIN; normal absent, trusted present)"
     echo "arm64 readiness-symbol gate: PASS (no test seam symbols in production objects)"
