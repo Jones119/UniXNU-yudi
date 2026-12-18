@@ -1,6 +1,6 @@
 # HostImport 语义 B owner 审批 brief
 
-- 状态：**待 owner 书面批准，补丁未应用到任何组件、未更新 pin/submodule、未构造镜像、未执行设备操作。**
+- 状态：**已获 owner gaojie 书面批准（2026-12-18），批准记录见 [hostimport-semantic-b-approval.md](hostimport-semantic-b-approval.md)；补丁仍未应用到任何组件、未更新 pin/submodule、未构造镜像、未执行设备操作。**
 - 补丁：`metal/patches/adreno740-hostimport-semantic-b.patch`（134 行）
 - 补丁 SHA-256：`f2f1ef2349046742c48a05c6b7eff9bdbc41fb130571d7d1551c2b40ac32c883`
 - 目标源码 pin：`UniXNU/Adreno740` @ `2962e289c9690aeb668072c170679e6fb28bf8de`（tree `76d86591a0f060d619e12d6c99291af4718ebf59`）。Query/BoImport 与 AGX 外部方法 wrapper 实际位于共享 `Adreno740`；`AdrenoMetal` 组件 pin/submodule 保持不动。
@@ -39,7 +39,7 @@
 - **无 task 路径**：核心 `dispatch(16)` 仍返回 unsupported；wrapper BoImport 在 `current_task()` 为空时拒绝且不写输出；mailbox 与独立 service 的 16 仍不可达。
 - **hostsim profile**：默认仍模拟 AGX-like 支持入口（保持此前 hostsim 行为）；需要负例时设置 `HOSTSIM_HOST_IMPORT=0`，该 profile 下 Query 清零、16 被核心拒绝。它不是硬件或真实内核 wrapper 的证明。
 - **不改变的能力边界**：本补丁不实现 IOSurface 导入、GPU 映射、提交、渲染、呈现或桌面 GPU 加速；HostImport=1 只说明该连接具备调用 `importBo` 的入口路径，不保证参数、pin、资源或权限必然成功。
-- **测试环境限制**：云端沙箱无 `Adreno740` 源码树、`UniXNU` 完整源码树、C++ 编译器与设备；本结果只有静态补丁检查与既有 Python 静态检查，没有内核编译或真机验证。
+- **测试环境限制**：云端沙箱无 C++ 编译器、无 macOS framework（Metal/QuartzCore/IOGPU 等）、无完整 `UniXNU` 源码树与设备；本结果只有临时 checkout 上的补丁应用、静态补丁检查与既有 Python 静态/ABI 检查，未编译 Adreno740 host 测试，未构建内核、镜像或 macOS framework，也没有真机验证。
 
 ## 4. 测试与真实结果
 
@@ -65,12 +65,12 @@ python3 metal/tests/check_evidence_boundaries.py                        # rc=0
 ## 5. 回滚方式
 
 - 本任务没有修改任何组件 pin、submodule、`unixnu.lock` 或 `components.toml`；在 owner 批准并应用到组件前，直接丢弃补丁即可。
-- 若后续获批应用到 `Adreno740` 工作树/分支，回滚使用 `git apply -R metal/patches/adreno740-hostimport-semantic-b.patch`（或撤销对应提交）；不要用 force-push、rebase 或改写共享历史。
-- 若获批后更新组件 pin，回滚同时恢复原组件 pin（当前 `2962e289c9690aeb668072c170679e6fb28bf8de`）并按集成流程复核。
+- owner 2026-12-18 已批准本地构建验证应用；在本地 Adreno740 工作树回滚使用 `git apply -R metal/patches/adreno740-hostimport-semantic-b.patch`（或仅在没有其他本地改动时 `git checkout -- .`）；不要用 force-push、rebase 或改写共享历史。
+- 本次批准不包含组件 pin 更新授权；若未来另行获批更新组件 pin，回滚同时恢复原组件 pin（当前 `2962e289c9690aeb668072c170679e6fb28bf8de`）并按集成流程复核。
 
-## 6. 仍需 owner 书面批准的事项
+## 6. 批准记录与未授权事项
 
-1. 是否批准语义 B 作为 `NativeAdrenoParamsHostImport` 的正式契约，并批准将该补丁应用到 `Adreno740`（由组件/集成 owner 更新 pin 与构建窗口）。
-2. 是否同意本补丁对 `kernel_` 与 `handoffOnly_` 连接默认不置 HostImport 且拒绝 16；若需要支持其一，需要单独批准新的能力条件与测试。
-3. 是否接受当前 hostsim 的双 profile 方式（默认 AGX-like 支持；`HOSTSIM_HOST_IMPORT=0` 不支持）。
-4. 在 owner 书面批准并完成真实组件应用、宿主测试与 S4 复核前，本补丁保持为待审批候选，不合并、不 push、不上设备。
+- 2026-12-18：owner gaojie 已书面批准语义 B 设计与补丁内容，可用于本地构建验证；完整记录见 [hostimport-semantic-b-approval.md](hostimport-semantic-b-approval.md)。
+- 批准对象：`metal/patches/adreno740-hostimport-semantic-b.patch` 及其提交 `fa4e279`；补丁 SHA-256 为 `f2f1ef2349046742c48a05c6b7eff9bdbc41fb130571d7d1551c2b40ac32c883`。
+- 本补丁对 `kernel_` 与 `handoffOnly_` 连接默认不置 HostImport 且拒绝 16；如需放开，仍须单独批准新的能力条件与测试。当前 hostsim 双 profile 方式（默认 AGX-like 支持；`HOSTSIM_HOST_IMPORT=0` 不支持）保持现状。
+- 明确未授权：改组件 pin/submodule、真机操作、放宽 eligibility。批准不等于硬件/Metal 验证；不包含 pin 更新授权，也不自动合并或 push。
