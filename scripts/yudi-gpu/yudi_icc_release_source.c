@@ -8,6 +8,28 @@
 
 #define YUDI_IRS_WRITER_OBSERVATIONS 3u
 
+/* Test seams require all three macros; production objects define none. */
+#if defined(YUDI_IRS_TRUSTED_PLATFORM) && \
+    defined(YUDI_IRS_HOST_TEST_READINESS) && \
+    defined(YUDI_IRS_HOST_TEST_SEAM)
+#define YUDI_IRS_TEST_SEAM_BUILD 1
+#endif
+
+/* Private ownership fingerprint: an epoch advances only when one of these
+ * live runtime/lease/writer-derived fields changes. */
+typedef struct {
+    uint64_t lease_id;
+    uint32_t owner_id;
+    uint32_t tcs;
+    uint32_t domain;
+    uint32_t drv;
+    uint64_t software_generation;
+    uint8_t session[YUDI_IRS_SESSION_BYTES];
+    uint32_t writers_init_state;
+    uint32_t unregistered_known_writers;
+    YudiRscWriterObservation writers[YUDI_IRS_WRITER_OBSERVATIONS];
+} IrsOwnerTuple;
+
 typedef struct {
     unsigned used;
     uint64_t cookie;
@@ -48,17 +70,24 @@ typedef struct {
     uint64_t observation_serial;
     YudiIccReleaseExecuteResult last_result;
 
+    /* Authoritative private owner-epoch history (never caller-supplied). */
+    uint32_t owner_seen;
+    uint64_t owner_epoch;
+    IrsOwnerTuple owner_tuple;
+
     uint32_t expected_emitted;
     YudiIccReleaseExpected expected;
     uint32_t binding_emitted;
     YudiIccReleaseBinding binding;
 
-    /* Never set by any production API; only the host test readiness seam in
-     * test builds can set release_authorized/test_authorized_binding_seal, and
+    /* Never set by any production API; only the host test seam build can set
+     * release_authorized/test_authorized_binding_seal/test_constructed, and
      * test_constructed is set only by yudi_irs_test_binding_construct(). */
     uint32_t release_authorized;
+#if defined(YUDI_IRS_TEST_SEAM_BUILD)
     uint32_t test_constructed;
     uint64_t test_authorized_binding_seal;
+#endif
 
     uint32_t rejected_caller_sources;
     uint32_t rejected_seals;
@@ -370,6 +399,7 @@ static void iw_binding_fields(IrsWriter *w,
     iw_bytes(w, b->cmd_db_hash, sizeof(b->cmd_db_hash));
     iw_u64(w, b->lease_id);
     iw_u64(w, b->owner_id);
+    iw_u64(w, b->owner_epoch);
     iw_u32(w, b->tcs);
     iw_u32(w, b->domain);
     iw_u32(w, b->drv);
@@ -809,6 +839,111 @@ static int lease_current(const IrsSlot *slot, const YudiIccRuntime *runtime,
     return 1;
 }
 
+/* Build the ownership fingerprint from live runtime/lease/writer state. This
+ * deliberately accepts no caller-provided epoch or expected-side value. */
+static int irs_owner_tuple_build(const IrsSlot *slot,
+                                 const YudiIccRuntime *runtime,
+                                 const YudiRscRegistrySnapshot *writers,
+                                 IrsOwnerTuple *out)
+{
+    uint64_t transaction = 0;
+    if (!slot || !runtime || !writers || !out)
+        return YUDI_IRS_ERR_INPUT;
+    if (!slot->plan_installed) return YUDI_IRS_ERR_STATE;
+    if (!writers_current(slot, writers)) return YUDI_IRS_ERR_WRITERS;
+    if (!runtime->initialized ||
+        runtime->purpose != YUDI_IL_PURPOSE_ICC_TRANSPORT_EVIDENCE)
+        return YUDI_IRS_ERR_RUNTIME;
+    if (runtime->state != YUDI_IL_LEASE_HELD) return YUDI_IRS_ERR_RUNTIME;
+    if (!runtime->lease_id || !runtime->owner_id ||
+        !runtime->software_generation)
+        return YUDI_IRS_ERR_RUNTIME;
+    if (runtime->drv != slot->drv || runtime->tcs != slot->tcs)
+        return YUDI_IRS_ERR_RUNTIME;
+    if (runtime->tcs >= YUDI_IL_TCS_COUNT ||
+        runtime->tcs_blocked[runtime->tcs])
+        return YUDI_IRS_ERR_RUNTIME;
+    if (irs_tcs_blocked(slot->drv, slot->tcs))
+        return YUDI_IRS_ERR_RUNTIME;
+    if (!irs_same(runtime->session, slot->boot_session,
+                  sizeof(runtime->session)))
+        return YUDI_IRS_ERR_RUNTIME;
+    if (irs_plan_transaction(slot, runtime->lease_id, &transaction) !=
+            YUDI_IRS_OK ||
+        runtime->transaction_hash != transaction)
+        return YUDI_IRS_ERR_RUNTIME;
+    irs_zero(out, sizeof(*out));
+    out->lease_id = runtime->lease_id;
+    out->owner_id = runtime->owner_id;
+    out->tcs = runtime->tcs;
+    out->domain = slot->domain;
+    out->drv = slot->drv;
+    out->software_generation = runtime->software_generation;
+    irs_copy(out->session, runtime->session, sizeof(out->session));
+    out->writers_init_state = writers->init_state;
+    out->unregistered_known_writers = writers->unregistered_known_writers;
+    for (unsigned i = 0; i < YUDI_IRS_WRITER_OBSERVATIONS; ++i)
+        out->writers[i] = writers->writers[i];
+    return YUDI_IRS_OK;
+}
+
+int yudi_irs_owner_epoch_produce(YudiIccReleaseSource *source,
+                                 const YudiIccRuntime *runtime,
+                                 const YudiRscRegistrySnapshot *writers,
+                                 uint64_t *out_epoch)
+{
+    IrsSlot *slot = irs_slot(source);
+    IrsOwnerTuple tuple;
+    int rc;
+
+    if (!out_epoch) return YUDI_IRS_ERR_INPUT;
+    *out_epoch = 0;
+    if (!slot || !runtime || !writers) return YUDI_IRS_ERR_INPUT;
+    /* A retained source never produces a new ownership epoch. */
+    if (slot->retained) return YUDI_IRS_ERR_RETAINED;
+    rc = irs_owner_tuple_build(slot, runtime, writers, &tuple);
+    if (rc != YUDI_IRS_OK) return rc;
+    if (!slot->owner_seen) {
+        slot->owner_seen = 1;
+        slot->owner_epoch = 1;
+        slot->owner_tuple = tuple;
+    } else if (!irs_same(&slot->owner_tuple, &tuple, sizeof(tuple))) {
+        if (!slot->owner_epoch || slot->owner_epoch == UINT64_MAX)
+            return YUDI_IRS_ERR_GENERATION;
+        ++slot->owner_epoch;
+        slot->owner_tuple = tuple;
+    } else if (!slot->owner_epoch) {
+        return YUDI_IRS_ERR_GENERATION;
+    } else {
+        /* Ownership unchanged: the epoch must stay stable. */
+    }
+    *out_epoch = slot->owner_epoch;
+    return YUDI_IRS_OK;
+}
+
+int yudi_irs_owner_epoch_recompute(const YudiIccReleaseSource *source,
+                                   const YudiIccRuntime *runtime,
+                                   const YudiRscRegistrySnapshot *writers,
+                                   uint64_t *out_epoch)
+{
+    const IrsSlot *slot = irs_slot(source);
+    IrsOwnerTuple tuple;
+    int rc;
+
+    if (!out_epoch) return YUDI_IRS_ERR_INPUT;
+    *out_epoch = 0;
+    if (!slot || !runtime || !writers) return YUDI_IRS_ERR_INPUT;
+    if (!slot->plan_installed || !slot->owner_seen)
+        return YUDI_IRS_ERR_STATE;
+    if (!slot->owner_epoch) return YUDI_IRS_ERR_GENERATION;
+    rc = irs_owner_tuple_build(slot, runtime, writers, &tuple);
+    if (rc != YUDI_IRS_OK) return rc;
+    if (!irs_same(&slot->owner_tuple, &tuple, sizeof(tuple)))
+        return YUDI_IRS_ERR_GENERATION;
+    *out_epoch = slot->owner_epoch;
+    return YUDI_IRS_OK;
+}
+
 static void arrived_binding(const IrsSlot *slot,
                             const YudiIccRuntime *runtime,
                             const YudiRscRegistrySnapshot *writers,
@@ -835,6 +970,7 @@ static void arrived_binding(const IrsSlot *slot,
     irs_copy(b->cmd_db_hash, slot->cmd_db_hash, sizeof(b->cmd_db_hash));
     b->lease_id = runtime->lease_id;
     b->owner_id = runtime->owner_id;
+    b->owner_epoch = slot->owner_epoch;
     b->tcs = slot->tcs;
     b->domain = slot->domain;
     b->drv = slot->drv;
@@ -953,7 +1089,7 @@ int yudi_irs_execute(YudiIccReleaseSource *source,
 
     if (!slot || !lease_runtime || !writers || !out)
         return YUDI_IRS_ERR_INPUT;
-#if defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS)
+#if defined(YUDI_IRS_TEST_SEAM_BUILD)
     /* Any real execute clears the constructed marker before any other check. */
     slot->test_constructed = 0;
 #endif
@@ -968,6 +1104,14 @@ int yudi_irs_execute(YudiIccReleaseSource *source,
         return YUDI_IRS_ERR_RUNTIME;
     if (!timeout_us || timeout_us > YUDI_IRS_MAX_TIMEOUT_US)
         return YUDI_IRS_ERR_INPUT;
+    {
+        uint64_t owner_epoch = 0;
+        rc = yudi_irs_owner_epoch_produce(source, lease_runtime, writers,
+                                          &owner_epoch);
+        if (rc != YUDI_IRS_OK) return rc;
+        if (!owner_epoch || owner_epoch != slot->owner_epoch)
+            return YUDI_IRS_ERR_GENERATION;
+    }
 
     slot->execute_started = 1;
     ++slot->observation_serial;
@@ -1045,7 +1189,7 @@ int yudi_irs_binding_validate(const YudiIccReleaseSource *source,
 
 #if defined(YUDI_IRS_TRUSTED_PLATFORM)
 
-#if defined(YUDI_IRS_HOST_TEST_READINESS)
+#if defined(YUDI_IRS_TEST_SEAM_BUILD)
 /* 3 = retained-class outcome, 1 = deterministic pre-write, 2 = clean complete.
  * Matches the two no-retain/no-quarantine tuples from Phase 0 v7 §4.1. */
 static int irs_outcome_class(const IrsSlot *slot,
@@ -1149,7 +1293,7 @@ int yudi_irs_revalidate(const YudiIccReleaseSource *source,
         !irs_same(cmd_db_hash, expected->cmd_db_hash, sizeof(cmd_db_hash)))
         return YUDI_IRS_ERR_TOPOLOGY;
 
-#if defined(YUDI_IRS_HOST_TEST_READINESS)
+#if defined(YUDI_IRS_TEST_SEAM_BUILD)
     /* Only a construct-marked retained-class binding in the host test build
      * skips live lease/writer checks; real execute() always cleared the
      * marker and still goes through live checks below. */
@@ -1166,6 +1310,14 @@ int yudi_irs_revalidate(const YudiIccReleaseSource *source,
         binding->drv != runtime->drv ||
         binding->lease_state != (uint32_t)runtime->state)
         return YUDI_IRS_ERR_RUNTIME;
+    {
+        uint64_t owner_epoch = 0;
+        rc = yudi_irs_owner_epoch_recompute(source, runtime, writers,
+                                            &owner_epoch);
+        if (rc != YUDI_IRS_OK) return rc;
+        if (!binding->owner_epoch || binding->owner_epoch != owner_epoch)
+            return YUDI_IRS_ERR_GENERATION;
+    }
     return YUDI_IRS_OK;
 }
 
@@ -1194,7 +1346,8 @@ unsigned yudi_irs_release_ready(const YudiIccReleaseSource *source,
 {
     IrsSlot *slot = irs_slot(source);
     if (!slot || !binding) return 0;
-#if defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS)
+    if (!binding->owner_epoch) return 0;
+#if defined(YUDI_IRS_TEST_SEAM_BUILD)
     /* Test-only readiness seam: authorized seal bit plus binding validation.
      * The gate still applies the full outcome checks at its own step 5. */
     if (!slot->release_authorized) return 0;
@@ -1221,7 +1374,7 @@ unsigned yudi_irs_release_ready(const YudiIccReleaseSource *source,
 #endif
 }
 
-#if defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS)
+#if defined(YUDI_IRS_TEST_SEAM_BUILD)
 
 static unsigned irs_zero_or_equal_u32(uint32_t field, uint32_t expected)
 {
@@ -1302,6 +1455,8 @@ int yudi_irs_test_binding_construct(YudiIccReleaseSource *source,
         return YUDI_IRS_ERR_SEAL;
     if (!irs_zero_or_equal_u64(fields->lease_id, slot->binding.lease_id) ||
         !irs_zero_or_equal_u64(fields->owner_id, slot->binding.owner_id) ||
+        !irs_zero_or_equal_u64(fields->owner_epoch,
+                               slot->binding.owner_epoch) ||
         !irs_zero_or_equal_u32(fields->tcs, slot->binding.tcs) ||
         !irs_zero_or_equal_u32(fields->domain, slot->binding.domain) ||
         !irs_zero_or_equal_u32(fields->drv, slot->binding.drv) ||
@@ -1427,7 +1582,35 @@ int yudi_irs_test_release_reset(YudiIccReleaseSource *source)
     return YUDI_IRS_OK;
 }
 
-#endif /* TRUSTED_PLATFORM && HOST_TEST_READINESS */
+int yudi_irs_test_owner_epoch_seed(YudiIccReleaseSource *source,
+                                   const YudiIccRuntime *runtime,
+                                   const YudiRscRegistrySnapshot *writers,
+                                   uint64_t epoch)
+{
+    IrsSlot *slot = irs_slot(source);
+    IrsOwnerTuple tuple;
+    int rc;
+    if (!slot || !runtime || !writers || !epoch)
+        return YUDI_IRS_ERR_INPUT;
+    rc = irs_owner_tuple_build(slot, runtime, writers, &tuple);
+    if (rc != YUDI_IRS_OK) return rc;
+    slot->owner_seen = 1;
+    slot->owner_epoch = epoch;
+    slot->owner_tuple = tuple;
+    return YUDI_IRS_OK;
+}
+
+int yudi_irs_test_owner_epoch_drift(YudiIccReleaseSource *source,
+                                    uint64_t epoch)
+{
+    IrsSlot *slot = irs_slot(source);
+    if (!slot || !epoch) return YUDI_IRS_ERR_INPUT;
+    if (!slot->owner_seen) return YUDI_IRS_ERR_STATE;
+    slot->owner_epoch = epoch;
+    return YUDI_IRS_OK;
+}
+
+#endif /* YUDI_IRS_TEST_SEAM_BUILD */
 
 int yudi_irs_diagnostics(const YudiIccReleaseSource *source,
                          YudiIccReleaseDiagnostics *out)
@@ -1455,6 +1638,7 @@ int yudi_irs_diagnostics(const YudiIccReleaseSource *source,
     out->topology_revision = slot->topology_revision;
     out->cmd_db_revision = slot->cmd_db_revision;
     out->software_ledger_generation = slot->software_ledger_generation;
+    out->owner_epoch = slot->owner_epoch;
     irs_copy(out->plan_hash, slot->plan_hash, sizeof(out->plan_hash));
     irs_copy(out->topology_hash, slot->topology_hash,
              sizeof(out->topology_hash));
