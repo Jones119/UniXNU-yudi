@@ -7,10 +7,16 @@
 
 typedef enum {
     ARCHIVE_PHASE_IDLE = 0,
-    ARCHIVE_PHASE_STAGE31_RETAINED = 1,
-    ARCHIVE_PHASE_STAGE31_DONE = 2,
-    ARCHIVE_PHASE_STAGE32_RETAINED = 3,
-    ARCHIVE_PHASE_STAGE32_DONE = 4
+    /* Set before the one-time boot-arg callback so a re-entrant entry during
+     * that callback cannot recurse or observe the precondition twice. */
+    ARCHIVE_PHASE_ENTRY_BUSY = 1,
+    ARCHIVE_PHASE_DISABLED = 2,
+    /* Also covers stage31 after platform_prepared until gate/token success. */
+    ARCHIVE_PHASE_STAGE31_RETAINED = 3,
+    ARCHIVE_PHASE_STAGE31_DONE = 4,
+    /* Also covers stage32 after inputs/HFI begins until success. */
+    ARCHIVE_PHASE_STAGE32_RETAINED = 5,
+    ARCHIVE_PHASE_STAGE32_DONE = 6
 } ArchivePhase;
 
 typedef struct {
@@ -72,15 +78,28 @@ static int archive_backend_valid(const YudiGmu31ArchiveBackend *backend)
 }
 
 /* Common fail-closed entry checks. Production has no registered backend and
- * returns UNSUPPORTED before any callback or gate call. */
+ * returns UNSUPPORTED before any callback or gate call. Boot-arg is not
+ * checked here: it is observed only on the first entry attempt. */
 static int archive_common_checks(const YudiGmu31ArchiveBackend **out_backend)
 {
     if (!g_archive_has_backend) return YUDI_GMU31_ARCHIVE_ERR_UNSUPPORTED;
     if (!archive_backend_valid(&g_archive_backend))
         return YUDI_GMU31_ARCHIVE_ERR_BACKEND;
-    if (g_archive_backend.boot_arg_enabled(g_archive_backend.cookie) != 1)
-        return YUDI_GMU31_ARCHIVE_ERR_DISABLED;
     if (out_backend) *out_backend = &g_archive_backend;
+    return YUDI_GMU31_ARCHIVE_OK;
+}
+
+/* One-time boot-arg observation. Caller is in ARCHIVE_PHASE_IDLE; phase is
+ * moved to ENTRY_BUSY before the callback so re-entry fails closed. Disabled
+ * is cached as a terminal phase and never probes the backend again. */
+static int archive_first_entry_boot_arg(
+    const YudiGmu31ArchiveBackend *backend)
+{
+    g_archive_state.phase = ARCHIVE_PHASE_ENTRY_BUSY;
+    if (backend->boot_arg_enabled(backend->cookie) != 1) {
+        g_archive_state.phase = ARCHIVE_PHASE_DISABLED;
+        return YUDI_GMU31_ARCHIVE_ERR_DISABLED;
+    }
     return YUDI_GMU31_ARCHIVE_OK;
 }
 
@@ -129,20 +148,23 @@ YUDI_GMU31_ARCHIVE_ABI int yudi_gmu31_xnu_stage31(void)
     rc = archive_common_checks(&backend);
     if (rc != YUDI_GMU31_ARCHIVE_OK) return rc;
 
-    if (g_archive_state.phase == ARCHIVE_PHASE_STAGE31_DONE ||
-        g_archive_state.phase == ARCHIVE_PHASE_STAGE32_DONE)
-        return YUDI_GMU31_ARCHIVE_ERR_REPEAT;
-    if (g_archive_state.phase != ARCHIVE_PHASE_IDLE)
-        return YUDI_GMU31_ARCHIVE_ERR_RETAINED;
-
-    if (backend->platform_prepared(backend->cookie) != 1) {
+    if (g_archive_state.phase == ARCHIVE_PHASE_IDLE) {
+        rc = archive_first_entry_boot_arg(backend);
+        if (rc != YUDI_GMU31_ARCHIVE_OK) return rc;
         g_archive_state.phase = ARCHIVE_PHASE_STAGE31_RETAINED;
-        return YUDI_GMU31_ARCHIVE_ERR_NOT_PREPARED;
+    } else if (g_archive_state.phase == ARCHIVE_PHASE_DISABLED) {
+        return YUDI_GMU31_ARCHIVE_ERR_DISABLED;
+    } else if (g_archive_state.phase == ARCHIVE_PHASE_STAGE31_DONE ||
+               g_archive_state.phase == ARCHIVE_PHASE_STAGE32_DONE) {
+        return YUDI_GMU31_ARCHIVE_ERR_REPEAT;
+    } else {
+        return YUDI_GMU31_ARCHIVE_ERR_RETAINED;
     }
 
-    /* Retain before the first callback/gate call: any failure below or any
-     * re-entrant call is terminal and can never be retried. */
-    g_archive_state.phase = ARCHIVE_PHASE_STAGE31_RETAINED;
+    /* Already retained before platform_prepared: a re-entrant call from that
+     * callback returns RETAINED and cannot call boot-arg/prepared/gate twice. */
+    if (backend->platform_prepared(backend->cookie) != 1)
+        return YUDI_GMU31_ARCHIVE_ERR_NOT_PREPARED;
 
     if (backend->stage31_request(backend->cookie, &request) != 0 || !request)
         return YUDI_GMU31_ARCHIVE_ERR_BACKEND;
@@ -200,23 +222,22 @@ YUDI_GMU31_ARCHIVE_ABI int yudi_gmu31_xnu_stage32(void)
     rc = archive_common_checks(&backend);
     if (rc != YUDI_GMU31_ARCHIVE_OK) return rc;
 
-    if (g_archive_state.phase == ARCHIVE_PHASE_STAGE32_DONE)
-        return YUDI_GMU31_ARCHIVE_ERR_REPEAT;
-    if (g_archive_state.phase == ARCHIVE_PHASE_STAGE31_RETAINED ||
-        g_archive_state.phase == ARCHIVE_PHASE_STAGE32_RETAINED)
-        return YUDI_GMU31_ARCHIVE_ERR_RETAINED;
     if (g_archive_state.phase == ARCHIVE_PHASE_IDLE) {
+        rc = archive_first_entry_boot_arg(backend);
+        if (rc != YUDI_GMU31_ARCHIVE_OK) return rc;
         /* stage32 before successful stage31 is a retained order violation. */
         g_archive_state.phase = ARCHIVE_PHASE_STAGE32_RETAINED;
         return YUDI_GMU31_ARCHIVE_ERR_ORDER;
     }
+    if (g_archive_state.phase == ARCHIVE_PHASE_DISABLED)
+        return YUDI_GMU31_ARCHIVE_ERR_DISABLED;
+    if (g_archive_state.phase == ARCHIVE_PHASE_STAGE32_DONE)
+        return YUDI_GMU31_ARCHIVE_ERR_REPEAT;
     if (g_archive_state.phase != ARCHIVE_PHASE_STAGE31_DONE)
         return YUDI_GMU31_ARCHIVE_ERR_RETAINED;
 
-    if (backend->platform_prepared(backend->cookie) != 1) {
-        g_archive_state.phase = ARCHIVE_PHASE_STAGE32_RETAINED;
-        return YUDI_GMU31_ARCHIVE_ERR_NOT_PREPARED;
-    }
+    /* Retain before inputs/HFI begin; stage32 reuses the stage31 prepared
+     * result and never calls boot-arg or platform_prepared again. */
     g_archive_state.phase = ARCHIVE_PHASE_STAGE32_RETAINED;
 
     archive_zero(&input, sizeof(input));

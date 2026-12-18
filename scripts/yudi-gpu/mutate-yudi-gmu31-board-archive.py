@@ -36,41 +36,48 @@ MUTATIONS = [
     (
         "M01",
         "accept non-exact boot-arg value",
-        "    if (g_archive_backend.boot_arg_enabled(g_archive_backend.cookie) != 1)\n"
-        "        return YUDI_GMU31_ARCHIVE_ERR_DISABLED;\n",
-        "    if (g_archive_backend.boot_arg_enabled(g_archive_backend.cookie) == 0)\n"
-        "        return YUDI_GMU31_ARCHIVE_ERR_DISABLED;\n",
+        "    if (backend->boot_arg_enabled(backend->cookie) != 1) {\n"
+        "        g_archive_state.phase = ARCHIVE_PHASE_DISABLED;\n"
+        "        return YUDI_GMU31_ARCHIVE_ERR_DISABLED;\n"
+        "    }\n",
+        "    if (backend->boot_arg_enabled(backend->cookie) == 0) {\n"
+        "        g_archive_state.phase = ARCHIVE_PHASE_DISABLED;\n"
+        "        return YUDI_GMU31_ARCHIVE_ERR_DISABLED;\n"
+        "    }\n",
     ),
     (
         "M02",
         "skip boot-arg entry refusal",
-        "    if (g_archive_backend.boot_arg_enabled(g_archive_backend.cookie) != 1)\n"
-        "        return YUDI_GMU31_ARCHIVE_ERR_DISABLED;\n",
-        "",
+        "    if (backend->boot_arg_enabled(backend->cookie) != 1) {\n"
+        "        g_archive_state.phase = ARCHIVE_PHASE_DISABLED;\n"
+        "        return YUDI_GMU31_ARCHIVE_ERR_DISABLED;\n"
+        "    }\n",
+        "    (void)backend;\n",
     ),
     (
         "M03",
         "skip stage31 prepared check",
-        "    if (backend->platform_prepared(backend->cookie) != 1) {\n"
-        "        g_archive_state.phase = ARCHIVE_PHASE_STAGE31_RETAINED;\n"
-        "        return YUDI_GMU31_ARCHIVE_ERR_NOT_PREPARED;\n"
-        "    }\n",
+        "    if (backend->platform_prepared(backend->cookie) != 1)\n"
+        "        return YUDI_GMU31_ARCHIVE_ERR_NOT_PREPARED;\n",
         "",
     ),
     (
         "M04",
         "do not retain failed stage31 attempt",
-        "    /* Retain before the first callback/gate call: any failure below or any\n"
-        "     * re-entrant call is terminal and can never be retried. */\n"
-        "    g_archive_state.phase = ARCHIVE_PHASE_STAGE31_RETAINED;\n",
-        "    g_archive_state.phase = ARCHIVE_PHASE_IDLE;\n",
+        "        g_archive_state.phase = ARCHIVE_PHASE_STAGE31_RETAINED;\n"
+        "    } else if (g_archive_state.phase == ARCHIVE_PHASE_DISABLED) {\n",
+        "        g_archive_state.phase = ARCHIVE_PHASE_IDLE;\n"
+        "    } else if (g_archive_state.phase == ARCHIVE_PHASE_DISABLED) {\n",
     ),
     (
         "M05",
         "allow retry after retained stage31",
-        "    if (g_archive_state.phase != ARCHIVE_PHASE_IDLE)\n"
-        "        return YUDI_GMU31_ARCHIVE_ERR_RETAINED;\n",
-        "",
+        "    } else {\n"
+        "        return YUDI_GMU31_ARCHIVE_ERR_RETAINED;\n"
+        "    }\n",
+        "    } else {\n"
+        "        g_archive_state.phase = ARCHIVE_PHASE_STAGE31_RETAINED;\n"
+        "    }\n",
     ),
     (
         "M06",
@@ -99,11 +106,17 @@ MUTATIONS = [
         "M09",
         "skip stage32 order check",
         "    if (g_archive_state.phase == ARCHIVE_PHASE_IDLE) {\n"
+        "        rc = archive_first_entry_boot_arg(backend);\n"
+        "        if (rc != YUDI_GMU31_ARCHIVE_OK) return rc;\n"
         "        /* stage32 before successful stage31 is a retained order violation. */\n"
         "        g_archive_state.phase = ARCHIVE_PHASE_STAGE32_RETAINED;\n"
         "        return YUDI_GMU31_ARCHIVE_ERR_ORDER;\n"
         "    }\n",
-        "",
+        "    if (g_archive_state.phase == ARCHIVE_PHASE_IDLE) {\n"
+        "        rc = archive_first_entry_boot_arg(backend);\n"
+        "        if (rc != YUDI_GMU31_ARCHIVE_OK) return rc;\n"
+        "        g_archive_state.phase = ARCHIVE_PHASE_STAGE32_RETAINED;\n"
+        "    }\n",
     ),
     (
         "M10",
@@ -152,12 +165,15 @@ MUTATIONS = [
     ),
     (
         "M15",
-        "skip stage32 prepared check",
-        "    if (backend->platform_prepared(backend->cookie) != 1) {\n"
-        "        g_archive_state.phase = ARCHIVE_PHASE_STAGE32_RETAINED;\n"
+        "repeat platform_prepared on stage32",
+        "    g_archive_state.phase = ARCHIVE_PHASE_STAGE32_RETAINED;\n"
+        "\n"
+        "    archive_zero(&input, sizeof(input));\n",
+        "    if (backend->platform_prepared(backend->cookie) != 1)\n"
         "        return YUDI_GMU31_ARCHIVE_ERR_NOT_PREPARED;\n"
-        "    }\n",
-        "",
+        "    g_archive_state.phase = ARCHIVE_PHASE_STAGE32_RETAINED;\n"
+        "\n"
+        "    archive_zero(&input, sizeof(input));\n",
     ),
     (
         "M16",
@@ -172,6 +188,39 @@ MUTATIONS = [
         "treat missing backend as success",
         "    if (!g_archive_has_backend) return YUDI_GMU31_ARCHIVE_ERR_UNSUPPORTED;\n",
         "    if (!g_archive_has_backend) return YUDI_GMU31_ARCHIVE_OK;\n",
+    ),
+    (
+        "N01",
+        "skip stage32 input version check",
+        "    if (input.struct_version != YUDI_GMU31_ARCHIVE_INPUT_VERSION ||\n"
+        "        input.struct_size != (uint32_t)sizeof(input))\n"
+        "        return YUDI_GMU31_ARCHIVE_ERR_BACKEND;\n",
+        "    if (input.struct_size != (uint32_t)sizeof(input))\n"
+        "        return YUDI_GMU31_ARCHIVE_ERR_BACKEND;\n",
+    ),
+    (
+        "N02",
+        "skip stage31 null request check",
+        "    if (backend->stage31_request(backend->cookie, &request) != 0 || !request)\n"
+        "        return YUDI_GMU31_ARCHIVE_ERR_BACKEND;\n",
+        "    if (backend->stage31_request(backend->cookie, &request) != 0)\n"
+        "        return YUDI_GMU31_ARCHIVE_ERR_BACKEND;\n",
+    ),
+    (
+        "N03",
+        "skip ticket_check outcome mapping",
+        "    rc = ops->ticket_check(&ticket, request, &result);\n"
+        "    if (rc != YUDI_GMU31_GATE_OK) return archive_map_gate_error(rc);\n",
+        "    rc = ops->ticket_check(&ticket, request, &result);\n"
+        "    (void)rc;\n",
+    ),
+    (
+        "N04",
+        "skip start_checked outcome mapping",
+        "    rc = ops->start_checked(&ticket, request, &result);\n"
+        "    if (rc != YUDI_GMU31_GATE_OK) return archive_map_gate_error(rc);\n",
+        "    rc = ops->start_checked(&ticket, request, &result);\n"
+        "    (void)rc;\n",
     ),
 ]
 
@@ -204,7 +253,7 @@ def main() -> int:
                 "-Wall",
                 "-Wextra",
                 "-Werror",
-                "-fsanitize=address,undefined",
+                "-fsanitize=undefined",
                 "-fno-sanitize-recover=all",
                 "-fno-omit-frame-pointer",
                 "-DYUDI_IRS_TRUSTED_PLATFORM",

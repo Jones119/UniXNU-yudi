@@ -86,16 +86,19 @@ typedef struct {
     unsigned ack_dwords;
 } YudiGmu31ArchiveStage32Input;
 
-/* Board-provided platform backend. Every callback is mandatory. The adapter
- * calls them in this order for stage31: boot_arg_enabled, platform_prepared,
- * stage31_request. Stage32 additionally requires stage32_inputs. */
+/* Board-provided platform backend. Every callback is mandatory. Per boot the
+ * adapter calls boot_arg_enabled at most once (first entry attempt, cached
+ * disabled state) and platform_prepared at most once (first stage31 entry
+ * only). stage32 requires successful stage31 and never repeats either probe.
+ * Stage31 then calls stage31_request; stage32 calls stage32_inputs. */
 typedef struct {
     uint32_t struct_version;
     uint32_t struct_size;
     void *cookie;
     /* Must return exactly 1 only when boot-arg yudi-gmu31-xnu=1 was parsed. */
     int (*boot_arg_enabled)(void *cookie);
-    /* Must return exactly 1 only after real platform prerequisites are ready. */
+    /* Must return exactly 1 only after real platform prerequisites are ready;
+     * called exactly once before the first stage31 gate attempt. */
     int (*platform_prepared)(void *cookie);
     /* Returns 0 with a platform-owned gate request pointer on success. */
     int (*stage31_request)(void *cookie,

@@ -1,17 +1,74 @@
 #!/bin/bash
 # Host-only checks for the stage31/stage32 board archive entry contract.
 # Never touches a device, kernel image, archive or board config.
+# Exit codes: 0 = required host checks passed (NOT_RUN lines are explicit);
+#             1 = a check failed; 77 = required toolchain/runtime NOT_RUN.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 OUT=${YUDI_GPU_BUILD:-$ROOT/build/yudi-gpu-host}/board-archive
 CC_CMD=${CC:-clang}
 read -r -a CC_ARR <<< "$CC_CMD"
+NOT_RUN_EXIT=77
 mkdir -p "$OUT"
 
+if ! command -v "${CC_ARR[0]}" >/dev/null 2>&1; then
+  echo "NOT_RUN: C compiler not found: ${CC_ARR[0]}" >&2
+  exit "$NOT_RUN_EXIT"
+fi
+
+# Detect sanitizer capabilities instead of assuming -fsanitize=address works.
+cat > "$OUT/san-probe.c" <<'EOF'
+#include <stdlib.h>
+int main(void)
+{
+    int x = 2147483647;
+    x += 1;
+    char *p = malloc(4);
+    if (!p) return 0;
+    p[4] = 1;
+    free(p);
+    return x == 0 ? 0 : 0;
+}
+EOF
+if ! "${CC_ARR[@]}" -std=c11 -fsanitize=undefined -fno-sanitize-recover=all \
+    "$OUT/san-probe.c" -o "$OUT/san-probe-ubsan" >/dev/null 2>&1; then
+  echo "NOT_RUN: UBSan runtime unavailable" >&2
+  exit "$NOT_RUN_EXIT"
+fi
+set +e
+ubsan_rc=$(bash -c '"$1" >/dev/null 2>&1; printf "%s" "$?"' \
+  _ "$OUT/san-probe-ubsan" 2>/dev/null)
+set -e
+if [ "$ubsan_rc" -eq 0 ]; then
+  echo "NOT_RUN: UBSan instrumentation not enforced" >&2
+  exit "$NOT_RUN_EXIT"
+fi
+
+ASAN_AVAILABLE=0
+if "${CC_ARR[@]}" -std=c11 -fsanitize=address -fno-sanitize-recover=all \
+    "$OUT/san-probe.c" -o "$OUT/san-probe-asan" >/dev/null 2>&1; then
+  set +e
+  asan_rc=$(bash -c '"$1" >/dev/null 2>&1; printf "%s" "$?"' \
+    _ "$OUT/san-probe-asan" 2>/dev/null)
+  set -e
+  if [ "$asan_rc" -ne 0 ]; then
+    ASAN_AVAILABLE=1
+  fi
+fi
+if [ "$ASAN_AVAILABLE" -eq 1 ]; then
+  SAN_FLAGS=(-fsanitize=address,undefined -fno-sanitize-recover=all
+             -fno-omit-frame-pointer)
+  echo "SANITIZER: ASan+UBSan enforced"
+else
+  SAN_FLAGS=(-fsanitize=undefined -fno-sanitize-recover=all
+             -fno-omit-frame-pointer)
+  echo "NOT_RUN: ASan (compiler does not link/enforce -fsanitize=address)"
+  echo "SANITIZER: UBSan only"
+fi
+
 COMMON=(-std=c11 -Wall -Wextra -Werror
-        -fsanitize=address,undefined -fno-sanitize-recover=all
-        -fno-omit-frame-pointer
+        "${SAN_FLAGS[@]}"
         -DYUDI_IRS_TRUSTED_PLATFORM -DYUDI_IRS_HOST_TEST_READINESS
         -DYUDI_GMU31_ARCHIVE_HOST_TEST
         -I "$HERE" -I "$ROOT/scripts")
@@ -46,13 +103,12 @@ PROD_SOURCES=("$HERE/test_yudi_gmu31_board_archive_production.c"
               "$HERE/yudi_hfi_contract.c"
               "$HERE/yudi_hfi.c")
 "${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror \
-  -fsanitize=address,undefined -fno-sanitize-recover=all \
-  -fno-omit-frame-pointer -DYUDI_IRS_TRUSTED_PLATFORM \
+  "${SAN_FLAGS[@]}" -DYUDI_IRS_TRUSTED_PLATFORM \
   -I "$HERE" -I "$ROOT/scripts" "${PROD_SOURCES[@]}" \
   -o "$OUT/test-yudi-gmu31-board-archive-production"
 "$OUT/test-yudi-gmu31-board-archive-production"
 
-# Verify production object symbols and weak resolution.
+# Verify production object symbols, format-specific, and weak resolution.
 "${CC_ARR[@]}" -std=c11 -O2 -Wall -Wextra -Werror \
   -I "$HERE" -I "$ROOT/scripts" \
   -c "$HERE/yudi_gmu31_board_archive.c" \
@@ -112,11 +168,88 @@ for s in symbols:
         print(f"host test symbol leaked into production object: {s['name']}",
               file=sys.stderr)
         sys.exit(1)
-print("production symbol gate: PASS (2 global FUNC symbols, default visibility, no test seam)")
+print("production ELF symbol gate: PASS (2 global FUNC symbols, default visibility, no test seam)")
 PY
 }
 
-check_elf_symbols "$OUT/yudi_gmu31_board_archive_prod_host.o"
+check_macho_symbols() {
+  local obj=$1
+  local -a tool
+  if command -v llvm-nm >/dev/null 2>&1; then
+    tool=(llvm-nm)
+  elif command -v xcrun >/dev/null 2>&1 && \
+       xcrun --find llvm-nm >/dev/null 2>&1; then
+    tool=(xcrun llvm-nm)
+  elif [ "$(uname -s)" = "Darwin" ] && command -v nm >/dev/null 2>&1; then
+    tool=(nm)
+  else
+    echo "NOT_RUN: Mach-O symbol check ($obj): llvm-nm/xcrun/nm unavailable" >&2
+    return "$NOT_RUN_EXIT"
+  fi
+  local out
+  if ! out=$("${tool[@]}" -g "$obj" 2>&1); then
+    echo "Mach-O symbol check failed for $obj:" >&2
+    echo "$out" >&2
+    return 1
+  fi
+  python3 - "$obj" <<PY
+import sys
+obj = sys.argv[1]
+text = """$out"""
+entries = {"_yudi_gmu31_xnu_stage31", "_yudi_gmu31_xnu_stage32"}
+defined = set()
+undefined = set()
+for line in text.splitlines():
+    parts = line.split()
+    if len(parts) < 2:
+        continue
+    if parts[-2] == "U" or parts[-1] == "U":
+        undefined.add(parts[-1] if parts[-1] != "U" else parts[-2])
+        continue
+    if "yudi_gmu31_archive_test_" in line:
+        print(f"host test symbol leaked into production object: {line}", file=sys.stderr)
+        sys.exit(1)
+    if len(parts) >= 3 and (parts[-2] in ("T", "t", "D", "d", "S", "s", "B", "b")):
+        if "_yudi_gmu31_xnu_stage" in parts[-1]:
+            defined.add(parts[-1])
+    elif len(parts) >= 3 and parts[1] in ("T", "t", "D", "d", "S", "s", "B", "b"):
+        if "_yudi_gmu31_xnu_stage" in parts[2]:
+            defined.add(parts[2])
+if defined != entries:
+    print(f"unexpected production Mach-O symbol set for {obj}: {sorted(defined)}",
+          file=sys.stderr)
+    sys.exit(1)
+if any("yudi_gmu31_xnu_stage" in u for u in undefined):
+    print(f"unresolved ABI symbol in production object: {sorted(undefined)}",
+          file=sys.stderr)
+    sys.exit(1)
+print("production Mach-O symbol gate: PASS (2 defined ABI symbols, no test seam)")
+PY
+}
+
+check_object_symbols() {
+  local obj=$1
+  local fmt
+  fmt=$(python3 - "$obj" <<'PY'
+import sys
+b = open(sys.argv[1], "rb").read(4)
+if b[:4] == b"\x7fELF":
+    print("elf")
+elif b in (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf",
+           b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"):
+    print("macho")
+else:
+    print("unknown")
+PY
+)
+  case "$fmt" in
+    elf) check_elf_symbols "$obj" ;;
+    macho) check_macho_symbols "$obj" ;;
+    *) echo "symbol check: unsupported object format for $obj" >&2; return 1 ;;
+  esac
+}
+
+check_object_symbols "$OUT/yudi_gmu31_board_archive_prod_host.o"
 
 # Weak-resolution fixture matching XNU weak_import behavior: absent resolves
 # NULL; linked production object resolves strongly and fails closed.
@@ -155,26 +288,38 @@ fi
 "$OUT/weak-probe-present"
 echo "weak-resolution gate: PASS (absent NULL, present strong fail-closed)"
 
+ARM64_STATUS="NOT_RUN (disabled)"
 if [ "${YUDI_ARCHIVE_ARM64:-1}" = 1 ]; then
   CROSS_CC_CMD=${CROSS_CC:-$CC_CMD}
   read -r -a CROSS_ARR <<< "$CROSS_CC_CMD"
-  CROSS_TARGET=${CROSS_TARGET:-arm64-apple-ios17.0}
-  if command -v "${CROSS_ARR[0]}" >/dev/null 2>&1; then
-    mkdir -p "$OUT/arm64"
-    if "${CROSS_ARR[@]}" -target "$CROSS_TARGET" -std=c11 -O2 \
-        -Wall -Wextra -Werror -ffreestanding -Wno-incompatible-sysroot \
-        -I "$HERE" -I "$ROOT/scripts" \
-        -c "$HERE/yudi_gmu31_board_archive.c" \
-        -o "$OUT/arm64/yudi_gmu31_board_archive.o"; then
-      check_elf_symbols "$OUT/arm64/yudi_gmu31_board_archive.o"
+  if [ -z "${CROSS_TARGET:-}" ]; then
+    if [ "$(basename "${CROSS_ARR[0]}")" = "zig" ]; then
+      CROSS_TARGET=aarch64-freestanding
+    elif [ "$(uname -s)" = "Darwin" ]; then
+      CROSS_TARGET=arm64-apple-ios17.0
     else
-      echo "NOT_RUN: arm64 object check on $CROSS_TARGET failed" >&2
-      exit 1
+      CROSS_TARGET=aarch64-linux-gnu
     fi
-  else
-    echo "NOT_RUN: arm64 object check (no cross compiler)" >&2
+  fi
+  if ! command -v "${CROSS_ARR[0]}" >/dev/null 2>&1; then
+    echo "NOT_RUN: arm64 object check (cross compiler not found: ${CROSS_ARR[0]})" >&2
+    exit "$NOT_RUN_EXIT"
+  fi
+  mkdir -p "$OUT/arm64"
+  if ! "${CROSS_ARR[@]}" -target "$CROSS_TARGET" -std=c11 -O2 \
+      -Wall -Wextra -Werror -ffreestanding -Wno-incompatible-sysroot \
+      -I "$HERE" -I "$ROOT/scripts" \
+      -c "$HERE/yudi_gmu31_board_archive.c" \
+      -o "$OUT/arm64/yudi_gmu31_board_archive.o"; then
+    echo "FAIL: arm64 object compile failed (target=$CROSS_TARGET)" >&2
     exit 1
   fi
+  check_object_symbols "$OUT/arm64/yudi_gmu31_board_archive.o"
+  ARM64_STATUS="PASS ($CROSS_TARGET)"
 fi
 
-echo "PASS: board archive contract suite"
+if [ "$ASAN_AVAILABLE" -eq 1 ]; then
+  echo "PASS: board archive host suite (ASan+UBSan; arm64: $ARM64_STATUS)"
+else
+  echo "PASS: board archive host suite (UBSan); NOT_RUN: ASan runtime unavailable; arm64: $ARM64_STATUS"
+fi
