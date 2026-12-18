@@ -176,8 +176,8 @@ int yudi_gmu31_start_checked(YudiGmu31ReleaseTicket *ticket,
 #if defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS)
 /* Host-test-only seam: inject decision-core inputs (prepared, cm3_reset,
  * device_poisoned) so tests cover DO_NOT_CALL and CALL outcomes. Production
- * objects do not compile these symbols, and the Phase B owner_epoch gate
- * remains fail-closed in every build. */
+ * objects do not compile these symbols; the owner_epoch producer and
+ * release_ready/backend fail-closed gates still apply in every build. */
 void yudi_gmu31_test_decision_set(unsigned prepared, uint32_t cm3_reset,
                                   unsigned device_poisoned);
 void yudi_gmu31_test_decision_reset(void);

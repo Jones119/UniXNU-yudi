@@ -161,6 +161,31 @@ GATE_SRCS=(test_yudi_gmu31_gate.c yudi_icc_release_source.c yudi_icc_lease.c
   -o "$OUT/test-yudi-gmu31-gate-o2"
 "$OUT/test-yudi-gmu31-gate-o2"
 
+# Phase C: owner_epoch producer from private runtime/lease/writer state, sealed
+# binding persistence, recompute/replay/wrap/retained negatives.
+OWNER_SRCS=(test_yudi_icc_owner_epoch.c yudi_icc_release_source.c
+            yudi_icc_lease.c)
+"$CC" "${GATE_CFLAGS[@]}" "${OWNER_SRCS[@]}" \
+  -o "$OUT/test-yudi-icc-owner-epoch-san"
+"$OUT/test-yudi-icc-owner-epoch-san"
+"$CC" "${GATE_CFLAGS[@]}" -O2 "${OWNER_SRCS[@]}" \
+  -o "$OUT/test-yudi-icc-owner-epoch-o2"
+"$OUT/test-yudi-icc-owner-epoch-o2"
+
+# Phase C production path (no readiness seam): release_ready stays 0, real
+# RPMH attach stays unsupported, no stage31 call.
+PROD_SRCS=(test_yudi_phasec_production.c yudi_icc_release_source.c
+           yudi_icc_lease.c yudi_gmu31_gate.c yudi_gmu31_xnu.c
+           yudi_gmu_evidence_source.c yudi_gmu_log31.c
+           yudi_rpmh_adapter.c yudi_rpmh_transport.c yudi_cmd_db.c)
+"$CC" "${CFLAGS[@]}" "${PROD_SRCS[@]}" \
+  -o "$OUT/test-yudi-phasec-production-san"
+"$OUT/test-yudi-phasec-production-san"
+"$CC" -std=c11 -O2 -Wall -Wextra -Werror -DYUDI_IRS_TRUSTED_PLATFORM \
+  -I "$HERE" -I "$ROOT/scripts" "${PROD_SRCS[@]}" \
+  -o "$OUT/test-yudi-phasec-production-o2"
+"$OUT/test-yudi-phasec-production-o2"
+
 if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
   CROSS_CC=${CROSS_CC:-clang}
   TARGET=${CROSS_TARGET:-arm64-apple-ios17.0}

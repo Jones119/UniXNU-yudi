@@ -1068,32 +1068,38 @@ static void test_gate_clean_owner_epoch_and_ticket(void)
     local_setup(&lf, NULL);
     req = make_request(&fx, &lf, &out);
 
-    /* clean receipt passes steps 2-5 and local checks; test-only decision path
-     * uses defaults (CALL), then §3.1 owner_epoch fails closed before any
-     * CM3 write. */
+    /* Phase C: clean receipt passes steps 2-5 and local checks; the real
+     * 64-bit owner_epoch producer matches the sealed binding, so host-test
+     * prepare now reaches CHECKED without touching CM3. Production build still
+     * fails closed at release_ready (covered by production probes). */
     yudi_gmu31_test_decision_reset();
     memset(&ticket, 0, sizeof(ticket));
     assert(yudi_gmu31_ticket_prepare(&req, &ticket, &res) ==
-           YUDI_GMU31_GATE_ERR_MAPPING);
-    assert(res.release_reason == YUDI_GMU_BLOCK_WRITERS);
-    assert(res.cm3_release_attempted == 0u && res.release_blocked == 1u);
+           YUDI_GMU31_GATE_OK);
+    assert(res.release_reason == YUDI_GMU_BLOCK_NONE);
+    assert(res.cm3_release_attempted == 0u && res.release_blocked == 0u);
     assert(ticket.magic == YUDI_GMU31_TICKET_MAGIC);
     assert(ticket.version == YUDI_GMU31_TICKET_VERSION);
-    assert(ticket.state == YUDI_GMU31_TICKET_FAILED_PRE_WRITE);
+    assert(ticket.state == YUDI_GMU31_TICKET_CHECKED);
     assert(g_start_stage31_calls == 0u);
 
-    /* Failed ticket is not reusable; state remains unchanged. */
+    /* A prepared ticket is not reusable by prepare. */
     assert(yudi_gmu31_ticket_prepare(&req, &ticket, &res) ==
            YUDI_GMU31_GATE_ERR_TICKET);
-    assert(ticket.state == YUDI_GMU31_TICKET_FAILED_PRE_WRITE);
+    assert(ticket.state == YUDI_GMU31_TICKET_CHECKED);
     assert(res.cm3_release_attempted == 0u);
-    assert(yudi_gmu31_ticket_check(&ticket, &req, &res) ==
-           YUDI_GMU31_GATE_ERR_TICKET);
-    assert(ticket.state == YUDI_GMU31_TICKET_FAILED_PRE_WRITE);
-    assert(yudi_gmu31_start_checked(&ticket, &req, &res) ==
-           YUDI_GMU31_GATE_ERR_TICKET);
+    assert(g_start_stage31_calls == 0u);
+
+    /* Private epoch drift after sealing invalidates recompute and the gate. */
+    assert(yudi_irs_test_owner_epoch_drift(&fx.source, 2u) == YUDI_IRS_OK);
+    memset(&ticket, 0, sizeof(ticket));
+    assert(yudi_gmu31_ticket_prepare(&req, &ticket, &res) ==
+           YUDI_GMU31_GATE_ERR_MAPPING);
+    assert(res.release_reason == YUDI_GMU_BLOCK_GENERATION);
+    assert(res.cm3_release_attempted == 0u && res.release_blocked == 1u);
     assert(ticket.state == YUDI_GMU31_TICKET_FAILED_PRE_WRITE);
     assert(g_start_stage31_calls == 0u);
+    assert(yudi_irs_test_owner_epoch_drift(&fx.source, 1u) == YUDI_IRS_OK);
 
     /* Without test authorization the gate stops at release_ready. */
     assert(yudi_irs_test_release_reset(&fx.source) == YUDI_IRS_OK);
@@ -1102,6 +1108,18 @@ static void test_gate_clean_owner_epoch_and_ticket(void)
            YUDI_GMU31_GATE_ERR_ICC_NOT_READY);
     assert(res.release_reason == YUDI_GMU_BLOCK_TRANSPORT);
     assert(res.cm3_release_attempted == 0u);
+    assert(ticket.state == YUDI_GMU31_TICKET_FAILED_PRE_WRITE);
+
+    /* Failed ticket is not reusable; check/start also refuse it. */
+    assert(yudi_gmu31_ticket_prepare(&req, &ticket, &res) ==
+           YUDI_GMU31_GATE_ERR_TICKET);
+    assert(ticket.state == YUDI_GMU31_TICKET_FAILED_PRE_WRITE);
+    assert(yudi_gmu31_ticket_check(&ticket, &req, &res) ==
+           YUDI_GMU31_GATE_ERR_TICKET);
+    assert(yudi_gmu31_start_checked(&ticket, &req, &res) ==
+           YUDI_GMU31_GATE_ERR_TICKET);
+    assert(ticket.state == YUDI_GMU31_TICKET_FAILED_PRE_WRITE);
+    assert(g_start_stage31_calls == 0u);
 
     /* Input ABI checks on fresh tickets. */
     memset(&ticket, 0, sizeof(ticket));
@@ -1183,10 +1201,69 @@ static void test_gate_decision_core_inputs(void)
     assert(ticket.state == YUDI_GMU31_TICKET_FAILED_PRE_WRITE);
     assert(g_start_stage31_calls == 0u);
 
-    /* All-clean injected inputs let the decision core return CALL; the Phase B
-     * owner_epoch gate still fails closed and start_stage31 stays at 0. */
+    /* All-clean injected inputs let the decision core return CALL and the real
+     * owner_epoch producer satisfies the gate in host-test mode; no start call
+     * is made here, so start_stage31 stays at 0. */
     local_setup(&lf, NULL);
     yudi_gmu31_test_decision_set(1u, 1u, 0u);
+    memset(&ticket, 0, sizeof(ticket));
+    assert(yudi_gmu31_ticket_prepare(&req, &ticket, &res) ==
+           YUDI_GMU31_GATE_OK);
+    assert(res.release_reason == YUDI_GMU_BLOCK_NONE);
+    assert(res.cm3_release_attempted == 0u && res.release_blocked == 0u);
+    assert(ticket.state == YUDI_GMU31_TICKET_CHECKED);
+    assert(g_start_stage31_calls == 0u);
+
+    /* Reset restores defaults: CALL plus valid owner epoch, still no start. */
+    local_setup(&lf, NULL);
+    yudi_gmu31_test_decision_reset();
+    memset(&ticket, 0, sizeof(ticket));
+    assert(yudi_gmu31_ticket_prepare(&req, &ticket, &res) ==
+           YUDI_GMU31_GATE_OK);
+    assert(res.release_reason == YUDI_GMU_BLOCK_NONE);
+    assert(res.cm3_release_attempted == 0u);
+    assert(ticket.state == YUDI_GMU31_TICKET_CHECKED);
+    assert(g_start_stage31_calls == 0u);
+}
+
+static void test_gate_owner_epoch_64bit_and_bypass(void)
+{
+    IccFixture fx;
+    LocalFixture lf;
+    YudiGmu31GateRequest req;
+    YudiGmu31ReleaseTicket ticket;
+    YudiGmuResult res;
+    YudiIccReleaseTransportOps ops;
+    YudiIccReleaseBinding tampered;
+    const uint64_t high_epoch = 0x100000001ull;
+
+    memset(&fx, 0, sizeof(fx));
+    begin_with_provider(&fx.source);
+    make_plan();
+    assert(yudi_irs_install_plan(&fx.source) == YUDI_IRS_OK);
+    assert(yudi_irs_observe_read(&fx.source, 100, 77, 77) == YUDI_IRS_OK);
+    assert(yudi_irs_expected(&fx.source, &fx.expected) == YUDI_IRS_OK);
+    make_writers(&fx);
+    make_runtime(&fx, 0x1234);
+    fake_init(&fx.fake);
+    memset(&ops, 0, sizeof(ops));
+    ops.backend = YUDI_IRS_BACKEND_FAKE_HOST;
+    ops.adapter_id = "host-fake";
+    ops.execute = fake_execute;
+    ops.ctx = &fx.fake;
+    assert(yudi_irs_attach_transport(&fx.source, &ops) == YUDI_IRS_OK);
+    /* Seed a 64-bit epoch before execute: it must persist intact in binding. */
+    assert(yudi_irs_test_owner_epoch_seed(&fx.source, &fx.runtime, &fx.writers,
+                                          high_epoch) == YUDI_IRS_OK);
+    assert(yudi_irs_execute(&fx.source, &fx.runtime, &fx.writers, 5000, 1000,
+                            &fx.binding) == YUDI_IRS_OK);
+    assert(fx.binding.owner_epoch == high_epoch);
+    assert(yudi_irs_test_release_authorize(&fx.source, &fx.binding) ==
+           YUDI_IRS_OK);
+    local_setup(&lf, NULL);
+    req = make_request(&fx, &lf, &fx.binding);
+
+    /* The 32-bit gate field must fail closed rather than truncate the epoch. */
     memset(&ticket, 0, sizeof(ticket));
     assert(yudi_gmu31_ticket_prepare(&req, &ticket, &res) ==
            YUDI_GMU31_GATE_ERR_MAPPING);
@@ -1195,15 +1272,31 @@ static void test_gate_decision_core_inputs(void)
     assert(ticket.state == YUDI_GMU31_TICKET_FAILED_PRE_WRITE);
     assert(g_start_stage31_calls == 0u);
 
-    /* Reset restores defaults: CALL then owner_epoch fail-closed, still 0. */
-    local_setup(&lf, NULL);
-    yudi_gmu31_test_decision_reset();
+    /* Injected/forged epochs break the sealed binding and reject early. */
+    tampered = fx.binding;
+    tampered.owner_epoch = 0u;
+    req.icc_binding = &tampered;
     memset(&ticket, 0, sizeof(ticket));
     assert(yudi_gmu31_ticket_prepare(&req, &ticket, &res) ==
-           YUDI_GMU31_GATE_ERR_MAPPING);
-    assert(res.release_reason == YUDI_GMU_BLOCK_WRITERS);
-    assert(res.cm3_release_attempted == 0u);
-    assert(ticket.state == YUDI_GMU31_TICKET_FAILED_PRE_WRITE);
+           YUDI_GMU31_GATE_ERR_ICC_SEAL);
+    assert(res.release_reason == YUDI_GMU_BLOCK_ABI);
+    tampered.owner_epoch = fx.runtime.lease_id;
+    memset(&ticket, 0, sizeof(ticket));
+    assert(yudi_gmu31_ticket_prepare(&req, &ticket, &res) ==
+           YUDI_GMU31_GATE_ERR_ICC_SEAL);
+    tampered.owner_epoch = high_epoch + 1u;
+    memset(&ticket, 0, sizeof(ticket));
+    assert(yudi_gmu31_ticket_prepare(&req, &ticket, &res) ==
+           YUDI_GMU31_GATE_ERR_ICC_SEAL);
+    req.icc_binding = &fx.binding;
+    assert(g_start_stage31_calls == 0u);
+
+    /* Ownership change after sealing invalidates gate mapping too. */
+    fx.runtime.owner_id = 8u;
+    memset(&ticket, 0, sizeof(ticket));
+    assert(yudi_gmu31_ticket_prepare(&req, &ticket, &res) !=
+           YUDI_GMU31_GATE_OK);
+    assert(res.cm3_release_attempted == 0u && res.release_blocked == 1u);
     assert(g_start_stage31_calls == 0u);
 }
 
@@ -1315,6 +1408,8 @@ int main(void)
                        test_gate_clean_owner_epoch_and_ticket);
     failed += run_test("gate-decision-core-inputs",
                        test_gate_decision_core_inputs);
+    failed += run_test("gate-owner-epoch-64bit-bypass",
+                       test_gate_owner_epoch_64bit_and_bypass);
     failed += run_test("local-digest-bind-sequence",
                        test_local_digest_and_bind_sequence);
     if (failed) {

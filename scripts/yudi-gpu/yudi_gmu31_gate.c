@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
  * Host-only stage31 CM3-pre-write gate implementation (Phase 0 v7 §2/§3/§4).
- * No real MMIO, no RPMh send, no CM3 write on host tests: the low-level call
- * is only reached when all ICC/local checks pass, which cannot happen while
- * the owner_epoch producer is absent (§3.1 fail-closed). No eligibility or
+ * No real MMIO, no RPMh send, no CM3 write on host tests. The low-level call
+ * requires the real 64-bit owner_epoch producer to match the sealed binding;
+ * production still fails closed at release_ready (always 0 without device
+ * authorization) and at the unavailable REAL_RPMH backend. No eligibility or
  * stage gate is changed.
  */
 #include "yudi_gmu31_gate.h"
@@ -735,12 +736,27 @@ typedef struct {
     YudiGmuReleaseEvidence ev;
 } GateDerived;
 
-/* Phase B has no producer for YudiGesLease.owner_epoch; the mapping table
- * requires fail-closed instead of substituting owner_id/lease_id/constants. */
+/* Recompute the real 64-bit owner epoch from private ICC runtime/lease/writer
+ * state and require it to match the sealed binding. No caller-supplied epoch,
+ * owner_id, lease_id or constant can substitute for the producer. */
 static int gate_owner_epoch_available(const YudiGmu31GateRequest *request)
 {
-    (void)request;
-    return 0;
+    uint64_t epoch = 0;
+    int rc;
+    if (!request || !request->icc_source || !request->icc_binding ||
+        !request->icc_runtime || !request->icc_writers)
+        return 0;
+    if (!request->icc_binding->lease_id || !request->icc_binding->owner_id ||
+        !request->icc_binding->tcs || !request->icc_binding->owner_epoch)
+        return 0;
+    rc = yudi_irs_owner_epoch_recompute(request->icc_source,
+                                        request->icc_runtime,
+                                        request->icc_writers, &epoch);
+    if (rc != YUDI_IRS_OK || !epoch) return 0;
+    if (epoch != request->icc_binding->owner_epoch) return 0;
+    /* YudiGesLease.owner_epoch is 32-bit; fail closed rather than truncate. */
+    if (epoch > 0xffffffffull) return 0;
+    return 1;
 }
 
 typedef struct {
@@ -760,9 +776,9 @@ static void gate_decision_defaults(GateDecisionInputs *inputs)
     inputs->device_poisoned = 0u;
 }
 
-/* Phase B production keeps these defaults behind the owner_epoch fail-closed
- * gate; Phase C replaces them with real platform state and adds an
- * owner_epoch producer instead of relaxing this contract. */
+/* Production keeps these fail-closed defaults behind release_ready()/backend
+ * checks; Phase C validates the real owner_epoch producer without relaxing
+ * this contract. */
 static int gate_release_and_decision(const YudiGmu31GateRequest *request,
                                      const GateDerived *derived,
                                      const YudiGmu31LocalBinding *binding,
@@ -1241,16 +1257,17 @@ static int gate_precheck(const YudiGmu31GateRequest *request,
     }
 #endif
 
-    /* §3.1 owner_epoch fail-closed: ICC runtime/binding has no owner_epoch
-     * producer in Phase B; never substitute owner_id/lease_id/constants. */
+    /* §3.1 owner_epoch fail-closed: require the private ICC producer to
+     * recompute the sealed 64-bit epoch from live runtime/lease/writer state;
+     * never substitute owner_id/lease_id/constants. */
     if (!gate_owner_epoch_available(request)) {
         *reason = YUDI_GMU_BLOCK_WRITERS;
         return YUDI_GMU31_GATE_ERR_MAPPING;
     }
 
 #if !(defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS))
-    /* Production path stays behind the fail-closed owner_epoch gate; defaults
-     * are placeholders until Phase C wires real state. */
+    /* Production path stays behind the fail-closed release_ready/backend
+     * checks; defaults remain non-release placeholders. */
     {
         GateDecisionInputs inputs;
         gate_decision_defaults(&inputs);
