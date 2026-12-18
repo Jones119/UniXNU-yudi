@@ -171,7 +171,8 @@ MUTATIONS = [
         "    if (!range_in64(geometry->drv_window_base, geometry->drv_window_size,\n"
         "                    geometry->controller_base, geometry->controller_size))\n"
         "        return 0;\n",
-        "",
+        "    (void)range_in64(geometry->drv_window_base, geometry->drv_window_size,\n"
+        "                    geometry->controller_base, geometry->controller_size);\n",
     ),
     (
         "P04",
@@ -200,6 +201,23 @@ MUTATIONS = [
         PLATFORM,
         "                    node->wait_mask = read_be32(value);\n",
         "                    node->wait_mask = YUDI_STAGE40_RSC_DEFAULT_WAIT_MASK;\n",
+    ),
+    (
+        "P09",
+        "accept oversized command-db window",
+        PLATFORM,
+        "    if (geometry->cmd_db_size > YUDI_STAGE40_MAX_CMD_DB_SIZE)\n"
+        "        return 0;\n",
+        "",
+    ),
+    (
+        "P10",
+        "accept command-db window crossing 32-bit address bound",
+        PLATFORM,
+        "    if ((uint64_t)geometry->cmd_db_base +\n"
+        "            (uint64_t)geometry->cmd_db_size > 0x100000000ull)\n"
+        "        return 0;\n",
+        "",
     ),
     (
         "P08",
@@ -253,6 +271,14 @@ MUTATIONS = [
         MMIO,
         "    if ((offset & 3u) != 0u) return YUDI_STAGE40_ERR_MMIO;\n",
         "",
+    ),
+    (
+        "M06",
+        "zero output before read failure",
+        MMIO,
+        "    if (!mmio || !value) return YUDI_STAGE40_ERR_INPUT;\n",
+        "    if (!mmio || !value) return YUDI_STAGE40_ERR_INPUT;\n"
+        "    *value = 0;\n",
     ),
 ]
 

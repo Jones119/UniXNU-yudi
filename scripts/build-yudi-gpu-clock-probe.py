@@ -243,7 +243,9 @@ def main() -> int:
         'boot_arg': 'yudi-gpuclk=1..26,28,29,30,40; 27 is offline-only; 30 is apps-only unless yudi-icc-display=1; 40=apps-only read-only yudi-icc-census-v1', 'default_boot_argument': False,
         'stage40_board_boot_arg': 'yudi-stage40-census=1',
         'stage40_board_boot_arg_default': False,
-        'stage40_board_read_only_census': True,
+        'stage40_board_candidate': 'read-only census board registration contract (candidate only; S0 adapter pending; not an executable census)',
+        'stage40_board_mmio_binding_read_only': True,
+        'stage40_board_census_executable': False,
         'stage40_board_stage31_stage32_enabled': False,
         'stage40_board_s0_adapter': 'yudi_stage40_census_adapter.c (fail-closed until S0 public header adapted)',
 

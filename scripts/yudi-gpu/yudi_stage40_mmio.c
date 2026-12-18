@@ -85,7 +85,8 @@ int yudi_stage40_mmio_read32(void *ctx, unsigned window, uint32_t offset,
     uint32_t size;
 
     if (!mmio || !value) return YUDI_STAGE40_ERR_INPUT;
-    *value = 0;
+    /* On any failure below, *value is left untouched: a failed/refused read
+     * must never fabricate a zero, stable value or sentinel in the output. */
     if (!mmio->initialized) return YUDI_STAGE40_ERR_STATE;
     if (window >= YUDI_STAGE40_WINDOW_COUNT) return YUDI_STAGE40_ERR_INPUT;
     if ((mmio->open_mask & (1u << window)) == 0u)

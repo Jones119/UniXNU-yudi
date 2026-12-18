@@ -24,17 +24,18 @@
 | 文件 | 作用 |
 | --- | --- |
 | `scripts/yudi-gpu/yudi_stage40_platform.h/.c` | 平台数据 → 几何校验；标准 FDT 解析（RSC/cmd-db，无硬编码地址）；TCS 偏移合法性与越界检查 |
-| `scripts/yudi-gpu/yudi_stage40_mmio.h/.c` | read32-only MMIO 绑定；RSC/command-db 只读窗口映射；读失败不伪造值；写尝试恒返回 `YUDI_STAGE40_ERR_WRITE_BLOCKED` |
+| `scripts/yudi-gpu/yudi_stage40_mmio.h/.c` | read32-only MMIO 绑定；RSC/command-db 只读窗口映射；读失败不修改输出参数（不伪造 0/sentinel）；写尝试恒返回 `YUDI_STAGE40_ERR_WRITE_BLOCKED` |
 | `scripts/yudi-gpu/yudi_stage40_board_archive.h/.c` | board archive 入口、boot-arg 门、单次生命周期、后端注册顺序、失败 retained |
 | `scripts/yudi-gpu/yudi_stage40_census_adapter.h/.c` | S0 census 公开头的唯一适配缝；S0 分支未合入时 fail-closed 返回 UNSUPPORTED 且不做 MMIO |
-| `scripts/yudi-gpu/yudi_stage40_platform_xnu.cpp` | XNU 平台粘合：从 ADT/IOKit 读属性、`IODeviceMemory::withRange` + `kIOMapReadOnly` 映射、向 board archive 提供 backend |
+| `scripts/yudi-gpu/yudi_stage40_platform_xnu.cpp` | XNU 平台粘合：从 ADT/IOKit 读属性、`IODeviceMemory::withRange` + `kIOMapReadOnly` 映射、向 board archive 提供 backend；候选/节点/深度超限 fail-closed |
+| `scripts/yudi-gpu/test-xnu-stubs/include/**` | XNU 平台粘合的最小 stub 头（仅用于对象编译/类型检查，不是真实 XNU 头） |
 | `patches/xnu-ipados18/yudi-stage40-census-wiring.patch` | XNU `bsd_init.c` 独立 opt-in weak 调用补丁（在 stage31/32 补丁之后应用） |
-| `scripts/yudi-gpu/test_yudi_stage40_board_archive.c` | host 用例：boot-arg 关闭/开启、MMIO 读失败、非法 TCS、写拒绝、注册顺序、单次/retained |
-| `scripts/yudi-gpu/test_yudi_stage40_board_archive_production.c` | 生产对象无 backend 时 fail-closed；stage31/32 不可达；`release_ready()==0` |
-| `scripts/yudi-gpu/test_stage40_board_contract.py` | 源码不变式（无硬编码地址/无 write/stage31 隔离）与 XNU 补丁 fixture dry-run |
-| `scripts/yudi-gpu/mutate-yudi-stage40-board-registration.py` | 23 个 board/platform/mmio mutation，全部必须被 host 测试杀死 |
-| `scripts/yudi-gpu/run-stage40-board-tests.sh` | 上述 host、ELF 符号门、weak 解析门、arm64 对象检查的入口 |
-| `scripts/build-yudi-gpu-clock-probe.py` | 将 stage40 源文件加入本地 archive 构建清单并记录新头文件 sha256；仅新增构建输入，不改变既有 stage 语义 |
+| `scripts/yudi-gpu/test_yudi_stage40_board_archive.c` | host 用例：boot-arg 关闭/开启、MMIO 读失败不改输出、非法 TCS/几何上限、写拒绝、注册顺序、单次/retained |
+| `scripts/yudi-gpu/test_yudi_stage40_board_archive_production.c` | 生产对象无 backend 时 fail-closed；stage31/32 不可达；`release_ready()==0`；直接断言 scoped/global/stage31 三个 eligibility 为 0 |
+| `scripts/yudi-gpu/test_stage40_board_contract.py` | 源码不变式（无硬编码地址/无 write/stage31 隔离/构建报告语义/stub 头）与 XNU 补丁 fixture dry-run |
+| `scripts/yudi-gpu/mutate-yudi-stage40-board-registration.py` | 26 个 board/platform/mmio mutation，全部必须被 host 测试杀死 |
+| `scripts/yudi-gpu/run-stage40-board-tests.sh` | 上述 host、XNU stub 编译、ELF/arm64 符号门、weak 解析门、arm64 对象检查的入口 |
+| `scripts/build-yudi-gpu-clock-probe.py` | 将 stage40 源文件加入本地 archive 构建清单并记录新头文件 sha256；构建报告使用候选/绑定语义（`stage40_board_candidate`、`stage40_board_mmio_binding_read_only=True`、`stage40_board_census_executable=False`），不表示已可执行 census |
 
 ## 2. 平台 MMIO 绑定与接口契约
 
@@ -46,13 +47,16 @@
   `bcm_voter` 的 `qcom,tcs-wait`，缺省 wait mask 按 Linux ACTIVE_ONLY=3）与
   `qcom,cmd-db` reserved-memory 窗口；源中没有任何 yudi/diting 地址常量。
 - `yudi_stage40_geometry_from_properties()` / `_validate()`：校验窗口页对齐/范围、
-  controller 覆盖 DRV 窗口、cmd-db 不与 controller 重叠、drv-id/TCS 结构/总数
-  （1..16）、TCS 偏移对齐与最后一个 CMD_STATUS 落在 DRV 窗口内。
+  controller 覆盖 DRV 窗口、cmd-db 不与 controller 重叠且不超过
+  `YUDI_STAGE40_MAX_CMD_DB_SIZE`（1 MiB）、cmd-db 窗口不越过 32-bit 地址上界、
+  drv-id/TCS 结构/总数（1..16）、TCS 偏移对齐与最后一个 CMD_STATUS 落在 DRV
+  窗口内。
 - `yudi_stage40_tcs_offset()`：拒绝越界 TCS 索引、越界 command、非对齐寄存器与
   算术溢出；无 MMIO。
 - `yudi_stage40_mmio_open()` 只映射 RSC DRV 窗口与 command-db 窗口；第二窗口映射
   失败会回滚第一窗口。`yudi_stage40_mmio_read32()` 做窗口/对齐/边界检查，使用本地
-  临时字，只有平台回调成功后才写回结果；失败返回 `ERR_MMIO` 且不伪造 0/稳定值。
+  临时字，只有平台回调成功后才写回结果；任何失败返回错误码并保持 `*value`
+  不变（不写零、不写 sentinel、不发布回调垃圾）。
 - 传给 S0 census 的 `YudiStage40ReadOps` 只有 `read32` 和 `ctx` 两个成员，没有
   write 成员；board archive 与 adapter 均不调用 write。`yudi_stage40_mmio_write32()`
   仅作为写尝试拒绝入口，恒返回 `YUDI_STAGE40_ERR_WRITE_BLOCKED`，不触碰映射回调。
@@ -60,7 +64,9 @@
   递归查找 `qcom,rpmh-rsc`/`qcom,cmd-db`，按 ADT big-endian 32-bit cells 解码，
   通过 `IODeviceMemory::withRange(base,size)->map(...|kIOMapReadOnly)` 建立只读映射；
   `read32` 回调只读取 volatile word。apps voter 选择规则为 RSC 候选中 `reg` 条目
-  最多者；平局或节点不完整时 fail-closed。
+  最多者；平局、节点不完整、候选数（`kMaxRscCandidates`）、节点数
+  （`kMaxTreeNodes`）或递归深度（`kMaxTreeDepth`）超限均显式置 overflow 并
+  fail-closed，不静默截断候选/节点列表。
 
 ### 2.2 接口契约与待确认项（沙箱无本地 UniXNU/XNU 源码）
 
@@ -73,7 +79,7 @@
    `reg_entries()`/`property_u32()`，纯 C 几何校验不需要改。
 3. `qcom,rpmh-rsc` 节点具备 `qcom,drv-id`、`qcom,tcs-offset`、`qcom,tcs-config`，
    且 apps voter 可通过“`reg` 条目最多”选出（当前 yudi 形状为多 DRV 窗口对比
-   display 单窗口）；若 UniXNU 提供显式 voter 选择属性，只需替换 `select_rsc()`。
+   display 单窗口）；若 UniXNU 提供显式 voter 选择属性，只需替换 `read_rsc_geometry()`。
 4. `qcom,cmd-db` 节点在 ADT 中存在且恰有一个；缺失/重复/编码错误均 fail-closed，
    不会退回硬编码地址。
 5. 平台映射 API 使用 XNU 既有 `IODeviceMemory` + `kIOMapReadOnly`；若本地 UniXNU
@@ -103,7 +109,9 @@
   CM3/HFI_INIT/DDR/SMMU；不改变 ICC lease、owner_epoch 或 eligibility。
 - **stage31/32 隔离**：stage40 源不引用 `yudi_gmu31`/stage31/stage32/HFI 写入
   路径；生产组合测试确认调用 stage40 入口后 `yudi_gmu31_xnu_stage31/32()` 仍
-  `ERR_UNSUPPORTED`，`yudi_irs_release_ready()` 仍为 0。
+  `ERR_UNSUPPORTED`，`yudi_irs_release_ready()` 仍为 0，并直接调用 lease 模型
+  断言 `scoped_transfer_eligible`、`global_commit_eligible`、
+  `stage31_release_eligible` 均为 0。
 
 ## 4. 本地应用 XNU 补丁与构建
 
@@ -148,15 +156,20 @@ python3 -m py_compile scripts/build-yudi-gpu-clock-probe.py
 本沙箱结果（host/离线/arm64 对象，不是硬件验证）：
 
 - `run-stage40-board-tests.sh`：UBSan host 套件 rc=0（O0/O2 均 PASS），生产
-  no-backend 套件 rc=0，production ELF 符号门 PASS（仅一个默认可见 FUNC 入口，
-  无 host test seam），weak 解析门 PASS（absent=NULL，present 强定义返回
-  UNSUPPORTED），arm64 freestanding 4 个 C 对象编译 PASS。ASan 在本沙箱 zig
-  不可强制启用，记为 NOT_RUN。
-- mutation：23/23 KILLED（scoreboard 复位、boot-arg 门、非法几何/TCS、FDT
-  match/wait、MMIO 读失败/越界/对齐/写 BLOCKED、注册顺序/重复/backend 校验）。
-- `test_stage40_board_contract.py`：源码不变式 + XNU 补丁按
-  stage31→stage40 顺序在 `bsd_init.c` fixture 上 `git apply --check/apply` PASS；
-  这是 fixture dry-run，不是真实 UniXNU 源码 apply。
+  no-backend 套件 rc=0（含三 eligibility=0 断言），production ELF 符号门 PASS
+  （仅一个默认可见 FUNC 入口，无 host test seam），weak 解析门 PASS
+  （absent=NULL，present 强定义返回 UNSUPPORTED）；XNU platform glue 使用
+  `test-xnu-stubs/include` stub 头对象编译 PASS（明确不是真实 XNU）；arm64
+  freestanding 4 个 C 对象编译 PASS，arm64 ELF64 符号门 PASS（仅入口、弱 provider
+  未定义、无 test seam）；沙箱无交叉/llvm nm 工具，cross-nm 门明确记录 NOT_RUN
+  （说明内置 ELF64 符号门已执行并通过）。ASan 在本沙箱 zig 不可强制启用，记为
+  NOT_RUN。
+- mutation：26/26 KILLED（scoreboard 复位、boot-arg 门、非法几何/TCS/cmd-db
+  上限与 32-bit 边界、FDT match/wait、MMIO 读失败保持输出不变/越界/对齐/写
+  BLOCKED、注册顺序/重复/backend 校验）。
+- `test_stage40_board_contract.py`：源码不变式（含 stub 头、构建报告语义、XNU
+  命名/overflow）+ XNU 补丁按 stage31→stage40 顺序在 `bsd_init.c` fixture 上
+  `git apply --check/apply` PASS；这是 fixture dry-run，不是真实 UniXNU 源码 apply。
 
 ## 5. 刷机前只读确认清单（供本地执行，不在本任务执行）
 
@@ -181,9 +194,11 @@ python3 -m py_compile scripts/build-yudi-gpu-clock-probe.py
 
 - S0 stage40 census 公开头/实现尚未合入；当前 adapter 是 fail-closed 占位，
   因此候选可以编译链接但不能实际执行只读 census 采集。
-- 本地 UniXNU/XNU 源码未在沙箱检出：`yudi_stage40_platform_xnu.cpp` 尚未对真实
-  XNU 头文件编译，ADT 路径/属性编码/父 cells/IOKit 映射 API 均为待确认契约；
-  XNU 补丁仅做 fixture dry-run，未在真实 `bsd_init.c` 上 apply/build。
+- 本地 UniXNU/XNU 源码未在沙箱检出：`yudi_stage40_platform_xnu.cpp` 仅通过
+  `test-xnu-stubs/include` stub 头完成对象编译/类型检查，**不是真实 XNU 编译**；
+  ADT 路径/属性编码/父 cells/IOKit 映射 API 均为待确认契约；XNU 补丁仅做
+  fixture dry-run，未在真实 `bsd_init.c` 上 apply/build。沙箱无交叉 nm 工具，
+  arm64 cross-nm 门为 NOT_RUN，仅有内置 ELF64 符号门通过。
 - 平台数据选择 apps voter 的规则（`reg` 条目最多）需用 yudi 实际 ADT 核实；若
   ADT 未暴露 RSC/cmd-db 节点，候选将 fail-closed 而不是采集。
 - 真机只读确认、构建镜像、刷机与日志读取全部未在本任务执行；任何“通过”仅指

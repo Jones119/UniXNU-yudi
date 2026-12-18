@@ -102,6 +102,33 @@ def check_sources() -> None:
                 "yudi_stage40_board_archive.h",
                 "yudi_stage40_census_adapter.h"):
         assert f"'{hdr}'" in builder, f"builder header pin missing {hdr}"
+    assert "stage40_board_read_only_census" not in builder
+    assert "'stage40_board_candidate'" in builder
+    assert "'stage40_board_mmio_binding_read_only': True" in builder
+    assert "'stage40_board_census_executable': False" in builder
+
+    # XNU glue contract: selection helper name, fail-closed truncation, and
+    # host stubs kept separate from real XNU.
+    xnu = (GPU / "yudi_stage40_platform_xnu.cpp").read_text(encoding="utf-8")
+    assert "select_rsc" not in xnu
+    assert "read_rsc_geometry" in xnu
+    assert "bool *overflow" in xnu
+    assert "*overflow = true;" in xnu
+    assert "if (overflow) return false;" in xnu
+    assert "if (*count >= kMaxRscCandidates)" in xnu
+    assert "kMaxRscCandidates" in xnu and "kMaxTreeNodes" in xnu
+    stub_root = GPU / "test-xnu-stubs/include"
+    for header in ("IOKit/IODeviceMemory.h", "IOKit/IODeviceTreeSupport.h",
+                   "IOKit/IOLib.h", "libkern/c++/OSData.h",
+                   "libkern/c++/OSIterator.h", "pexpert/pexpert.h"):
+        stub = stub_root / header
+        assert stub.is_file(), f"missing XNU compile stub {header}"
+        assert "NOT real XNU" in stub.read_text(encoding="utf-8")
+    docs = (ROOT / "docs/gpu-stage40-board-registration.md").read_text(
+        encoding="utf-8"
+    )
+    assert "select_rsc" not in docs
+    assert "read_rsc_geometry" in docs
 
 
 def build_fixture(directory: Path) -> Path:

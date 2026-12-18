@@ -349,6 +349,16 @@ static void test_illegal_geometry(void)
           YUDI_STAGE40_ERR_GEOMETRY);
 
     props = fixture_properties();
+    props.cmd_db_size = YUDI_STAGE40_MAX_CMD_DB_SIZE + 0x1000u;
+    CHECK(yudi_stage40_geometry_from_properties(&props, &geometry) ==
+          YUDI_STAGE40_ERR_GEOMETRY);
+
+    props = fixture_properties();
+    props.cmd_db_base = 0xfffff000u; /* window crosses the 4GiB address bound */
+    CHECK(yudi_stage40_geometry_from_properties(&props, &geometry) ==
+          YUDI_STAGE40_ERR_GEOMETRY);
+
+    props = fixture_properties();
     props.tcs_offset = 0xe01u; /* unaligned TCS base */
     CHECK(yudi_stage40_geometry_from_properties(&props, &geometry) ==
           YUDI_STAGE40_ERR_GEOMETRY);
@@ -424,12 +434,13 @@ static void test_mmio_binding(void)
     CHECK(ops.read32(ops.ctx, YUDI_STAGE40_WINDOW_COUNT, 0u, &value) ==
           YUDI_STAGE40_ERR_INPUT);
 
-    /* Read failure must return an error and never publish callback garbage. */
+    /* Read failure must return an error and leave *value untouched, never
+     * publishing callback garbage or fabricating a zero/sentinel value. */
     fake.fail_read_offset = 0x0cu;
     value = 0x12345678u;
     CHECK(ops.read32(ops.ctx, YUDI_STAGE40_RSC_WINDOW, 0x0cu, &value) ==
           YUDI_STAGE40_ERR_MMIO);
-    CHECK(value == 0u);
+    CHECK(value == 0x12345678u);
 
     /* Write attempts are refused with BLOCKED and touch nothing. */
     unsigned read_calls = fake.read_calls;

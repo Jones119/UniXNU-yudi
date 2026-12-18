@@ -23,6 +23,9 @@ extern "C" {
 #define YUDI_STAGE40_CMD_DB_WINDOW 1u
 #define YUDI_STAGE40_WINDOW_COUNT 2u
 #define YUDI_STAGE40_RSC_DEFAULT_WAIT_MASK 3u
+/* Conservative upper bound for the command-db reserved-memory window; rejects
+ * oversized or untrustworthy platform data before any mapping is attempted. */
+#define YUDI_STAGE40_MAX_CMD_DB_SIZE 0x100000u
 
 enum {
     YUDI_STAGE40_OK = 0,

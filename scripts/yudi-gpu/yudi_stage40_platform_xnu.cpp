@@ -11,9 +11,10 @@
  *   - The RSC node is identified by compatible "qcom,rpmh-rsc", the command-db
  *     reserved-memory node by compatible "qcom,cmd-db".
  *   - The RSC node reg property uses its parent's #address-cells/#size-cells.
- *   - The apps voter is the RSC candidate with the most reg entries; a tie or
- *     malformed candidate fails closed. If UniXNU exposes an explicit voter
- *     selector property, replace select_rsc() only.
+ *   - The apps voter is the RSC candidate with the most reg entries; a tie,
+ *     malformed candidate or any node/candidate/depth truncation fails closed.
+ *     If UniXNU exposes an explicit voter selector property, replace
+ *     read_rsc_geometry() only.
  *   - bcm_voter child qcom,tcs-wait is used when present; absent means the
  *     Linux ACTIVE_ONLY default (3).
  */
@@ -163,15 +164,26 @@ static bool reg_entries(IORegistryEntry *entry, IORegistryEntry *parent,
 static void collect_nodes(IORegistryEntry *entry, const char *compatible,
                           RscCandidate *out, unsigned *count,
                           unsigned *visited, unsigned depth,
-                          IORegistryEntry *parent)
+                          IORegistryEntry *parent, bool *overflow)
 {
     OSIterator *iterator;
 
-    if (!entry || !count || !visited || depth > kMaxTreeDepth ||
-        *count >= kMaxRscCandidates || *visited >= kMaxTreeNodes)
+    if (!overflow) return;
+    if (!entry || !count || !visited) {
+        *overflow = true;
         return;
+    }
+    if (*overflow) return;
+    if (depth > kMaxTreeDepth || *visited >= kMaxTreeNodes) {
+        *overflow = true;
+        return;
+    }
     ++(*visited);
     if (property_has_string(entry, "compatible", compatible)) {
+        if (*count >= kMaxRscCandidates) {
+            *overflow = true;
+            return;
+        }
         out[*count].entry = entry;
         out[*count].parent = parent;
         out[*count].reg_count = 0;
@@ -183,21 +195,24 @@ static void collect_nodes(IORegistryEntry *entry, const char *compatible,
     while ((child = OSDynamicCast(IORegistryEntry,
                                   iterator->getNextObject())) != nullptr) {
         collect_nodes(child, compatible, out, count, visited, depth + 1u,
-                      entry);
-        if (*count >= kMaxRscCandidates || *visited >= kMaxTreeNodes) break;
+                      entry, overflow);
+        if (*overflow) break;
     }
     iterator->release();
 }
 
 static bool find_nodes_in_root(IORegistryEntry *root, const char *compatible,
-                               RscCandidate *out, unsigned *out_count)
+                               RscCandidate *out, unsigned *out_count,
+                               bool *overflow)
 {
     unsigned visited = 0;
 
-    if (!root || !out || !out_count) return false;
+    if (!root || !out || !out_count || !overflow) return false;
     *out_count = 0;
-    collect_nodes(root, compatible, out, out_count, &visited, 0u, nullptr);
-    return *out_count != 0u;
+    *overflow = false;
+    collect_nodes(root, compatible, out, out_count, &visited, 0u, nullptr,
+                  overflow);
+    return !*overflow && *out_count != 0u;
 }
 
 static bool find_nodes(const char *compatible, RscCandidate *out,
@@ -213,9 +228,12 @@ static bool find_nodes(const char *compatible, RscCandidate *out,
     for (unsigned i = 0; i < sizeof(kRootPaths) / sizeof(kRootPaths[0]); ++i) {
         IORegistryEntry *root = IORegistryEntry::fromPath(kRootPaths[i],
                                                          gIODTPlane);
+        bool overflow = false;
         if (!root) continue;
-        bool found = find_nodes_in_root(root, compatible, out, out_count);
+        bool found = find_nodes_in_root(root, compatible, out, out_count,
+                                        &overflow);
         root->release();
+        if (overflow) return false;
         if (found) return true;
     }
     return false;

@@ -134,8 +134,10 @@ static int geometry_fields_valid(const YudiStage40Geometry *geometry)
         (geometry->cmd_db_base & 0xfffu) != 0u ||
         (geometry->cmd_db_size & 0xfffu) != 0u)
         return 0;
-    if (!range_in64(geometry->cmd_db_base, geometry->cmd_db_size,
-                    geometry->cmd_db_base, geometry->cmd_db_size))
+    if (geometry->cmd_db_size > YUDI_STAGE40_MAX_CMD_DB_SIZE)
+        return 0;
+    if ((uint64_t)geometry->cmd_db_base +
+            (uint64_t)geometry->cmd_db_size > 0x100000000ull)
         return 0;
     if (ranges_overlap(geometry->controller_base, geometry->controller_size,
                        geometry->cmd_db_base, geometry->cmd_db_size))

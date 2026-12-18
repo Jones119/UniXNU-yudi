@@ -50,6 +50,9 @@ int yudi_stage40_mmio_open(YudiStage40Mmio *mmio,
 void yudi_stage40_mmio_close(YudiStage40Mmio *mmio);
 int yudi_stage40_mmio_read_ops(YudiStage40Mmio *mmio,
                                 YudiStage40ReadOps *out_ops);
+/* Read one aligned 32-bit word. On success writes *value and returns
+ * YUDI_STAGE40_OK; on any failure *value is untouched and the return code is
+ * non-zero (no fabricated zero/stable value or sentinel). */
 int yudi_stage40_mmio_read32(void *ctx, unsigned window, uint32_t offset,
                              uint32_t *value);
 
