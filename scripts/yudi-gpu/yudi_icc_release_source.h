@@ -215,6 +215,9 @@ typedef struct {
     uint8_t cmd_db_hash[YUDI_IRS_HASH_BYTES];
     uint64_t lease_id;
     uint64_t owner_id;
+    /* 64-bit private ownership epoch produced from runtime/lease/writer state
+     * only; never accepted from the caller or copied from expected. */
+    uint64_t owner_epoch;
     uint32_t tcs;
     uint32_t domain;
     uint32_t drv;
@@ -296,6 +299,7 @@ typedef struct {
     uint32_t topology_revision;
     uint32_t cmd_db_revision;
     uint64_t software_ledger_generation;
+    uint64_t owner_epoch;
     uint8_t plan_hash[YUDI_IRS_HASH_BYTES];
     uint8_t topology_hash[YUDI_IRS_HASH_BYTES];
     uint8_t cmd_db_hash[YUDI_IRS_HASH_BYTES];
@@ -378,24 +382,32 @@ int yudi_irs_revalidate(const YudiIccReleaseSource *source,
                         const YudiRscRegistrySnapshot *writers,
                         uint64_t now);
 
+/* Produce/advance the authoritative 64-bit owner epoch from private source
+ * history and live runtime/lease/writer state. It advances only when the
+ * ownership tuple (lease_id, owner_id, TCS/DRV/domain, software generation,
+ * session and writer census) changes, never wraps, and has no caller epoch
+ * input. execute() consumes this before emitting a sealed binding. */
+int yudi_irs_owner_epoch_produce(YudiIccReleaseSource *source,
+                                 const YudiIccRuntime *runtime,
+                                 const YudiRscRegistrySnapshot *writers,
+                                 uint64_t *out_epoch);
+
+/* Read-only recomputation for revalidate()/gate: the live ownership state must
+ * still equal the state recorded when the epoch was produced, and the stored
+ * epoch is returned without mutating it. */
+int yudi_irs_owner_epoch_recompute(const YudiIccReleaseSource *source,
+                                   const YudiIccRuntime *runtime,
+                                   const YudiRscRegistrySnapshot *writers,
+                                   uint64_t *out_epoch);
+
 /* 1 only if the binding validates and the private release authorization bit is
  * set. Always 0 in production builds; no production API can set that bit. */
 unsigned yudi_irs_release_ready(const YudiIccReleaseSource *source,
                                 const YudiIccReleaseBinding *binding);
 
-/* Host test-only readiness seam (Phase 0 v7 §4.1). Present only when both
- * YUDI_IRS_TRUSTED_PLATFORM and YUDI_IRS_HOST_TEST_READINESS are defined in a
- * test build. Production archives must not define the readiness macro and must
- * not export these symbols. */
-#if defined(YUDI_IRS_TRUSTED_PLATFORM) && defined(YUDI_IRS_HOST_TEST_READINESS)
-int yudi_irs_test_binding_construct(YudiIccReleaseSource *source,
-                                    const YudiIccReleaseExpected *expected,
-                                    const YudiIccReleaseBinding *fields,
-                                    YudiIccReleaseBinding *out_binding);
-int yudi_irs_test_release_authorize(YudiIccReleaseSource *source,
-                                    const YudiIccReleaseBinding *binding);
-int yudi_irs_test_release_reset(YudiIccReleaseSource *source);
-#endif
+/* Host-test-only seam declarations live in yudi_icc_release_source_test.h
+ * under TRUSTED_PLATFORM + HOST_TEST_READINESS + HOST_TEST_SEAM. Production
+ * builds expose no construct/authorize/reset fixture symbol. */
 
 int yudi_irs_diagnostics(const YudiIccReleaseSource *source,
                          YudiIccReleaseDiagnostics *out);

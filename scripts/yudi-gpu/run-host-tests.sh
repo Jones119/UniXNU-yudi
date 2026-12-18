@@ -95,6 +95,10 @@ YUDI_GPU_BUILD="$OUT" bash "$HERE/run-icc-release-tests.sh"
 # re-entry, wrong TCS and invalid-argument cases.  Own script so integration
 # cannot silently skip it; no real MMIO or device access.
 YUDI_GPU_BUILD="$OUT" bash "$HERE/run-rpmh-transport-tests.sh"
+# S0 Phase C offline RPMh/ICC adapter: caller-derived TCS/cmd-db/BCM votes,
+# backend isolation and retained diagnostics. Own script so integration cannot
+# silently skip it; no real MMIO or device access.
+YUDI_GPU_BUILD="$OUT" bash "$HERE/run-rpmh-adapter-tests.sh"
 python3 "$ROOT/scripts/test-yudi-rsc-runtime-build.py"
 python3 "$ROOT/scripts/test-yudi-gpu-power-probe.py"
 python3 "$ROOT/scripts/test-yudi-gpu-power.py"

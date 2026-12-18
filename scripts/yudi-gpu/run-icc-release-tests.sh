@@ -149,7 +149,8 @@ echo "untrusted revalidate gate: PASS"
 
 # Phase B: ICC revalidate / readiness seam / host-only CM3-pre-write gate.
 # The gate calls the pure-C decision core in yudi_gmu31_xnu.c.
-GATE_CFLAGS=("${CFLAGS[@]}" -DYUDI_IRS_HOST_TEST_READINESS)
+GATE_CFLAGS=("${CFLAGS[@]}" -DYUDI_IRS_HOST_TEST_READINESS
+             -DYUDI_IRS_HOST_TEST_SEAM)
 GATE_SRCS=(test_yudi_gmu31_gate.c yudi_icc_release_source.c yudi_icc_lease.c
            yudi_gmu31_gate.c yudi_gmu31_xnu.c yudi_gmu_evidence_source.c
            yudi_gmu_log31.c)
@@ -160,6 +161,31 @@ GATE_SRCS=(test_yudi_gmu31_gate.c yudi_icc_release_source.c yudi_icc_lease.c
 "$CC" "${GATE_CFLAGS[@]}" -O2 "${GATE_SRCS[@]}" \
   -o "$OUT/test-yudi-gmu31-gate-o2"
 "$OUT/test-yudi-gmu31-gate-o2"
+
+# Phase C: owner_epoch producer from private runtime/lease/writer state, sealed
+# binding persistence, recompute/replay/wrap/retained negatives.
+OWNER_SRCS=(test_yudi_icc_owner_epoch.c yudi_icc_release_source.c
+            yudi_icc_lease.c)
+"$CC" "${GATE_CFLAGS[@]}" "${OWNER_SRCS[@]}" \
+  -o "$OUT/test-yudi-icc-owner-epoch-san"
+"$OUT/test-yudi-icc-owner-epoch-san"
+"$CC" "${GATE_CFLAGS[@]}" -O2 "${OWNER_SRCS[@]}" \
+  -o "$OUT/test-yudi-icc-owner-epoch-o2"
+"$OUT/test-yudi-icc-owner-epoch-o2"
+
+# Phase C production path (no readiness seam): release_ready stays 0, real
+# RPMH attach stays unsupported, no stage31 call.
+PROD_SRCS=(test_yudi_phasec_production.c yudi_icc_release_source.c
+           yudi_icc_lease.c yudi_gmu31_gate.c yudi_gmu31_xnu.c
+           yudi_gmu_evidence_source.c yudi_gmu_log31.c
+           yudi_rpmh_adapter.c yudi_rpmh_transport.c yudi_cmd_db.c)
+"$CC" "${CFLAGS[@]}" "${PROD_SRCS[@]}" \
+  -o "$OUT/test-yudi-phasec-production-san"
+"$OUT/test-yudi-phasec-production-san"
+"$CC" -std=c11 -O2 -Wall -Wextra -Werror -DYUDI_IRS_TRUSTED_PLATFORM \
+  -I "$HERE" -I "$ROOT/scripts" "${PROD_SRCS[@]}" \
+  -o "$OUT/test-yudi-phasec-production-o2"
+"$OUT/test-yudi-phasec-production-o2"
 
 if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
   CROSS_CC=${CROSS_CC:-clang}
@@ -230,6 +256,17 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
       -c "$HERE/yudi_gmu31_gate.c" -o "$GATE_OBJ"
     if command -v file >/dev/null 2>&1; then
       file "$GATE_OBJ"
+    fi
+    for syms in "$normal_symbols" "$trusted_symbols"; do
+      if grep -q 'yudi_gmu31_test_' <<<"$syms"; then
+        echo "arm64 gate-symbol gate: FAIL (gate test seam in production object)" >&2
+        exit 1
+      fi
+    done
+    gate_symbols=$("$NM_BIN" -g "$GATE_OBJ")
+    if grep -q 'yudi_gmu31_test_\|yudi_irs_test_' <<<"$gate_symbols"; then
+      echo "arm64 gate-symbol gate: FAIL (test seam in gate production object)" >&2
+      exit 1
     fi
     echo "arm64 attach-symbol gate: PASS ($NM_BIN; normal absent, trusted present)"
     echo "arm64 readiness-symbol gate: PASS (no test seam symbols in production objects)"
