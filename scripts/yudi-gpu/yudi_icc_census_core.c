@@ -18,6 +18,7 @@ static void fill_geometry(YudiIccCensusCoreGeometry *g,
                           const YudiRpmhPlatformDesc *desc)
 {
     if (!desc) return;
+    g->seq = 0u;
     g->controller_base = desc->controller_base;
     g->drv_window_base = desc->drv_window_base;
     g->window_size = desc->window_size;
@@ -61,6 +62,20 @@ static uint32_t next_sequence(YudiIccCensusCore *core)
     uint32_t seq = yudi_icc_census_core_next_sequence(core);
     if (!seq) core->seq_overflow = 1u;
     return seq;
+}
+
+static int emit_geometry(YudiIccCensusCore *core,
+                         const YudiIccCensusCoreSink *sink, void *sink_ctx,
+                         YudiIccCensusCoreGeometry *geometry)
+{
+    uint32_t seq;
+    if (!sink || !sink->geometry) return YUDI_ICC_CENSUS_CORE_ERR_INPUT;
+    seq = next_sequence(core);
+    if (!seq) return YUDI_ICC_CENSUS_CORE_ERR_INPUT;
+    geometry->seq = seq;
+    if (sink->geometry(sink_ctx, geometry) != 0)
+        return YUDI_ICC_CENSUS_CORE_ERR_INPUT;
+    return YUDI_ICC_CENSUS_CORE_OK;
 }
 
 static int emit_summary(YudiIccCensusCore *core,
@@ -154,6 +169,25 @@ static int validate_run_geometry(const YudiRpmhPlatformDesc *desc)
     if (desc->rsc_domain != YUDI_ICC_CENSUS_RSC_APPS ||
         desc->voter_index != 0u)
         return YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY;
+    /* Existing stage40 stock-apps descriptor profile: exactly eight TCS,
+     * numbered 0..7 in order. This is known before HW_CONFIG and fails
+     * pre-geometry (summary only, no MMIO read). */
+    if (desc->tcs_count != YUDI_ICC_CENSUS_CORE_PROFILE_TCS)
+        return YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY;
+    for (uint32_t i = 0; i < desc->tcs_count; ++i)
+        if (desc->tcs_ids[i] != i)
+            return YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY;
+    return YUDI_ICC_CENSUS_CORE_OK;
+}
+
+static int validate_parsed_profile(const YudiIccRscConfig *parsed)
+{
+    /* Existing stage40 stock-apps HW_CONFIG profile: total_tcs=8 and
+     * 8 <= max_tcs <= 16 (parser already requires max_tcs >= total). */
+    if (parsed->total_tcs != YUDI_ICC_CENSUS_CORE_PROFILE_TCS ||
+        parsed->max_tcs < parsed->total_tcs ||
+        parsed->max_tcs > YUDI_IS_MAX_TCS)
+        return YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY;
     return YUDI_ICC_CENSUS_CORE_OK;
 }
 
@@ -169,7 +203,8 @@ int yudi_icc_census_core_run(YudiIccCensusCore *core,
     uint32_t slave_count = 0, entry_count = 0, bcm_count = 0;
     int rc;
 
-    if (!core || !sink || !sink->tcs || !sink->cmd || !boot_session)
+    if (!core || !sink || !sink->geometry || !sink->tcs || !sink->cmd ||
+        !sink->summary || !boot_session)
         return YUDI_ICC_CENSUS_CORE_ERR_INPUT;
     core->tcs_records = 0u;
     core->cmd_records = 0u;
@@ -224,6 +259,8 @@ int yudi_icc_census_core_run(YudiIccCensusCore *core,
         summary.geometry.cfg_attempted = 0u;
         summary.geometry.cfg_rc = YUDI_ICC_CENSUS_CORE_ERR_READ;
         core->read_failed = 1u;
+        rc = emit_geometry(core, sink, sink_ctx, &summary.geometry);
+        if (rc != YUDI_ICC_CENSUS_CORE_OK) return rc;
         return emit_summary(core, sink, sink_ctx, &summary,
                             YUDI_ICC_CENSUS_CORE_ERR_READ);
     }
@@ -235,20 +272,14 @@ int yudi_icc_census_core_run(YudiIccCensusCore *core,
                                   &parsed);
     summary.geometry.max_tcs = parsed.max_tcs;
     summary.geometry.total_tcs = parsed.total_tcs;
+    rc = emit_geometry(core, sink, sink_ctx, &summary.geometry);
+    if (rc != YUDI_ICC_CENSUS_CORE_OK) return rc;
     if (summary.geometry.cfg_rc != 0)
         return emit_summary(core, sink, sink_ctx, &summary,
                             YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
-    if (parsed.total_tcs == 0u ||
-        parsed.total_tcs > YUDI_ICC_CENSUS_CORE_MAX_TCS ||
-        parsed.total_tcs != desc->tcs_count ||
-        parsed.max_tcs < parsed.total_tcs ||
-        parsed.max_tcs > YUDI_IS_MAX_TCS)
-        return emit_summary(core, sink, sink_ctx, &summary,
-                            YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
-    for (uint32_t i = 0; i < desc->tcs_count; ++i)
-        if (desc->tcs_ids[i] >= parsed.total_tcs)
-            return emit_summary(core, sink, sink_ctx, &summary,
-                                YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
+    rc = validate_parsed_profile(&parsed);
+    if (rc != YUDI_ICC_CENSUS_CORE_OK)
+        return emit_summary(core, sink, sink_ctx, &summary, rc);
 
     for (uint32_t i = 0; i < desc->tcs_count; ++i) {
         uint32_t tcs_base = 0;

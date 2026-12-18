@@ -182,6 +182,30 @@ static void test_validate_ops_and_desc(void)
     d.tcs_stride = 6u;
     assert(yudi_rpmh_platform_validate_desc(&d) ==
            YUDI_RPMH_PLATFORM_ERR_GEOMETRY);
+    /* Unaligned stride that is otherwise long enough must be rejected by
+     * the alignment check, even with a single selected TCS. */
+    make_desc(&d, db);
+    d.tcs_count = 1u;
+    d.tcs_stride = 0x16eu;
+    assert(yudi_rpmh_platform_validate_desc(&d) ==
+           YUDI_RPMH_PLATFORM_ERR_GEOMETRY);
+    /* Full TCS block including slot 15 CMD_STATUS is 0x16c bytes; shorter
+     * aligned strides would overlap the next TCS block. */
+    make_desc(&d, db);
+    d.tcs_stride = 0x168u;
+    assert(yudi_rpmh_platform_validate_desc(&d) ==
+           YUDI_RPMH_PLATFORM_ERR_GEOMETRY);
+    make_desc(&d, db);
+    d.tcs_stride = 0x160u;
+    assert(yudi_rpmh_platform_validate_desc(&d) ==
+           YUDI_RPMH_PLATFORM_ERR_GEOMETRY);
+    make_desc(&d, db);
+    d.tcs_stride = 0x16cu; /* exact minimum block coverage, adjacent no overlap */
+    assert(yudi_rpmh_platform_validate_desc(&d) == YUDI_RPMH_PLATFORM_OK);
+    assert(yudi_rpmh_platform_tcs_base(&d, 0u, &base) ==
+           YUDI_RPMH_PLATFORM_OK && base == 0xc0u);
+    assert(yudi_rpmh_platform_tcs_base(&d, 1u, &base) ==
+           YUDI_RPMH_PLATFORM_OK && base == 0xc0u + 0x16cu);
     make_desc(&d, db);
     d.drv_base = 2u;
     assert(yudi_rpmh_platform_validate_desc(&d) ==
@@ -215,10 +239,46 @@ static void test_validate_ops_and_desc(void)
     assert(yudi_rpmh_platform_validate_desc(&d) ==
            YUDI_RPMH_PLATFORM_ERR_BOUNDS);
     make_desc(&d, db);
-    d.tcs_offset = 0xfffffffcu;
-    d.tcs_stride = 4u;
+    d.tcs_offset = 0xfffff000u;
+    d.tcs_stride = 672u;
     assert(yudi_rpmh_platform_validate_desc(&d) ==
            YUDI_RPMH_PLATFORM_ERR_BOUNDS);
+}
+
+static void test_stock_yudi_shape_descriptor(void)
+{
+    uint8_t db[DB_SIZE];
+    YudiRpmhPlatformDesc d;
+    YudiRpmhPlatformOps ops;
+    FakePlatform f;
+    uint32_t base = 0;
+    uint32_t value = 0;
+
+    make_cmd_db(db, 0u);
+    make_desc(&d, db);
+    /* yudi stock apps shape: DRV window base 0x17a20000, window from that
+     * base, drv_base=0, tcs_offset=0xd00, stride=672. */
+    d.controller_base = 0x17a00000u;
+    d.drv_window_base = 0x17a20000u;
+    d.window_size = 0x10000u;
+    d.drv_base = 0u;
+    d.tcs_offset = 0xd00u;
+    d.tcs_stride = 672u;
+    d.tcs_count = 8u;
+    for (unsigned i = 0; i < 8; ++i) d.tcs_ids[i] = i;
+    d.hw_config_offset = 0x0cu;
+    assert(yudi_rpmh_platform_validate_desc(&d) == YUDI_RPMH_PLATFORM_OK);
+    assert(yudi_rpmh_platform_tcs_base(&d, 0u, &base) ==
+           YUDI_RPMH_PLATFORM_OK && base == 0xd00u);
+    assert(yudi_rpmh_platform_tcs_base(&d, 7u, &base) ==
+           YUDI_RPMH_PLATFORM_OK && base == 0xd00u + 7u * 672u);
+    assert(base == 0x1f60u);
+    memset(&f, 0, sizeof(f));
+    make_ops(&ops, &f);
+    f.regs[0x0c / 4u] = 0x12345678u;
+    assert(yudi_rpmh_platform_read32(&ops, &d, 0x0cu, &value) ==
+           YUDI_RPMH_PLATFORM_OK);
+    assert(value == 0x12345678u && f.writes == 0u);
 }
 
 static void test_read32_success_bounds_and_failures(void)
@@ -322,6 +382,7 @@ static void test_cmd_db_summary(void)
 int main(void)
 {
     test_validate_ops_and_desc();
+    test_stock_yudi_shape_descriptor();
     test_read32_success_bounds_and_failures();
     test_write_blocked_never_calls_write32();
     test_cmd_db_summary();

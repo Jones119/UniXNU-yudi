@@ -25,13 +25,16 @@ typedef struct {
 } Fake;
 
 typedef struct {
+    YudiIccCensusCoreGeometry geometry;
     YudiIccCensusCoreTcs tcs[16];
     YudiIccCensusCoreCmd cmds[256];
-    unsigned tcs_count, cmd_count, summaries;
+    unsigned geometry_count, tcs_count, cmd_count, summaries;
+    char kinds[300];
+    unsigned kind_count;
     uint32_t last_seq;
     YudiIccCensusCoreSummary summary;
     int have_summary;
-    int fail_tcs_at, fail_cmd_at, fail_summary;
+    int fail_geometry, fail_tcs_at, fail_cmd_at, fail_summary;
 } Capture;
 
 static void put16(uint8_t *p, unsigned v)
@@ -84,12 +87,14 @@ static void make_desc(YudiRpmhPlatformDesc *d, const uint8_t *db)
     memset(d, 0, sizeof(*d));
     d->struct_version = YUDI_RPMH_PLATFORM_ABI_VERSION;
     d->struct_size = (uint32_t)sizeof(*d);
-    d->controller_base = 0x110000u;
-    d->drv_window_base = 0x120000u;
+    /* yudi stock apps shape: window starts at drv_window_base, drv_base=0,
+     * tcs_offset=0xd00, stride=672 -> tcs_base = 0xd00 + tcs * 672. */
+    d->controller_base = 0x17a00000u;
+    d->drv_window_base = 0x17a20000u;
     d->window_size = WINDOW_SIZE;
-    d->drv_base = 0x40u;
-    d->tcs_offset = 0x80u;
-    d->tcs_stride = 0x200u;
+    d->drv_base = 0u;
+    d->tcs_offset = 0xd00u;
+    d->tcs_stride = 672u;
     d->tcs_count = 8u;
     for (unsigned i = 0; i < 8; ++i) d->tcs_ids[i] = i;
     d->hw_config_offset = 0x0cu;
@@ -105,7 +110,7 @@ static void make_desc(YudiRpmhPlatformDesc *d, const uint8_t *db)
 
 static uint32_t tcs_base(unsigned id)
 {
-    return 0x40u + 0x80u + id * 0x200u;
+    return 0xd00u + id * 672u;
 }
 
 static int fake_read(void *ctx, uint32_t offset, uint32_t *value)
@@ -167,18 +172,33 @@ static void capture_init(Capture *c)
     memset(c, 0, sizeof(*c));
 }
 
-static int capture_enter(Capture *c, uint32_t seq)
+static int capture_enter(Capture *c, uint32_t seq, char kind)
 {
     assert(seq != 0u);
     assert(seq > c->last_seq);
+    assert(c->kind_count < sizeof(c->kinds));
     c->last_seq = seq;
+    c->kinds[c->kind_count++] = kind;
+    return 0;
+}
+
+static int on_geometry(void *ctx, const YudiIccCensusCoreGeometry *r)
+{
+    Capture *c = ctx;
+    if (capture_enter(c, r->seq, 'g') != 0) return -1;
+    ++c->geometry_count;
+    assert(c->geometry_count == 1u);
+    assert(c->tcs_count == 0u && c->cmd_count == 0u && c->summaries == 0u);
+    c->geometry = *r;
+    if (c->fail_geometry) return -1;
     return 0;
 }
 
 static int on_tcs(void *ctx, const YudiIccCensusCoreTcs *r)
 {
     Capture *c = ctx;
-    if (capture_enter(c, r->seq) != 0) return -1;
+    if (capture_enter(c, r->seq, 't') != 0) return -1;
+    assert(c->geometry_count == 1u && c->summaries == 0u);
     ++c->tcs_count;
     assert(c->tcs_count <= 16u);
     c->tcs[c->tcs_count - 1] = *r;
@@ -189,7 +209,8 @@ static int on_tcs(void *ctx, const YudiIccCensusCoreTcs *r)
 static int on_cmd(void *ctx, const YudiIccCensusCoreCmd *r)
 {
     Capture *c = ctx;
-    if (capture_enter(c, r->seq) != 0) return -1;
+    if (capture_enter(c, r->seq, 'c') != 0) return -1;
+    assert(c->geometry_count == 1u && c->summaries == 0u);
     ++c->cmd_count;
     assert(c->cmd_count <= 256u);
     c->cmds[c->cmd_count - 1] = *r;
@@ -200,7 +221,10 @@ static int on_cmd(void *ctx, const YudiIccCensusCoreCmd *r)
 static int on_summary(void *ctx, const YudiIccCensusCoreSummary *s)
 {
     Capture *c = ctx;
-    if (capture_enter(c, s->seq) != 0) return -1;
+    if (capture_enter(c, s->seq, 's') != 0) return -1;
+    assert(c->geometry_count <= 1u);
+    assert(c->geometry_count == 1u || (c->tcs_count == 0u &&
+                                      c->cmd_count == 0u));
     ++c->summaries;
     assert(c->summaries == 1u);
     c->summary = *s;
@@ -212,6 +236,7 @@ static int on_summary(void *ctx, const YudiIccCensusCoreSummary *s)
 static void make_sink(YudiIccCensusCoreSink *sink)
 {
     memset(sink, 0, sizeof(*sink));
+    sink->geometry = on_geometry;
     sink->tcs = on_tcs;
     sink->cmd = on_cmd;
     sink->summary = on_summary;
@@ -256,15 +281,27 @@ static void test_normal_read_only_stage40_evidence(void)
     capture_init(&cap);
     make_sink(&sink);
     yudi_icc_census_core_init(&core);
-    core.next_sequence = 8u;
+    core.next_sequence = 7u; /* last fixed prefix record */
     assert(yudi_icc_census_core_run(&core, &ops, &d, session, &sink, &cap) ==
            YUDI_ICC_CENSUS_CORE_OK);
     assert(f.reads == 1u + 8u * (4u + 16u * 4u));
     assert(f.writes == 0u);
     for (unsigned i = 0; i < f.reads; ++i)
         assert(offset_is_census_only(&d, f.read_offsets[i]));
-    assert(cap.tcs_count == 8u && cap.cmd_count == 128u &&
-           cap.summaries == 1u);
+    assert(cap.geometry_count == 1u && cap.tcs_count == 8u &&
+           cap.cmd_count == 128u && cap.summaries == 1u);
+    assert(cap.kind_count == 138u && cap.kinds[0] == 'g' &&
+           cap.kinds[137] == 's');
+    assert(cap.geometry.seq == 8u);
+    for (unsigned i = 0; i < 8u; ++i) {
+        assert(cap.kinds[1u + i * 17u] == 't');
+        for (unsigned slot = 0; slot < 16u; ++slot)
+            assert(cap.kinds[2u + i * 17u + slot] == 'c');
+        assert(cap.tcs[i].seq == 9u + i * 17u);
+        for (unsigned slot = 0; slot < 16u; ++slot)
+            assert(cap.cmds[i * 16u + slot].seq ==
+                   10u + i * 17u + slot);
+    }
     assert(cap.last_seq == 145u);
     for (unsigned i = 0; i < cap.tcs_count; ++i) {
         assert(cap.tcs[i].tcs == i);
@@ -300,13 +337,18 @@ static void test_normal_read_only_stage40_evidence(void)
     assert(s->bound == 1u && s->write_requests_blocked == 0u &&
            s->seq_overflow == 0u);
     assert(memcmp(s->boot_session, session, 16) == 0);
-    assert(s->geometry.controller_base == 0x110000u);
-    assert(s->geometry.drv_window_base == 0x120000u);
+    assert(s->geometry.seq == 8u);
+    assert(s->geometry.controller_base == 0x17a00000u);
+    assert(s->geometry.drv_window_base == 0x17a20000u);
     assert(s->geometry.window_size == WINDOW_SIZE);
-    assert(s->geometry.drv_base == 0x40u);
+    assert(s->geometry.drv_base == 0u);
     assert(s->geometry.drv_id == 2u);
-    assert(s->geometry.tcs_offset == 0x80u);
+    assert(s->geometry.tcs_offset == 0xd00u);
     assert(s->geometry.wait_mask == 3u);
+    assert(cap.geometry.controller_base == 0x17a00000u);
+    assert(cap.geometry.drv_window_base == 0x17a20000u);
+    assert(cap.geometry.drv_base == 0u);
+    assert(cap.geometry.tcs_offset == 0xd00u);
     assert(s->geometry.hw_config == (8u << 12));
     assert(s->geometry.hw_read_status == YUDI_IS_READ_OK);
     assert(s->geometry.hw_read_rc == 0);
@@ -360,11 +402,16 @@ static void test_read_failure_partial_and_timeout(void)
         capture_init(&cap);
         make_sink(&sink);
         yudi_icc_census_core_init(&core);
+        core.next_sequence = 7u;
         assert(yudi_icc_census_core_run(&core, &ops, &d, session, &sink,
                                         &cap) == YUDI_ICC_CENSUS_CORE_ERR_READ);
         assert(f.writes == 0u && f.reads == fail_read);
+        assert(cap.geometry_count == 1u && cap.geometry.seq == 8u);
         assert(cap.tcs_count == 2u && cap.cmd_count == 20u &&
                cap.summaries == 1u);
+        assert(cap.kind_count == 24u && cap.kinds[0] == 'g' &&
+               cap.kinds[1] == 't' && cap.kinds[2] == 'c' &&
+               cap.kinds[23] == 's');
         assert(cap.tcs[0].masks_valid == 1u &&
                cap.tcs[0].complete_mask == 0xffffu &&
                cap.tcs[0].cmd_status_ok_mask == 0x5555u);
@@ -404,11 +451,17 @@ static void test_read_failure_partial_and_timeout(void)
         capture_init(&cap);
         make_sink(&sink);
         yudi_icc_census_core_init(&core);
+        core.next_sequence = 7u;
         assert(yudi_icc_census_core_run(&core, &ops, &d, session, &sink,
                                         &cap) == YUDI_ICC_CENSUS_CORE_ERR_READ);
         assert(f.reads == 2u && f.writes == 0u);
+        assert(cap.geometry_count == 1u && cap.geometry.seq == 8u);
         assert(cap.tcs_count == 1u && cap.cmd_count == 0u &&
                cap.summaries == 1u);
+        assert(cap.kind_count == 3u && cap.kinds[0] == 'g' &&
+               cap.kinds[1] == 't' && cap.kinds[2] == 's');
+        assert(cap.tcs[0].seq == 9u && cap.summary.seq == 10u);
+        assert(cap.geometry.hw_read_status == YUDI_IS_READ_OK);
         assert(cap.tcs[0].control_status == YUDI_IS_READ_ERROR);
         assert(cap.tcs[0].control == 0u);
         assert(cap.tcs[0].status_status == YUDI_IS_READ_NOT_READ);
@@ -444,11 +497,15 @@ static void test_invalid_tcs_geometry_and_cmdb_fail_before_reads(void)
         desc_expr; \
         capture_init(&captmp); \
         yudi_icc_census_core_init(&ctmp); \
+        ctmp.next_sequence = 7u; \
         assert(yudi_icc_census_core_run(&ctmp, &otmp, &dtmp, session, \
                                         &sink, &captmp) == (expected_rc)); \
         assert(ftmp.reads == 0u && ftmp.writes == 0u); \
+        assert(captmp.geometry_count == 0u); \
         assert(captmp.tcs_count == 0u && captmp.cmd_count == 0u); \
-        assert(captmp.have_summary == 1); \
+        assert(captmp.have_summary == 1 && captmp.summary.seq == 8u); \
+        assert(captmp.kind_count == 1u && captmp.kinds[0] == 's'); \
+        assert(captmp.summary.geometry.seq == 0u); \
         assert(captmp.summary.rc == (expected_rc)); \
     } while (0)
 
@@ -477,9 +534,15 @@ static void test_invalid_tcs_geometry_and_cmdb_fail_before_reads(void)
         make_ops(&ops, &f);
         capture_init(&c2);
         yudi_icc_census_core_init(&c);
+        c.next_sequence = 7u;
         assert(yudi_icc_census_core_run(&c, &ops, &d, session, &sink, &c2) ==
                YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
         assert(f.reads == 0u && f.writes == 0u);
+        assert(c2.geometry_count == 0u && c2.tcs_count == 0u &&
+               c2.cmd_count == 0u);
+        assert(c2.summary.seq == 8u && c2.summary.rc ==
+               YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
+        assert(c2.kind_count == 1u && c2.kinds[0] == 's');
         assert(c2.summary.cmd_db_valid == 0u);
         assert(c2.summary.cmd_db_rc == YUDI_RPMH_PLATFORM_ERR_CMDB);
     }
@@ -497,9 +560,11 @@ static void test_invalid_tcs_geometry_and_cmdb_fail_before_reads(void)
         bad_ops.ctx = &f;
         capture_init(&c2);
         yudi_icc_census_core_init(&c);
+        c.next_sequence = 7u;
         assert(yudi_icc_census_core_run(&c, &bad_ops, &d, session, &sink,
                                         &c2) == YUDI_ICC_CENSUS_CORE_ERR_INPUT);
         assert(f.reads == 0u && f.writes == 0u);
+        assert(c2.geometry_count == 0u && c2.summary.seq == 8u);
         assert(c2.summary.rc == YUDI_ICC_CENSUS_CORE_ERR_INPUT);
     }
 
@@ -514,9 +579,12 @@ static void test_invalid_tcs_geometry_and_cmdb_fail_before_reads(void)
         make_ops(&ops, &f);
         capture_init(&c2);
         yudi_icc_census_core_init(&c);
+        c.next_sequence = 7u;
         assert(yudi_icc_census_core_run(&c, &ops, &d, zero_session, &sink,
                                         &c2) == YUDI_ICC_CENSUS_CORE_ERR_INPUT);
         assert(f.reads == 0u && f.writes == 0u);
+        assert(c2.geometry_count == 0u && c2.summary.seq == 8u);
+        assert(c2.kind_count == 1u && c2.kinds[0] == 's');
         assert(c2.summary.bound == 0u && c2.summary.rc ==
                YUDI_ICC_CENSUS_CORE_ERR_INPUT);
     }
@@ -534,14 +602,19 @@ static void test_invalid_tcs_geometry_and_cmdb_fail_before_reads(void)
         make_ops(&ops, &f);
         capture_init(&c2);
         yudi_icc_census_core_init(&c);
+        c.next_sequence = 7u;
         assert(yudi_icc_census_core_run(&c, &ops, &d, session, &sink, &c2) ==
                YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
         assert(f.reads == 1u && f.writes == 0u && f.read_offsets[0] == 0x0cu);
         assert(c2.tcs_count == 0u && c2.cmd_count == 0u);
-        assert(c2.summary.geometry.cfg_attempted == 1u);
-        assert(c2.summary.geometry.cfg_rc == 0);
-        assert(c2.summary.geometry.max_tcs == 8u);
-        assert(c2.summary.geometry.total_tcs == 7u);
+        assert(c2.geometry_count == 1u && c2.geometry.seq == 8u);
+        assert(c2.summary.seq == 9u && c2.kind_count == 2u);
+        assert(c2.kinds[0] == 'g' && c2.kinds[1] == 's');
+        assert(c2.geometry.cfg_attempted == 1u);
+        assert(c2.geometry.cfg_rc == 0);
+        assert(c2.geometry.max_tcs == 8u);
+        assert(c2.geometry.total_tcs == 7u);
+        assert(c2.summary.geometry.seq == 8u);
         memcpy(d.cells, saved_cells, sizeof(saved_cells));
     }
     {
@@ -554,28 +627,108 @@ static void test_invalid_tcs_geometry_and_cmdb_fail_before_reads(void)
         make_ops(&ops, &f);
         capture_init(&c2);
         yudi_icc_census_core_init(&c);
+        c.next_sequence = 7u;
         assert(yudi_icc_census_core_run(&c, &ops, &d, session, &sink, &c2) ==
                YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
-        assert(f.reads == 1u && f.writes == 0u);
+        assert(f.reads == 0u && f.writes == 0u);
+        assert(c2.geometry_count == 0u && c2.summary.seq == 8u);
+        assert(c2.kind_count == 1u && c2.kinds[0] == 's');
         assert(c2.tcs_count == 0u && c2.cmd_count == 0u);
-        assert(c2.summary.geometry.cfg_rc == 0);
-        assert(c2.summary.geometry.total_tcs == 7u);
         assert(c2.summary.rc == YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
     }
+    /* parsed total_tcs 6 is rejected even though descriptor asks for 8. */
     {
         YudiIccCensusCore c;
         Capture c2;
         fake_init(&f, 8u << 12);
         make_desc(&d, db);
-        d.tcs_ids[7] = 9u; /* valid id <32 but >= parsed total_tcs 8 */
+        d.cells[1] = 1u; /* cells sum 6 */
         make_ops(&ops, &f);
         capture_init(&c2);
         yudi_icc_census_core_init(&c);
+        c.next_sequence = 7u;
         assert(yudi_icc_census_core_run(&c, &ops, &d, session, &sink, &c2) ==
                YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
         assert(f.reads == 1u && f.writes == 0u);
-        assert(c2.summary.geometry.cfg_rc == 0);
+        assert(c2.geometry_count == 1u && c2.geometry.seq == 8u);
+        assert(c2.summary.seq == 9u && c2.summary.rc ==
+               YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
+        assert(c2.tcs_count == 0u && c2.cmd_count == 0u);
+        assert(c2.geometry.cfg_rc == 0);
+        assert(c2.geometry.total_tcs == 6u && c2.geometry.max_tcs == 8u);
     }
+    /* parsed total 8 but descriptor selects only 7 TCS -> descriptor profile
+     * failure before HW_CONFIG (summary only, no geometry, zero reads). */
+    {
+        YudiIccCensusCore c;
+        Capture c2;
+        fake_init(&f, 8u << 12);
+        make_desc(&d, db);
+        d.tcs_count = 7u;
+        make_ops(&ops, &f);
+        capture_init(&c2);
+        yudi_icc_census_core_init(&c);
+        c.next_sequence = 7u;
+        assert(yudi_icc_census_core_run(&c, &ops, &d, session, &sink, &c2) ==
+               YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
+        assert(f.reads == 0u && f.writes == 0u);
+        assert(c2.geometry_count == 0u && c2.summary.seq == 8u);
+        assert(c2.kind_count == 1u && c2.kinds[0] == 's');
+        assert(c2.summary.rc == YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
+    }
+    /* Missing id: 7 replaced with 8 (all <32 unique but not 0..7 order). */
+    {
+        YudiIccCensusCore c;
+        Capture c2;
+        fake_init(&f, 8u << 12);
+        make_desc(&d, db);
+        d.tcs_ids[7] = 8u;
+        make_ops(&ops, &f);
+        capture_init(&c2);
+        yudi_icc_census_core_init(&c);
+        c.next_sequence = 7u;
+        assert(yudi_icc_census_core_run(&c, &ops, &d, session, &sink, &c2) ==
+               YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
+        assert(f.reads == 0u && f.writes == 0u);
+        assert(c2.geometry_count == 0u && c2.summary.seq == 8u);
+        assert(c2.summary.rc == YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
+    }
+    /* Reversed TCS order 7..0 is a profile failure, not a success. */
+    {
+        YudiIccCensusCore c;
+        Capture c2;
+        fake_init(&f, 8u << 12);
+        make_desc(&d, db);
+        for (unsigned i = 0; i < 8u; ++i) d.tcs_ids[i] = 7u - i;
+        make_ops(&ops, &f);
+        capture_init(&c2);
+        yudi_icc_census_core_init(&c);
+        c.next_sequence = 7u;
+        assert(yudi_icc_census_core_run(&c, &ops, &d, session, &sink, &c2) ==
+               YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
+        assert(f.reads == 0u && f.writes == 0u);
+        assert(c2.geometry_count == 0u && c2.summary.seq == 8u);
+        assert(c2.summary.rc == YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
+    }
+    /* Out-of-profile id 9 is rejected before collection. */
+    {
+        YudiIccCensusCore c;
+        Capture c2;
+        fake_init(&f, 8u << 12);
+        make_desc(&d, db);
+        d.tcs_ids[7] = 9u;
+        make_ops(&ops, &f);
+        capture_init(&c2);
+        yudi_icc_census_core_init(&c);
+        c.next_sequence = 7u;
+        assert(yudi_icc_census_core_run(&c, &ops, &d, session, &sink, &c2) ==
+               YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
+        assert(f.reads == 0u && f.writes == 0u);
+        assert(c2.geometry_count == 0u && c2.summary.seq == 8u);
+        assert(c2.summary.rc == YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
+    }
+    /* Config parse failure profile: geometry emitted with cfg_attempted=1 and
+     * real negative cfg_rc, then summary only (seq 8 -> seq 9). */
     {
         YudiIccCensusCore c;
         Capture c2;
@@ -584,13 +737,23 @@ static void test_invalid_tcs_geometry_and_cmdb_fail_before_reads(void)
         make_ops(&ops, &f);
         capture_init(&c2);
         yudi_icc_census_core_init(&c);
+        c.next_sequence = 7u;
         assert(yudi_icc_census_core_run(&c, &ops, &d, session, &sink, &c2) ==
                YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
         assert(f.reads == 1u && f.writes == 0u);
-        assert(c2.summary.geometry.cfg_rc == -1);
+        assert(c2.geometry_count == 1u && c2.geometry.seq == 8u);
+        assert(c2.summary.seq == 9u && c2.kind_count == 2u);
+        assert(c2.kinds[0] == 'g' && c2.kinds[1] == 's');
+        assert(c2.geometry.hw_read_status == YUDI_IS_READ_OK);
+        assert(c2.geometry.hw_config == 0u);
+        assert(c2.geometry.cfg_attempted == 1u);
+        assert(c2.geometry.cfg_rc == -1);
+        assert(c2.geometry.max_tcs == 0u && c2.geometry.total_tcs == 0u);
+        assert(c2.summary.rc == YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY);
     }
 
-    /* HW_CONFIG read timeout is a read failure, not geometry zero. */
+    /* HW_CONFIG read timeout is a read failure, not geometry zero. It emits
+     * geometry seq 8 then summary seq 9, with no TCS/CMD records. */
     {
         YudiIccCensusCore c;
         Capture c2;
@@ -602,15 +765,21 @@ static void test_invalid_tcs_geometry_and_cmdb_fail_before_reads(void)
         make_ops(&ops, &f);
         capture_init(&c2);
         yudi_icc_census_core_init(&c);
+        c.next_sequence = 7u;
         assert(yudi_icc_census_core_run(&c, &ops, &d, session, &sink, &c2) ==
                YUDI_ICC_CENSUS_CORE_ERR_READ);
         assert(f.reads == 1u && f.writes == 0u);
+        assert(c2.geometry_count == 1u && c2.geometry.seq == 8u);
+        assert(c2.summary.seq == 9u && c2.kind_count == 2u);
+        assert(c2.kinds[0] == 'g' && c2.kinds[1] == 's');
         assert(c2.tcs_count == 0u && c2.cmd_count == 0u);
-        assert(c2.summary.geometry.hw_config == 0u);
-        assert(c2.summary.geometry.hw_read_status == YUDI_IS_READ_ERROR);
-        assert(c2.summary.geometry.hw_read_rc == YUDI_RPMH_PLATFORM_ERR_TIMEOUT);
-        assert(c2.summary.geometry.cfg_attempted == 0u);
-        assert(c2.summary.geometry.cfg_rc == YUDI_ICC_CENSUS_CORE_ERR_READ);
+        assert(c2.geometry.hw_config == 0u);
+        assert(c2.geometry.hw_read_status == YUDI_IS_READ_ERROR);
+        assert(c2.geometry.hw_read_rc == YUDI_RPMH_PLATFORM_ERR_TIMEOUT);
+        assert(c2.geometry.cfg_attempted == 0u);
+        assert(c2.geometry.cfg_rc == YUDI_ICC_CENSUS_CORE_ERR_READ);
+        assert(c2.geometry.max_tcs == 0u && c2.geometry.total_tcs == 0u);
+        assert(c2.summary.geometry.seq == 8u);
         assert(c2.summary.read_errors == 1u && c2.summary.timeout_reads == 1u);
         assert(c2.summary.rc == YUDI_ICC_CENSUS_CORE_ERR_READ);
     }
@@ -722,20 +891,79 @@ static void test_sequence_exhaustion_and_sink_failure(void)
     assert(yudi_icc_census_core_run(&core, &ops, &d, session, &sink, &cap) ==
            YUDI_ICC_CENSUS_CORE_ERR_INPUT);
     assert(core.seq_overflow == 1u);
+    assert(cap.geometry_count == 1u);
+    assert(cap.geometry.seq == UINT32_MAX - 4u);
     assert(cap.last_seq <= UINT32_MAX);
-    assert(cap.tcs_count + cap.cmd_count <= 136u);
+    assert(cap.kind_count == 1u && cap.kinds[0] == 'g');
+    assert(cap.tcs_count == 0u && cap.cmd_count == 0u);
     assert(cap.summaries == 0u);
     assert(yudi_icc_census_core_next_sequence(&core) == 0u);
 
+    /* Geometry is seq 8, TCS0 seq 9, CMD0..2 seq 10..12; failing on the
+     * third CMD callback aborts with no summary (truncated log). */
     fake_init(&f, 8u << 12);
     make_ops(&ops, &f);
     capture_init(&cap);
     cap.fail_cmd_at = 3;
     yudi_icc_census_core_init(&core);
+    core.next_sequence = 7u;
     assert(yudi_icc_census_core_run(&core, &ops, &d, session, &sink, &cap) ==
            YUDI_ICC_CENSUS_CORE_ERR_INPUT);
-    assert(cap.tcs_count == 1u && cap.cmd_count == 3u &&
+    assert(cap.geometry_count == 1u && cap.geometry.seq == 8u);
+    assert(cap.tcs_count == 1u && cap.tcs[0].seq == 9u);
+    assert(cap.cmd_count == 3u && cap.cmds[0].seq == 10u &&
+           cap.cmds[2].seq == 12u);
+    assert(cap.kind_count == 5u && cap.kinds[0] == 'g' &&
+           cap.kinds[1] == 't' && cap.kinds[2] == 'c' &&
+           cap.kinds[3] == 'c' && cap.kinds[4] == 'c');
+    assert(cap.summaries == 0u && cap.last_seq == 12u);
+
+    /* Geometry callback failure aborts immediately after emitting geometry. */
+    fake_init(&f, 8u << 12);
+    make_ops(&ops, &f);
+    capture_init(&cap);
+    cap.fail_geometry = 1;
+    yudi_icc_census_core_init(&core);
+    core.next_sequence = 7u;
+    assert(yudi_icc_census_core_run(&core, &ops, &d, session, &sink, &cap) ==
+           YUDI_ICC_CENSUS_CORE_ERR_INPUT);
+    assert(f.reads == 1u && f.writes == 0u); /* HW_CONFIG only */
+    assert(cap.geometry_count == 1u && cap.geometry.seq == 8u);
+    assert(cap.kind_count == 1u && cap.kinds[0] == 'g');
+    assert(cap.tcs_count == 0u && cap.cmd_count == 0u &&
            cap.summaries == 0u);
+
+    /* All sink callbacks are mandatory; missing geometry fails before reads. */
+    {
+        YudiIccCensusCoreSink missing_geometry;
+        make_sink(&missing_geometry);
+        missing_geometry.geometry = NULL;
+        fake_init(&f, 8u << 12);
+        make_ops(&ops, &f);
+        capture_init(&cap);
+        yudi_icc_census_core_init(&core);
+        core.next_sequence = 7u;
+        assert(yudi_icc_census_core_run(&core, &ops, &d, session,
+                                        &missing_geometry, &cap) ==
+               YUDI_ICC_CENSUS_CORE_ERR_INPUT);
+        assert(f.reads == 0u && f.writes == 0u);
+        assert(cap.kind_count == 0u && cap.summaries == 0u);
+    }
+    {
+        YudiIccCensusCoreSink missing_summary;
+        make_sink(&missing_summary);
+        missing_summary.summary = NULL;
+        fake_init(&f, 8u << 12);
+        make_ops(&ops, &f);
+        capture_init(&cap);
+        yudi_icc_census_core_init(&core);
+        core.next_sequence = 7u;
+        assert(yudi_icc_census_core_run(&core, &ops, &d, session,
+                                        &missing_summary, &cap) ==
+               YUDI_ICC_CENSUS_CORE_ERR_INPUT);
+        assert(f.reads == 0u && f.writes == 0u);
+        assert(cap.kind_count == 0u && cap.summaries == 0u);
+    }
 }
 
 int main(void)

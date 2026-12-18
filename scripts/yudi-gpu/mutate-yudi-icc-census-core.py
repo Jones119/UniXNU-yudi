@@ -87,6 +87,11 @@ MUTATIONS = [
     ("P13", "yudi_rpmh_platform.c", "fail to count BCM command-db entries",
      "            if (entry.slave == YUDI_CMD_DB_BCM) ++bcm_count;\n",
      "            if (entry.slave == YUDI_CMD_DB_BCM) ++entry_count;\n"),
+    ("P14", "yudi_rpmh_platform.c", "accept stride shorter than full TCS block",
+     "    if (desc->tcs_stride < tcs_block_bytes())\n"
+     "        return YUDI_RPMH_PLATFORM_ERR_GEOMETRY;\n",
+     "    if (0)\n"
+     "        return YUDI_RPMH_PLATFORM_ERR_GEOMETRY;\n"),
 
     ("C01", "yudi_icc_census_core.c", "accept zero boot session as bound",
      "    if (session_is_zero(boot_session))\n"
@@ -133,9 +138,9 @@ MUTATIONS = [
     ("C09", "yudi_icc_census_core.c", "continue after read failure",
      "        if (core->read_failed) break;\n",
      "        if (0) break;\n"),
-    ("C10", "yudi_icc_census_core.c", "skip total_tcs geometry match",
-     "        parsed.total_tcs != desc->tcs_count ||\n",
-     "        0 ||\n"),
+    ("C10", "yudi_icc_census_core.c", "skip total_tcs=8 profile match",
+     "    if (parsed->total_tcs != YUDI_ICC_CENSUS_CORE_PROFILE_TCS ||\n",
+     "    if (0 ||\n"),
     ("C11", "yudi_icc_census_core.c", "claim no unknown writers",
      "    s->unknown_writers = YUDI_ICC_CENSUS_UNKNOWN;\n",
      "    s->unknown_writers = YUDI_ICC_CENSUS_NO_UNKNOWN_WRITERS;\n"),
@@ -168,6 +173,29 @@ MUTATIONS = [
      "                return YUDI_ICC_CENSUS_CORE_ERR_INPUT;\n",
      "            if (0)\n"
      "                return YUDI_ICC_CENSUS_CORE_ERR_INPUT;\n"),
+    ("C21", "yudi_icc_census_core.c", "skip descriptor tcs_count=8 match",
+     "    if (desc->tcs_count != YUDI_ICC_CENSUS_CORE_PROFILE_TCS)\n",
+     "    if (0)\n"),
+    ("C22", "yudi_icc_census_core.c", "accept non-sequential TCS ids",
+     "        if (desc->tcs_ids[i] != i)\n"
+     "            return YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY;\n",
+     "        if (0)\n"
+     "            return YUDI_ICC_CENSUS_CORE_ERR_GEOMETRY;\n"),
+    ("C23", "yudi_icc_census_core.c", "drop explicit geometry callback",
+     "    if (sink->geometry(sink_ctx, geometry) != 0)\n"
+     "        return YUDI_ICC_CENSUS_CORE_ERR_INPUT;\n",
+     "    if (0)\n"
+     "        return YUDI_ICC_CENSUS_CORE_ERR_INPUT;\n"),
+    ("C24", "yudi_icc_census_core.c", "emit geometry with previous sequence",
+     "    geometry->seq = seq;\n",
+     "    geometry->seq = core->next_sequence ? core->next_sequence - 1u : 0u;\n"),
+    ("C25", "yudi_icc_census_core.c", "omit geometry on HW_CONFIG failure",
+     "        rc = emit_geometry(core, sink, sink_ctx, &summary.geometry);\n"
+     "        if (rc != YUDI_ICC_CENSUS_CORE_OK) return rc;\n"
+     "        return emit_summary(core, sink, sink_ctx, &summary,\n"
+     "                            YUDI_ICC_CENSUS_CORE_ERR_READ);\n",
+     "        return emit_summary(core, sink, sink_ctx, &summary,\n"
+     "                            YUDI_ICC_CENSUS_CORE_ERR_READ);\n"),
 ]
 
 

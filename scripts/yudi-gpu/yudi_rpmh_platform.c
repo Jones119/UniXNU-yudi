@@ -39,6 +39,13 @@ static int descriptor_tcs_base(const YudiRpmhPlatformDesc *desc,
     return YUDI_RPMH_PLATFORM_OK;
 }
 
+static uint32_t tcs_block_bytes(void)
+{
+    /* Word at slot 15 + CMD_STATUS must be fully covered. */
+    return YUDI_RSC_CMD_STATUS +
+           (YUDI_RPMH_PLATFORM_MAX_TCS - 1u) * YUDI_RSC_CMD_STRIDE + 4u;
+}
+
 static int tcs_block_fits(const YudiRpmhPlatformDesc *desc, uint32_t tcs_id)
 {
     uint64_t base = 0;
@@ -46,8 +53,7 @@ static int tcs_block_fits(const YudiRpmhPlatformDesc *desc, uint32_t tcs_id)
     if (descriptor_tcs_base(desc, tcs_id, &base) != YUDI_RPMH_PLATFORM_OK)
         return 0;
     if ((base & 3u) != 0) return 0;
-    end = base + YUDI_RSC_CMD_STATUS +
-          (uint64_t)(YUDI_RPMH_PLATFORM_MAX_TCS - 1u) * YUDI_RSC_CMD_STRIDE + 4u;
+    end = base + tcs_block_bytes();
     if (end > UINT32_MAX) return 0;
     if (!range_fits(base, end - base, desc->window_size)) return 0;
     return 1;
@@ -65,6 +71,10 @@ int yudi_rpmh_platform_validate_desc(const YudiRpmhPlatformDesc *desc)
         (desc->hw_config_offset & 3u))
         return YUDI_RPMH_PLATFORM_ERR_GEOMETRY;
     if (!desc->tcs_stride || (desc->tcs_stride & 3u))
+        return YUDI_RPMH_PLATFORM_ERR_GEOMETRY;
+    /* A TCS block is tcs_block_bytes() long; a shorter stride would let the
+     * next TCS overlap this TCS command array. */
+    if (desc->tcs_stride < tcs_block_bytes())
         return YUDI_RPMH_PLATFORM_ERR_GEOMETRY;
     if (desc->tcs_count == 0u ||
         desc->tcs_count > YUDI_RPMH_PLATFORM_MAX_TCS)

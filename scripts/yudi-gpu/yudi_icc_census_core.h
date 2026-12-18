@@ -41,6 +41,8 @@ extern "C" {
 
 #define YUDI_ICC_CENSUS_CORE_MAX_TCS YUDI_RPMH_PLATFORM_MAX_TCS
 #define YUDI_ICC_CENSUS_CORE_SLOTS 16u
+/* Existing stage40 stock apps profile: eight TCS numbered 0..7 in order. */
+#define YUDI_ICC_CENSUS_CORE_PROFILE_TCS 8u
 
 enum {
     YUDI_ICC_CENSUS_CORE_OK = 0,
@@ -67,7 +69,10 @@ typedef struct {
     uint8_t msgid_status, addr_status, data_status, cmd_status_read;
 } YudiIccCensusCoreCmd;
 
+/* Explicit geometry record emitted after HW_CONFIG has been read/parsed. seq
+ * is allocated from the same sequence high-water mark as TCS/CMD/summary. */
 typedef struct {
+    uint32_t seq;
     uint32_t controller_base, drv_window_base, window_size, drv_base;
     uint32_t drv_id, tcs_offset, wait_mask;
     uint32_t hw_config;
@@ -102,7 +107,13 @@ typedef struct {
     uint32_t write_operations;
 } YudiIccCensusCoreSummary;
 
+/* All four callbacks are mandatory. Emission order is fixed wire order:
+ *   geometry (only after HW_CONFIG pre-read), then whole TCS+CMD groups,
+ *   then summary last. Pre-geometry failures emit no geometry record and only
+ *   summary. A callback failure aborts immediately (ERR_INPUT) without a
+ *   summary; callers must treat the log as truncated/invalid. */
 typedef struct {
+    int (*geometry)(void *ctx, const YudiIccCensusCoreGeometry *record);
     int (*tcs)(void *ctx, const YudiIccCensusCoreTcs *record);
     int (*cmd)(void *ctx, const YudiIccCensusCoreCmd *record);
     int (*summary)(void *ctx, const YudiIccCensusCoreSummary *summary);
@@ -119,11 +130,21 @@ typedef struct {
 void yudi_icc_census_core_init(YudiIccCensusCore *core);
 uint32_t yudi_icc_census_core_next_sequence(YudiIccCensusCore *core);
 
-/* Read-only census run. The caller initializes core and sets next_sequence to
- * the last sequence already emitted before this run (for example 8 after the
- * seven fixed prefix records plus geometry). boot_session is the caller-parsed
- * 16-byte boot UUID; all-zero is unbound and fails with ERR_INPUT before any
- * register read. Returns OK, ERR_INPUT, ERR_GEOMETRY or ERR_READ. */
+/* Read-only census run. The caller emits the seven fixed stage40 prefix
+ * records (run, 4 writers, lock, floor) and sets next_sequence to the last
+ * sequence already emitted (normally 7). The core then owns every subsequent
+ * record and sequence:
+ *   - pre-geometry failure (unbound session, bad ops/desc/domain, descriptor
+ *     profile not 8 sequential TCS 0..7, bad command-db): no geometry, no
+ *     TCS/CMD, summary only;
+ *   - bound valid descriptor: reads HW_CONFIG, emits geometry next (normally
+ *     seq 8), then if HW_CONFIG/parse/parsed-profile fails emits summary last
+ *     (normally seq 9) with no TCS/CMD;
+ *   - success/collection: geometry, then TCS i and its 16 CMD slots for i=0..7,
+ *     then summary last (normally seq 145).
+ * boot_session is the caller-parsed 16-byte boot UUID; all-zero is unbound and
+ * fails with ERR_INPUT before any register read. Returns OK, ERR_INPUT,
+ * ERR_GEOMETRY or ERR_READ. */
 int yudi_icc_census_core_run(YudiIccCensusCore *core,
                              const YudiRpmhPlatformOps *ops,
                              const YudiRpmhPlatformDesc *desc,
