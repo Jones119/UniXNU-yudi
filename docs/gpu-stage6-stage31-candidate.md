@@ -302,12 +302,12 @@ host/离线 PASS 不等于真机；`UNKNOWN`、`NOT_RUN`、`0`、idle 是不同�
 | `run-s2-mutations.sh` | 17/17 killed, 0 survived |
 
 修复 B 的 11 个新用例不是只跑一遍就通过：把 `00dfa26f` 版本（未修复）的
-`yudi_gmu31_platform_xnu.cpp` 换回来编译同一份测试，4-cell 相关 6 例失败
+`yudi_gmu31_platform_xnu.cpp` 换回来编译同一份测试，4-cell 相关 7 例失败
 （`cells4-hfi-gmu`、`cells4-gmu-first`、`cells4-type-not-spi`、`cells4-flag-nonzero`、
-`cells4-count-mismatch`、`cells4-no-names`），证明这些用例确实锁定了 4-cell 解析与
-名称索引行为，而不是恒真断言。空名称槽用例（`cells4-empty-name-slot`）锁定的是
-“拒绝而不是重新编号”的失败路径：`interrupt-names` 中两个名字之间出现空槽时整份
-列表被拒绝，只有末尾的 NUL 填充允许通过。
+`cells4-count-mismatch`、`cells4-no-names`、`cells4-empty-name-slot`），证明这些用例
+确实锁定了 4-cell 解析、名称索引与空槽拒绝行为，而不是恒真断言。其中空名称槽用例
+（`cells4-empty-name-slot`）锁定的是“拒绝而不是重新编号”的失败路径：`interrupt-names`
+中两个名字之间出现空槽时整份列表被拒绝，只有末尾的 NUL 填充允许通过。
 
 修复 C 同样可区分：把 `00dfa26f` 版本的 `read-yudi-log.py` 交给同一份测试，10 例
 中出现 **7 个 error + 2 个 failure**。error 全部是
