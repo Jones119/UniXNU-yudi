@@ -31,7 +31,8 @@ stage31 rc=-3 retained=1 stage32=unwired
 即：五个 `unixnu,adt-name`（`gpu`/`gpu-rscc`/`gmu`/`gmu-pdc`/`gmu-ao`）一个都没匹配上，
 stage5 连窗口都没读到，`prepared=0`，stage31 以 `-3` 保留、不重试。
 ADT 白名单补丁（`unixnu,adt-name`、`firmware-name`、`unixnu,clock-names`、
-`unixnu,power-domain-names`）已入库，但**尚未在真机重验**，因此上述结论仍是“补丁前”的事实。
+`unixnu,power-domain-names`）已入库；本节保留为“补丁前”的历史事实，2026-12-20 的真机重验
+见 §7.1（五节点与五类属性全部命中，失败点前移到 owner 未就绪，`prepared` 仍 0）。
 
 `missing=0x0` 与 `core=gmu-node-missing` 同时出现不是矛盾：v1 记录里节点缺失时
 `observed_mask` 为空、`missing_mask` 也只记录“被读到但不可用”的事实，节点级缺失由
@@ -190,8 +191,41 @@ boot-arg 仍是 `yudi-gmu31-xnu=1`（不新增参数）。成功标准是**判�
 | 最小链接用例 | `test-stage31-diag-link.py` | 带 `yudi_gmu31_diag.o` 链接并运行通过；不带它按预期在 `yudi_gmu31_diag_build`/`emit_once` 失败 |
 | 既有中断解析/board archive | `run-board-archive-tests.sh` | 11 用例保持 PASS，导出白名单新增 `yudi_gmu31_xnu_platform_diag`，arm64 门新增 `yudi_gmu31_diag.o` |
 | 真实内核构建 | `scripts/package.sh --os <profile>` | **NOT_RUN**：本沙箱无 UniXNU 检出、固件缓存与 macOS 交叉工具链，未做 `-force_load` 的真实内核链接 |
-| 真机 | — | **NOT_RUN**：本期未刷机、未读日志 |
+| 真机（本期诊断合同，2026-12-19） | — | **NOT_RUN**：本期分支自身未刷机、未读日志 |
+| 真机 stage31 重验（2026-12-20，session `73EB5288`） | `python3 scripts/read-yudi-log.py --serial 5329c7f4 --partition unixnu --output logs`（维护者本地执行） | 第 6 节三行各出现一次、`prepared` 仍 0、`rc=-3` 保持 fail-closed；细节与未闭合项见 §7.1 |
 
 host/离线 PASS 不等于真机；`UNKNOWN`、`NOT_RUN`、`0` 与“稳定读取”是不同事实。
-`porting.toml` 的 GPU 区证据等级本期不变：没有新的真机证据，只有可观测性与静态门，
-因此不新增 device 证据条目，也不改写既有结论。
+
+### 7.1 2026-12-20 真机重验（session `73EB5288`）
+
+运行输入：设备仓 `main 87252e81` + `8812d814`（stage9 导出正则修复，属构建使能而非硬件改动）、
+UniXNU 检出 `3a16c844`（ADT 补丁 0002/0003）、`apply-stage31-wiring.py` 插入的 stage31-only 块、
+构建时临时在 `board.toml` 加入 `yudi-gmu31-xnu=1`（构建后已恢复，仓库默认值未变）。
+刷机、启动与读日志均由维护者本地执行，本仓库未参与。
+
+`kmsg-early.txt` 492–494 行，各出现一次：
+
+```text
+yudi-gmu31: platform owner-not-ready core=ok missing=0x3f00 ready=0x0 prepared=0
+yudi-gmu31: diag prepared=0 error=owner-not-ready core=ok node_missing=0x00000000 attr_missing=0x00000000 ready_mask=0 ready_required=0x0000003f stage31=unwired
+yudi-gmu31: stage31 rc=-3 retained=1 stage32=unwired
+```
+
+判读：五节点与五类属性全部命中；该行能打印即说明记录 `struct_version != 0`，
+所以 `node_missing`/`attr_missing` 的 0 是“观测到全部存在”，不是 §3.1 里的“没有观测”。
+`ready_mask=0`、`prepared=0`、`rc=-3` 与本期合同一致；无 CM3/HFI、无 `FW_INIT_RESULT` 读取、
+无 GPU DDR/SMMU 访问（日志里唯一的 SMMU 字样是 UFS 的 `h:SMMU and request list`），
+三 eligibility 与 `release_ready()` 仍为 0。`stage32=unwired` 来自 stage31-only 块；
+`patches/xnu-ipados18/yudi-gmu31-stage31-32-wiring.patch`（同时接 stage32）打印的是 `stage32=skip`，本轮未使用。
+
+`prepared` 是否仍 0：**是**。这次跑到的是“ADT 解析全部通过、失败点前移到 owner 未就绪”，
+即 §6 期望的最强结果，而不是 stage31 成功。
+
+下一层缺口：六个 owner 一位都没有上报。第 1 层是 CLOCK/POWER（GPUCC RCG/HUB 频点与
+regulator 电压的真实回读），之后才是 RPMH/ICC 的 TCS 归属与 `owner_epoch`、SMMU 语境编程，
+最后才是 GMU_PREPARE 的固件哈希/窗口/队列。这些回读证据出现前 `prepared` 不会变 1，
+stage31 的 `rc=0` 路径也无法验证。
+
+未验证：验证包只含日志、补丁与候选 `SHA256SUMS` 清单，镜像、`.adt` 与构建日志不在包内，
+因此报告中的候选镜像哈希与“构建产物 ADT 子节点/属性”断言无法复核；这些值不当作已核实事实。
+`porting.toml` GPU 区据此新增一条 device 证据（fail-closed 观测），不提升任何 eligibility。
