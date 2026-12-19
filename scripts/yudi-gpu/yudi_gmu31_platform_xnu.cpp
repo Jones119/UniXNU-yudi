@@ -268,8 +268,9 @@ static bool find_gmu_node(IORegistryEntry **out_gmu,
     return false;
 }
 
-/* Fill the record from the live device tree. Absent values stay unobserved so
- * the validator reports the exact missing fact. */
+/* Fill the record from the live device tree. The record is zeroed here, so the
+ * caller only has to declare it; absent values stay unobserved so the validator
+ * reports the exact missing fact. */
 static void resolve_record(YudiGmu31PlatformRecord *record)
 {
     IORegistryEntry *gmu = nullptr;
@@ -278,6 +279,9 @@ static void resolve_record(YudiGmu31PlatformRecord *record)
     uint32_t base = 0, size = 0, irq = 0;
 
     if (!record) return;
+    memset(record, 0, sizeof(*record));
+    record->struct_version = YUDI_GMU31_PLATFORM_VERSION;
+    record->struct_size = (uint32_t)sizeof(*record);
     /* No subsystem reports readiness yet; never implied by this provider. */
     record->ready_mask = 0u;
     if (!find_gmu_node(&gmu, &gpu, &ambiguous)) {
@@ -310,9 +314,6 @@ static int resolve_status(void)
     YudiGmu31PlatformRecord record;
 
     if (gStatusResolved) return gStatusError;
-    memset(&record, 0, sizeof(record));
-    record.struct_version = YUDI_GMU31_PLATFORM_VERSION;
-    record.struct_size = (uint32_t)sizeof(record);
     resolve_record(&record);
     gStatusError = yudi_gmu31_platform_evaluate(&record, &gStatus);
     gStatusResolved = true;

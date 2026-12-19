@@ -366,7 +366,16 @@ boot-arg、未读真机日志。
 
 真实 ADT 里 `interrupts` 的 cell 语义、`firmware-name` 的实际属性名与 `qcom,gmu`
 的 compatible 组合都**未经真实 XNU/ADT 验证**；三者任一不成立都会得到显式错误，
-不会伪造成功。
+不会伪造成功。具体证据边界：
+
+- `interrupts` cell[0] = GMU 中断这条假设没有 ADT 证据。仓库里只有 vendor 侧记录
+  （`porting.toml` 的 `GPU/HFI/GMU IRQ 300/304/305`，即 GMU=305），UniXNU ADT 是否
+  按 `interrupts` 小区块导出、cell 顺序是否一致均未核实。
+- `dts/yudi.dts:78` 目前仍写着 gpu/gmu/gpu_smmu 保持 disabled（`sm8475.dtsi` 未导出
+  GMU 节点）。因此首轮真机最可能先落的错误码是 `gmu-node-missing`，而不是窗口/中断
+  相关错误；这与“失败关闭”一致，但不能当成硬件不存在或驱动写错的证据。
+- 约 300 行 ADT 解析胶水（节点遍历、arm-io ranges 换算、reg/中断/固件名读取）目前
+  只有 stub 头文件的**编译**覆盖，没有运行时覆盖；host 单测只测纯 C 校验核心。
 
 ### 9.3 失败关闭保证
 
@@ -427,3 +436,41 @@ CC=... python3 scripts/yudi-gpu/mutate-yudi-gmu31-platform.py # rc=0，11/11 kil
    错误码与哪一位缺失。
 3. 无真实 XNU 构建，无法证明该 provider 在真实 SDK 头文件下编译；仅以本地 stub
    头通过语法/类型检查。
+
+## 10. S5 复核修复（追加提交）
+
+**Major 1（已修）**：`run-board-archive-tests.sh` 的 API 导出门此前只认 ELF64，非 ELF
+直接 `exit 1`，在 macOS/Mach-O 上必然失败。现在与同脚本既有生产符号门一致地按格式
+分派：
+
+- 内建 ELF64 读取器（原逻辑）+ 新增内建 Mach-O 读取器（`LC_SYMTAB`/`nlist_64`，
+  `N_EXT && N_SECT && !N_PEXT` 视为默认可见的文本定义，`__text` 段名校验，符号名
+  去掉一个前导下划线后比较）。
+- 无法识别的对象格式返回 `77`（`api_gate` 打印 `NOT_RUN` 并跳过），不再返回 `1`；
+  真正的导出集不符、ABI 属性不符或 test seam 泄漏仍返回 `1`。
+- Mach-O 分支自测（`zig cc -target aarch64-macos` 产出，本沙箱实际执行）：
+
+```sh
+zig cc  -target aarch64-macos -O2 -c scripts/yudi-gpu/yudi_gmu31_platform.c      # cffaedfe
+zig c++ -target aarch64-macos -O2 -c scripts/yudi-gpu/yudi_gmu31_platform_xnu.cpp  # cffaedfe
+# core   -> PASS (Mach-O; 3 exports)                        rc=0
+# provider -> PASS (Mach-O; 2 exports)                      rc=0
+# 期望集不符 -> unexpected exports                          rc=1
+# -fvisibility=hidden -> bad ABI symbol（N_PEXT）            rc=1
+# 额外导出 yudi_gmu31_platform_test_seam -> test seam leaked rc=1
+# 非 ELF/Mach-O 文件 -> NOT_RUN                              rc=77
+```
+
+**Minor ①（已修）**：`resolve_record()` 现在内部 `memset` 并自行设置
+`struct_version`/`struct_size`/`ready_mask`，调用方只声明 record，不再依赖外部清零。
+
+**Minor ②（已修）**：runner 不再硬编码 26。门禁改为“二进制必须打印末尾哨兵行
+`PASS: gmu31 platform record validation`”（截断的用例集到不了该行），用例数只作为
+日志里的观测值输出。
+
+**Minor ③（已修）**：C++ stub 对象在条件编译前先 `rm -f`，导出门只接受本轮真正重编
+出来的对象；C++ 编译器缺失时该门输出 `NOT_RUN` 而不是对旧对象 PASS。
+
+**仅记录不改代码（Minor）**：`interrupts` cell[0] 无 ADT 证据、`dts/yudi.dts:78` 仍
+禁用 gmu 所以首轮更可能落 `gmu-node-missing`、约 300 行 ADT 胶水只有 stub 编译覆盖
+——三条已写入 §9.2。
