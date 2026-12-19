@@ -71,7 +71,11 @@ def node_interrupts(body: str) -> list[int]:
     spis = []
     for cell in CELL_RE.findall(match.group(1)):
         cells = numbers(cell)
-        if len(cells) == 3:
+        if len(cells) == 4:
+            if cells[0] != 0 or cells[3] != 0:
+                fail(f"interrupt type/flags cells are not SPI: {cell}")
+            spis.append(cells[1])
+        elif len(cells) == 3:
             if cells[0] != 0:
                 fail(f"interrupt type is not SPI: {cell}")
             spis.append(cells[1])

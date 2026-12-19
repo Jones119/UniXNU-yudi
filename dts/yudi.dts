@@ -132,7 +132,7 @@
         unixnu,adt-name = "gpu";
         compatible = "qcom,adreno-gpu-gen7-4-0", "qcom,kgsl-3d0";
         reg = <0x0 0x3d00000 0x0 0x40000>;
-        interrupts = <0x0 300 0x4>;
+        interrupts = <0x0 300 0x4 0x0>;
         interrupt-names = "kgsl_3d0_irq";
     };
 
@@ -146,7 +146,7 @@
         unixnu,adt-name = "gmu";
         compatible = "qcom,gen7-gmu", "qcom,adreno-gmu";
         reg = <0x0 0x3d68000 0x0 0x37000>;
-        interrupts = <0x0 304 0x4>, <0x0 305 0x4>;
+        interrupts = <0x0 304 0x4 0x0>, <0x0 305 0x4 0x0>;
         interrupt-names = "hfi", "gmu";
         firmware-name = "gmu_gen70000.bin";
         unixnu,clock-names = "gmu_clk", "cxo_clk", "axi_clk", "memnoc_clk",

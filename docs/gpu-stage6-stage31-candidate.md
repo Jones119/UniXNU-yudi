@@ -175,3 +175,23 @@ python3 scripts/read-yudi-log.py --serial 5329c7f4 --partition unixnu --output l
 
 host/离线 PASS 不等于真机；`UNKNOWN`、`NOT_RUN`、`0`、idle 是不同事实。本分支
 没有产生任何硬件证据，三个 eligibility 与 `release_ready` 保持 0。
+
+## 8. 本地构建记录（2026-12-19，离线；未刷机）
+
+- 合并 main `6dec4e9d` 后在本地 XNU 树应用 `apply-stage31-wiring.py`（与已有 stage40 块按 LIFO 共存，未接 stage32），首次 payload 构建暴露 DTS 问题：
+  `yudi-gpu@3d00000: interrupt provider or specifier is invalid`（sm8475.dtsi 的
+  GIC `#interrupt-cells = <4>`，新增 GPU/GMU 节点误写 3 cells）。
+- 修复 `dts/yudi.dts` 中断为 4 cells（GPU `<0 300 4 0>`、GMU `<0 304 4 0>, <0 305 4 0>`）并同步
+  `test-yudi-stage5-dts.py` 解析器；`test-yudi-stage5-dts.py` PASS、payload/dtb 构建通过。
+- 为 fail-closed 上机验证临时在 `board.toml` 增加 `"yudi-gmu31-xnu=1"`，构建后已逐字节恢复
+  `board.toml`（b3a8087b…）与 `.config`（02f41f75…）；`bsd_init.c` 的 stage31 块构建后已 `--revert`
+  （stage40 块保留）。payload 内确认存在唯一 `yudi-gmu31-xnu=1`。
+- 候选封存：`/home/gaojie/work/out/yudi-gpu-parallel/candidate-stage6-stage31-6149c36c/`
+  - kernel.macho `6149c36c79fcdcd20f5cd7a4b385d9b5ab25bb5fe285324e6946b99891dd325b`
+  - boot-empty-ramdisk.img `dce319bc642a8d28f0f62f5b61827b0a5938acca1d3e92e8fa2c9b7d55959b2a`
+  - payload.img `9269df2c1ecc38148e372eb4b7bbff04f62abef982bee3af2b81752c4ec52536`
+  - vendor_boot.img `31b5b6b54aae133cbe6b929f75f3b578d50d66022981cb292428d9631efcee9f`
+  - hardware.dtb `f09be0a015b7609ef944f9c932711d5e8d00c557b09d281d6daf33b1f505aa1a`
+- `strings kernel.macho` 确认 stage31 日志串与 `yudi-gmu31-xnu`；kernel 符号含
+  `_yudi_gmu31_xnu_stage31/_stage32/_platform_backend`；`bsd_init.c` 中 stage32 调用次数 0。
+- 真机刷写/启动/读日志仍 NOT_RUN，需用户单独执行并授权。
