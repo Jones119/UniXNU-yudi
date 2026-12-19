@@ -807,7 +807,8 @@ if [ "${YUDI_ARCHIVE_ARM64:-1}" = 1 ]; then
   api_gate "arm64 platform core export gate" \
     "$OUT/arm64/yudi_gmu31_platform.o|yudi_gmu31_platform_evaluate,yudi_gmu31_platform_error_name,yudi_gmu31_platform_required_ready"
   platform_gate_status=$API_GATE_STATUS
-  for src in yudi_gmu31_stage5 yudi_gmu31_ready yudi_gmu31_hfi_prep; do
+  for src in yudi_gmu31_stage5 yudi_gmu31_ready yudi_gmu31_hfi_prep \
+             yudi_gmu31_diag; do
     if ! "${CROSS_ARR[@]}" -target "$CROSS_TARGET" -std=c11 -O2 \
         -Wall -Wextra -Werror -ffreestanding -Wno-incompatible-sysroot \
         -I "$HERE" -I "$ROOT/scripts" \
@@ -822,6 +823,8 @@ if [ "${YUDI_ARCHIVE_ARM64:-1}" = 1 ]; then
     "$OUT/arm64/yudi_gmu31_ready.o|yudi_gmu31_ready_report,yudi_gmu31_ready_mask,yudi_gmu31_ready_required,yudi_gmu31_ready_error_name"
   api_gate "arm64 hfi prep export gate" \
     "$OUT/arm64/yudi_gmu31_hfi_prep.o|yudi_gmu31_hfi_prep,yudi_gmu31_hfi_prep_error_name"
+  api_gate "arm64 diag export gate" \
+    "$OUT/arm64/yudi_gmu31_diag.o|yudi_gmu31_diag_build,yudi_gmu31_diag_format,yudi_gmu31_diag_emit_once"
   API_GATE_STATUS=$platform_gate_status
   if [ "$API_GATE_STATUS" = PASS ]; then
     ARM64_STATUS="PASS ($CROSS_TARGET)"

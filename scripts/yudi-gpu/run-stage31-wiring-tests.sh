@@ -172,6 +172,14 @@ if CXX_CMD=$(detect_cxx); then
 
   # Sanitizers are probed, not assumed: zig links -fsanitize=address but does
   # not enforce it, so a linked binary alone is NOT_RUN, never a pass.
+  cat > "$DIAG_OUT/ubsan-probe.c" <<'EOF'
+int main(void)
+{
+    int x = 2147483647;
+    x += 1;
+    return x == 0 ? 0 : 0;
+}
+EOF
   cat > "$DIAG_OUT/asan-probe.c" <<'EOF'
 #include <stdlib.h>
 int main(void)
@@ -185,7 +193,24 @@ int main(void)
 EOF
   DIAG_SAN=UBSan
   DIAG_SAN_FLAGS=(-fsanitize=undefined -fno-sanitize-recover=all)
-  if "${CC_ARR[@]}" -std=c11 -fsanitize=address "$DIAG_OUT/asan-probe.c" \
+  if "${CC_ARR[@]}" -std=c11 -fsanitize=undefined -fno-sanitize-recover=all \
+      "$DIAG_OUT/ubsan-probe.c" -o "$DIAG_OUT/ubsan-probe" >/dev/null 2>&1; then
+    set +e
+    ubsan_rc=$(bash -c '"$1" >/dev/null 2>&1; printf "%s" "$?"' \
+      _ "$DIAG_OUT/ubsan-probe" 2>/dev/null)
+    set -e
+    if [ "$ubsan_rc" -eq 0 ]; then
+      DIAG_SAN=plain
+      DIAG_SAN_FLAGS=()
+      echo "NOT_RUN: platform diag UBSan (compiler links but does not enforce -fsanitize=undefined)" >&2
+    fi
+  else
+    DIAG_SAN=plain
+    DIAG_SAN_FLAGS=()
+    echo "NOT_RUN: platform diag UBSan (runtime unavailable)" >&2
+  fi
+  if [ "$DIAG_SAN" = UBSan ] &&
+     "${CC_ARR[@]}" -std=c11 -fsanitize=address "$DIAG_OUT/asan-probe.c" \
       -o "$DIAG_OUT/asan-probe" >/dev/null 2>&1; then
     set +e
     asan_rc=$(bash -c '"$1" >/dev/null 2>&1; printf "%s" "$?"' \
@@ -197,7 +222,7 @@ EOF
     else
       echo "NOT_RUN: platform diag ASan (compiler links but does not enforce -fsanitize=address)" >&2
     fi
-  else
+  elif [ "$DIAG_SAN" = UBSan ]; then
     echo "NOT_RUN: platform diag ASan (runtime unavailable)" >&2
   fi
 
@@ -230,6 +255,19 @@ EOF
     exit 1
   }
   echo "PASS: GMU31 platform diag host test (7 cases + 7 unit checks; $DIAG_SAN)"
+
+  # Minimal link case: the force-loaded archive reaches the kernel link as a
+  # whole, so the glue and its diagnostic module must close together. Runs the
+  # real link twice (with and without yudi_gmu31_diag.o).
+  set +e
+  CC="$CC_CMD" CXX="$CXX_CMD" python3 "$HERE/test-stage31-diag-link.py"
+  link_rc=$?
+  set -e
+  case "$link_rc" in
+    0) ;;
+    77) echo "NOT_RUN: stage31 diagnostic minimal link case (no C/C++ compiler)" >&2 ;;
+    *) echo "FAIL: stage31 diagnostic minimal link case" >&2; exit 1 ;;
+  esac
 else
   echo "NOT_RUN: GMU31 platform diag host test (C++ compiler not found)" >&2
 fi

@@ -125,6 +125,21 @@ class ForgeGateTest(unittest.TestCase):
                     "    unsigned prepared = 0;\n    prepared = 1;\n}\n")
         self.assert_red("prepared-forgery")
 
+    def test_prepared_hex_one_in_glue_is_red(self):
+        self.append("yudi_gmu31_board_archive.c",
+                    "\nvoid forged_prepare_hex(void)\n{\n"
+                    "    unsigned prepared = 0;\n    prepared = 0x1;\n}\n")
+        stderr = self.assert_red("prepared-forgery")
+        self.assertIn("prepared = 0x1", stderr)
+
+    def test_zero_prepared_assignment_stays_green(self):
+        # The rule must reject forgeries, not a plain zero initialisation.
+        self.append("yudi_gmu31_board_archive.c",
+                    "\nvoid honest_prepare(void)\n{\n"
+                    "    unsigned prepared = 0;\n    prepared = 0x0;\n}\n")
+        rc, _, stderr = self.run_gate()
+        self.assertEqual(rc, 0, stderr)
+
     def test_platform_prepared_returning_one_is_red(self):
         self.append("yudi_gmu31_platform_xnu.cpp",
                     "\nstatic int platform_prepared(void *)\n{\n"

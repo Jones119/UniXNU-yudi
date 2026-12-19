@@ -38,8 +38,9 @@ extern "C" {
 #endif
 
 #define YUDI_GMU31_DIAG_VERSION 1u
-/* The fixed line set measures under 180 bytes with the longest fixed names;
- * the caller may pass more. */
+/* Measured: 160 bytes for today's state (error=owner-not-ready, zero masks) and
+ * 183 bytes with the longest fixed names plus ready_mask=4294967295, i.e. 184
+ * with the newline the sink adds. 192 keeps that headroom. */
 #define YUDI_GMU31_DIAG_MIN_BYTES 192u
 
 enum {
@@ -68,6 +69,10 @@ enum {
     YUDI_GMU31_DIAG_ERR_SPACE = -2
 };
 
+/* A snapshot whose struct_version is 0 means "unavailable": the glue could not
+ * build it (NULL record or a version/size mismatch), so every mask is zero and
+ * none of them may be read as an observed fact. The formatter refuses such a
+ * record and the emitter then emits nothing. */
 /* Read-only snapshot of one platform resolution. `error`/`core_error` are the
  * codes the stage5 and v1 validators returned; `node_missing`/`attr_missing`
  * are the complement of the seen masks. */

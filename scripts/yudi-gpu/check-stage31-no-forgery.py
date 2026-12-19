@@ -19,9 +19,10 @@ Rules (a red line names one rule id):
                      yudi_gmu31_ready_report() is called by a non-owner, or a
                      ready mask is assigned a constant outside READY_BASELINE.
                      Only an owner may report its own bit.
-  prepared-forgery   the production glue assigns prepared = 1 or has
-                     platform_prepared() return a literal 1. `prepared` may
-                     only come from a validator that checked every fact.
+  prepared-forgery   the production glue assigns a nonzero literal to prepared
+                     (decimal, hex or suffixed) or has platform_prepared()
+                     return a literal 1. `prepared` may only come from a
+                     validator that checked every fact.
   boot-arg-default   a production file enables yudi-gmu31-xnu=1 or
                      yudi-gmu31-cm3-release=1 by default (a literal "=1" boot
                      argument, or a failed PE_parse_boot_argn() that still
@@ -97,7 +98,9 @@ READY_CONSTANT = re.compile(
     r"\bready_mask\s*=\s*"
     r"(?:YUDI_GMU31_(?:PLATFORM_)?READY_ALL|\d+u?|0x[0-9a-fA-F]+u?)\s*;"
 )
-PREPARED_ONE = re.compile(r"\bprepared\s*=\s*1u?\b")
+PREPARED_ASSIGN = re.compile(
+    r"\bprepared\s*=\s*(0[xX][0-9a-fA-F]+|[0-9]+)[uUlL]*\b"
+)
 PLATFORM_PREPARED = re.compile(r"\bplatform_prepared\s*\([^;{]*\)\s*\{")
 RETURN_ONE = re.compile(r"\breturn\s+([1-9][0-9]*)\s*;")
 DEFAULT_BOOT_ARG = re.compile(r"yudi-gmu31-(?:xnu|cm3-release)\s*=\s*[1-9][0-9]*")
@@ -335,10 +338,17 @@ def find_violations(sources):
 
         if name in GLUE_FILES:
             for line_number, line in source.production_lines():
-                if PREPARED_ONE.search(line):
+                for literal in PREPARED_ASSIGN.finditer(line):
+                    try:
+                        value = int(literal.group(1), 0)
+                    except ValueError:
+                        value = 1  # not a literal this reader parses: fail closed
+                    if value == 0:
+                        continue
                     violations.append(
                         (name, line_number, "prepared-forgery",
-                         "the production glue assigns prepared = 1")
+                         "the production glue assigns a nonzero prepared: "
+                         f"{literal.group(0)}")
                     )
             for match in PLATFORM_PREPARED.finditer(text):
                 body_start = match.end() - 1

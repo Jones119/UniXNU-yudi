@@ -62,6 +62,11 @@ extern "C" int yudi_gmu31_xnu_platform_diag(const YudiGmu31Diag **out_diag);
 一个属性位只有在“所有携带它的节点都读出可用值”时才置位，因此 `attr_missing=0`
 严格强于“某些节点有 reg”。
 
+**`struct_version = 0` 表示“不可用”**：glue 拿不到合法记录（NULL、版本或长度不符）时
+仍会交回一个全零快照，此时所有 mask 的 0 都不是“观测到没有”，而是“没有观测”。
+格式化器对 version=0 直接返回 `ERR_INPUT`，发射器因此不会打印；任何消费方也不得把
+全零 mask 当作事实。
+
 ### 3.2 一次性 kmsg
 
 平台解析完成处（stage31 入口之前，`resolve_status()` 内）在既有固定行之后**追加一条**：
@@ -91,18 +96,41 @@ yudi-gmu31: diag prepared=0 error=<stage5 名> core=<v1 名> node_missing=0x....
 | `test-symbol` | 生产文件引用 `yudi_*_test_*` 符号 | 测试入口不得进入内核链接 |
 | `host-test-seam` | 生产文件 `#define` 一个 `YUDI_*HOST_TEST`；在条件编译外引用；出现未登记的 (file, macro) 组合 | 新后门必须显式登记并解释为何不能伪造 ready |
 | `ready-mask-write` | 在 `yudi_gmu31_ready.c` 之外写 `gReadyMask`；非 owner 调用 `yudi_gmu31_ready_report()`；把常量赋给 ready mask（`READY_BASELINE` 之外） | 只有 owner 能上报自己的位，且每文件只允许登记的常量写法一次 |
-| `prepared-forgery` | 生产 glue 里 `prepared = 1`；`platform_prepared()` 返回字面量 1 | `prepared` 只能由校验过全部事实的校验器给出 |
+| `prepared-forgery` | 生产 glue 里把非零字面量赋给 `prepared`（十进制、`0x` 十六进制、带 `u`/`l` 后缀）；`platform_prepared()` 返回字面量 1 | `prepared` 只能由校验过全部事实的校验器给出；`prepared = 0`/`0x0` 这类归零写法不拦 |
 | `boot-arg-default` | 生产默认启用 `yudi-gmu31-xnu=1` / `yudi-gmu31-cm3-release=1`（字面 `=1` 或 `PE_parse_boot_argn` 失败仍返回启用） | 阶段门不得被默认打开 |
 
 `SEAM_BASELINE` 记录仓库中已存在、属于其他阶段且由条件编译隔离的 seam；新增一对即变红。
 `READY_BASELINE` 只保留 `yudi_gmu31_stage5.c` 中把 v1 记录 ready 位预置为全 1 的那一处
 （stage5 随后用 owner 注册表重新判定），同一文件出现第二处即变红。
 
-`test-stage31-no-forgery.py` 用临时拷贝做 mutation 证明：13 个用例，其中 11 个分别给每条
-规则注入一次伪造并要求“恰好该规则变红”，另 2 个要求干净树为绿、空目录为用法错误。
+`test-stage31-no-forgery.py` 用临时拷贝做 mutation 证明：15 个用例，其中 12 个分别给每条
+规则注入一次伪造并要求“恰好该规则变红”（含 `prepared = 0x1` 与“失败 boot-arg 仍启用”），
+另 3 个要求干净树为绿、`prepared = 0`/`0x0` 归零写法不误报、空目录为用法错误。
 门与 mutation 均接入 `run-stage31-wiring-tests.sh` 与 `run-host-tests.sh`。
 
 门是文本级 lint：它能拦住本期可能写出的伪造形状，不能证明“不存在任何伪造”。
+
+### 4.1 生产归档必须闭包（`-force_load`）
+
+`build-yudi-gpu-clock-probe.py` 产出的 `libYudiGpuClockProbe.a` 通过
+`FLAG = '-Wl,-force_load,{tree}/build/yudi-gpu-clock-probe/libYudiGpuClockProbe.a'`
+（`set_linked()` 写入 `unixnu.toml` 的链接参数）直接力加载进内核，所以归档里的**每个**
+object 都会到达最终链接：glue 引用 `yudi_gmu31_diag_build()`/`yudi_gmu31_diag_emit_once()`，
+只要 `yudi_gmu31_diag.c` 不在生产源清单里，内核链接就是未定义符号，而不是“多一个没人用的
+helper”。
+
+本期因此把新 TU 同时补进三处：生产源清单、`header_sha256`（`yudi_gmu31_diag.h`）与必需符号门
+（`_yudi_gmu31_xnu_platform_diag`、`_yudi_gmu31_diag_build`、`_yudi_gmu31_diag_format`、
+`_yudi_gmu31_diag_emit_once`）。`run-board-archive-tests.sh` 的导出白名单也同步到四个 diag 导出。
+
+`board.toml` 不需要改：它只声明用哪个脚本打包，`-force_load` 的闭包责任在该脚本的源清单，
+而 `phasec_contract_link` 记录的是 contract 链接面，不是归档全部内容。
+
+`test-stage31-diag-link.py` 是这个约束的最小可执行证明：
+
+- 带 `yudi_gmu31_diag.o`：glue + 五个 GMU31 模块 + 假 IOKit 链接目标 → 链接成功并运行；
+- 不带它：同一条链接命令必须失败，且报错含 `yudi_gmu31_diag_build` 或
+  `yudi_gmu31_diag_emit_once`，否则用例判失败（避免“链接失败于别的原因”被当成证明）。
 
 ## 5. 六个 owner 依赖链
 
@@ -141,14 +169,27 @@ boot-arg 仍是 `yudi-gmu31-xnu=1`（不新增参数）。成功标准是**判�
   必须停止并按反伪造门追溯；
 - `error=ambiguous-node`：同一 `unixnu,adt-name` 出现多次，必须先去重再谈就绪。
 
+### 6.1 `node_missing=0x1f` 的两种来源
+
+“一个节点都没选中”和“`unixnu,adt-name` 重复”在 mask 上都是 `0x1f`（本期 mask 只表达
+“未观测”，不区分原因），必须靠错误码区分：
+
+| 场景 | `diag.error` | `diag.core` | kmsg 片段 | 含义与下一步 |
+| --- | --- | --- | --- | --- |
+| `adt-name` 重复 | `ambiguous-node`（-3） | `ok`（0） | `error=ambiguous-node core=ok node_missing=0x0000001f` | 树里同名节点多于一个，glue 拒绝二选一；先修 DTS 去重 |
+| 完全没有匹配 | `core`（-2） | `gmu-node-missing`（-2） | `error=core core=gmu-node-missing node_missing=0x0000001f` | 五个名字一个都没命中，回到 ADT 白名单补丁与 `unixnu,adt-name` 事实 |
+| 记录不可用 | 任意 | 任意 | 不打印（`struct_version=0`） | glue 拿不到合法记录，mask 全零不代表缺失 |
+
 ## 7. 验证状态
 
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
-| 诊断 mask + 一次性日志 | `run-stage31-wiring-tests.sh` | 7 用例 + 7 单元检查，真编译真运行；UBSan 强制，ASan **NOT_RUN**（本机 zig 只链接不强制 `-fsanitize=address`） |
+| 诊断 mask + 一次性日志 | `run-stage31-wiring-tests.sh` | 7 用例 + 7 单元检查，真编译真运行；UBSan 用溢出探针确认强制，ASan **NOT_RUN**（同一探针判定本机 zig 只链接不强制 `-fsanitize=address`） |
 | 反伪造门 | `check-stage31-no-forgery.py` | 5 条规则 / 153 个生产文件，干净树为绿 |
-| 门的 mutation 证明 | `test-stage31-no-forgery.py` | 13 用例（11 条负例分规则变红 + 干净树 + 用法错误） |
-| 既有中断解析/board archive | `run-board-archive-tests.sh` | 11 用例保持 PASS，导出白名单新增 `yudi_gmu31_xnu_platform_diag` |
+| 门的 mutation 证明 | `test-stage31-no-forgery.py` | 15 用例（12 条负例分规则变红 + 干净树 + 归零不误报 + 用法错误） |
+| 最小链接用例 | `test-stage31-diag-link.py` | 带 `yudi_gmu31_diag.o` 链接并运行通过；不带它按预期在 `yudi_gmu31_diag_build`/`emit_once` 失败 |
+| 既有中断解析/board archive | `run-board-archive-tests.sh` | 11 用例保持 PASS，导出白名单新增 `yudi_gmu31_xnu_platform_diag`，arm64 门新增 `yudi_gmu31_diag.o` |
+| 真实内核构建 | `scripts/package.sh --os <profile>` | **NOT_RUN**：本沙箱无 UniXNU 检出、固件缓存与 macOS 交叉工具链，未做 `-force_load` 的真实内核链接 |
 | 真机 | — | **NOT_RUN**：本期未刷机、未读日志 |
 
 host/离线 PASS 不等于真机；`UNKNOWN`、`NOT_RUN`、`0` 与“稳定读取”是不同事实。
