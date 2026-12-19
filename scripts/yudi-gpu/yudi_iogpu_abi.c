@@ -290,16 +290,27 @@ int yudi_iogpu_submit(YudiIogpuDevice *device, uint32_t handle,
         return YUDI_IOGPU_ERR_INPUT;
     if (device->submit_state == YUDI_IOGPU_SUBMIT_PENDING)
         return YUDI_IOGPU_ERR_BUSY;
-    if (device->submit_state == YUDI_IOGPU_SUBMIT_FAILED)
+    if (device->submit_state == YUDI_IOGPU_SUBMIT_FAILED ||
+        device->submit_state == YUDI_IOGPU_SUBMIT_UNTRACKED)
         return YUDI_IOGPU_ERR_STATE;
     if (device->backend->submit(device->backend->cookie, client->ref,
                                 submission, &fence) != 0)
         return YUDI_IOGPU_ERR_IO;
-    if (fence == 0u || fence != submission->fence_target)
+    if (fence == 0u || fence != submission->fence_target) {
+        /* The backend accepted the command but the fence is unknown. The queue
+         * may already have advanced, so record a terminal untracked state
+         * instead of pretending the submission was refused. */
+        device->submit_state = YUDI_IOGPU_SUBMIT_UNTRACKED;
+        device->submit_client = handle;
+        device->submit_id = submission->submission_id;
+        device->submit_target = submission->fence_target;
+        device->submit_fence = fence;
         return YUDI_IOGPU_ERR_ABI;
+    }
     device->submit_state = YUDI_IOGPU_SUBMIT_PENDING;
     device->submit_client = handle;
     device->submit_id = submission->submission_id;
+    device->submit_target = submission->fence_target;
     device->submit_fence = fence;
     *out_fence = fence;
     return YUDI_IOGPU_OK;
@@ -345,6 +356,7 @@ int yudi_iogpu_submit_reset(YudiIogpuDevice *device)
     device->submit_state = YUDI_IOGPU_SUBMIT_IDLE;
     device->submit_client = 0u;
     device->submit_id = 0u;
+    device->submit_target = 0u;
     device->submit_fence = 0u;
     return YUDI_IOGPU_OK;
 }
@@ -361,6 +373,9 @@ int yudi_iogpu_user_client_close(YudiIogpuDevice *device, uint32_t handle)
     if (!client) return YUDI_IOGPU_ERR_STATE;
     if (client->retained) return YUDI_IOGPU_ERR_RETAINED;
     if (device->submit_state == YUDI_IOGPU_SUBMIT_PENDING &&
+        device->submit_client == handle)
+        return YUDI_IOGPU_ERR_BUSY;
+    if (device->submit_state == YUDI_IOGPU_SUBMIT_UNTRACKED &&
         device->submit_client == handle)
         return YUDI_IOGPU_ERR_BUSY;
     if (device->backend->user_client_close(device->backend->cookie,
@@ -382,7 +397,8 @@ int yudi_iogpu_device_close(YudiIogpuDevice *device)
     if (device->state != YUDI_IOGPU_DEVICE_OPEN)
         return YUDI_IOGPU_ERR_STATE;
     if (device->client_count != 0u) return YUDI_IOGPU_ERR_STATE;
-    if (device->submit_state == YUDI_IOGPU_SUBMIT_PENDING)
+    if (device->submit_state == YUDI_IOGPU_SUBMIT_PENDING ||
+        device->submit_state == YUDI_IOGPU_SUBMIT_UNTRACKED)
         return YUDI_IOGPU_ERR_BUSY;
     device->state = YUDI_IOGPU_DEVICE_CLOSING;
     if (device->backend->provider_close(device->backend->cookie) != 0) {

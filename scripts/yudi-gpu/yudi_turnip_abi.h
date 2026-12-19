@@ -48,6 +48,10 @@ enum {
 };
 
 enum {
+    /* A recorded terminal result for this handshake object: the probe reported
+     * no driver. It is not a retryable/in-progress state. Re-probing requires
+     * a fresh zero-initialized handshake object after the driver state changes;
+     * calling handshake again on the same stamped object returns STATE. */
     YUDI_TURNIP_STATE_NOT_RUN = 0,
     YUDI_TURNIP_STATE_READY = 1,
     YUDI_TURNIP_STATE_FAILED = 2
@@ -83,7 +87,11 @@ typedef struct {
 } YudiTurnipHandshake;
 
 /* Caller-supplied probe. driver_probe returns 0 only when a real Turnip
- * driver is present; handshake receives the already validated profile. */
+ * driver is present; handshake receives the already validated profile.
+ *
+ * Lifetime: the backend and its cookie are caller-owned and must stay valid
+ * for the duration of yudi_turnip_handshake(); the handshake copies only the
+ * validated profile, not the backend pointer. */
 typedef struct {
     uint32_t magic;
     uint32_t version;
@@ -106,7 +114,8 @@ int yudi_turnip_version_check(const YudiTurnipProfile *profile);
 
 /* Requires YUDI_STAGE9_DOMAIN_TURNIP, a complete backend and driver_probe
  * returning 0. Without those it reports NOT_RUN/FAILED and never claims a
- * ready driver. A stamped handshake object is terminal. */
+ * ready driver. A stamped handshake object is terminal. The gate is
+ * caller-owned and must outlive this call. */
 int yudi_turnip_handshake(YudiTurnipHandshake *handshake,
                           const YudiTurnipProfile *profile,
                           const YudiTurnipBackend *backend,

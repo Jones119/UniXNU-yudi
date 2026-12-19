@@ -305,13 +305,11 @@ static void test_double_buffer_and_flip(void)
     CHECK(yudi_gop_present_disable(&presenter) == YUDI_GOP_ERR_BUSY);
     CHECK(yudi_gop_present_close(&presenter) == YUDI_GOP_ERR_BUSY);
 
-    /* Completion requires the pending sequence, status 0 and the GPU fence. */
+    /* Completion requires the pending sequence and the GPU fence. */
     CHECK(yudi_gop_present_complete(&presenter, 2u, 0u, 7u) ==
           YUDI_GOP_ERR_STALE);
     CHECK(yudi_gop_present_complete(&presenter, 1u, 0u, 8u) ==
           YUDI_GOP_ERR_FENCE);
-    CHECK(yudi_gop_present_complete(&presenter, 1u, 1u, 7u) ==
-          YUDI_GOP_ERR_IO);
     CHECK(presenter.pending == 1u);
     CHECK(presenter.front == 0u);
     CHECK(yudi_gop_present_complete(&presenter, 1u, 0u, 7u) ==
@@ -367,6 +365,39 @@ static void test_double_buffer_and_flip(void)
     CHECK(yudi_gop_present_enable(&presenter) == YUDI_GOP_OK);
     CHECK(yudi_gop_present_close(&presenter) == YUDI_GOP_OK);
     CHECK(yudi_gop_present_close(&presenter) == YUDI_GOP_ERR_STATE);
+}
+
+static void test_nonzero_status_is_terminal(void)
+{
+    YudiGopPresenter presenter;
+    YudiGopMode mode = valid_mode();
+    YudiGopBackend backend;
+    YudiGpuStage9Gate gate;
+    YudiGopFrame frame = valid_frame(0x300000u, 7u);
+    Fake fake;
+    uint32_t sequence = 0u;
+
+    memset(&presenter, 0, sizeof(presenter));
+    memset(&fake, 0, sizeof(fake));
+    backend = fake_backend(&fake);
+    gate = armed_gate(YUDI_STAGE9_DOMAIN_PRESENT);
+    CHECK(yudi_gop_present_open(&presenter, &mode, &backend, &gate) ==
+          YUDI_GOP_OK);
+    CHECK(yudi_gop_present_enable(&presenter) == YUDI_GOP_OK);
+    CHECK(yudi_gop_present_submit(&presenter, &frame, &sequence) ==
+          YUDI_GOP_OK);
+
+    /* A failed GPU completion is terminal: no retry, no flip, retained. */
+    CHECK(yudi_gop_present_complete(&presenter, sequence, 1u, 7u) ==
+          YUDI_GOP_ERR_IO);
+    CHECK(presenter.pending == 0u);
+    CHECK(presenter.front == 0u);
+    CHECK(presenter.retained == 1u);
+    CHECK(presenter.state == YUDI_GOP_STATE_FAILED);
+    CHECK(yudi_gop_present_complete(&presenter, sequence, 0u, 7u) ==
+          YUDI_GOP_ERR_STATE);
+    CHECK(fake.complete_calls == 0u);
+    CHECK(yudi_gop_present_close(&presenter) == YUDI_GOP_ERR_RETAINED);
 }
 
 static void test_copy_and_complete_failures(void)
@@ -454,6 +485,7 @@ int main(void)
     test_mode_and_frame_checks();
     test_open_refusals();
     test_double_buffer_and_flip();
+    test_nonzero_status_is_terminal();
     test_copy_and_complete_failures();
     test_revocation_and_cleanup();
     printf("PASS: stage9 GOP handoff/double-buffer/flip contract\n");

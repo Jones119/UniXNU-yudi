@@ -494,6 +494,65 @@ static void test_client_lifecycle(void)
     CHECK(yudi_iogpu_device_close(&device) == YUDI_IOGPU_ERR_RETAINED);
 }
 
+static void test_ref_zero_refusal(void)
+{
+    YudiIogpuDevice device;
+    YudiGpuStage9Gate gate;
+    YudiIogpuBackend backend;
+    Fake fake;
+    uint32_t handle = 99u;
+
+    memset(&device, 0, sizeof(device));
+    fake_reset(&fake);
+    gate = armed_gate(YUDI_STAGE9_DOMAIN_METAL);
+    CHECK(open_device(&device, &fake, &backend, &gate) == YUDI_IOGPU_OK);
+    /* Success with no published reference is an ABI refusal; close(0) is never
+     * attempted and no handle is published. */
+    fake.zero_ref = 1;
+    CHECK(yudi_iogpu_user_client_open(&device, 0x00020001u, 2u, &handle) ==
+          YUDI_IOGPU_ERR_ABI);
+    CHECK(handle == 0u);
+    CHECK(device.client_count == 0u);
+    CHECK(fake.uc_close_calls == 0u);
+    CHECK(fake.start_calls == 0u);
+}
+
+static void test_close_failure_retention(void)
+{
+    YudiIogpuDevice device;
+    YudiGpuStage9Gate gate;
+    YudiIogpuBackend backend;
+    YudiIogpuQueueAbi queue;
+    YudiIogpuSubmission submission;
+    Fake fake;
+    uint32_t handle;
+    uint64_t fence = 0u;
+
+    memset(&device, 0, sizeof(device));
+    fake_reset(&fake);
+    gate = armed_gate(YUDI_STAGE9_DOMAIN_METAL);
+    CHECK(open_device(&device, &fake, &backend, &gate) == YUDI_IOGPU_OK);
+    handle = open_client(&device, 2u);
+    queue = valid_queue(1u);
+    CHECK(yudi_iogpu_queue_register(&device, handle, &queue) ==
+          YUDI_IOGPU_OK);
+
+    /* A provider close failure retains both the client and the device. */
+    fake.uc_close_result = -1;
+    CHECK(yudi_iogpu_user_client_close(&device, handle) ==
+          YUDI_IOGPU_ERR_IO);
+    CHECK(device.retained == 1u);
+    CHECK(device.clients[0].retained == 1u);
+    CHECK(device.client_count == 1u);
+    CHECK(yudi_iogpu_user_client_close(&device, handle) ==
+          YUDI_IOGPU_ERR_RETAINED);
+    submission = valid_submission(1u, 1u, 7u);
+    CHECK(yudi_iogpu_submit(&device, handle, &submission, &fence) ==
+          YUDI_IOGPU_ERR_STATE);
+    CHECK(fake.submit_calls == 0u);
+    CHECK(yudi_iogpu_device_close(&device) == YUDI_IOGPU_ERR_RETAINED);
+}
+
 static void test_submission_lifecycle(void)
 {
     YudiIogpuDevice device;
@@ -551,31 +610,52 @@ static void test_submission_lifecycle(void)
     CHECK(yudi_iogpu_submit_complete(&device, 9u) ==
           YUDI_IOGPU_ERR_STATE);
 
-    /* A backend that reports a different fence is an ABI refusal. */
+    /* A backend submit failure is a clean IO refusal; state stays COMPLETED. */
     submission = valid_submission(13u, 1u, 10u);
-    fake.fence_out = 11u;
-    CHECK(yudi_iogpu_submit(&device, handle, &submission, &fence) ==
-          YUDI_IOGPU_ERR_ABI);
-    CHECK(fence == 0u);
-    CHECK(yudi_iogpu_submit_state(&device) == YUDI_IOGPU_SUBMIT_COMPLETED);
     fake.fence_out = 10u;
     fake.submit_result = -1;
     CHECK(yudi_iogpu_submit(&device, handle, &submission, &fence) ==
           YUDI_IOGPU_ERR_IO);
-    CHECK(fake.submit_calls == 4u);
+    CHECK(yudi_iogpu_submit_state(&device) == YUDI_IOGPU_SUBMIT_COMPLETED);
+    CHECK(fake.submit_calls == 3u);
     fake.submit_result = 0;
+
+    /* The backend accepted the command but returned the wrong fence. The queue
+     * may already have advanced, so the device must become UNTRACKED and stay
+     * closed to new submits/closes; it is not a retryable refusal. */
+    submission = valid_submission(14u, 1u, 11u);
+    fake.fence_out = 12u;
+    CHECK(yudi_iogpu_submit(&device, handle, &submission, &fence) ==
+          YUDI_IOGPU_ERR_ABI);
+    CHECK(fence == 0u);
+    CHECK(yudi_iogpu_submit_state(&device) == YUDI_IOGPU_SUBMIT_UNTRACKED);
+    CHECK(device.submit_client == handle);
+    CHECK(device.submit_id == 14u);
+    CHECK(device.submit_target == 11u);
+    CHECK(device.submit_fence == 12u);
+    CHECK(fake.submit_calls == 4u);
+    submission = valid_submission(15u, 1u, 13u);
+    CHECK(yudi_iogpu_submit(&device, handle, &submission, &fence) ==
+          YUDI_IOGPU_ERR_STATE);
+    CHECK(fake.submit_calls == 4u);
+    CHECK(yudi_iogpu_submit_complete(&device, 12u) ==
+          YUDI_IOGPU_ERR_STATE);
+    CHECK(yudi_iogpu_submit_abort(&device) == YUDI_IOGPU_ERR_STATE);
+    CHECK(yudi_iogpu_submit_reset(&device) == YUDI_IOGPU_ERR_STATE);
+    CHECK(yudi_iogpu_user_client_close(&device, handle) ==
+          YUDI_IOGPU_ERR_BUSY);
 
     /* Malformed submissions never reach the backend. */
     submission = valid_submission(0u, 1u, 10u);
     CHECK(yudi_iogpu_submit(&device, handle, &submission, &fence) ==
           YUDI_IOGPU_ERR_INPUT);
-    submission = valid_submission(14u, 2u, 10u);
+    submission = valid_submission(16u, 2u, 10u);
     CHECK(yudi_iogpu_submit(&device, handle, &submission, &fence) ==
           YUDI_IOGPU_ERR_INPUT);
-    submission = valid_submission(14u, 1u, 0u);
+    submission = valid_submission(16u, 1u, 0u);
     CHECK(yudi_iogpu_submit(&device, handle, &submission, &fence) ==
           YUDI_IOGPU_ERR_INPUT);
-    submission = valid_submission(14u, 1u, 10u);
+    submission = valid_submission(16u, 1u, 10u);
     submission.command_bytes = 0u;
     CHECK(yudi_iogpu_submit(&device, handle, &submission, &fence) ==
           YUDI_IOGPU_ERR_INPUT);
@@ -594,7 +674,7 @@ static void test_submission_lifecycle(void)
 
     /* Revocation after open blocks new submissions before the backend. */
     CHECK(yudi_stage9_gate_revoke(&gate) == YUDI_STAGE9_OK);
-    submission = valid_submission(15u, 1u, 10u);
+    submission = valid_submission(17u, 1u, 10u);
     CHECK(yudi_iogpu_submit(&device, handle, &submission, &fence) ==
           YUDI_IOGPU_ERR_AUTH);
     CHECK(fake.submit_calls == 4u);
@@ -603,7 +683,7 @@ static void test_submission_lifecycle(void)
     CHECK(yudi_iogpu_user_client_close(&device, handle) ==
           YUDI_IOGPU_ERR_AUTH);
 
-    /* Cleanup stays available after revocation; no new callback is a write. */
+    /* Cleanup stays blocked because the untracked client cannot be closed. */
     CHECK(yudi_iogpu_device_close(&device) == YUDI_IOGPU_ERR_STATE);
 }
 
@@ -612,6 +692,8 @@ int main(void)
     test_abi_and_descriptors();
     test_open_refusals();
     test_client_lifecycle();
+    test_ref_zero_refusal();
+    test_close_failure_retention();
     test_submission_lifecycle();
     printf("PASS: stage9 IOGPU provider/userclient/queue/submission contract\n");
     return 0;

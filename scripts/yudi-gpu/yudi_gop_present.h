@@ -80,7 +80,11 @@ typedef struct {
 } YudiGopFrame;
 
 /* Caller-supplied presenter backend. copy is the only pixel write; complete
- * retires the swap after the GPU fence was observed. */
+ * retires the swap after the GPU fence was observed.
+ *
+ * Lifetime: the backend and its cookie are caller-owned and must stay valid
+ * until yudi_gop_present_close() returns (or the presenter is abandoned). The
+ * presenter stores the pointer without copying. */
 typedef struct {
     uint32_t magic;
     uint32_t version;
@@ -127,7 +131,7 @@ int yudi_gop_frame_check(const YudiGopMode *mode, const YudiGopFrame *frame);
 /* Opens the contract but leaves it disabled. The caller must zero-initialize
  * the presenter first: a stamped presenter is terminal. Requires PRESENT
  * authorization, a valid mode and a backend with both callbacks. No callback
- * runs here. */
+ * runs here. The gate is caller-owned and must outlive the presenter. */
 int yudi_gop_present_open(YudiGopPresenter *presenter,
                           const YudiGopMode *mode,
                           const YudiGopBackend *backend,
@@ -143,7 +147,9 @@ int yudi_gop_present_submit(YudiGopPresenter *presenter,
                             const YudiGopFrame *frame,
                             uint32_t *out_sequence);
 
-/* Requires the exact pending sequence, status 0 and the observed GPU fence. */
+/* Requires the exact pending sequence, status 0 and the observed GPU fence.
+ * A nonzero status is terminal: the pending frame is dropped, the presenter is
+ * retained and no flip or retry is possible. */
 int yudi_gop_present_complete(YudiGopPresenter *presenter, uint64_t sequence,
                               uint32_t status, uint64_t observed_fence);
 

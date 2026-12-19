@@ -191,6 +191,10 @@ static void test_handshake(void)
     CHECK(yudi_turnip_state(&handshake) == YUDI_TURNIP_STATE_NOT_RUN);
     CHECK(handshake.verified == 0u);
     CHECK(handshake.gmem_verified == 0u);
+    /* NOT_RUN is a recorded terminal result, not a retryable state. */
+    CHECK(yudi_turnip_handshake(&handshake, &profile, &backend, &gate) ==
+          YUDI_TURNIP_ERR_STATE);
+    CHECK(fake.probe_calls == 1u);
     memset(&handshake, 0, sizeof(handshake));
 
     /* A probe-present driver whose handshake fails is FAILED, not READY. */

@@ -58,7 +58,11 @@ typedef struct {
     uint32_t token;        /* YUDI_STAGE9_AUTH_TOKEN */
 } YudiGpuStage9Auth;
 
-/* Gate state. Domain bits are only ever set by an explicit authorize call. */
+/* Gate state. Domain bits are only ever set by an explicit authorize call.
+ *
+ * Lifetime: the gate is caller-owned. Every device/presenter/handshake that
+ * stores a gate pointer must not outlive it, and the gate must not be reused
+ * for a new object after revocation. The modules never copy or refcount it. */
 typedef struct {
     uint32_t magic;
     uint32_t version;

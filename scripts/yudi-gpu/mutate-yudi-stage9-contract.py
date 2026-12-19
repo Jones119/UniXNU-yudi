@@ -101,8 +101,8 @@ MUTATIONS = [
         "M09",
         "IOGPU: a submission fence mismatch is accepted",
         "yudi_iogpu_abi.c",
-        "    if (fence == 0u || fence != submission->fence_target)\n",
-        "    if (0)\n",
+        "    if (fence == 0u || fence != submission->fence_target) {\n",
+        "    if (0) {\n",
     ),
     (
         "M10",
@@ -136,10 +136,10 @@ MUTATIONS = [
     ),
     (
         "M13",
-        "Turnip: a non-1.x API major is accepted",
+        "Turnip: a non-1.x API major is accepted (>=1)",
         "yudi_turnip_abi.c",
         "        turnip_api_major(profile->api_version) != 1u)\n",
-        "        0)\n",
+        "        turnip_api_major(profile->api_version) >= 1u)\n",
     ),
     (
         "M14",
@@ -153,7 +153,7 @@ MUTATIONS = [
         "GOP: an invalid stride is accepted",
         "yudi_gop_present.c",
         "    if (mode->stride < row_bytes || (mode->stride & 3u) != 0u)\n",
-        "    if (0)\n",
+        "    if (mode->stride < row_bytes && (mode->stride & 3u) != 0u)\n",
     ),
     (
         "M16",
@@ -186,10 +186,10 @@ MUTATIONS = [
     ),
     (
         "M20",
-        "GOP: completion ignores the observed GPU fence",
+        "GOP: completion ignores a nonzero but wrong GPU fence",
         "yudi_gop_present.c",
         "    if (observed_fence == 0u || observed_fence != presenter->pending_fence)\n",
-        "    if (0)\n",
+        "    if (observed_fence == 0u && observed_fence != presenter->pending_fence)\n",
     ),
 ]
 
@@ -210,6 +210,8 @@ def main():
         return 77
     failures = []
     survivors = []
+    compile_failures = []
+    killed = []
     temp_root = tempfile.mkdtemp(prefix="yudi-s4-mut-")
     try:
         for ident, description, name, old, new in MUTATIONS:
@@ -226,39 +228,65 @@ def main():
                 continue
             with open(path, "w", encoding="utf-8") as handle:
                 handle.write(source.replace(old, new, 1))
-            mutant_survived = False
+            mutant_compile_fail = None
+            killed_suite = None
+            killed_rc = None
             for suite, files in SUITES:
                 binary = os.path.join(work, "mutant-" + suite)
+                # Build and run inside the mutant directory with absolute
+                # source paths: a relative path would compile the unmutated
+                # repository source when this script is invoked from the root.
                 build = run(argv + [
                     "-std=c11", "-Wall", "-Wextra", "-Werror",
-                    "-fsanitize=undefined", "-I", work, *files,
+                    "-fsanitize=undefined", "-I", work,
+                    *[os.path.join(work, entry) for entry in files],
                     "-o", binary,
-                ])
+                ], cwd=work)
                 if build.returncode != 0:
-                    # A mutant that no longer compiles is killed.
+                    # A compile failure is NOT a behavioral kill. It usually
+                    # means the mutation introduced an unused symbol; report it
+                    # and fail the run instead of inflating the killed count.
+                    detail = (build.stderr or build.stdout).strip().splitlines()
+                    mutant_compile_fail = (
+                        suite, detail[-1] if detail else "compiler failed")
                     break
-                result = run([binary])
-                if result.returncode == 0:
-                    mutant_survived = True
+                result = run([binary], cwd=work)
+                if result.returncode != 0:
+                    killed_suite = suite
+                    killed_rc = result.returncode
                     break
-            if mutant_survived:
-                survivors.append((ident, description))
+            if mutant_compile_fail is not None:
+                suite, detail = mutant_compile_fail
+                compile_failures.append((ident, description, suite, detail))
+                print("COMPILE_FAIL %s %s (%s: %s)"
+                      % (ident, description, suite, detail))
+            elif killed_suite is not None:
+                killed.append((ident, description, killed_suite, killed_rc))
+                print("KILLED %s %s (behavior: %s rc=%d)"
+                      % (ident, description, killed_suite, killed_rc))
             else:
-                print("KILLED %s %s" % (ident, description))
+                survivors.append((ident, description))
     finally:
         shutil.rmtree(temp_root, ignore_errors=True)
 
     for ident, description, reason in failures:
         print("NOT_APPLIED %s %s (%s)" % (ident, description, reason),
               file=sys.stderr)
+    for ident, description, suite, detail in compile_failures:
+        print("COMPILE_FAIL %s %s (%s: %s)"
+              % (ident, description, suite, detail), file=sys.stderr)
     for ident, description in survivors:
         print("SURVIVED %s %s" % (ident, description), file=sys.stderr)
-    if failures or survivors:
-        print("FAIL: %d not applied, %d survived"
-              % (len(failures), len(survivors)), file=sys.stderr)
+    print("stage9 mutation result: killed=%d compile_fail=%d survived=%d "
+          "not_applied=%d total=%d"
+          % (len(killed), len(compile_failures), len(survivors),
+             len(failures), len(MUTATIONS)))
+    if failures or survivors or compile_failures:
+        print("FAIL: every mutant must compile and fail a behavior test",
+              file=sys.stderr)
         return 1
-    print("PASS: stage9 mutations %d/%d killed" %
-          (len(MUTATIONS), len(MUTATIONS)))
+    print("PASS: stage9 mutations %d/%d behavior-killed"
+          % (len(killed), len(MUTATIONS)))
     return 0
 
 

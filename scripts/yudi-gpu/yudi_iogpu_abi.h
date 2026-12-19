@@ -82,7 +82,12 @@ enum {
     YUDI_IOGPU_SUBMIT_IDLE = 0,
     YUDI_IOGPU_SUBMIT_PENDING = 1,
     YUDI_IOGPU_SUBMIT_COMPLETED = 2,
-    YUDI_IOGPU_SUBMIT_FAILED = 3
+    YUDI_IOGPU_SUBMIT_FAILED = 3,
+    /* The backend accepted a submission but reported a zero or mismatched
+     * fence. The command may already be in the queue, so this state is
+     * terminal for the device: no new submit, client close or device close.
+     * It is not a retryable error and has no reset path. */
+    YUDI_IOGPU_SUBMIT_UNTRACKED = 4
 };
 
 /* Cache policy for a user mapping; unknown values are refused rather than
@@ -153,7 +158,12 @@ _Static_assert(sizeof(YudiIogpuSubmission) == 40u, "submission ABI size");
 
 /* Caller-supplied backend. Every callback is required: an incomplete backend
  * is an ABI refusal, not a partially functional provider. Callbacks return 0
- * on success and nonzero on failure unless stated otherwise. */
+ * on success and nonzero on failure unless stated otherwise.
+ *
+ * Lifetime: the backend object and its cookie are caller-owned and must stay
+ * valid until yudi_iogpu_device_close() returns (or the device is abandoned).
+ * The device stores the pointer without copying; the caller must not mutate
+ * callbacks while the device is open. */
 typedef struct {
     uint32_t magic;
     uint32_t version;
@@ -194,6 +204,7 @@ typedef struct {
     uint32_t submit_state;
     uint32_t submit_client;
     uint64_t submit_id;
+    uint64_t submit_target;
     uint64_t submit_fence;
     uint64_t last_completed_fence;
     uint32_t completed_count;
@@ -229,7 +240,10 @@ int yudi_iogpu_device_open(YudiIogpuDevice *device,
                            uint32_t *out_generation);
 
 /* Opens and starts one user client. The handle is published only after the
- * provider's start callback succeeds; a failed start is closed again. */
+ * provider's start callback succeeds; a failed start is closed again. A
+ * success return with ref==0 is an ABI refusal: no close is attempted because
+ * the provider published no reference, and the provider must be treated as
+ * untrusted. The caller owns the gate and backend for the whole client life. */
 int yudi_iogpu_user_client_open(YudiIogpuDevice *device, uint32_t open_type,
                                 uint32_t subtype, uint32_t *out_handle);
 

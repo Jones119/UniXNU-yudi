@@ -127,6 +127,15 @@ def check_modules() -> None:
         "client start failure must be handled before publishing a handle"
     )
     assert "YUDI_STAGE9_DOMAIN_METAL" in iogpu
+    assert "YUDI_IOGPU_SUBMIT_UNTRACKED" in iogpu, (
+        "fence mismatch must leave an explicit untracked submission state"
+    )
+    assert "device->submit_target" in iogpu, (
+        "submission diagnostics must record the requested fence target"
+    )
+    iogpu_header = (HERE / "yudi_iogpu_abi.h").read_text(encoding="utf-8")
+    assert "not a retryable error" in iogpu_header
+    assert "Lifetime:" in iogpu_header, "backend lifetime must be documented"
 
     turnip = strip_comments(
         (HERE / "yudi_turnip_abi.c").read_text(encoding="utf-8")
@@ -141,6 +150,11 @@ def check_modules() -> None:
         assert code_name in turnip, f"Turnip module missing fixed code {code_name}"
     assert "handshake->verified = 0u;" in turnip
     assert "handshake->gmem_verified = 0u;" in turnip
+    turnip_header = (HERE / "yudi_turnip_abi.h").read_text(encoding="utf-8")
+    assert "not a retryable" in turnip_header, (
+        "NOT_RUN must be documented as terminal, not retryable"
+    )
+    assert "Lifetime:" in turnip_header, "backend lifetime must be documented"
 
     gop = strip_comments(
         (HERE / "yudi_gop_present.c").read_text(encoding="utf-8")
@@ -161,6 +175,12 @@ def check_modules() -> None:
     assert "YUDI_STAGE9_DOMAIN_PRESENT" in gop
     assert "presenter->write_count" in gop
     assert "gop_ranges_overlap" in gop
+    gop_header = (HERE / "yudi_gop_present.h").read_text(encoding="utf-8")
+    assert "A nonzero status is terminal" in gop_header
+    assert "Lifetime:" in gop_header, "backend lifetime must be documented"
+    authority_header = (HERE / "yudi_stage9_authority.h").read_text(
+        encoding="utf-8")
+    assert "Lifetime:" in authority_header, "gate lifetime must be documented"
 
 
 def check_definitions() -> None:
@@ -204,23 +224,30 @@ def check_definitions() -> None:
 
 
 def check_no_call_site() -> None:
+    """Scan the code-bearing device trees, not documentation prose.
+
+    The allowed set is the stage 9 modules, their tests, this checker, the
+    runner/mutation scripts and the archive builder. `patches/` is checked
+    separately below.
+    """
     allowed = set(MODULES) | set(MODULES.values()) | set(TEST_SOURCES)
     allowed |= {
         "run-stage9-tests.sh", "test-stage9-contract.py",
         "mutate-yudi-stage9-contract.py", "build-yudi-gpu-clock-probe.py",
     }
-    for path in sorted((ROOT / "scripts").rglob("*")):
-        if not path.is_file() or path.suffix not in (".c", ".h", ".cpp", ".py",
-                                                     ".sh", ".hpp"):
-            continue
-        if path.name in allowed:
-            continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
-        for symbol in ENTRY_SYMBOLS:
-            assert symbol not in text, (
-                f"{path.relative_to(ROOT)} references {symbol}: no production "
-                "call site is allowed in this round"
-            )
+    for base in ("scripts", "package", "dts"):
+        for path in sorted((ROOT / base).rglob("*")):
+            if not path.is_file() or path.suffix not in (".c", ".h", ".cpp",
+                                                         ".py", ".sh", ".hpp"):
+                continue
+            if path.name in allowed:
+                continue
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            for symbol in ENTRY_SYMBOLS:
+                assert symbol not in text, (
+                    f"{path.relative_to(ROOT)} references {symbol}: no "
+                    "production call site is allowed in this round"
+                )
 
 
 def check_eligibility_isolation() -> None:
@@ -253,6 +280,12 @@ def check_builder() -> None:
                 "stage9_turnip_started", "stage9_present_enabled",
                 "stage9_eligibility"):
         assert key in builder, f"builder missing stage9 report key {key}"
+    assert "STAGE9_PUBLIC_SYMBOLS" in builder, (
+        "builder lacks an exact stage9 export allowlist"
+    )
+    assert "stage9_exported" in builder and "stage9 export mismatch" in builder, (
+        "builder must reject unexpected stage9 exports"
+    )
 
 
 def check_runner() -> None:
@@ -275,6 +308,16 @@ def check_runner() -> None:
     assert "return 77" in mutation_text and "NOT_RUN" in mutation_text, (
         "mutation must report NOT_RUN instead of a traceback"
     )
+    assert "cwd=work" in mutation_text, (
+        "mutation must build inside the mutant directory"
+    )
+    assert "os.path.join(work" in mutation_text, (
+        "mutation must pass absolute source paths"
+    )
+    assert "COMPILE_FAIL" in mutation_text and "compile_fail" in mutation_text, (
+        "mutation must count compile failures separately from behavior kills"
+    )
+    assert "behavior-killed" in mutation_text
     host = (HERE / "run-host-tests.sh").read_text(encoding="utf-8")
     assert "run-stage9-tests.sh" in host, (
         "run-host-tests.sh must call the stage9 suite"
@@ -305,7 +348,8 @@ def check_docs() -> None:
                    "eligibility", "三个", "yudi_iogpu", "yudi_turnip",
                    "yudi_gop_present", "run-stage9-tests.sh", "DitingMetal",
                    "8451e9de", "21h461-iogpu-abi.md", "SweetFramebuffer",
-                   "build-gop-legacy-display.py"):
+                   "build-gop-legacy-display.py", "UNTRACKED", "compile_fail",
+                   "终态", "scripts/package/dts"):
         assert needle in doc, f"docs/gpu-stage9-metal-present.md missing {needle}"
 
 

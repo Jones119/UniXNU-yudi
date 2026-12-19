@@ -207,7 +207,15 @@ int yudi_gop_present_complete(YudiGopPresenter *presenter, uint64_t sequence,
         return YUDI_GOP_ERR_AUTH;
     if (!presenter->pending) return YUDI_GOP_ERR_STATE;
     if (sequence != presenter->pending_sequence) return YUDI_GOP_ERR_STALE;
-    if (status != 0u) return YUDI_GOP_ERR_IO;
+    if (status != 0u) {
+        /* A failed GPU completion is terminal for this presenter: drop the
+         * pending frame, retain the object and never flip or retry. */
+        presenter->pending = 0u;
+        presenter->pending_fence = 0u;
+        presenter->retained = 1u;
+        presenter->state = YUDI_GOP_STATE_FAILED;
+        return YUDI_GOP_ERR_IO;
+    }
     if (observed_fence == 0u || observed_fence != presenter->pending_fence)
         return YUDI_GOP_ERR_FENCE;
     if (!presenter->backend) return YUDI_GOP_ERR_NO_BACKEND;
