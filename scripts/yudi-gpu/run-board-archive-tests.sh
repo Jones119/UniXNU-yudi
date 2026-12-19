@@ -10,6 +10,7 @@ OUT=${YUDI_GPU_BUILD:-$ROOT/build/yudi-gpu-host}/board-archive
 CC_CMD=${CC:-clang}
 read -r -a CC_ARR <<< "$CC_CMD"
 NOT_RUN_EXIT=77
+API_GATE_STATUS=NOT_RUN
 mkdir -p "$OUT"
 
 if ! command -v "${CC_ARR[0]}" >/dev/null 2>&1; then
@@ -360,11 +361,13 @@ check_object_symbols "$OUT/yudi_gmu31_board_archive_prod_host.o"
 # Reviewed-API export gate for the new production objects. Each spec is
 # "<object>|<comma separated exported names>"; the object must export exactly
 # those global functions with default visibility and no test seam at all.
-# Mirrors check_object_symbols(): ELF and Mach-O are parsed by the built-in
-# readers below, an unknown object format or an unreadable symbol table exits
-# 77 (NOT_RUN) instead of failing the suite. A Mach-O object additionally gets
-# an nm cross-check when llvm-nm/xcrun/nm exists; its absence is reported but
-# does not fail, because the built-in reader already proved the export set.
+# This gate uses the built-in ELF/Mach-O readers below only and never runs nm.
+# A magic byte pattern the readers do not recognise at all is NOT_RUN (77) and
+# api_gate reports it without failing the suite. A recognised ELF/Mach-O object
+# whose header or symbol table cannot be parsed is a real failure (1): a
+# corrupted production object must not be silently skipped. The nm cross-check
+# for Mach-O lives in check_macho_symbols() and covers the production archive
+# object, not this export gate.
 check_api_exports() {
   python3 - "$@" <<'PY'
 import struct
@@ -378,11 +381,17 @@ N_SECT = 0x0e
 LC_SEGMENT = 0x01
 LC_SEGMENT_64 = 0x19
 LC_SYMTAB = 0x02
+MACHO_MAGICS = {
+    b"\xcf\xfa\xed\xfe": ("<", True),
+    b"\xce\xfa\xed\xfe": ("<", False),
+    b"\xfe\xed\xfa\xcf": (">", True),
+    b"\xfe\xed\xfa\xce": (">", False),
+}
 
 
 def read_elf(data):
     """Return ([(name, type, visibility)], [leaked names]) or None."""
-    if len(data) < 52 or data[:4] != b"\x7fELF" or data[4] != 2:
+    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2:
         return None
     endian = "<" if data[5] == 1 else ">"
     shoff = struct.unpack_from(endian + "Q", data, 40)[0]
@@ -417,16 +426,10 @@ def read_elf(data):
 
 def read_macho(data):
     """Return ([(name, section name, private extern)], [leaked names]) or None."""
-    magics = {
-        b"\xcf\xfa\xed\xfe": ("<", True),
-        b"\xce\xfa\xed\xfe": ("<", False),
-        b"\xfe\xed\xfa\xcf": (">", True),
-        b"\xfe\xed\xfa\xce": (">", False),
-    }
     magic = data[:4]
-    if magic not in magics:
+    if magic not in MACHO_MAGICS:
         return None
-    endian, is64 = magics[magic]
+    endian, is64 = MACHO_MAGICS[magic]
     header_size = 32 if is64 else 28
     if len(data) < header_size:
         return None
@@ -500,15 +503,27 @@ for spec in sys.argv[1:]:
     path, names = spec.split("|")
     want = set(names.split(","))
     data = open(path, "rb").read()
-    parsed = read_elf(data)
-    kind = "ELF"
-    if parsed is None:
-        parsed = read_macho(data)
+    if data[:4] == b"\x7fELF":
+        kind = "ELF"
+        parsed = read_elf(data)
+    elif data[:4] in MACHO_MAGICS:
         kind = "Mach-O"
-    if parsed is None:
-        print(f"api export gate: NOT_RUN ({path}: not a readable ELF/Mach-O "
-              f"object)", file=sys.stderr)
+        parsed = read_macho(data)
+    else:
+        kind = None
+        parsed = None
+    if parsed is None and kind is None:
+        print(f"api export gate: NOT_RUN ({path}: not an ELF/Mach-O object)",
+              file=sys.stderr)
         skipped = True
+        continue
+    if parsed is None:
+        detail = ""
+        if kind == "ELF" and (len(data) < 64 or data[4] != 2):
+            detail = " (not a readable ELF64 header)"
+        print(f"api export gate: {path}: recognised {kind} object with an "
+              f"unreadable header or symbol table{detail}", file=sys.stderr)
+        failed = True
         continue
     defined, leaked = parsed
     names_found = {n for n, _, _ in defined}
@@ -544,18 +559,21 @@ sys.exit(77 if skipped else 0)
 PY
 }
 
-# Runs one export gate but keeps NOT_RUN (77) distinct from a real failure, so
-# an object format the built-in readers do not cover skips instead of failing.
+# Runs one export gate, records PASS/NOT_RUN/FAIL in API_GATE_STATUS and keeps
+# NOT_RUN (77) distinct from a real failure: only a format the built-in readers
+# do not recognise at all skips (77) instead of failing the suite. A recognised
+# but corrupt object already fails inside check_api_exports (rc 1).
 api_gate() {
   local label=$1
   shift
   local rc=0
   check_api_exports "$@" || rc=$?
   case "$rc" in
-    0) return 0 ;;
-    77) echo "NOT_RUN: $label (unsupported object format; no export check)" >&2
+    0) API_GATE_STATUS=PASS; return 0 ;;
+    77) API_GATE_STATUS=NOT_RUN
+        echo "NOT_RUN: $label (unsupported object format; no export check)" >&2
         return 0 ;;
-    *) echo "FAIL: $label" >&2; return 1 ;;
+    *) API_GATE_STATUS=FAIL; echo "FAIL: $label" >&2; return 1 ;;
   esac
 }
 
@@ -678,7 +696,11 @@ if [ "${YUDI_ARCHIVE_ARM64:-1}" = 1 ]; then
   fi
   api_gate "arm64 platform core export gate" \
     "$OUT/arm64/yudi_gmu31_platform.o|yudi_gmu31_platform_evaluate,yudi_gmu31_platform_error_name,yudi_gmu31_platform_required_ready"
-  ARM64_STATUS="PASS ($CROSS_TARGET)"
+  if [ "$API_GATE_STATUS" = PASS ]; then
+    ARM64_STATUS="PASS ($CROSS_TARGET)"
+  else
+    ARM64_STATUS="NOT_RUN ($CROSS_TARGET export gate: unsupported object format)"
+  fi
 fi
 
 if [ "$ASAN_AVAILABLE" -eq 1 ]; then
