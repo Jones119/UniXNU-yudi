@@ -1,113 +1,147 @@
 # UniXNU-yudi
 
-Xiaomi Pad 6 Max 14 (`yudi`, Qualcomm SM8475) device repository for
-[UniXNU](https://unixnu.com/porting/). Schema 2 layout, following the official
-[device repository](https://unixnu.com/porting/device-repository) rules.
+**English** | [简体中文](README.zh-CN.md)
 
-## Status: boot chain reaches SpringBoard; Stage 2, SMP, Data and the desktop remain
+UniXNU-yudi is the device repository for running
+[UniXNU](https://unixnu.com/porting/) on **yudi** (Xiaomi Pad 6 Max 14, Qualcomm
+SM8475). It owns the board DTS and configuration, GPU/display/touch/power board
+packages, XNU patches, build and offline test scripts, and the `porting.toml`
+verification record. The port uses the schema 2 device-repository layout with
+`example = false`.
 
-`example = false`; the board inputs are filled. On the unit the image reaches:
+## Device status
 
-| Stage | State |
+On the unit, the firmware, payload and boot image reach iPadOS 17.7.11 (21H461)
+Setup and the lock screen. Eight-core SMP, the independent `unixnu` GPT partition
+(`29627904–61731583`, 4096-byte sectors), the UFS root and persistent Data have
+been observed. GOP framebuffer and IOMobileFramebuffer presentation work; a
+native DPU/dual-DSI driver and full brightness control are unfinished. NT36532
+touch and the nanosic keyboard cover are in bring-up. DRAM handoff still uses
+only the verified 5 GiB high run at `0x840000000`; Wi-Fi, Bluetooth, audio and
+power management are planned.
+
+**GPU acceleration is not complete.** No XNU GPU driver path is enabled by
+default; GOP/CPU presentation remains the working display path. Details and
+hashes are in `porting.toml`.
+
+## GPU bring-up progress (stages 0–10; GPU milestones, not boot-chain stages)
+
+The stage numbers 0–10 are GPU bring-up milestones defined for this README.
+They are not the boot-chain stages recorded in `porting.toml` (for example its
+Stage 2 hardware pass), and they are not the internal stage10 clock-probe
+number used by the GPUCC measurement work.
+
+Status reflects what is present in this repository at this revision. Host and
+offline PASS results, kernel link checks and symbol gates are not device
+results.
+
+| Stage | Scope | Status | Current evidence |
+| --- | --- | --- | --- |
+| 0 | Baseline | Complete | Board inputs, stock FDT/firmware inventory and GPU stage gates are recorded in `porting.toml`, `docs/gpu-acceleration-plan.md` and `scripts/data/yudi-gpu-*.json`. |
+| 1 | Contract objects into the kernel | Complete (build/link only) | Phase B/C contracts are compiled into `libYudiGpuClockProbe.a` with a production symbol gate: required production symbols present, test seams absent, kernel links with 0 errors. No GPU-stage XNU call point or GPU boot argument is added, and no device result is claimed. |
+| 2 | Production wiring | In progress | The GMU31 board archive resolves a weak `yudi_gmu31_xnu_platform_backend` provider. A missing provider returns `ERR_UNSUPPORTED`; a present provider without the `yudi-gmu31-xnu=1` opt-in returns `ERR_DISABLED`; `platform_prepared = 0` returns `ERR_NOT_PREPARED`. The XNU platform skeleton does not fake success, and there is no production call site yet. The ICC release provider and RPMh XNU backend are kernel-linked offline, but the command plan is unconfigured and no adapter call site exists. |
+| 3 | ICC authority | Host/offline only; production blocked | Release-source handles, seals, lease and TCS quarantine have host negative tests. Production `yudi_il_runtime_acquire()` still rejects the ICC purpose (`-147`); there is no real RPMh transport and no authorization path. Eligibility remains 0. |
+| 4 | RPMh/DDR | Offline implementation only | RPMh transport/adapter, the real command plan built from `YudiVmModel`, and the ADT-bound XNU backend exist in the archive. Binding performs no register access. No real write/commit, no DDR commit; `release_ready = 0`. |
+| 5 | GMU/HFI prerequisites | Offline only | GMU windows, firmware loading, HFI queue contracts and evidence binding are host-tested and fail-closed. CM3 release and HFI INIT have not run. |
+| 6 | stage31 | Not executed | CM3 release / `FW_INIT` gate and contracts exist, but the production entry is not runnable: without the opt-in it returns `ERR_DISABLED`, and `platform_prepared = 0` returns `ERR_NOT_PREPARED`; `stage31_release_eligible = 0`. |
+| 7 | stage32 | Not executed | The HFI INIT + matching ACK contract exists only as host-tested code; it has not run against GMU hardware. |
+| 8 | SMMU/CP/ZAP | Offline only | BO/fence/ring/`a730_cp`/adapter/bring-up/GX/ZAP objects are compiled into the archive with a symbol gate. The real `a730_zap.mdt` layout was parsed read-only (required span `0x2000`); SCM authentication has not run. `s2_runtime_installed = false`. |
+| 9 | Metal/presentation | Host ABI baseline only | 21H461 IOGPU/Metal ABI reports, a fake transport and an arm64 header compile exist in `metal/`. IOGPU provider/user-client start, Metal submission and presentation have not been executed; GOP/CPU presentation remains the default. |
+| 10 | Wrap-up | Pending | Requires closed device evidence, eligibility decisions, packaging verification and publication records. No build, flash or device-log claim is made here. |
+
+### Evidence boundaries
+
+- A host/offline PASS (unit tests, mutation, sanitizers, arm64 object or symbol
+  gates) is not hardware evidence.
+- Full builds, flashing, booting and device log reads are run by the maintainer
+  on the tablet under per-operation authorization. This repository records the
+  commands, hashes and results; it does not claim them as done here.
+- The three eligibility flags — `scoped_transfer_eligible`,
+  `global_commit_eligible` and `stage31_release_eligible` — remain 0 until the
+  corresponding evidence is closed.
+- The separate stage40 read-only ICC census (an internal probe number, not
+  progress stage 4) recorded on 2026-12-18 reached `rc=0`, 145 records and
+  `read_errors=0` in session `6D0B910D-…`. It proves only a read-only register
+  snapshot; it does not prove writes, RSC ownership/generation, floor, DDR
+  commit or GPU execution.
+
+## Repository layout
+
+| Path | Contents |
 | --- | --- |
-| Stage 1 | Passes on hardware: self-built firmware shows the menu, the FD is 3 MiB in the `0x300000` window, the boot header is v4/4096 and the payload volume is visible. Evidence is on-screen DIAG only. |
-| Stage 2 | Passes on hardware: the Tools -> Advanced Logger export (2026-12-03) reports `UNIXNU 0.1.0`, 4 entries, 0 drivers/patches/ACPI/slices/kits, a 4-entry menu and a 2-entry Tools menu; the only image failure is `AcpiPlatform.efi: Aborted` (no ACPI tables). |
-| Stage 3 | Passes: the payload report hashes match `kernel.macho` / `kernel.macho.adt` in the volume and the ADT sidecar sits next to the kernel. |
-| Stage 4 | Conditionally passes: DarwinBoot bases, framebuffer geometry and the kernel console were observed; no `DARWINBOOT:` log was saved. |
-| Stage 5 | Partial: the kernel prints its version, but not its boot arguments; the IONVRAM node exists while the controller is missing (`No _nvramController`, sync `e00002d8`). |
-| Stage 6 | Partial: UFS root `disk5s1` (UUID `04769D26-2CA0-4825-B443-E2E5F88300F2`), OS/SystemOS published, launchd runs; there is no link-speed/command-queue log and Data is a RAM seed, so writes do not survive a reboot. |
-| Stage 7 | Conditionally passes: session `A58724F0` keeps `SpringBoard[26]` alive, PosterBoard/CollectionsPoster present 201 frames and the unit shows the "press home to enter" lock screen with no main-CADisplay trap. The home screen is not unlocked, `boot-progress` left no checkpoint line and Data is still a RAM seed. |
+| `board.toml` | Schema 2 board inputs: SoC/profile, components, memory and partition geometry, payload and kernel arguments. |
+| `dts/yudi.dts` | Board device tree; includes `soc:dts/sm8475.dtsi`. |
+| `configs/`, `feeds.toml`, `unixnu.lock` | Kernel defconfig, feed pins and the resolved lock file. |
+| `patches/` | `armdt-platform/`, `shengu-ufs/`, `xnu/` and `xnu-ipados18/` patch series. |
+| `scripts/` | Packaging, board components (UFS, touch, keyboard, backlight, boot log), validators and offline tests. |
+| `scripts/yudi-gpu/` | GPU contracts, stage runners, mutation harnesses and test seams. |
+| `docs/` | GPU stage design, evidence and bring-up gap records. |
+| `metal/` | 21H461 IOGPU/Metal ABI reports, patches and host checks. |
+| `porting.toml` | Per-area verification record rendered by the documentation site. |
+| `proprietary-files.txt`, `firmware-sources.toml` | Firmware inputs and provenance. |
+| `.github/workflows/` | Packaging and porting-record CI. |
 
-SMP: `smp=1 cpus=8` (session `A58724F0`) registers cpu 0-7 and brings all seven
-secondaries online (`arm_cpu_init(): cpu N online`) without a cluster assertion.
+## Offline checks
 
-The memory bank layout was read on the unit on 2026-12-03 through the recovery
-reader: `0x80000000 +0x6a000000`, `0xf1400000 +0x0ec00000`,
-`0x800000000 +0x39700000`, `0x840000000 +0x140000000`,
-`0x839d00000 +0x01e00000`, with `ddr_size = 8`. The 5 GiB high run declared by
-`dts/yudi.dts` is confirmed; the other banks are recorded but not yet handed to
-the ADT. The stock `vendor_boot.dtb` keeps a zero `/memory` placeholder and an
-empty `ddr-regions`. The userdata end (`61731834`) is measured with
-`native-ufs-probe=11`.
+```sh
+# Configuration and patch-series preflight; stops before building.
+scripts/package.sh --check --os 17
 
-A reference attempt is kept on the local Gitea (`admin/Unixnu`, branches
-`master` / `kernel` / `yudi`). Its content is not guaranteed correct: it is
-consulted only when a problem blocks work here, and this repository stays
-authoritative.
+# Focused host suites: C tests, mutations, arm64 objects and symbol gates.
+scripts/yudi-gpu/run-host-tests.sh
+scripts/yudi-gpu/run-stage40-census-tests.sh
+scripts/yudi-gpu/run-stage40-board-tests.sh
+scripts/yudi-gpu/run-board-archive-tests.sh
+CC=clang scripts/yudi-gpu/run-icc-release-tests.sh
+scripts/yudi-gpu/run-rpmh-adapter-tests.sh
 
-## What is here and where it comes from
+# GPU device-tree and clock-contract checks.
+python3 scripts/check-yudi-gpu-fdt.py
+python3 scripts/test-yudi-gpu-clock.py
+```
 
-- Stock package: `yudi_images_OS3.0.6.0.VMHCNXM_20260715.0000.00_15.0_cn`
-  (8,189,430,909 B, sha256 `1851365849930cef…`, md5 `5401de251056d7f8…`).
-  The inputs it yields are listed in `proprietary-files.txt` and kept under
-  `.cache/firmware/`, which Git ignores.
-- Board tree: `dtbo.img` holds 44 device trees; entry 34 is yudi — model
-  `Yudi based on Qualcomm Technologies, Inc SM8475`, msm-id `0x213/0x21c/0x212`,
-  board-id `0x10008 0`. Six other Xiaomi SM8475 boards report the same ids, so
-  the model string is what identifies it.
-- Memory map: `uefiplat.cfg`, carved from `uefi.elf` (8050 B, byte-identical to
-  liuqin's), plus the stock GPT for the partition layout.
-- SoC source: [a77710178a/UniXNU-sm8475-common](https://github.com/a77710178a/UniXNU-sm8475-common),
-  a community repository; there is no official SM8475 repository. Its GIC, UFS
-  and SMMU addresses were cross-checked against yudi's own stock trees and agree.
-- Layout and conventions: [UniXNU/UniXNU-sheng](https://github.com/UniXNU/UniXNU-sheng)
-  (Pad 6S Pro, SM8550). The untouched sheng tree this repository was cut from
-  stays on branch `main`; its board package is SM8550-specific and none of it
-  is selected here.
-- Same-SoC reference: [hhyygg2009/UniXNU-liuqin](https://github.com/hhyygg2009/UniXNU-liuqin)
-  and [hhyygg2009/uefi-liuqin](https://github.com/hhyygg2009/uefi-liuqin) (Pad 6
-  Pro). liuqin uses the older inline format; read it as evidence, not as a
-  schema 2 input.
+Host runners take their compiler from `CC` (default: the system `cc`). The
+`run-icc-release-tests.sh` line is the only one that requires `CC=clang`,
+because its sanitizer self-check expects clang; set it for that runner only.
+Some runners need a local UniXNU checkout and the stock firmware cache, and the
+FDT check reads `logs/yudi-dram-20261203/runtime.dts`, which is not part of a
+fresh checkout. Each runner documents its own prerequisites. A PASS here is a
+host/offline result.
 
-`porting.toml` records what is verified, what is assumed and what is next for
-each area.
+## Build entry points
 
-## Hardware, as read from the package and the unit
+```sh
+# Requires a UniXNU checkout next to this repository, the stock firmware cache
+# and UNIXNU_UNIQUE_CHIP_ID; none of these are stored in this repository.
+scripts/package.sh --os 17 --uefi ../uefi-yudi
+python3 scripts/build-yudi-gpu-clock-probe.py --tree "$TREE" --enable-link
+scripts/dev/build-all.sh
+```
 
-| Part | Value |
-| --- | --- |
-| SoC | SM8475, 4× A510 + 3× A710 + 1× X2; PSCI 1.0 over SMC; timebase 19.2 MHz |
-| Interrupts | GICv3 distributor `0x17100000`, redistributors `0x17180000`, stride `0x40000` |
-| Panel | `xiaomi m80 42 02 0a video mode dual dsi dphy panel`, 1440×1800 per DSI (2880×1800), 120 Hz, video mode |
-| Backlight | KTZ8866, I2C `0x11`, hwen gpio6, enp gpio66, enn gpio53, panel-id gpio75 |
-| Touch | Novatek NT36532 (flashless), QUPv3 SE4 `spi@990000` (wrapper `0x9c0000`), gpio16–19 muxed to qup4, IRQ gpio21 active low; firmware `novatek_nt36532_m80_fw_csot.bin` (245760 B, sha256 `3a1e2942…`) |
-| Wi-Fi | QCA6490 (`qcom,cnss-qca6490`) over PCIe and MHI; firmware path `/vendor/firmware_mnt/image/qca6490/` (not in the fastboot package) |
-| Audio | Four CS35L43 amplifiers on I2C |
-| Storage | UFS host `0x1d84000`, v4 PHY `0x1d80000`, UFS IOC enabled |
-| Splash | `0xb8000000` + `0x2b00000`, `cont_splash_region` / "Display Reserved" |
-| UEFI | stock FD window `0xA7000000` + `0x400000`, FV region `0xA7AD9000` + `0x400000`, `uefi_a/b` 5 MiB |
-| RAM | 8 GB variant, MemTotal 7,717,964 kB; memory node declares the 5 GiB high run at `0x840000000` (reference bank layout; actual banks unknown) |
-| Disk | Data 233,271,276 KiB on `sda35`; userdata LBA `3413504`–`61731834` (measured) |
-| Firmware | `OS3.0.6.0.VMHCNXM_20260715.0000.00_15.0_cn`, 8,189,430,909 B, sha256 `1851365849930cef…`, md5 `5401de251056d7f8…` |
+`scripts/dev/read-log.sh` and `scripts/dev/yudi-debug.sh` are device operations:
+they flash the stock `vendor_boot` around a recovery log read and need
+per-operation authorization. They are not offline checks.
 
-## Missing inputs (step 1)
-
-| Input | Status | Source / next action |
-| --- | --- | --- |
-| DRAM bank layout | Missing | stock `vendor_boot.dtb` `/memory` is a zero placeholder; the recovery reader needs the stock `vendor_boot` flashed first and the payload image restored afterwards |
-| QCA6490 firmware | Missing | lives in `/vendor/firmware_mnt/image/qca6490/`, not in the fastboot package; extract from the device firmware partition or a full ROM package and record files, versions and SHA-256 |
-| NT36532 firmware registration | Done | three files in `.cache/firmware/yudi-stock/firmware/novatek/`, listed in `proprietary-files.txt` with SHA-256 |
-| Interrupt controllers beyond GIC | Inventory done | stock Cape tree: GICv3 distributor `0x17100000`, redistributors `0x17180000`, ITS `0x17140000`, PDC `0xb220000`, no MPM interrupt controller; UFS SPI 265, touch IRQ gpio21 |
-| Component firmware versions | Partial | base package version and touch firmware hashes recorded; ADSP and WLAN firmware versions still missing |
-| Firmware log exporter | Done | AdvancedLogDxe + QrEncoderLib are in the DSC/FDF and FD `b07e335e`; `[payload] tools = true` adds Tools. The 2026-12-03 log is in `logs/yudi-fwlog-20190100-001522/` |
-
-## Next steps
-
-1. Stage 4: capture the `DARWINBOOT:` bases, geometry and EL1 values per boot.
-2. Stage 5: log the boot arguments and settle the missing NVRAM controller.
-3. Stage 6: log the UFS link speed and command queue, then replace the RAM Data
-   seed with a persistent Data volume (5.5).
-4. Stage 7: unlock the home screen and read the last `boot-progress` checkpoint.
-5. Step 1 leftovers: extract the QCA6490 and ADSP/GPU/WLAN firmware, add the SE4
-   touch node to the board DTS.
-6. Step 6: backlight → real touch → GPU → Wi-Fi → Bluetooth → USB → audio/power.
-7. Step 7: follow the official build order, add a reproducible userdata recipe
-   and the automated log cycle.
-8. Step 8: commit, publish, add the `unixnu` topic and record device evidence
-   with full revisions.
-
-## Links
+## Reference documentation
 
 - [Port a device](https://unixnu.com/porting/)
-- [Device repository](https://unixnu.com/porting/device-repository)
-- [Records](https://unixnu.com/porting/records)
+- [Building and booting](https://unixnu.com/building)
+- [Device repositories](https://unixnu.com/devices/)
+- [Porting reference](https://unixnu.com/reference/)
+- [Device repository rules](https://unixnu.com/porting/device-repository)
+- [Porting records](https://unixnu.com/porting/records)
+- [GPU guide](https://unixnu.com/porting/gpu)
+- [UniXNU/LLM-Docs](https://github.com/UniXNU/LLM-Docs)
+
+## Verification record and contributions
+
+Read [AGENTS.md](AGENTS.md) before changing the port. For GPU work, the current
+evidence and ownership boundaries are in
+[docs/gpu-acceleration-plan.md](docs/gpu-acceleration-plan.md),
+[docs/gpu-stagec-stage40-census.md](docs/gpu-stagec-stage40-census.md),
+[docs/gpu-stage40-board-registration.md](docs/gpu-stage40-board-registration.md),
+[docs/gpu-icc-release-source.md](docs/gpu-icc-release-source.md) and
+[docs/gpu-cp-smmu-bringup-gap.md](docs/gpu-cp-smmu-bringup-gap.md). Record every
+new hardware finding, command and hash in `porting.toml`.
+
+License: BSD-2-Clause-Patent (see [LICENSE](LICENSE)).
