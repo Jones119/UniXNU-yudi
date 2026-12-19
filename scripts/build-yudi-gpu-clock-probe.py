@@ -180,6 +180,13 @@ def main() -> int:
                ROOT / 'scripts/yudi-gpu/yudi_stage8_authority.c',
                ROOT / 'scripts/yudi-gpu/yudi_smmu_streams.c',
                ROOT / 'scripts/yudi-gpu/yudi_cp_microcode.c',
+               # Stage 9 offline Metal/presentation contracts: default-off
+               # authorization, no production call site, no IOKit/Metal/
+               # Vulkan/scanout write path.
+               ROOT / 'scripts/yudi-gpu/yudi_stage9_authority.c',
+               ROOT / 'scripts/yudi-gpu/yudi_iogpu_abi.c',
+               ROOT / 'scripts/yudi-gpu/yudi_turnip_abi.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gop_present.c',
                UNIXNU / 'kits/ArmSmmu4K/ArmSmmu4K.c',
                UNIXNU / 'kits/ArmSmmu4K/ArmSmmu4KContext.c',
                UNIXNU / 'kits/ArmSmmu4K/ArmSmmu4KProgram.c',
@@ -257,7 +264,11 @@ def main() -> int:
                      '_yudi_zap_execute', '_yudi_zap_fw_load',
                      '_yudi_stage8_gate_authorize',
                      '_yudi_smmu_domain_init', '_yudi_smmu_stream_plan',
-                     '_yudi_cp_microcode_init', '_yudi_cp_fence_confirm'):
+                     '_yudi_cp_microcode_init', '_yudi_cp_fence_confirm',
+                     '_yudi_stage9_gate_authorize',
+                     '_yudi_iogpu_device_open',
+                     '_yudi_turnip_version_check',
+                     '_yudi_gop_present_open'):
         if f' {required}' not in archive_nm.stdout:
             raise SystemExit(
                 f'clock build: missing production contract symbol: {required}')
@@ -364,6 +375,10 @@ def main() -> int:
             'yudi_stage8_authority.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_stage8_authority.h'),
             'yudi_smmu_streams.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_smmu_streams.h'),
             'yudi_cp_microcode.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_cp_microcode.h'),
+            'yudi_stage9_authority.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_stage9_authority.h'),
+            'yudi_iogpu_abi.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_iogpu_abi.h'),
+            'yudi_turnip_abi.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_turnip_abi.h'),
+            'yudi_gop_present.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gop_present.h'),
             'ArmSmmu4K.h': sha256(UNIXNU / 'kits/ArmSmmu4K/ArmSmmu4K.h'),
         },
         'object_sha256': {p.name: sha256(p) for p in objects},
@@ -422,6 +437,16 @@ def main() -> int:
             'stage8_write_authorized_default': False,
             'stage8_write_call_sites': 0,
             'stage8_eligibility': 0,
+            'stage9_contract_objects': ['yudi_stage9_authority',
+                                        'yudi_iogpu_abi',
+                                        'yudi_turnip_abi',
+                                        'yudi_gop_present'],
+            'stage9_write_authorized_default': False,
+            'stage9_write_call_sites': 0,
+            'stage9_provider_published': False,
+            'stage9_turnip_started': False,
+            'stage9_present_enabled': False,
+            'stage9_eligibility': 0,
             's2_runtime_installed': False,
             'release_ready_production': 0,
             'stage31_release_eligible': 0,
