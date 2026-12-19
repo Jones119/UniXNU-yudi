@@ -249,9 +249,6 @@ class Source:
                 continue
             yield number, line
 
-    def production_text(self) -> str:
-        return "\n".join(line for _, line in self.production_lines())
-
     def production_view(self):
         """(text, offsets) where offsets maps a text offset to a real line."""
         ordered = list(self.production_lines())
