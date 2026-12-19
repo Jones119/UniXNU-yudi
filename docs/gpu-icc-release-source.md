@@ -135,6 +135,8 @@ CC=clang scripts/yudi-gpu/mutate-yudi-icc-release-source.py
 
 真实 clang 19.1.7 结果：29/29 killed，0 survived，0 not applied。覆盖 plan/domain/TCS/DRV、read sequence、ledger、writer、lease、retained/quarantine、私有 authorization、binding/expected 私有比较与 seal、handle cookie、expected ABI/session。
 
+harness 为每个 mutant 声明编辑及其**预期出现次数**：`lease_current()` 与 `irs_owner_tuple_build()`（以及 `yudi_irs_revalidate()` 对 binding 的复检）对同一 lease 条件做纵深重复校验，只删一处的 mutant 仍被另一处拦下，属等价 mutant，测试无法杀死；因此 M16/M17/M18/M25 在所有重复处一起移除，出现次数不符直接报 NOT_APPLIED，而不是静默只改一处或删除生产检查。
+
 ## 8. 未闭合风险与明确记录
 
 1. GMU v2 release check 目前只比较 revision/generation，不比较 plan/topology/cmd-db hash；需要 S1/协调者跨线接线。
