@@ -145,7 +145,7 @@ boot-arg 仍是 `yudi-gmu31-xnu=1`（不新增参数）。成功标准是**判�
 
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
-| 诊断 mask + 一次性日志 | `run-stage31-wiring-tests.sh` | 7 用例 + 7 单元检查，ASan+UBSan 真编译真运行 |
+| 诊断 mask + 一次性日志 | `run-stage31-wiring-tests.sh` | 7 用例 + 7 单元检查，真编译真运行；UBSan 强制，ASan **NOT_RUN**（本机 zig 只链接不强制 `-fsanitize=address`） |
 | 反伪造门 | `check-stage31-no-forgery.py` | 5 条规则 / 153 个生产文件，干净树为绿 |
 | 门的 mutation 证明 | `test-stage31-no-forgery.py` | 13 用例（11 条负例分规则变红 + 干净树 + 用法错误） |
 | 既有中断解析/board archive | `run-board-archive-tests.sh` | 11 用例保持 PASS，导出白名单新增 `yudi_gmu31_xnu_platform_diag` |

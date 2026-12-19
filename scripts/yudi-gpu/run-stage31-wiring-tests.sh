@@ -170,25 +170,48 @@ if CXX_CMD=$(detect_cxx); then
       "$HERE/yudi_gmu31_platform_xnu.cpp" "${objects[@]}" -o "$output"
   }
 
-  DIAG_SAN=NOT_RUN
-  DIAG_SAN_FLAGS=(-fsanitize=address,undefined -fno-sanitize-recover=all)
+  # Sanitizers are probed, not assumed: zig links -fsanitize=address but does
+  # not enforce it, so a linked binary alone is NOT_RUN, never a pass.
+  cat > "$DIAG_OUT/asan-probe.c" <<'EOF'
+#include <stdlib.h>
+int main(void)
+{
+    char *p = malloc(4);
+    if (!p) return 0;
+    p[4] = 1;
+    free(p);
+    return 0;
+}
+EOF
+  DIAG_SAN=UBSan
+  DIAG_SAN_FLAGS=(-fsanitize=undefined -fno-sanitize-recover=all)
+  if "${CC_ARR[@]}" -std=c11 -fsanitize=address "$DIAG_OUT/asan-probe.c" \
+      -o "$DIAG_OUT/asan-probe" >/dev/null 2>&1; then
+    set +e
+    asan_rc=$(bash -c '"$1" >/dev/null 2>&1; printf "%s" "$?"' \
+      _ "$DIAG_OUT/asan-probe" 2>/dev/null)
+    set -e
+    if [ "$asan_rc" -ne 0 ]; then
+      DIAG_SAN=ASan+UBSan
+      DIAG_SAN_FLAGS=(-fsanitize=address,undefined -fno-sanitize-recover=all)
+    else
+      echo "NOT_RUN: platform diag ASan (compiler links but does not enforce -fsanitize=address)" >&2
+    fi
+  else
+    echo "NOT_RUN: platform diag ASan (runtime unavailable)" >&2
+  fi
+
   if build_diag "$DIAG_OUT/test-diag-san" "${DIAG_SAN_FLAGS[@]}" \
       2>"$DIAG_OUT/san-build.log"; then
-    DIAG_SAN=ASan+UBSan
     DIAG_BIN=$DIAG_OUT/test-diag-san
-  elif build_diag "$DIAG_OUT/test-diag-ubsan" \
-      -fsanitize=undefined -fno-sanitize-recover=all \
-      2>"$DIAG_OUT/ubsan-build.log"; then
-    DIAG_SAN=UBSan
-    DIAG_BIN=$DIAG_OUT/test-diag-ubsan
-    echo "NOT_RUN: platform diag ASan build (plain UBSan used)" >&2
   else
+    DIAG_SAN=plain
     build_diag "$DIAG_OUT/test-diag" || {
       echo "FAIL: platform diag host test did not build" >&2
       exit 1
     }
     DIAG_BIN=$DIAG_OUT/test-diag
-    echo "NOT_RUN: platform diag ASan/UBSan builds (plain build used)" >&2
+    echo "NOT_RUN: platform diag UBSan build (plain build used)" >&2
   fi
 
   "$DIAG_BIN" > "$DIAG_OUT/run.log" || {
