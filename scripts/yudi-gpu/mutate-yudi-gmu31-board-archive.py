@@ -245,7 +245,11 @@ MUTATIONS = [
     (
         "N06",
         "map stage32 preparation failure to the HFI code",
+        "    if (yudi_gmu31_hfi_prep(&prep, &prep_status) != YUDI_GMU31_HFI_PREP_OK ||\n"
+        "        prep_status.prepared != 1u)\n"
         "        return YUDI_GMU31_ARCHIVE_ERR_STAGE32_PREP;\n",
+        "    if (yudi_gmu31_hfi_prep(&prep, &prep_status) != YUDI_GMU31_HFI_PREP_OK ||\n"
+        "        prep_status.prepared != 1u)\n"
         "        return YUDI_GMU31_ARCHIVE_ERR_STAGE32_HFI;\n",
     ),
 ]

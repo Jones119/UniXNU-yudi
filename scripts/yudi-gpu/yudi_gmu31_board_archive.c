@@ -52,6 +52,14 @@ static unsigned g_archive_has_gate_ops;
 static YudiGmu31ArchiveBackend g_archive_backend;
 static YudiGmu31ArchiveGateOps g_archive_gate_ops;
 
+#if defined(YUDI_GMU31_ARCHIVE_HOST_TEST)
+/* Host-test observation only: proves that a rejected stage32 never reaches the
+ * HFI contract. Never compiled into production objects. */
+static unsigned g_test_hfi_init_calls;
+static unsigned g_test_hfi_request_calls;
+static unsigned g_test_hfi_ack_calls;
+#endif
+
 static const YudiGmu31ArchiveGateOps g_archive_real_gate_ops = {
     yudi_gmu31_ticket_prepare,
     yudi_gmu31_ticket_check,
@@ -308,7 +316,12 @@ YUDI_GMU31_ARCHIVE_ABI int yudi_gmu31_xnu_stage32(void)
     prep.struct_size = (uint32_t)sizeof(prep);
     prep.stage = YUDI_HFI_CONTRACT_STAGE32;
     prep.table_iova = input.table_iova;
-    prep.extent_bytes = input.extent_bytes;
+    /* extent_bytes is a size_t observed by the platform. The prep input takes
+     * a 32-bit extent, so an out-of-range value is a preparation failure rather
+     * than a silent narrowing. */
+    if (input.extent_bytes > (size_t)UINT32_MAX)
+        return YUDI_GMU31_ARCHIVE_ERR_STAGE32_PREP;
+    prep.extent_bytes = (uint32_t)input.extent_bytes;
     prep.firmware_len = input.firmware_len;
     if (input.firmware_len < YUDI_GMU31_HFI_PREP_MAX_FIRMWARE)
         archive_copy(prep.firmware, input.firmware, input.firmware_len + 1u);
@@ -319,17 +332,28 @@ YUDI_GMU31_ARCHIVE_ABI int yudi_gmu31_xnu_stage32(void)
         return YUDI_GMU31_ARCHIVE_ERR_STAGE32_PREP;
 
     rc = yudi_hfi_contract_init(&hfi, YUDI_HFI_CONTRACT_STAGE32);
+#if defined(YUDI_GMU31_ARCHIVE_HOST_TEST)
+    ++g_test_hfi_init_calls;
+#endif
     if (rc == YUDI_HFI_CONTRACT_OK)
         rc = yudi_hfi_contract_bind_session(&hfi, input.session);
     if (rc == YUDI_HFI_CONTRACT_OK)
         rc = yudi_hfi_contract_stage32_init(
             &hfi, 1u, input.session, input.stage31_digest, &input.table,
             input.table_iova, input.extent_bytes, input.hfi_status);
-    if (rc == YUDI_HFI_CONTRACT_OK)
+    if (rc == YUDI_HFI_CONTRACT_OK) {
         rc = yudi_hfi_contract_stage32_request(&hfi, input.request_header);
-    if (rc == YUDI_HFI_CONTRACT_OK)
+#if defined(YUDI_GMU31_ARCHIVE_HOST_TEST)
+        ++g_test_hfi_request_calls;
+#endif
+    }
+    if (rc == YUDI_HFI_CONTRACT_OK) {
         rc = yudi_hfi_contract_stage32_ack(&hfi, input.ack,
                                            input.ack_dwords, &ack);
+#if defined(YUDI_GMU31_ARCHIVE_HOST_TEST)
+        ++g_test_hfi_ack_calls;
+#endif
+    }
     if (rc != YUDI_HFI_CONTRACT_OK) {
         if (rc == YUDI_HFI_CONTRACT_ERR_SESSION)
             return YUDI_GMU31_ARCHIVE_ERR_SESSION;
@@ -341,6 +365,16 @@ YUDI_GMU31_ARCHIVE_ABI int yudi_gmu31_xnu_stage32(void)
 }
 
 #if defined(YUDI_GMU31_ARCHIVE_HOST_TEST)
+int yudi_gmu31_archive_test_hfi_calls(unsigned *init_calls,
+                                      unsigned *request_calls,
+                                      unsigned *ack_calls)
+{
+    if (init_calls) *init_calls = g_test_hfi_init_calls;
+    if (request_calls) *request_calls = g_test_hfi_request_calls;
+    if (ack_calls) *ack_calls = g_test_hfi_ack_calls;
+    return YUDI_GMU31_ARCHIVE_OK;
+}
+
 int yudi_gmu31_archive_test_register(
     const YudiGmu31ArchiveBackend *backend,
     const YudiGmu31ArchiveGateOps *gate_ops)
@@ -354,6 +388,9 @@ int yudi_gmu31_archive_test_register(
     archive_zero(&g_archive_state, sizeof(g_archive_state));
     archive_zero(&g_archive_backend, sizeof(g_archive_backend));
     archive_zero(&g_archive_gate_ops, sizeof(g_archive_gate_ops));
+    g_test_hfi_init_calls = 0u;
+    g_test_hfi_request_calls = 0u;
+    g_test_hfi_ack_calls = 0u;
     archive_copy(&g_archive_backend, backend, sizeof(*backend));
     g_archive_has_backend = 1u;
     if (gate_ops) {
@@ -370,6 +407,9 @@ void yudi_gmu31_archive_test_reset(void)
     archive_zero(&g_archive_state, sizeof(g_archive_state));
     archive_zero(&g_archive_backend, sizeof(g_archive_backend));
     archive_zero(&g_archive_gate_ops, sizeof(g_archive_gate_ops));
+    g_test_hfi_init_calls = 0u;
+    g_test_hfi_request_calls = 0u;
+    g_test_hfi_ack_calls = 0u;
     g_archive_has_backend = 0u;
     g_archive_has_gate_ops = 0u;
 }

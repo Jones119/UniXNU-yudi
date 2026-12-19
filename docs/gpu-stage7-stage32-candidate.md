@@ -8,7 +8,9 @@
 - 依赖：stage32 只能建立在 **stage31 真机成功（`rc=0`）** 之后。当前 stage31 真机结果
   仍是 `rc=-3 retained=1`（`ERR_NOT_PREPARED`，见
   `docs/gpu-stage6-stage31-candidate.md` §9），因此本候选在真机上**预期**止步于
-  `stage32 rc=-6`（stage31 未成功）或 `-4`（已 retained），**不会**产生 HFI INIT。
+  `stage32 rc=-4`（stage31 已失败并 retained），**不会**产生 HFI INIT。
+  `-6 ERR_ORDER` 只在 stage32 先于 stage31 时出现（例如只接了 stage32 块、或入口被
+  提前调用），不是 stage31 失败后的结果；两条接线路径的差异见 §6。
 - 三个 eligibility（`stage31_release_eligible`、scoped、global）与 `release_ready()`
   仍为 **0**。
 
@@ -44,8 +46,10 @@
 | 已完成过 | `-5 ERR_REPEAT` |
 
 `yudi-hfi-prep` 门在 `yudi_gmu31_xnu_stage32()` 内、HFI contract 之前执行；
-`stage32_inputs()` 因此新增 `firmware_len`/`firmware` 字段，固件名只来自平台观测，
-adapter 不替换、不补默认值。
+`stage32_inputs()` 因此新增 `firmware_len`/`firmware` 字段（输入版本升为 **v2**，
+入口按 `struct_version` 与 `struct_size` 双重校验，旧 v1 输入返回 `-9 ERR_BACKEND`），
+固件名只来自平台观测，adapter 不替换、不补默认值。`size_t` 的 `extent_bytes`
+超过 32 位时同样按准备失败返回 `-29`，不做静默窄化。
 
 ## 3. 单次尝试、retained 与边界
 
@@ -65,7 +69,10 @@ adapter 不替换、不补默认值。
 `scripts/yudi-gpu/apply-stage32-wiring.py`：
 
 - 只插 stage32 块，插入点仍是唯一的 `load_init_program(p);` 锚点；不插 stage31/stage40。
-- **要求 stage31 块已存在**（`yudi_gmu31_xnu_stage31` marker）；缺失则拒绝 apply。
+- **要求 stage31 的完整插入块就在同一锚点之前**：匹配的是
+  `apply-stage31-wiring.py` 输出的整段 stage31 块（唯一一份），注释里只出现
+  `yudi_gmu31_xnu_stage31` 之类的函数名**不算**满足前置；缺失、重复或不在锚点前
+  （例如先 stage31 后 stage40 的错误顺序）都会拒绝 apply。
 - 树里已有 stage32 marker（包括已应用的 stage31+32 补丁、或任何已有 stage32 调用）
   时拒绝 apply 与 revert，即脚本路径与补丁路径互斥。
 - `--check` 不写文件；`--revert` 只删除逐字节匹配的整块，回退后文件与插入前逐字节一致；
@@ -85,8 +92,8 @@ python3 scripts/yudi-gpu/apply-stage32-wiring.py --file "$XNU/bsd/kern/bsd_init.
 
 | 套件 | rc | 结果 |
 | --- | --- | --- |
-| `run-stage32-wiring-tests.sh` | 0 | 14 个 Python 例（含 stage31 前置、补丁互斥、LIFO、CRLF、逐字节回退）+ 9 个 C 场景（absent/0/2/-1、once-ok、-6/-4/-29、entry-absent）；UBSan |
-| `run-board-archive-tests.sh` | 0 | 新增 `stage32-prep-rejects-retained`：固件名/空名/队列忙/表 IOVA/表布局全部 `-29` 且 retained，纠正后同一路径 `rc=0`；ASan NOT_RUN；arm64 freestanding PASS |
+| `run-stage32-wiring-tests.sh` | 0 | 16 个 Python 例（含 stage31 精确块前置、注释伪前置拒绝、错误顺序拒绝、补丁互斥、LIFO、CRLF、逐字节回退）+ 9 个 C 场景（absent/0/2/-1、once-ok、-6/-4/-29、entry-absent）；UBSan |
+| `run-board-archive-tests.sh` | 0 | 新增 `stage32-prep-rejects-retained`：固件名/空名/队列忙/表 IOVA/表布局全部 `-29` 且 retained，并用 host 计数断言 `hfi_init/hfi_req/hfi_ack=0`；纠正后同一路径 `rc=0` 且三者各 1；ASan NOT_RUN；arm64 freestanding PASS |
 | `run-stage31-wiring-tests.sh` | 0 | 14 Python + 7 C 场景，stage31 仍只接 stage31、不调用 stage32 |
 | `run-stage40-board-tests.sh` | 0 | stage40 契约/只读语义/符号门；XNU glue stub 编译 PASS；arm64 PASS；cross-nm/ASan NOT_RUN |
 | `test_yudi_hfi_contract`（UBSan 构建） | 0 | stage31/stage32 边界、session/digest、ACK 匹配与重复/回绕负例 |
@@ -98,8 +105,9 @@ python3 scripts/yudi-gpu/apply-stage32-wiring.py --file "$XNU/bsd/kern/bsd_init.
 
 关键 host 断言：
 
-- stage31 未成功（`STAGE31_RETAINED`/`IDLE`）时 stage32 返回 `-6`/`-4`，`stage32_inputs`
-  调用次数为 0；
+- stage31 未成功时 stage32 被拒绝：phase=`ARCHIVE_PHASE_IDLE`（stage31 从未进入，如只接
+  stage32）返回 `-6`；phase=`STAGE31_RETAINED`（stage31 已失败）返回 `-4`；
+  `stage32_inputs` 调用次数为 0；
 - session 或 digest 不一致返回 `-7`/`-8`，且随后只返回 `-4`；
 - 固件名、队列非空、表 IOVA、表布局任一失败返回 `-29`，不发生 HFI INIT 记录构造；
 - 成功一次后重复入口返回 `-5`，`inputs_calls` 不再增加。
@@ -110,8 +118,15 @@ python3 scripts/yudi-gpu/apply-stage32-wiring.py --file "$XNU/bsd/kern/bsd_init.
 owner/ADT 白名单（见阶段 6 文档 §10）之前，stage32 的预期结果是：
 
 1. 无 `yudi-gmu31-xnu=1`：无任何 `yudi-gmu31:` 日志。
-2. 有 opt-in、stage31 仍 `rc=-3`：stage31 打印 `rc=-3 retained=1`，随后 stage32 恰好
-   一行 `rc=-6`（或 `-4`，取决于调用顺序），`retained=1`，无第二次调用。
+2. 有 opt-in、stage31 仍 `rc=-3`，按接线路径区分：
+   - **脚本路径**（stage31 块 + stage32 块，二者独立）：stage31 打印
+     `rc=-3 retained=1` 后，stage32 块仍会调用一次入口；此时 archive phase 已是
+     `STAGE31_RETAINED`，所以 stage32 恰好一行 `rc=-4 retained=1 stage31_required=1`，
+     无第二次调用。
+   - **补丁路径**（stage31+32 同一块）：stage32 只在 `rc31 == 0` 分支内调用；stage31
+     非 0 时**根本不会调用 stage32**，日志中不存在 stage32 行。
+   - `rc=-6` 只在 stage32 先于 stage31 时出现（只接 stage32、或入口被提前调用），
+     不是 stage31 失败后的结果。
 3. 补丁/脚本接线后，stage32 的 weak entry 存在时不得出现 `stage32 entry absent`。
 4. 无 HFI INIT 写：stage32 未成功时不存在任何 HFI 队列/INIT 记录写入；`hfi_init=1`
    只在 `rc=0` 行出现。
@@ -170,9 +185,10 @@ python3 scripts/read-yudi-log.py --serial 5329c7f4 --partition unixnu --output l
 # 核对：新 boot_session、crc.status=ok、kmsg-early 内 stage31/stage32 行、无重复调用
 ```
 
-期望（**预测**，非实测）：在 stage31 仍为 `rc=-3` 时
-`yudi-gmu31: stage31 rc=-3 retained=1` 与 `yudi-gmu31: stage32 rc=-6 retained=1
-stage31_required=1` 各恰好一次，且无 HFI INIT 写。
+期望（**预测**，非实测）：在 stage31 仍为 `rc=-3` 时，脚本路径下
+`yudi-gmu31: stage31 rc=-3 retained=1` 与
+`yudi-gmu31: stage32 rc=-4 retained=1 stage31_required=1` 各恰好一次，且无 HFI INIT
+写；补丁路径下只有 stage31 行，stage32 不被调用（因此没有 stage32 行）。
 
 ## 9. 未验证项（NOT_RUN）
 

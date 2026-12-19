@@ -12,9 +12,9 @@ Path selection (documented in patches/xnu-ipados18/series):
   patches/xnu-ipados18/yudi-gmu31-stage31-32-wiring.patch with `git apply`.
   That patch carries the stage31 *and* stage32 entries.
 * Local candidate tree: apply stage31 first with apply-stage31-wiring.py, then
-  this script. It requires the stage31 block to be present, refuses a tree that
-  already carries stage32 wiring (for example the patch), and refuses to run
-  next to any other stage32 insertion.
+  this script. It requires the exact stage31 block to sit immediately before
+  the same anchor, refuses a tree that already carries stage32 wiring (for
+  example the patch), and refuses to run next to any other stage32 insertion.
 
 The inserted block is opt-in (`yudi-gmu31-xnu` must parse as exactly 1), makes
 a single stage32 call per boot and keeps any failure retained without retry.
@@ -38,6 +38,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import sys
 import tempfile
@@ -45,7 +46,6 @@ from pathlib import Path
 
 ANCHOR = "load_init_program(p);"
 ANCHOR_BYTES = ANCHOR.encode("ascii")
-STAGE31_MARKER = b"yudi_gmu31_xnu_stage31"
 STAGE32_MARKERS = (
     b"yudi_gmu32_optin",
     b"yudi-gmu31: stage32",
@@ -155,6 +155,39 @@ def _existing_markers(data: bytes) -> list[str]:
             if marker in data]
 
 
+def _stage31_block_span(data: bytes) -> tuple[int, int] | None:
+    """Locate exactly one *inserted* stage31 block in data.
+
+    A comment that merely names the stage31 entry must not satisfy the
+    prerequisite, so this compares the exact block text emitted by
+    apply-stage31-wiring.py rather than a substring marker.
+    """
+    stage31_path = Path(__file__).with_name("apply-stage31-wiring.py")
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "_yudi_apply_stage31_wiring", stage31_path)
+        if spec is None or spec.loader is None:
+            raise WiringError(f"cannot load {stage31_path}")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except (OSError, AttributeError) as exc:
+        raise WiringError(f"cannot load {stage31_path}: {exc}") from exc
+    matches: list[tuple[int, int]] = []
+    for newline in (b"\n", b"\r\n"):
+        block = module.STAGE31_BLOCK.replace(
+            "\n", newline.decode("ascii")).encode("utf-8")
+        start = 0
+        while True:
+            index = data.find(block, start)
+            if index < 0:
+                break
+            matches.append((index, index + len(block)))
+            start = index + 1
+    if len(matches) != 1:
+        return None
+    return matches[0]
+
+
 def apply_block(path: Path, check: bool) -> int:
     data = _read(path)
     markers = _existing_markers(data)
@@ -164,15 +197,18 @@ def apply_block(path: Path, check: bool) -> int:
             + "; refusing duplicate apply (the stage31/32 patch and this "
               "script are mutually exclusive)"
         )
-    if STAGE31_MARKER not in data:
-        raise WiringError(
-            "stage31 block is not applied; stage32 depends on stage31 and "
-            "must be inserted on top of apply-stage31-wiring.py"
-        )
     anchors = _anchor_offsets(data)
     if len(anchors) != 1:
         raise WiringError(
             f"anchor {ANCHOR!r} must appear exactly once, found {len(anchors)}"
+        )
+    stage31 = _stage31_block_span(data)
+    if stage31 is None or stage31[1] != anchors[0]:
+        raise WiringError(
+            "stage31 block is not applied immediately before the unique "
+            "load_init_program(p) anchor; apply stage40 first, then stage31, "
+            "then this script (a comment that only names the stage31 entry "
+            "does not count)"
         )
     block = _encoded_block(data)
     anchor_offset = anchors[0]

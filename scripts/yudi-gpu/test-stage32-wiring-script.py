@@ -150,11 +150,34 @@ class Stage32WiringScriptTests(unittest.TestCase):
         ])
         self.assertIn("apply-stage31-wiring.py", series)
         script_text = SCRIPT.read_text(encoding="utf-8")
-        self.assertIn("stage31 block is not applied", script_text)
+        self.assertIn("stage31 block is not applied immediately", script_text)
         self.assertIn("load_init_program(p);", script_text)
 
     def test_apply_requires_stage31_block(self):
         path = self.fixture("clean/bsd_init.c", CLEAN_BSD_INIT)
+        original = path.read_bytes()
+        self.assert_fail(self.run_stage32(path))
+        self.assert_fail(self.run_stage32(path, "--check"))
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_comment_naming_stage31_does_not_satisfy_prerequisite(self):
+        text = CLEAN_BSD_INIT.replace(
+            "\tload_init_program(p);\n",
+            "\t/* yudi_gmu31_xnu_stage31 is wired elsewhere; see notes */\n"
+            "\tload_init_program(p);\n",
+        )
+        path = self.fixture("comment/bsd_init.c", text)
+        original = path.read_bytes()
+        self.assert_fail(self.run_stage32(path))
+        self.assert_fail(self.run_stage32(path, "--check"))
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_stage31_block_not_adjacent_to_anchor_refused(self):
+        # Applying stage40 after stage31 breaks the documented order; the
+        # stage31 block is no longer immediately before the anchor.
+        path = self.fixture("wrong-order/bsd_init.c", AKS_BSD_INIT)
+        self.assert_ok(self.run_stage31(path))
+        self.assert_ok(self.run_stage40(path))
         original = path.read_bytes()
         self.assert_fail(self.run_stage32(path))
         self.assert_fail(self.run_stage32(path, "--check"))

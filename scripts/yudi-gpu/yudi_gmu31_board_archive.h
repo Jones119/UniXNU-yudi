@@ -32,7 +32,9 @@ extern "C" {
 #endif
 
 #define YUDI_GMU31_ARCHIVE_BACKEND_VERSION 1u
-#define YUDI_GMU31_ARCHIVE_INPUT_VERSION 1u
+/* v2 added firmware_len/firmware to the stage32 input; the entry rejects any
+ * other version with ERR_BACKEND and also checks struct_size exactly. */
+#define YUDI_GMU31_ARCHIVE_INPUT_VERSION 2u
 #define YUDI_GMU31_ARCHIVE_SESSION_BYTES 16u
 
 /* Fixed ABI return codes for the weak entry symbols. Only OK is success; the
@@ -162,6 +164,13 @@ int yudi_gmu31_archive_test_register(
     const YudiGmu31ArchiveGateOps *gate_ops);
 /* Clears host registration and one-shot state. */
 void yudi_gmu31_archive_test_reset(void);
+/* Reports how many times the stage32 entry reached the HFI contract: init
+ * counts the stage32 contract-state initialization that gates every subsequent
+ * call, request/ack count actual request/ack calls. A stage32 rejected before
+ * the contract must leave all three at zero. */
+int yudi_gmu31_archive_test_hfi_calls(unsigned *init_calls,
+                                      unsigned *request_calls,
+                                      unsigned *ack_calls);
 #endif
 
 #ifdef __cplusplus
