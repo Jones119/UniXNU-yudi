@@ -321,7 +321,7 @@ def main() -> int:
             raise SystemExit(
                 f'clock build: missing production contract symbol: {required}')
     stage9_exported = set(re.findall(
-        r'_yudi_(?:stage9|iogpu|turnip|gop_present)[A-Za-z0-9_]*',
+        r'_yudi_(?:stage9|iogpu|turnip|gop)[A-Za-z0-9_]*',
         archive_nm.stdout))
     if stage9_exported != set(STAGE9_PUBLIC_SYMBOLS):
         missing = sorted(set(STAGE9_PUBLIC_SYMBOLS) - stage9_exported)
