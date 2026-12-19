@@ -176,6 +176,28 @@ typedef struct {
 `mask==0` 会被判 `wildcard`（与证据绑定拒绝通配符的规则一致），`observed==0` 判 `implausible`
 （活着的根发生器不会解码出 0 Hz）。
 
+#### 5.2.1 原因码优先级
+
+分类不是“先到先得”，而是固定优先级；实现顺序即优先级：
+
+| 顺序 | 条件 | 结论 | 适用 owner |
+| --- | --- | --- | --- |
+| 1 | 该 owner 的允许 kind 是 `FACT_NONE` | `unknown` / `read-only-cannot-close` | POWER、RPMH、ICC、SMMU、GMU_PREPARE（**恒优先**） |
+| 2 | 传入 fact 的 kind 与允许 kind 不符 | `unknown` / `kind` | CLOCK |
+| 3 | `read_ok == 0` | `unavailable` / `read-failed` | CLOCK |
+| 4 | `expected == 0` 或 `mask == 0` | `unknown` / `wildcard` | CLOCK |
+| 5 | `observed == 0` | `unavailable` / `implausible` | CLOCK |
+| 6 | 掩码后观测值 ≠ 掩码后期望值 | `unknown` / `mismatch` | CLOCK |
+| 7 | 其余 | `observed` / `none` | CLOCK |
+
+**为什么 `READ_ONLY_CANNOT_CLOSE` 先于 `READ_FAILED`/`KIND`：** 它描述的是**结构性**阻塞——
+该 owner 的 ready 谓词本身含写或不存在的 transport，与这次读得好不好无关。若对五位非闭包
+owner 先报 `read-failed` 或 `kind`，读者会以为“换一次更好的读就能闭合”，从而去修读路径，
+而真正缺的是写路径/provider。结构原因还跨 boot 稳定、不随硬件状态变化，读级原因在这些 owner
+上只是噪声。同理，CLOCK 内部 `kind` 先于 `read-failed`：kind 不符意味着不知道这个数值代表
+什么，此时谈“读失败”没有意义；`read-failed` 又先于通配符与不匹配，因为读根本没有完成时，
+`observed` 不构成任何观测。
+
 ### 5.3 weak 只读 provider seam
 
 ```c
@@ -196,6 +218,12 @@ int yudi_gmu31_owner_probe_read(YudiGmu31OwnerObservation *out);
 
 “无任何写回调”由两处保证：API 没有任何回调参数（脚本用正则确认两个生产文件里不存在函数指针
 声明），以及测试链接真实的 ready 注册表并断言其 mask 始终为 0。
+
+运行脚本先做两条离线 lint（函数指针、ready 引用），再探测编译器：找不到 `$CC` 时打印
+`NOT_RUN: no C compiler` 并以 **77** 退出，与 `run-stage8-tests.sh` 的约定一致，因此接入共享
+host 套件时缺编译器只会产生 SKIP，不会把套件打红。`YUDI_OWNER_PROBE_SAN` 可选
+`undefined`（默认）/`address,undefined`/`none`；脚本会打印“flag 存在不等于仪表生效”，因为本机
+zig 只对 UBSan 生效（第 7 节）。
 
 ### 5.5 为什么它仍然不能开门
 

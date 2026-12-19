@@ -375,6 +375,7 @@ static void case_names(void)
                      YUDI_GMU31_OWNER_REASON_READ_ONLY_CANNOT_CLOSE),
                  "read-only-cannot-close") == 0);
     CHECK(strcmp(yudi_gmu31_owner_reason_name(99u), "unknown") == 0);
+    check_no_ready();
 }
 
 int main(void)

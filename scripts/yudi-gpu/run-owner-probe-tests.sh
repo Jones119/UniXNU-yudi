@@ -6,17 +6,32 @@
 # available. It also lints the two probe files for the property the module
 # claims: no function pointer parameter of any kind, therefore no write
 # callback, and no reference to the owner readiness registry.
+#
+# A missing C compiler is reported as NOT_RUN (77) after the two offline lints,
+# not as a pass, so a shared host suite can skip instead of turning red.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-OUT=${YUDI_GPU_BUILD:-$ROOT/build/yudi-gpu-host}
-CC=${CC:-clang}
-mkdir -p "$OUT"
+# Resolve the build root before changing directory: a relative YUDI_GPU_BUILD
+# must stay relative to the caller, not to this script.
+OUT_BASE=${YUDI_GPU_BUILD:-$ROOT/build/yudi-gpu-host}
+case "$OUT_BASE" in
+  /*) ;;
+  *) OUT_BASE="$PWD/$OUT_BASE" ;;
+esac
+OUT="$OUT_BASE"
+# Unset CC means the default compiler; an explicitly empty CC stays empty and
+# is reported as NOT_RUN instead of silently falling back.
+CC=${CC-cc}
 
-PROBE_H=$HERE/yudi_gmu31_owner_probe.h
-PROBE_C=$HERE/yudi_gmu31_owner_probe.c
-TEST_C=$HERE/test_yudi_gmu31_owner_probe.c
+PROBE_H=yudi_gmu31_owner_probe.h
+PROBE_C=yudi_gmu31_owner_probe.c
+TEST_C=test_yudi_gmu31_owner_probe.c
 
+# Compile from this directory: the lint and build below use bare file names, so
+# the gate must not depend on the caller's cwd (repo root, run-host-tests.sh,
+# CI).
+cd "$HERE"
 for f in "$PROBE_H" "$PROBE_C" "$TEST_C"; do
   if [ ! -f "$f" ]; then
     echo "missing $f" >&2
@@ -41,6 +56,12 @@ if grep -nE 'ready_report|gReadyMask|prepared' "$PROBE_C"; then
   exit 4
 fi
 
+if ! command -v "$CC" >/dev/null 2>&1; then
+  printf 'NOT_RUN: no C compiler (%s); owner probe C host tests were not executed\n' \
+    "$CC" >&2
+  exit 77
+fi
+
 SAN=${YUDI_OWNER_PROBE_SAN:-undefined}
 case "$SAN" in
   undefined) SAN_FLAGS="-fsanitize=undefined -fno-sanitize-recover=undefined" ;;
@@ -50,10 +71,17 @@ case "$SAN" in
      exit 2 ;;
 esac
 
+# The sanitizer flags are only effective where the toolchain instruments them.
+# zig 0.16 instruments UBSan but not ASan, so "flag present" must never be read
+# as "ASan coverage exists" in the result log.
+printf 'note: sanitizer=%s; flag presence is not proof of instrumentation\n' \
+  "$SAN"
+
+mkdir -p "$OUT"
 BIN=$OUT/test-yudi-gmu31-owner-probe
 # shellcheck disable=SC2086
 "$CC" -std=c11 -Wall -Wextra -Werror $SAN_FLAGS -I "$HERE" \
-  "$TEST_C" "$PROBE_C" "$HERE/yudi_gmu31_ready.c" \
+  "$TEST_C" "$PROBE_C" yudi_gmu31_ready.c \
   -o "$BIN"
 "$BIN"
 echo "owner probe host gate: PASS (sanitizer=$SAN)"
