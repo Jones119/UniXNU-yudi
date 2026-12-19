@@ -111,6 +111,10 @@ python3 "$ROOT/scripts/test-yudi-gpu-power.py"
 # is enabled by default. The mutation suite proves every rule can turn red.
 python3 "$HERE/check-stage31-no-forgery.py"
 python3 "$HERE/test-stage31-no-forgery.py"
+# Stage31 read-only owner observation core: a pure-C classifier over already
+# observed read-only facts. Self-contained (no UniXNU checkout, firmware or
+# device) and it lints the module for the write-callback freedom it claims.
+YUDI_GPU_BUILD="$OUT" CC="${CC:-clang}" bash "$HERE/run-owner-probe-tests.sh"
 # S0 UniXNU-side ADT whitelist gate: the checked devicetree.py belongs to a
 # UniXNU checkout, so 77 (NOT_RUN) is a loud SKIP here, not a pass.  Point
 # UNIXNU at a checkout to actually gate the four STRINGS names and the
