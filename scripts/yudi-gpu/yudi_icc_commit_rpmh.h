@@ -27,6 +27,17 @@
  * the same (ledger generation, TCS, command payload) after a successful send is
  * refused and poisons the backend (YUDI_ICCR_ERR_DUPLICATE).
  *
+ * Multi-payload plans are supported. yudi_rpmh_transport_execute() leaves a
+ * successful transaction in YUDI_RPMH_STATE_DONE, so the backend rearms that
+ * exact transport (DONE -> IDLE) before each payload; a RETAINED or BUSY
+ * transport is a real state error and is refused (RETAINED also poisons)
+ * instead of being reset into a fresh attempt.
+ *
+ * The per-payload segment commit_mask/wait_mask are derived from the same
+ * command flags by yudi_icc_txn_plan(). A caller whose flags disagree with the
+ * segment masks is refused with YUDI_ICCR_ERR_SEGMENT before any write, so a
+ * TCS is never triggered with a commit/wait set the plan did not choose.
+ *
  * This module owns no DDR path: yudi_iccr_ddr_enabled() is always 0 and DDR
  * commits stay disabled. It writes no platform evidence (RSC generation,
  * freshness, boot session) and no eligibility, stage gate, release_ready or
@@ -142,7 +153,13 @@ int yudi_iccr_transport(YudiIccRpmhBackend *backend,
  * neutral commit-core protocol (YUDI_ICC_XFER_*); the specific refusal reason
  * is recorded in backend->last_error. Refusals never touch the register ops;
  * only an authorized, non-poisoned, well-formed segment can reach
- * yudi_rpmh_transport_execute(). */
+ * yudi_rpmh_transport_execute().
+ *
+ * Direct callers (not the commit core) must inspect cleanup_rc: a return of
+ * YUDI_ICC_XFER_OK with a non-zero *cleanup_rc means the commands completed but
+ * the TCS cleanup failed. That is not a clean commit, the backend is poisoned,
+ * and the payload state must be retained. Only XFER_OK with *complete == 1 and
+ * *cleanup_rc == 0 is success. */
 int yudi_iccr_send(void *cookie, unsigned tcs, const YudiVmCmd *commands,
                    const YudiIccTxnSegment *segment, uint32_t timeout_us,
                    uint32_t observed_generation,

@@ -551,11 +551,46 @@ static void test_invalid_segments(void)
     fill_segment(commands, &segment);
     assert(run_send(&f, commands, &segment, 0u, 1u, &submission, &complete,
                     &cleanup) == YUDI_ICC_XFER_REJECTED);
+    assert(f.backend.last_error == YUDI_ICCR_ERR_SEGMENT);
+    assert(f.backend.transport_calls == 0u);
+    /* The per-payload masks must agree with the command commit/wait flags. */
+    fill_segment(commands, &segment);
+    segment.commit_mask = 1u;
+    assert(run_send(&f, commands, &segment, 500u, 1u, &submission, &complete,
+                    &cleanup) == YUDI_ICC_XFER_REJECTED);
     assert(f.sim.reads == 0u && f.sim.writes == 0u);
     assert(submission == YUDI_ICC_SUBMISSION_NOT_SUBMITTED);
     assert(f.backend.last_error == YUDI_ICCR_ERR_SEGMENT);
-    assert(f.backend.refused == 5u);
+    assert(f.backend.refused == 6u);
     assert(yudi_iccr_poisoned(&f.backend) == 0u);
+}
+
+/* A retained/busy transport is a real state error, never a silent reset. */
+static void test_transport_state_refusal(void)
+{
+    Fixture f;
+    YudiVmCmd commands[2];
+    YudiIccTxnSegment segment;
+    unsigned submission = 0u, complete = 0u;
+    int cleanup = 0;
+
+    fill_segment(commands, &segment);
+    fixture_init(&f, SIM_NORMAL, 1);
+    f.backend.transport.state = YUDI_RPMH_STATE_RETAINED;
+    assert(run_send(&f, commands, &segment, 500u, 1u, &submission, &complete,
+                    &cleanup) == YUDI_ICC_XFER_REJECTED);
+    assert(submission == YUDI_ICC_SUBMISSION_NOT_SUBMITTED);
+    assert(f.backend.last_error == YUDI_ICCR_ERR_STATE);
+    assert(yudi_iccr_poisoned(&f.backend) == 1u);
+    assert(f.sim.reads == 0u && f.sim.writes == 0u);
+
+    fixture_init(&f, SIM_NORMAL, 1);
+    f.backend.transport.state = YUDI_RPMH_STATE_BUSY;
+    assert(run_send(&f, commands, &segment, 500u, 1u, &submission, &complete,
+                    &cleanup) == YUDI_ICC_XFER_REJECTED);
+    assert(f.backend.last_error == YUDI_ICCR_ERR_STATE);
+    assert(yudi_iccr_poisoned(&f.backend) == 0u);
+    assert(f.sim.reads == 0u && f.sim.writes == 0u);
 }
 
 /* Poison and authorization survive re-initialization attempts. */
@@ -630,6 +665,46 @@ static void ledger_fixture(YudiProviderLedger *l)
     assert(yudi_pl_recompute(l, &aggregate) == 0);
     assert(aggregate.recompute_generation == 1);
     assert(aggregate.current_shared_aggregate == 1);
+}
+
+/* 17 BCMs in two VCD groups: the plan needs two payloads (>16 commands). */
+static void ledger_multisegment_fixture(YudiProviderLedger *l)
+{
+    uint32_t nodes[1] = {NODE_A};
+    YudiPlClient client;
+    YudiPlPath path = {21, 512, NODE_A};
+    YudiPlRequest request = {1, 120000, 781250, 1};
+    YudiPlAggregate aggregate;
+    char name[16];
+
+    assert(yudi_pl_init(l) == 0);
+    assert(yudi_pl_add_node(l, NODE_A, 4, 16, YUDI_PL_FLOOR_EXPLICIT_ZERO) == 0);
+    assert(yudi_pl_bind_voter(l, 0) == 0);
+    for (unsigned i = 0; i < 17u; ++i) {
+        snprintf(name, sizeof(name), "B%02u", i);
+        assert(yudi_pl_add_bcm_scaled(l, name, 0x50004 + 4 * i, 1000, 4,
+                                      i < 16u ? 1u : 2u, 1000, 0, 0, 0, 0,
+                                      nodes, 1) == 0);
+    }
+    assert(yudi_pl_set_topology_complete(l, 1) == 0);
+    assert(yudi_pl_bind_session(l, boot_session) == 0);
+    memset(&client, 0, sizeof(client));
+    client.client_id = 0;
+    client.dev_name = "gpu0";
+    client.tag = YUDI_PL_TAG_AMC;
+    client.voter_index = 0;
+    assert(yudi_pl_add_client(l, &client) == 0);
+    assert(yudi_pl_request(l, 0, &path, &request) == 0);
+    for (unsigned i = 0; i < l->num_nodes; ++i) {
+        uint32_t sequence = l->last_evidence_sequence + 1;
+        assert(sequence != 0);
+        assert(yudi_pl_set_observed_floor(l, l->nodes[i].node_id, 0, 0,
+                                          sequence) == 0);
+        assert(yudi_pl_floor_runtime_observed(l, l->nodes[i].node_id, 1) == 0);
+    }
+    assert(yudi_pl_set_census(l, 1, 1) == 0);
+    assert(yudi_pl_recompute(l, &aggregate) == 0);
+    assert(aggregate.recompute_generation == 1);
 }
 
 static YudiIccTxnEvidence ledger_evidence(const YudiProviderLedger *l)
@@ -716,6 +791,39 @@ static void test_commit_core_armed_commits(void)
     free(l);
 }
 
+/* Two payloads: the second must not be mistaken for a re-entry/refusal. */
+static void test_multisegment_commit(void)
+{
+    YudiProviderLedger *l = calloc(1, sizeof(*l));
+    YudiIccCommitResult result;
+    YudiPlPlatformEvidence proof;
+    YudiIccTxnEvidence evidence;
+    Fixture f;
+
+    assert(l != NULL);
+    ledger_multisegment_fixture(l);
+    evidence = ledger_evidence(l);
+    platform_proof(l, &proof);
+    fixture_init(&f, SIM_NORMAL, 1);
+    assert(yudi_icc_commit_run(l, &evidence, &f.transport, &proof, 0, 1u,
+                               SIM_TCS_ID, NULL, &result) == YUDI_ICC_COMMIT_OK);
+    assert(result.status == YUDI_ICC_COMMIT_STATUS_COMMITTED);
+    assert(result.command_count == 17u);
+    assert(result.segment_count == 2u && result.segments_done == 2u);
+    assert(result.transport_calls == 2u);
+    assert(result.submitted_segments == 2u);
+    assert(result.succeeded_segments == 2u);
+    assert(result.retained == 0u && result.hardware_retained == 0u);
+    assert(result.partial_send == 0u && result.safe_reject == 0u);
+    assert(result.complete == 1u);
+    assert(f.backend.transport_calls == 2u);
+    assert(f.backend.submitted_segments == 2u);
+    assert(f.backend.completed_segments == 2u);
+    assert(f.sim.triggers == 2u);
+    assert(l->synced_generation == 1u);
+    free(l);
+}
+
 /* A timeout in the commit core keeps the ledger unsynced and retains. */
 static void test_commit_core_timeout_retained(void)
 {
@@ -768,10 +876,14 @@ int main(void)
     puts("PASS: malformed segments refused before any register access");
     test_poison_sticky_over_init();
     puts("PASS: poison reason is sticky across init/authorize");
+    test_transport_state_refusal();
+    puts("PASS: retained/busy transport states are refused, never reset");
     test_commit_core_unarmed_is_rejected();
     puts("PASS: commit core over an unarmed backend performs no write");
     test_commit_core_armed_commits();
     puts("PASS: commit core over an armed backend commits once");
+    test_multisegment_commit();
+    puts("PASS: >16-command plan commits both payloads without reject/retain");
     test_commit_core_timeout_retained();
     puts("PASS: commit core timeout retains, never syncs the ledger");
     puts("PASS: yudi ICC RPMh commit backend host contract (offline)");

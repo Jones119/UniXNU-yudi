@@ -150,6 +150,23 @@ MUTATIONS = [
         "        rpmh->address = command->address;\n",
         "        rpmh->address = 0u;\n",
     ),
+    (
+        "CR17",
+        "reuse a DONE transport without rearming it (M1)",
+        "    if (backend->transport.state != YUDI_RPMH_STATE_DONE)\n"
+        "        return YUDI_ICCR_ERR_STATE;\n"
+        "    if (yudi_rpmh_transport_init(&backend->transport) != YUDI_RPMH_OK)\n"
+        "        return YUDI_ICCR_ERR_STATE;\n",
+        "    if (backend->transport.state != YUDI_RPMH_STATE_DONE)\n"
+        "        return YUDI_ICCR_ERR_STATE;\n",
+    ),
+    (
+        "CR18",
+        "accept segment masks that disagree with the command flags",
+        "    if (commit_mask != segment->commit_mask || wait_mask != segment->wait_mask)\n"
+        "        return YUDI_ICCR_ERR_SEGMENT;\n",
+        "",
+    ),
 ]
 
 

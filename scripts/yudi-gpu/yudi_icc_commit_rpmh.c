@@ -53,6 +53,19 @@ static int iccr_ack_complete(const YudiRpmhResult *result, unsigned count)
            result->idle_seen && result->cleanup_complete;
 }
 
+/* A successful transport transaction ends in YUDI_RPMH_STATE_DONE; the next
+ * payload of the same plan needs an explicit rearm. A retained or busy
+ * instance is a real state error and is never reset into a fresh attempt. */
+static int iccr_rearm(YudiIccRpmhBackend *backend)
+{
+    if (backend->transport.state == YUDI_RPMH_STATE_IDLE) return YUDI_ICCR_OK;
+    if (backend->transport.state != YUDI_RPMH_STATE_DONE)
+        return YUDI_ICCR_ERR_STATE;
+    if (yudi_rpmh_transport_init(&backend->transport) != YUDI_RPMH_OK)
+        return YUDI_ICCR_ERR_STATE;
+    return YUDI_ICCR_OK;
+}
+
 static int iccr_seen(const YudiIccRpmhBackend *backend, uint32_t generation,
                      uint64_t digest)
 {
@@ -89,6 +102,7 @@ static int iccr_build(const YudiVmCmd *commands,
                       unsigned *out_count, uint64_t *out_digest)
 {
     uint64_t digest = 0xcbf29ce484222325ull;
+    uint32_t commit_mask = 0, wait_mask = 0;
     unsigned count;
 
     if (!commands || !segment) return YUDI_ICCR_ERR_SEGMENT;
@@ -112,11 +126,18 @@ static int iccr_build(const YudiVmCmd *commands,
         rpmh->address = command->address;
         rpmh->data = command->data;
         rpmh->wait_complete = command->wait ? 1u : 0u;
+        if (command->commit) commit_mask |= 1u << i;
+        if (command->wait) wait_mask |= 1u << i;
         digest = iccr_mix(digest, command->address);
         digest = iccr_mix(digest, command->data);
         digest = iccr_mix(digest, command->wait);
         digest = iccr_mix(digest, command->commit);
     }
+    /* The plan's per-payload masks are derived from these same command flags.
+     * A disagreement means the caller mixed two plans; fail closed rather than
+     * program a TCS whose trigger/wait set differs from the planned one. */
+    if (commit_mask != segment->commit_mask || wait_mask != segment->wait_mask)
+        return YUDI_ICCR_ERR_SEGMENT;
     *out_count = count;
     *out_digest = digest;
     return YUDI_ICCR_OK;
@@ -257,6 +278,14 @@ int yudi_iccr_send(void *cookie, unsigned tcs, const YudiVmCmd *commands,
         return YUDI_ICC_XFER_REJECTED;
     }
 
+    rc = iccr_rearm(backend);
+    if (rc != YUDI_ICCR_OK) {
+        ++backend->refused;
+        backend->last_error = rc;
+        if (backend->transport.state == YUDI_RPMH_STATE_RETAINED)
+            yudi_iccr_poison(backend, rc);
+        return YUDI_ICC_XFER_REJECTED;
+    }
     ++backend->transport_calls;
     rc = yudi_rpmh_transport_execute(&backend->transport, &backend->tcs,
                                      &backend->ops, rpmh, count, timeout_us,

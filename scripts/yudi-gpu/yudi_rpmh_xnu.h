@@ -65,7 +65,13 @@ typedef struct {
 
 /* Read live ADT geometry, map the RSC DRV window and build the ops bundle plus
  * the TCS descriptor. Performs no register access. Returns YUDI_RPMH_XNU_OK or
- * a negative YUDI_RPMH_XNU_ERR_* code. */
+ * a negative YUDI_RPMH_XNU_ERR_* code.
+ *
+ * The geometry read is the shared release-platform provider path, which also
+ * refreshes that module's global topology snapshot and cmd-db bytes. A bind
+ * failure therefore leaves the backend explicitly unbound (YUDI_RPMH_XNU_ERR_
+ * NODE/MAP/GEOMETRY/STATE) and never a partially bound window; the provider's
+ * boot-lifetime poison and reason code stay authoritative. */
 int yudi_rpmh_xnu_bind(const YudiRpmhXnuConfig *config, YudiRpmhRegOps *out_ops,
                        YudiRpmhTcsPlatform *out_platform);
 

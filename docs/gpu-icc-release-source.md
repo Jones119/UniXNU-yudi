@@ -363,6 +363,11 @@ CC=<zig cc> scripts/yudi-gpu/mutate-yudi-icc-authority-binding.py
 `YUDI_RPMH_ERR_RETAINED`。provider 的失败原因按
 `MISSING_NODE→NODE`、`TOPOLOGY→GEOMETRY`、`CMD_DB→MAP`、其余 `→STATE` 映射。
 
+注意：bind 走的是共享的 release-platform provider 读取路径，该调用同时刷新 provider
+模块全局的 topology 快照与 cmd-db 拷贝。因此 bind 失败会表现为明确的
+`ERR_NODE/ERR_MAP/ERR_GEOMETRY/ERR_STATE`，backend 保持未绑定（不会出现“映射了半个窗口”
+的绑定），provider 的 boot 级 poison 与原因码仍是权威。
+
 ### 12.2 受门控的 ICC commit 后端（`yudi_icc_commit_rpmh.h/.c`）
 
 `yudi_iccr_send()` 是 `YudiIccCommitTransport.send_segment` 的生产形态实现：
@@ -385,14 +390,25 @@ CC=<zig cc> scripts/yudi-gpu/mutate-yudi-icc-authority-binding.py
   一律 `YUDI_ICCR_ERR_POISONED` 拒绝；poison 无清除接口，只能重启。
 - **重复提交**：成功提交按 `(observed_generation, 命令 payload FNV-1a)` 记入 8 格环；
   同键再次提交 → `YUDI_ICCR_ERR_DUPLICATE`，不写寄存器并 poison。
+- **多 payload（M1）**：`yudi_rpmh_transport_execute()` 成功后把 transport 留在
+  `DONE`，下一段需要显式 rearm。后端在每段提交前做 `DONE→IDLE` 的
+  `yudi_rpmh_transport_init()`；`RETAINED`/`BUSY` 属于真实状态错误，拒绝且**不**重置
+  （`RETAINED` 同时 poison）。>16 条命令的计划（最多 4 段）因此能在同一 backend 上逐段提交。
+- **mask 一致性**：`YudiIccTxnSegment` 的 `commit_mask/wait_mask` 由
+  `yudi_icc_txn_plan()` 从同一批命令标志推导。若调用方的命令 `commit/wait` 标志与
+  segment mask 不一致，`iccr_build()` 在**任何写之前**返回 `YUDI_ICCR_ERR_SEGMENT`，
+  避免用计划未选择的 trigger/wait 集合去编程 TCS。
 - **DDR 禁用**：`yudi_iccr_ddr_enabled()` 恒为 0，模块内无 DDR 路径；
   `yudi_icc_commit_ddr()` 行为未改。
 - 不写任何平台证据：`proof` 的 RSC generation/freshness/boot session 必须由平台提供，
   后端不填、不猜。
+- 直接调用者（非 commit core）必须同时检查 `cleanup_rc`：`XFER_OK` + 非零
+  `cleanup_rc` 表示命令已完成但 TCS cleanup 失败，不是干净提交，backend 已 poison、
+  负载必须 retained；只有 `XFER_OK` + `complete==1` + `cleanup_rc==0` 才算成功。
 
 ### 12.3 故障注入与负例（host）
 
-`test_yudi_icc_commit_rpmh.c` 用模拟 RSC 窗口（真 transport）覆盖 15 组：
+`test_yudi_icc_commit_rpmh.c` 用模拟 RSC 窗口（真 transport）覆盖 17 组：
 
 | 组 | 内容 |
 | --- | --- |
@@ -406,7 +422,10 @@ CC=<zig cc> scripts/yudi-gpu/mutate-yudi-icc-authority-binding.py
 | 部分写 | 第 6 次写失败 → `SUBMITTED` + `XFER_PENDING`，绝不声称 “未提交” |
 | cleanup 失败 | 命令完成后首次 cleanup 写失败 → `complete=1` + `cleanup_rc!=0` + poison |
 | busy 拒绝 | STATUS=0 → `XFER_REJECTED`、零写、不 poison，随后可成功 |
-| 非法 segment | voter!=0、零地址、count 0/17、timeout 0 → 拒绝且零寄存器访问 |
+| 非法 segment | voter!=0、零地址、count 0/17、timeout 0 → 拒绝且零寄存器访问（零超时不进 transport） |
+| mask 不一致 | `commit_mask` 与命令 `commit` 标志不符 → `SEGMENT`，零寄存器访问 |
+| transport 状态 | 手工置 `RETAINED` → 拒绝并 poison；置 `BUSY` → 拒绝不 poison；均零寄存器访问 |
+| 多段（17 命令/2 段） | commit core `COMMITTED`，`segment_count==2`、`transport_calls==2`、两次 trigger，无 REJECTED/partial/retained，ledger 同步 |
 | poison 粘滞 | 已有原因不被覆盖；init/authorize 均 `POISONED` |
 | commit core（未授权） | `REJECTED + safe_reject`，`transport_calls==1` 但零 MMIO、ledger 不同步 |
 | commit core（已授权） | `COMMITTED`，`synced_generation==1`，一次 trigger |
@@ -420,7 +439,8 @@ bind 成功（映射不做寄存器访问、几何来自 ADT）、缺 RSC/缺 cm
 （`UNCONFIRMED`）、仅 ISSUED（`PARTIAL`）。**成功 ACK 路径**在静态内存假窗口里不可触发
 （preclear 需要 IRQ 位先清后置），由 `test_yudi_icc_commit_rpmh.c` 的模拟窗口覆盖同一 transport。
 
-mutation：`mutate-yudi-icc-commit-rpmh.py` 15 个 mutant 全部 killed（0 survived、0 not applied）。
+mutation：`mutate-yudi-icc-commit-rpmh.py` 17 个 mutant 全部 killed（0 survived、0 not applied），
+其中 CR17 专门覆盖 M1（DONE 不复位直接复用 transport）、CR18 覆盖 mask 一致性。
 其中“忽略 ACK/idle/cleanup 复核”未列为 mutant：真 transport 只有在这些条件成立时才返回 OK，
 host 无法构造反例，该检查是面向其他 transport 实现的纵深防御（等价 mutant），已在脚本内注明。
 
@@ -429,6 +449,7 @@ host 无法构造反例，该检查是面向其他 transport 实现的纵深防�
 | 项 | 级别 | 说明 |
 | --- | --- | --- |
 | 授权门、默认只读、poison/duplicate、完成判据分类 | **host 已执行** | `test_yudi_icc_commit_rpmh.c`（UBSan + `-O2`） |
+| 多 payload rearm（M1）：DONE→IDLE、2 段/17 命令提交 | **host 已执行** | 去掉 rearm 即多段用例失败，已用副本单独复现 |
 | ADT 解析/映射失败/错误码/绑定不碰寄存器/写读窗口/有界完成等待 | **host 已执行（fake ADT + 假窗口）** | `test_yudi_rpmh_xnu_host.cpp`，12 组 |
 | CRC/ACK 成功路径与 cleanup 失败 | **host 已执行（模拟 RSC）** | 真实 `yudi_rpmh_transport.c`，非硬件 |
 | 真实 XNU/IOKit 链接、内核 archive 符号门 | **NOT_RUN（本沙箱）** | 需要 `xcrun`、UniXNU 主源码与固件；`build-yudi-gpu-clock-probe.py` 已登记新源与符号门 |
@@ -444,9 +465,9 @@ CC=<zigcc>       scripts/yudi-gpu/run-rpmh-adapter-tests.sh     # rc=0，8 组 �
 CC=<zigcc>       scripts/yudi-gpu/run-icc-release-tests.sh      # rc=0，46 组 ×2 构建（92 PASS）
                  # arm64 对象检查 SKIP（无 clang/llvm-nm）
 CC=<zigcc> CXX=<zigcxx> scripts/yudi-gpu/run-phasec-icc-offline.sh
-                 # rc=0，69 组 ×2 构建；mutation 14/14、19/19、12/12、15/15
-                 # arm64 对象/符号门 PASS；新 commit-rpmh 15 组、RPMh XNU 12 组
-CC=<zigcc> python3 scripts/yudi-gpu/mutate-yudi-icc-commit-rpmh.py   # 15/15 killed
+                 # rc=0，71 组 ×2 构建；mutation 14/14、19/19、12/12、17/17
+                 # arm64 对象/符号门 PASS；新 commit-rpmh 17 组、RPMh XNU 12 组
+CC=<zigcc> python3 scripts/yudi-gpu/mutate-yudi-icc-commit-rpmh.py   # 17/17 killed
 ```
 
 `run-rpmh-transport-tests.sh` 的 sanitizer 自检改为与其它 runner 相同策略：有 ASan 时
@@ -463,3 +484,7 @@ UBSan；两路都不可用时打印 NOT_RUN 并只用 `-O2 -Werror` 构建作为
 5. 真机写入、DDR 提交、CM3/HFI、stage31/32 与三个 eligibility 均未触碰；
    `release_ready()` 仍为 0，host PASS 不是硬件证据。
 6. §8.2 “真实 RPMh adapter 不存在”已由 12.1/12.2 取代为“存在但默认只读、无调用点”。
+7. `porting.toml` 的阶段 4 记录按计划留到阶段 10 统一回填，本轮不改证据字段；
+   在此之前以本文档与提交信息为准。
+8. M1 已关闭（每段 rearm + 多段用例 + CR17），但“接入调用点”仍需要单独授权，
+   且必须先关闭 lease/授权装配和真机映射验证，不能据此宣称生产形态。
