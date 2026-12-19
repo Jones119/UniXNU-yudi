@@ -12,6 +12,7 @@
 *.log
 /logs/
 /components/
+.attachments/
 *.terminal
 *.swp
 *.swo
