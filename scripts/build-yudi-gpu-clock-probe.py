@@ -175,6 +175,11 @@ def main() -> int:
                ROOT / 'scripts/yudi-gpu/yudi_gpu_bringup.c',
                ROOT / 'scripts/yudi-gpu/yudi_gx.c',
                ROOT / 'scripts/yudi-gpu/yudi_zap.c',
+               # Stage 8 offline SMMU/CP/ZAP skeleton: default-off write
+               # authorization, no production call site or XNU wiring.
+               ROOT / 'scripts/yudi-gpu/yudi_stage8_authority.c',
+               ROOT / 'scripts/yudi-gpu/yudi_smmu_streams.c',
+               ROOT / 'scripts/yudi-gpu/yudi_cp_microcode.c',
                UNIXNU / 'kits/ArmSmmu4K/ArmSmmu4K.c',
                UNIXNU / 'kits/ArmSmmu4K/ArmSmmu4KContext.c',
                UNIXNU / 'kits/ArmSmmu4K/ArmSmmu4KProgram.c',
@@ -249,7 +254,10 @@ def main() -> int:
                      '_yudi_gpu_pm4_type7', '_yudi_a730_cp_init',
                      '_yudi_gpu_adapter_init', '_yudi_gpu_bringup_init',
                      '_yudi_gx_enable', '_yudi_zap_parse_elf',
-                     '_yudi_zap_execute'):
+                     '_yudi_zap_execute', '_yudi_zap_fw_load',
+                     '_yudi_stage8_gate_authorize',
+                     '_yudi_smmu_domain_init', '_yudi_smmu_stream_plan',
+                     '_yudi_cp_microcode_init', '_yudi_cp_fence_confirm'):
         if f' {required}' not in archive_nm.stdout:
             raise SystemExit(
                 f'clock build: missing production contract symbol: {required}')
@@ -353,6 +361,9 @@ def main() -> int:
             'yudi_gpu_bringup.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gpu_bringup.h'),
             'yudi_gx.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gx.h'),
             'yudi_zap.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_zap.h'),
+            'yudi_stage8_authority.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_stage8_authority.h'),
+            'yudi_smmu_streams.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_smmu_streams.h'),
+            'yudi_cp_microcode.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_cp_microcode.h'),
             'ArmSmmu4K.h': sha256(UNIXNU / 'kits/ArmSmmu4K/ArmSmmu4K.h'),
         },
         'object_sha256': {p.name: sha256(p) for p in objects},
@@ -404,6 +415,13 @@ def main() -> int:
                                     'yudi_gpu_ring', 'yudi_a730_cp',
                                     'yudi_gpu_adapter', 'yudi_gpu_bringup',
                                     'yudi_gx', 'yudi_zap'],
+            'stage8_contract_objects': ['yudi_stage8_authority',
+                                        'yudi_smmu_streams',
+                                        'yudi_cp_microcode',
+                                        'yudi_zap_fw'],
+            'stage8_write_authorized_default': False,
+            'stage8_write_call_sites': 0,
+            'stage8_eligibility': 0,
             's2_runtime_installed': False,
             'release_ready_production': 0,
             'stage31_release_eligible': 0,

@@ -192,6 +192,15 @@ UNIXNU="$UNIXNU" YUDI_GMU_FW="$FW" YUDI_GPU_BUILD="$OUT" \
 # S2 exec slice: BO lease, fence timeline, ring submission and A730 CP
 # diff/policy.  Own script, always run here so integration cannot skip it.
 YUDI_GPU_BUILD="$OUT" bash "$HERE/run-exec-tests.sh"
+# Stage 8 SMMU/CP/ZAP offline contracts: multi-stream SMMU plan/domain/fault,
+# ZAP firmware load/verify/release, CP microcode/SQE/real fence and the
+# default-off write authorization gate.  Own script, always run here; it exits
+# 77 (NOT_RUN) after its Python checks when no C compiler is present.
+YUDI_GPU_BUILD="$OUT" bash "$HERE/run-stage8-tests.sh" || {
+  rc=$?
+  if [ "$rc" -ne 77 ]; then exit "$rc"; fi
+  printf 'NOT_RUN: stage8 C host tests (no C compiler)\n'
+}
 # S3 Metal/IOGPU: the suite needs the nested components/AdrenoMetal checkout,
 # which is a separate repository and not present in every worktree.  Skip it
 # loudly instead of failing the whole suite; the ABI reports are still checked

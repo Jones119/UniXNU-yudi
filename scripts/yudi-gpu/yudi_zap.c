@@ -205,3 +205,205 @@ int yudi_zap_execute(YudiZapState *state, const YudiZapConfig *config,
     state->last_secure_result = 0;
     return YUDI_ZAP_OK;
 }
+
+/* ---------------------------------------------------------------- firmware */
+
+#define YUDI_ZAP_FW_LIVE_MAX 8u
+
+typedef struct {
+    YudiZapFirmware *fw;
+    uint32_t generation;
+} YudiZapFwLive;
+
+static YudiZapFwLive zap_fw_live[YUDI_ZAP_FW_LIVE_MAX];
+static uint32_t zap_fw_counter;
+
+static int zap_fw_slot_find(const YudiZapFirmware *fw)
+{
+    for (unsigned i = 0; i < YUDI_ZAP_FW_LIVE_MAX; ++i)
+        if (zap_fw_live[i].fw == fw) return (int)i;
+    return -1;
+}
+
+static int zap_fw_slot_free(void)
+{
+    for (unsigned i = 0; i < YUDI_ZAP_FW_LIVE_MAX; ++i)
+        if (!zap_fw_live[i].fw) return (int)i;
+    return -1;
+}
+
+static uint32_t zap_fw_next_generation(void)
+{
+    ++zap_fw_counter;
+    if (zap_fw_counter == 0) ++zap_fw_counter;
+    return zap_fw_counter;
+}
+
+static int zap_fw_is_fresh(const YudiZapFirmware *fw)
+{
+    return !fw->magic && !fw->generation && !fw->state && !fw->poisoned &&
+           !fw->retained && !fw->verified && !fw->loaded && !fw->failures &&
+           !fw->gate && !fw->plan.phys;
+}
+
+unsigned yudi_zap_scm_state(const YudiZapOps *ops)
+{
+    if (!ops || !ops->pas_init_image || !ops->pas_set_reloc ||
+        !ops->pas_auth_reset)
+        return YUDI_ZAP_SCM_NOT_RUN;
+    return YUDI_ZAP_SCM_INSTALLED;
+}
+
+unsigned yudi_zap_fw_run_state(const YudiZapFwOps *ops)
+{
+    if (!ops || !ops->copy_segment || !ops->zero_tail || !ops->verify_digest)
+        return YUDI_ZAP_FW_NOT_RUN;
+    return YUDI_ZAP_FW_INSTALLED;
+}
+
+int yudi_zap_fw_init(YudiZapFirmware *fw, YudiGpuStage8Gate *gate)
+{
+    int slot;
+
+    if (!fw || !gate) return YUDI_ZAP_FW_ERR_INPUT;
+    if (fw->magic == YUDI_ZAP_FW_MAGIC) return YUDI_ZAP_FW_ERR_STATE;
+    if (!zap_fw_is_fresh(fw)) return YUDI_ZAP_FW_ERR_STATE;
+    slot = zap_fw_slot_free();
+    if (slot < 0) return YUDI_ZAP_FW_ERR_STATE;
+    zap_zero(fw, sizeof(*fw));
+    fw->magic = YUDI_ZAP_FW_MAGIC;
+    fw->generation = zap_fw_next_generation();
+    fw->gate = gate;
+    fw->state = YUDI_ZAP_FW_STATE_FRESH;
+    zap_fw_live[slot].fw = fw;
+    zap_fw_live[slot].generation = fw->generation;
+    return YUDI_ZAP_FW_OK;
+}
+
+int yudi_zap_fw_plan(const YudiZapConfig *config, const YudiZapPlan *plan,
+                     uint32_t segment_len, YudiZapFwPlan *out)
+{
+    uint64_t phys, end, reserved_end;
+    uint64_t span;
+
+    if (!config || !plan || !out) return YUDI_ZAP_FW_ERR_INPUT;
+    if (!segment_len || segment_len != plan->load_filesz)
+        return YUDI_ZAP_FW_ERR_INPUT;
+    if (!plan->load_memsz || plan->load_memsz < plan->load_filesz)
+        return YUDI_ZAP_FW_ERR_INPUT;
+    if (!region_ok(config->reserved_phys, config->reserved_bytes))
+        return YUDI_ZAP_FW_ERR_LAYOUT;
+    /* The segment plus its bss tail must fit the declared page span. */
+    span = (uint64_t)plan->load_vaddr + plan->load_memsz;
+    if (span > config->image_span || span > config->reserved_bytes)
+        return YUDI_ZAP_FW_ERR_LAYOUT;
+    phys = config->reserved_phys + plan->load_vaddr;
+    if ((phys & (YUDI_ZAP_PAGE - 1u)) != 0u) return YUDI_ZAP_FW_ERR_LAYOUT;
+    end = phys + plan->load_memsz;
+    reserved_end = config->reserved_phys + config->reserved_bytes;
+    if (end > reserved_end) return YUDI_ZAP_FW_ERR_LAYOUT;
+
+    zap_zero(out, sizeof(*out));
+    out->phys = phys;
+    out->filesz = segment_len;
+    out->memsz = plan->load_memsz;
+    out->tail = plan->load_memsz - plan->load_filesz;
+    return YUDI_ZAP_FW_OK;
+}
+
+static int zap_fw_live_ok(const YudiZapFirmware *fw, int *slot)
+{
+    int found;
+
+    if (!fw || fw->magic != YUDI_ZAP_FW_MAGIC) return 0;
+    found = zap_fw_slot_find(fw);
+    if (found < 0) return 0;
+    if (fw->generation != zap_fw_live[found].generation) return 0;
+    if (slot) *slot = found;
+    return 1;
+}
+
+int yudi_zap_fw_verify(YudiZapFirmware *fw, const YudiZapFwPlan *plan,
+                       const uint8_t *segment, uint32_t segment_len,
+                       const uint8_t digest[32], const YudiZapFwOps *ops)
+{
+    if (!fw || !plan || !segment || !digest || !ops)
+        return YUDI_ZAP_FW_ERR_INPUT;
+    if (!segment_len || segment_len != plan->filesz || !plan->memsz)
+        return YUDI_ZAP_FW_ERR_INPUT;
+    if (!zap_fw_live_ok(fw, NULL)) return YUDI_ZAP_FW_ERR_STATE;
+    if (fw->poisoned || fw->retained) return YUDI_ZAP_FW_ERR_RETAINED;
+    if (fw->loaded) return YUDI_ZAP_FW_ERR_STATE;
+    if (fw->state != YUDI_ZAP_FW_STATE_FRESH &&
+        fw->state != YUDI_ZAP_FW_STATE_PLANNED)
+        return YUDI_ZAP_FW_ERR_STATE;
+    if (!ops->verify_digest) return YUDI_ZAP_FW_ERR_NOT_RUN;
+    if (ops->verify_digest(ops->cookie, segment, segment_len, digest)) {
+        /* No device write happened: a mismatch is a clean rejection. */
+        return YUDI_ZAP_FW_ERR_VERIFY;
+    }
+    fw->plan = *plan;
+    fw->verified = 1u;
+    fw->state = YUDI_ZAP_FW_STATE_VERIFIED;
+    return YUDI_ZAP_FW_OK;
+}
+
+int yudi_zap_fw_load(YudiZapFirmware *fw, const YudiZapFwPlan *plan,
+                     const uint8_t *segment, uint32_t segment_len,
+                     const YudiZapFwOps *ops)
+{
+    if (!fw || !plan || !segment || !ops) return YUDI_ZAP_FW_ERR_INPUT;
+    if (!zap_fw_live_ok(fw, NULL)) return YUDI_ZAP_FW_ERR_STATE;
+    if (fw->poisoned || fw->retained) return YUDI_ZAP_FW_ERR_RETAINED;
+    if (!fw->verified || fw->state != YUDI_ZAP_FW_STATE_VERIFIED)
+        return YUDI_ZAP_FW_ERR_STATE;
+    if (segment_len != fw->plan.filesz || plan->phys != fw->plan.phys ||
+        plan->filesz != fw->plan.filesz || plan->memsz != fw->plan.memsz)
+        return YUDI_ZAP_FW_ERR_STATE;
+    if (!yudi_stage8_gate_domain(fw->gate, YUDI_STAGE8_DOMAIN_ZAP))
+        return YUDI_ZAP_FW_ERR_AUTH;
+    if (!ops->copy_segment) return YUDI_ZAP_FW_ERR_NOT_RUN;
+    /* A tail that cannot be zeroed is missing information, not a write. */
+    if (plan->tail && !ops->zero_tail) return YUDI_ZAP_FW_ERR_NOT_RUN;
+
+    if (ops->copy_segment(ops->cookie, plan->phys, segment, segment_len)) {
+        fw->poisoned = 1u;
+        fw->retained = 1u;
+        ++fw->failures;
+        return YUDI_ZAP_FW_ERR_IO;
+    }
+    if (plan->tail &&
+        ops->zero_tail(ops->cookie, plan->phys + plan->filesz, plan->tail)) {
+        fw->poisoned = 1u;
+        fw->retained = 1u;
+        ++fw->failures;
+        return YUDI_ZAP_FW_ERR_IO;
+    }
+    fw->loaded = 1u;
+    fw->state = YUDI_ZAP_FW_STATE_LOADED;
+    return YUDI_ZAP_FW_OK;
+}
+
+int yudi_zap_fw_release(YudiZapFirmware *fw, uint32_t generation)
+{
+    int slot = -1;
+
+    if (!fw) return YUDI_ZAP_FW_ERR_INPUT;
+    if (!zap_fw_live_ok(fw, &slot) || generation == 0u ||
+        generation != zap_fw_live[slot].generation)
+        return YUDI_ZAP_FW_ERR_STATE;
+    if (fw->poisoned || fw->retained) {
+        /* The reserved region stays with the platform until a full reset. */
+        return YUDI_ZAP_FW_ERR_RETAINED;
+    }
+    zap_zero(fw, sizeof(*fw));
+    zap_fw_live[slot].fw = 0;
+    zap_fw_live[slot].generation = 0;
+    return YUDI_ZAP_FW_OK;
+}
+
+uint32_t yudi_zap_fw_generation(const YudiZapFirmware *fw)
+{
+    if (!fw || fw->magic != YUDI_ZAP_FW_MAGIC) return 0u;
+    return fw->generation;
+}
