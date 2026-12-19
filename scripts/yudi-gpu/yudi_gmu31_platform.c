@@ -217,7 +217,7 @@ const char *yudi_gmu31_platform_error_name(int error)
     case YUDI_GMU31_PLATFORM_ERR_NODE_MISSING:
         return "gmu-node-missing";
     case YUDI_GMU31_PLATFORM_ERR_REG_MISSING:
-        return "gmu-reg-missing";
+        return "reg-missing";
     case YUDI_GMU31_PLATFORM_ERR_WINDOW:
         return "window-invalid";
     case YUDI_GMU31_PLATFORM_ERR_WINDOW_MISMATCH:

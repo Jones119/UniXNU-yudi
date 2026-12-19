@@ -316,9 +316,9 @@ static int resolve_status(void)
     resolve_record(&record);
     gStatusError = yudi_gmu31_platform_evaluate(&record, &gStatus);
     gStatusResolved = true;
-    IOLog("yudi-gmu31: platform %s prepared=%u\n",
+    IOLog("yudi-gmu31: platform %s missing=0x%x prepared=%u\n",
           yudi_gmu31_platform_error_name(gStatusError),
-          (unsigned)gStatus.prepared);
+          (unsigned)gStatus.missing_mask, (unsigned)gStatus.prepared);
     return gStatusError;
 }
 

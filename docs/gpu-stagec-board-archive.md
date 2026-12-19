@@ -423,6 +423,7 @@ CC=... python3 scripts/yudi-gpu/mutate-yudi-gmu31-platform.py # rc=0，11/11 kil
 1. 前置子系统 owner（ICC release authority、RPMh、clock、power、SMMU、GMU prepare）
    一个都没接线，`ready_mask` 恒 0，真机仍不可达 stage31。
 2. `interrupts`/`firmware-name`/compatible 组合是待验证假设；真机首次开后必须用
-   `yudi-gmu31: platform <error> prepared=0` 日志核对落到了哪个错误码。
+   `yudi-gmu31: platform <error> missing=0x<mask> prepared=0` 日志核对落到了哪个
+   错误码与哪一位缺失。
 3. 无真实 XNU 构建，无法证明该 provider 在真实 SDK 头文件下编译；仅以本地 stub
    头通过语法/类型检查。
