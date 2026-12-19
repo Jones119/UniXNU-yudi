@@ -90,6 +90,34 @@ COMMON=(-std=c11 -Wall -Wextra -Werror
         -DYUDI_IRS_TRUSTED_PLATFORM -DYUDI_IRS_HOST_TEST_READINESS
         -DYUDI_GMU31_ARCHIVE_HOST_TEST
         -I "$HERE" -I "$ROOT/scripts")
+
+# GMU31 platform record validation: every missing node/value/prerequisite must
+# produce its own fixed code, and a complete host-only record must be the only
+# input that reports prepared=1.
+PLATFORM_SOURCES=("$HERE/test_yudi_gmu31_platform_resolve.c"
+                  "$HERE/yudi_gmu31_platform.c"
+                  "$HERE/yudi_gmu_platform.c")
+"${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror "${SAN_FLAGS[@]}" \
+  -I "$HERE" -I "$ROOT/scripts" "${PLATFORM_SOURCES[@]}" \
+  -o "$OUT/test-yudi-gmu31-platform-resolve"
+# The binary prints one PASS line per case and a final sentinel line; the
+# sentinel is what gates the run (a truncated test never reaches it), and the
+# count is only reported. No case count is duplicated here.
+"$OUT/test-yudi-gmu31-platform-resolve" > "$OUT/gmu31-platform-resolve.log"
+if ! grep -qx 'PASS: gmu31 platform record validation' \
+    "$OUT/gmu31-platform-resolve.log"; then
+  echo "FAIL: gmu31 platform validation did not reach its sentinel" >&2
+  cat "$OUT/gmu31-platform-resolve.log" >&2
+  exit 1
+fi
+platform_lines=$(grep -c '^PASS:' "$OUT/gmu31-platform-resolve.log")
+echo "gmu31 platform record validation: PASS ($platform_lines PASS lines)"
+
+"${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror "${SAN_FLAGS[@]}" -O2 \
+  -I "$HERE" -I "$ROOT/scripts" "${PLATFORM_SOURCES[@]}" \
+  -o "$OUT/test-yudi-gmu31-platform-resolve-o2"
+"$OUT/test-yudi-gmu31-platform-resolve-o2" > /dev/null
+
 SOURCES=("$HERE/test_yudi_gmu31_board_archive.c"
          "$HERE/yudi_gmu31_board_archive.c"
          "$HERE/yudi_gmu31_gate.c"
@@ -154,13 +182,16 @@ echo "weak-provider fail-closed ordering: PASS (disabled/not-prepared/order/bad 
 CXX_CMD=${CXX:-}
 if [ -z "$CXX_CMD" ]; then
   case "$CC_CMD" in
-    *"ziglang cc"*) CXX_CMD="${CC_CMD%cc}c++" ;;
+    *zig*c*) CXX_CMD="${CC_CMD%cc}c++" ;;
     *clang*) CXX_CMD="${CC_CMD%clang}clang++" ;;
     *gcc*) CXX_CMD="${CC_CMD%gcc}g++" ;;
     *) CXX_CMD="c++" ;;
   esac
 fi
 read -r -a CXX_ARR <<< "$CXX_CMD"
+# Remove any leftover object from an earlier run: the export gate below only
+# accepts a stub object this run actually produced, never a stale one.
+rm -f "$OUT/yudi_gmu31_platform_xnu_stub.o"
 if command -v "${CXX_ARR[0]}" >/dev/null 2>&1; then
   if ! "${CXX_ARR[@]}" -std=c++14 -O2 -Wall -Wextra -Werror \
       -Wno-unused-command-line-argument \
@@ -326,6 +357,221 @@ PY
 
 check_object_symbols "$OUT/yudi_gmu31_board_archive_prod_host.o"
 
+# Reviewed-API export gate for the new production objects. Each spec is
+# "<object>|<comma separated exported names>"; the object must export exactly
+# those global functions with default visibility and no test seam at all.
+# Mirrors check_object_symbols(): ELF and Mach-O are parsed by the built-in
+# readers below, an unknown object format or an unreadable symbol table exits
+# 77 (NOT_RUN) instead of failing the suite. A Mach-O object additionally gets
+# an nm cross-check when llvm-nm/xcrun/nm exists; its absence is reported but
+# does not fail, because the built-in reader already proved the export set.
+check_api_exports() {
+  python3 - "$@" <<'PY'
+import struct
+import sys
+
+N_STAB = 0xe0
+N_PEXT = 0x10
+N_TYPE = 0x0e
+N_EXT = 0x01
+N_SECT = 0x0e
+LC_SEGMENT = 0x01
+LC_SEGMENT_64 = 0x19
+LC_SYMTAB = 0x02
+
+
+def read_elf(data):
+    """Return ([(name, type, visibility)], [leaked names]) or None."""
+    if len(data) < 52 or data[:4] != b"\x7fELF" or data[4] != 2:
+        return None
+    endian = "<" if data[5] == 1 else ">"
+    shoff = struct.unpack_from(endian + "Q", data, 40)[0]
+    shentsize, shnum = struct.unpack_from(endian + "HH", data, 58)
+    if shentsize < 64 or shnum == 0 or shoff + shnum * shentsize > len(data):
+        return None
+    secs = [struct.unpack_from(endian + "IIQQQQIIQQ", data,
+                               shoff + i * shentsize) for i in range(shnum)]
+    defined = []
+    leaked = []
+    for sh in secs:
+        if sh[1] != 2 or sh[6] >= len(secs) or sh[9] == 0:
+            continue
+        strtab = secs[sh[6]]
+        if sh[4] + sh[5] > len(data) or strtab[4] + strtab[5] > len(data):
+            return None
+        for j in range(1, sh[5] // sh[9]):
+            st = struct.unpack_from(endian + "IBBHQQ", data, sh[4] + j * sh[9])
+            name_off, info, other, shndx = st[0], st[1], st[2], st[3]
+            end = data.find(b"\0", strtab[4] + name_off)
+            if end < 0:
+                return None
+            name = data[strtab[4] + name_off:end].decode("utf-8", "replace")
+            if not name:
+                continue
+            if "_test_" in name or name.startswith("test_"):
+                leaked.append(name)
+            if shndx != 0 and (info >> 4) in (1, 2):
+                defined.append((name, info & 0xf, other & 3))
+    return defined, leaked
+
+
+def read_macho(data):
+    """Return ([(name, section name, private extern)], [leaked names]) or None."""
+    magics = {
+        b"\xcf\xfa\xed\xfe": ("<", True),
+        b"\xce\xfa\xed\xfe": ("<", False),
+        b"\xfe\xed\xfa\xcf": (">", True),
+        b"\xfe\xed\xfa\xce": (">", False),
+    }
+    magic = data[:4]
+    if magic not in magics:
+        return None
+    endian, is64 = magics[magic]
+    header_size = 32 if is64 else 28
+    if len(data) < header_size:
+        return None
+    ncmds = struct.unpack_from(endian + "I", data, 16)[0]
+    pos = header_size
+    section_names = {}
+    symtab = None
+    for _ in range(ncmds):
+        if pos + 8 > len(data):
+            return None
+        cmd, size = struct.unpack_from(endian + "II", data, pos)
+        if size < 8 or pos + size > len(data):
+            return None
+        if cmd in (LC_SEGMENT, LC_SEGMENT_64) and (
+                cmd == LC_SEGMENT_64) == is64:
+            seg_header = 72 if is64 else 56
+            nsects_off = 64 if is64 else 48
+            sect_size = 80 if is64 else 68
+            if size < seg_header:
+                return None
+            nsects = struct.unpack_from(endian + "I", data,
+                                        pos + nsects_off)[0]
+            for index in range(nsects):
+                sect = pos + seg_header + index * sect_size
+                if sect + 32 > pos + size:
+                    return None
+                raw = data[sect:sect + 16].split(b"\0", 1)[0]
+                # Section indices are 1-based over all segment commands.
+                section_names[len(section_names) + 1] = raw.decode(
+                    "utf-8", "replace")
+        elif cmd == LC_SYMTAB:
+            if size < 24:
+                return None
+            symtab = struct.unpack_from(endian + "IIII", data, pos + 8)
+        pos += size
+    if symtab is None:
+        return None
+    symoff, nsyms, stroff, strsize = symtab
+    entry = 16 if is64 else 12
+    if symoff + nsyms * entry > len(data) or stroff + strsize > len(data):
+        return None
+    defined = []
+    leaked = []
+    for index in range(nsyms):
+        off = symoff + index * entry
+        if is64:
+            strx, ntype, nsect = struct.unpack_from(endian + "IBB", data, off)
+        else:
+            strx, ntype, nsect = struct.unpack_from(endian + "IBB", data, off)
+        end = data.find(b"\0", stroff + strx)
+        if end < 0 or stroff + strx >= stroff + strsize:
+            return None
+        name = data[stroff + strx:end].decode("utf-8", "replace")
+        if not name:
+            continue
+        bare = name[1:] if name.startswith("_") else name
+        if "_test_" in bare or bare.startswith("test_"):
+            leaked.append(bare)
+        if ntype & N_STAB or not (ntype & N_EXT):
+            continue
+        if (ntype & N_TYPE) != N_SECT:
+            continue
+        defined.append((bare, section_names.get(nsect, ""),
+                        bool(ntype & N_PEXT)))
+    return defined, leaked
+
+
+failed = False
+skipped = False
+for spec in sys.argv[1:]:
+    path, names = spec.split("|")
+    want = set(names.split(","))
+    data = open(path, "rb").read()
+    parsed = read_elf(data)
+    kind = "ELF"
+    if parsed is None:
+        parsed = read_macho(data)
+        kind = "Mach-O"
+    if parsed is None:
+        print(f"api export gate: NOT_RUN ({path}: not a readable ELF/Mach-O "
+              f"object)", file=sys.stderr)
+        skipped = True
+        continue
+    defined, leaked = parsed
+    names_found = {n for n, _, _ in defined}
+    spec_failed = False
+    if names_found != want:
+        print(f"api export gate: {path}: unexpected exports "
+              f"{sorted(names_found)} (want {sorted(want)})", file=sys.stderr)
+        spec_failed = True
+    for name, attribute, private in defined:
+        if kind == "ELF":
+            is_function = attribute == 2
+            is_default = private == 0
+        else:
+            is_function = attribute == "__text"
+            is_default = not private
+        if not is_function or not is_default:
+            print(f"api export gate: {path}: bad ABI symbol {name} "
+                  f"section/type={attribute} private={private}",
+                  file=sys.stderr)
+            spec_failed = True
+    if leaked:
+        print(f"api export gate: {path}: test seam leaked {sorted(set(leaked))}",
+              file=sys.stderr)
+        spec_failed = True
+    if spec_failed:
+        failed = True
+    else:
+        print(f"api export gate: PASS ({kind}; {path.rsplit('/', 1)[-1]}: "
+              f"{sorted(want)})")
+if failed:
+    sys.exit(1)
+sys.exit(77 if skipped else 0)
+PY
+}
+
+# Runs one export gate but keeps NOT_RUN (77) distinct from a real failure, so
+# an object format the built-in readers do not cover skips instead of failing.
+api_gate() {
+  local label=$1
+  shift
+  local rc=0
+  check_api_exports "$@" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    77) echo "NOT_RUN: $label (unsupported object format; no export check)" >&2
+        return 0 ;;
+    *) echo "FAIL: $label" >&2; return 1 ;;
+  esac
+}
+
+"${CC_ARR[@]}" -std=c11 -O2 -Wall -Wextra -Werror \
+  -I "$HERE" -I "$ROOT/scripts" \
+  -c "$HERE/yudi_gmu31_platform.c" \
+  -o "$OUT/yudi_gmu31_platform_prod_host.o"
+api_gate "platform core export gate" \
+  "$OUT/yudi_gmu31_platform_prod_host.o|yudi_gmu31_platform_evaluate,yudi_gmu31_platform_error_name,yudi_gmu31_platform_required_ready"
+if [ -f "$OUT/yudi_gmu31_platform_xnu_stub.o" ]; then
+  api_gate "XNU platform provider export gate" \
+    "$OUT/yudi_gmu31_platform_xnu_stub.o|yudi_gmu31_xnu_platform_backend,yudi_gmu31_xnu_platform_status"
+else
+  echo "NOT_RUN: XNU platform provider export gate (no fresh stub object)" >&2
+fi
+
 # Weak-resolution fixture matching XNU weak_import behavior: absent resolves
 # NULL; linked production object resolves strongly and fails closed.
 cat > "$OUT/weak-probe-support.c" <<'EOF'
@@ -422,6 +668,16 @@ if [ "${YUDI_ARCHIVE_ARM64:-1}" = 1 ]; then
     exit 1
   fi
   check_object_symbols "$OUT/arm64/yudi_gmu31_board_archive.o"
+  if ! "${CROSS_ARR[@]}" -target "$CROSS_TARGET" -std=c11 -O2 \
+      -Wall -Wextra -Werror -ffreestanding -Wno-incompatible-sysroot \
+      -I "$HERE" -I "$ROOT/scripts" \
+      -c "$HERE/yudi_gmu31_platform.c" \
+      -o "$OUT/arm64/yudi_gmu31_platform.o"; then
+    echo "FAIL: arm64 platform core compile failed (target=$CROSS_TARGET)" >&2
+    exit 1
+  fi
+  api_gate "arm64 platform core export gate" \
+    "$OUT/arm64/yudi_gmu31_platform.o|yudi_gmu31_platform_evaluate,yudi_gmu31_platform_error_name,yudi_gmu31_platform_required_ready"
   ARM64_STATUS="PASS ($CROSS_TARGET)"
 fi
 
