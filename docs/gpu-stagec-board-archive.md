@@ -175,7 +175,9 @@ runner 额外做：
    `aarch64-linux-gnu`。可用 `CROSS_TARGET`/`CROSS_CC` 覆盖。
 5. **退出码约定**：`0` = 必需 host/对象检查全部通过（ASan 不可用时明确标注
    `NOT_RUN`，不声称 ASan 通过）；`1` = 实际检查失败；`77` = 请求的编译器/交叉
-   工具链/Mach-O 符号工具缺失，输出 `NOT_RUN` 且不打印最终 PASS。
+   工具链/Mach-O 符号工具缺失，输出 `NOT_RUN` 且不打印最终 PASS（导出闸内部对
+   完全无法识别的对象格式也返回 `77`，但只打印 `NOT_RUN` 并继续，末行 PASS 会
+   注明该项未执行；已识别的损坏对象不在此列，按 `1` 失败）。
 
 执行命令与结果（本沙箱实际运行）：
 
@@ -446,7 +448,9 @@ CC=... python3 scripts/yudi-gpu/mutate-yudi-gmu31-platform.py # rc=0，11/11 kil
 - 内建 ELF64 读取器（原逻辑）+ 新增内建 Mach-O 读取器（`LC_SYMTAB`/`nlist_64`，
   `N_EXT && N_SECT && !N_PEXT` 视为默认可见的文本定义，`__text` 段名校验，符号名
   去掉一个前导下划线后比较）。
-- 无法识别的对象格式返回 `77`（`api_gate` 打印 `NOT_RUN` 并跳过），不再返回 `1`；
+- 无法识别的对象格式（魔数既非 ELF 也非 Mach-O）返回 `77`（`api_gate` 打印
+  `NOT_RUN` 并跳过）；已识别为 ELF/Mach-O 但头/符号表不可读（含截断、非 ELF64）
+  必须返回 `1`，不得降级为 NOT_RUN 静默跳过；
   真正的导出集不符、ABI 属性不符或 test seam 泄漏仍返回 `1`。
 - Mach-O 分支自测（`zig cc -target aarch64-macos` 产出，本沙箱实际执行）：
 
@@ -460,6 +464,20 @@ zig c++ -target aarch64-macos -O2 -c scripts/yudi-gpu/yudi_gmu31_platform_xnu.cp
 # 额外导出 yudi_gmu31_platform_test_seam -> test seam leaked rc=1
 # 非 ELF/Mach-O 文件 -> NOT_RUN                              rc=77
 ```
+
+**导出门收尾修复（2026-12-19，host/离线）**：
+
+- 已识别但损坏的 ELF64（保留 `\x7fELF` 魔数与 ELFCLASS64、节表被截断）此前落入
+  `NOT_RUN` 被跳过；现在按魔数先分派格式，识别成功但头/符号表无法解析即返回 `1`。
+  实测：正常对象 `rc=0`、截断到 300 B 的 ELF64 `rc=1`、非 ELF/Mach-O 字节 `rc=77`。
+- arm64 导出门结果通过 `API_GATE_STATUS` 回传；只有该门真正通过时才在末行打印
+  `arm64: PASS (...)`，对象格式无法识别时改为 `arm64: NOT_RUN (...)`，套件其余项
+  通过时 rc 仍为 0。
+- 注释与行为对齐：该闸只用内建读取器、不调用 `nm`；Mach-O 的 nm 交叉复核在
+  `check_macho_symbols()`（生产 archive 对象），不在导出门。
+- 复跑 `run-board-archive-tests.sh`（UBSan + aarch64-freestanding）、
+  `run-stage40-board-tests.sh`、`test_stage40_board_contract.py` 均 rc=0；ASan 与
+  交叉 nm 仍为 NOT_RUN。仍无真实 XNU 编译与真机验证。
 
 **Minor ①（已修）**：`resolve_record()` 现在内部 `memset` 并自行设置
 `struct_version`/`struct_size`/`ready_mask`，调用方只声明 record，不再依赖外部清零。
