@@ -214,6 +214,21 @@ CC="${CC:-}" python3 "$HERE/mutate-yudi-stage8-contract.py" || {
   if [ "$rc" -ne 77 ]; then exit "$rc"; fi
   printf 'NOT_RUN: stage8 mutations (no C compiler)\n'
 }
+# Stage 9 Metal/presentation offline contracts: authorization gate, IOGPU
+# provider/user-client/queue/submission lifecycle, Turnip profile/handshake and
+# the GPU -> GOP handoff/flip contract. Own script, always run here; it exits
+# 77 (NOT_RUN) after its Python checks when no C compiler is present.
+YUDI_GPU_BUILD="$OUT" bash "$HERE/run-stage9-tests.sh" || {
+  rc=$?
+  if [ "$rc" -ne 77 ]; then exit "$rc"; fi
+  printf 'NOT_RUN: stage9 C host tests (no C compiler)\n'
+}
+# Stage 9 mutations: every guard above must be reachable by a negative test.
+CC="${CC:-}" python3 "$HERE/mutate-yudi-stage9-contract.py" || {
+  rc=$?
+  if [ "$rc" -ne 77 ]; then exit "$rc"; fi
+  printf 'NOT_RUN: stage9 mutations (no C compiler)\n'
+}
 # S3 Metal/IOGPU: the suite needs the nested components/AdrenoMetal checkout,
 # which is a separate repository and not present in every worktree.  Skip it
 # loudly instead of failing the whole suite; the ABI reports are still checked
