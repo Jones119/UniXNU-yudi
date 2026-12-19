@@ -330,21 +330,24 @@ static void test_gate_rejects_and_maps_fixed_codes(void)
         CHECK(fake.boot_arg_calls == 1u && fake.prepared_calls == 1u);
     }
 
-    /* start_checked failure after prepare/check; no retry and no stage32. */
+    /* start_checked failure after prepare/check; no retry and no stage32.
+     * start_checked is the single CM3 release / FW_INIT_RESULT attempt. */
     {
         Fake fake;
         install_fake(&fake, 1);
         fake.start_rc = YUDI_GMU31_GATE_ERR_BLOCKED;
         CHECK(yudi_gmu31_xnu_stage31() ==
               YUDI_GMU31_ARCHIVE_ERR_GATE_BLOCKED);
-        CHECK(fake.prepare_calls == 1u && fake.check_calls == 1u &&
-              fake.start_calls == 1u && fake.inputs_calls == 0u);
+        CHECK(fake.request_calls == 1u && fake.prepare_calls == 1u &&
+              fake.check_calls == 1u && fake.start_calls == 1u &&
+              fake.inputs_calls == 0u);
         CHECK(yudi_gmu31_xnu_stage31() ==
               YUDI_GMU31_ARCHIVE_ERR_RETAINED);
         CHECK(yudi_gmu31_xnu_stage32() ==
               YUDI_GMU31_ARCHIVE_ERR_RETAINED);
-        CHECK(fake.prepare_calls == 1u && fake.check_calls == 1u &&
-              fake.start_calls == 1u && fake.inputs_calls == 0u);
+        CHECK(fake.request_calls == 1u && fake.prepare_calls == 1u &&
+              fake.check_calls == 1u && fake.start_calls == 1u &&
+              fake.inputs_calls == 0u);
         CHECK(fake.boot_arg_calls == 1u && fake.prepared_calls == 1u);
     }
 }
