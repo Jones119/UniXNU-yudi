@@ -265,6 +265,36 @@ else
   echo "NOT_RUN: GMU31 XNU platform glue stub compile (C++ compiler not found)" >&2
 fi
 
+# Host execution of the same glue over a fake device tree: 1/3/4-cell
+# interrupt specifiers, width derived from the interrupt-names count, non-SPI
+# rejection and the name-index regression. No device, no MMIO, no CM3/HFI.
+if command -v "${CXX_ARR[0]}" >/dev/null 2>&1; then
+  IRQ_OBJS=()
+  for src in yudi_gmu31_platform yudi_gmu31_stage5 yudi_gmu31_ready \
+             yudi_gmu_platform; do
+    "${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror "${SAN_FLAGS[@]}" \
+      -I "$HERE" -I "$ROOT/scripts" \
+      -c "$HERE/$src.c" -o "$OUT/$src-irq-host.o"
+    IRQ_OBJS+=("$OUT/$src-irq-host.o")
+  done
+  "${CXX_ARR[@]}" -std=c++14 -Wall -Wextra -Werror \
+    -Wno-unused-command-line-argument "${SAN_FLAGS[@]}" \
+    -I "$HERE/test-xnu-stubs/include" -I "$HERE" -I "$ROOT/scripts" \
+    "$HERE/test_yudi_gmu31_platform_xnu_irq_host.cpp" \
+    "$HERE/yudi_gmu31_platform_xnu.cpp" "${IRQ_OBJS[@]}" \
+    -o "$OUT/test-yudi-gmu31-platform-xnu-irq"
+  "$OUT/test-yudi-gmu31-platform-xnu-irq" > "$OUT/gmu31-platform-xnu-irq.log"
+  if ! grep -qx 'PASS: 11 GMU31 interrupt specifier host cases' \
+      "$OUT/gmu31-platform-xnu-irq.log"; then
+    echo "FAIL: GMU31 interrupt specifier host test did not reach its sentinel" >&2
+    cat "$OUT/gmu31-platform-xnu-irq.log" >&2
+    exit 1
+  fi
+  echo "GMU31 interrupt specifier host test: PASS (11 cases; fake tree)"
+else
+  echo "NOT_RUN: GMU31 interrupt specifier host test (C++ compiler not found)" >&2
+fi
+
 # Verify production object symbols, format-specific, and weak resolution.
 "${CC_ARR[@]}" -std=c11 -O2 -Wall -Wextra -Werror \
   -I "$HERE" -I "$ROOT/scripts" \

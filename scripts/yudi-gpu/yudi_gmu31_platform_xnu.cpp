@@ -28,9 +28,13 @@
  * Compile assumptions to verify against a real XNU build (NOT verified here):
  *   - ADT properties are little-endian cells and exported arm-io children carry
  *     arm-io-relative reg offsets translated by the arm-io ranges property.
- *   - "interrupts" uses the parent GIC's 3-cell encoding <type number flags>;
- *     a 1-cell form is also accepted when there are no interrupt-names. The
- *     SPI number is cell[1] for 3 cells and cell[0] for 1 cell.
+ *   - "interrupts" follows the parent GIC's specifier width, which this board
+ *     declares as #interrupt-cells = 4: <type number flags 0>. The 3-cell
+ *     <type number flags> and bare 1-cell forms stay accepted. The SPI number
+ *     is cell[1] for 3/4 cells (type must be 0, and cell[3] must be 0 for 4)
+ *     and cell[0] for 1 cell. The width of one entry is derived from the
+ *     interrupt-names count, never assumed; a list containing an empty name
+ *     slot is refused rather than re-indexed.
  *   - "firmware-name" is a NUL-terminated file name without path separators.
  *
  * This file performs no MMIO, no CM3/HFI write, no RPMh/DDR/SMMU operation and
@@ -182,19 +186,24 @@ static bool reg_base_size(IORegistryEntry *entry, uint32_t *out_base,
     return true;
 }
 
-/* Interrupt cell count for one entry, normalised to the SPI number. */
-static bool interrupt_number(const uint8_t *bytes, size_t length,
-                             size_t index, size_t count, uint32_t *out_irq)
+/* Interrupt specifier width for one entry, normalised to the SPI number.
+ * The board GIC declares #interrupt-cells = 4, so the ADT carries
+ * <type number flags 0>; <type number flags> and a bare u32 remain accepted. */
+static bool interrupt_number(const uint8_t *bytes, size_t width,
+                             size_t index, uint32_t *out_irq)
 {
-    if (!bytes || !out_irq || count == 0u) return false;
-    if (length == count * sizeof(uint32_t)) {
-        *out_irq = read_le32(bytes + index * sizeof(uint32_t));
+    const uint8_t *cell;
+
+    if (!bytes || !out_irq || width == 0u) return false;
+    cell = bytes + index * width * sizeof(uint32_t);
+    if (width == 1u) {
+        *out_irq = read_le32(cell);
         return true;
     }
-    if (length == count * 3u * sizeof(uint32_t)) {
-        /* <type number flags>; type must be 0 (SPI). */
-        const uint8_t *cell = bytes + index * 3u * sizeof(uint32_t);
+    if (width == 3u || width == 4u) {
         if (read_le32(cell) != 0u) return false;
+        if (width == 4u && read_le32(cell + 3u * sizeof(uint32_t)) != 0u)
+            return false;
         *out_irq = read_le32(cell + sizeof(uint32_t));
         return true;
     }
@@ -210,39 +219,47 @@ static bool interrupt_by_name(IORegistryEntry *entry, const char *want,
     const uint8_t *ints = nullptr;
     const uint8_t *names = nullptr;
     size_t ints_len = 0, names_len = 0;
-    size_t count = 0;
+    size_t cells = 0, names_count = 0, width = 0;
     int index = -1;
     size_t start = 0, word = 0, want_len;
 
     if (!entry || !want || !out_irq) return false;
-    if (!property_bytes(entry, "interrupts", &ints, &ints_len)) return false;
-    if (ints_len % (3u * sizeof(uint32_t)) == 0u &&
-        ints_len >= 3u * sizeof(uint32_t)) {
-        count = ints_len / (3u * sizeof(uint32_t));
-    } else if (ints_len % sizeof(uint32_t) == 0u) {
-        count = ints_len / sizeof(uint32_t);
-    } else {
+    if (!property_bytes(entry, "interrupts", &ints, &ints_len) ||
+        ints_len == 0u || ints_len % sizeof(uint32_t) != 0u)
         return false;
-    }
+    cells = ints_len / sizeof(uint32_t);
     if (property_bytes(entry, "interrupt-names", &names, &names_len)) {
         want_len = strlen(want);
         word = 0;
-        for (size_t i = 0; i <= names_len; ++i) {
-            if (i == names_len || names[i] == 0u) {
-                if (i > start && i - start == want_len &&
-                    memcmp(names + start, want, want_len) == 0) {
-                    index = (int)word;
-                    break;
+        /* An empty slot between names has no specifier to name. Skipping it
+         * would shift every later index onto the wrong interrupt, so the list
+         * is refused (fail-closed). A trailing run of NUL bytes is padding
+         * after the last name, not a slot. */
+        while (start < names_len) {
+            size_t end = start;
+
+            while (end < names_len && names[end] != 0u) ++end;
+            if (end == start) {
+                for (size_t i = start; i < names_len; ++i) {
+                    if (names[i] != 0u) return false;
                 }
-                ++word;
-                start = i + 1u;
+                break;
             }
+            if (index < 0 && end - start == want_len &&
+                memcmp(names + start, want, want_len) == 0)
+                index = (int)word;
+            ++word;
+            start = end + 1u;
         }
-        if (index < 0 || (size_t)index >= count) return false;
-        return interrupt_number(ints, ints_len, (size_t)index, count, out_irq);
+        names_count = word;
+        if (index < 0 || names_count == 0u || cells % names_count != 0u)
+            return false;
+        width = cells / names_count;
+        if (width != 1u && width != 3u && width != 4u) return false;
+        return interrupt_number(ints, width, (size_t)index, out_irq);
     }
-    if (count != 1u) return false;
-    return interrupt_number(ints, ints_len, 0u, 1u, out_irq);
+    if (cells != 1u && cells != 3u && cells != 4u) return false;
+    return interrupt_number(ints, cells, 0u, out_irq);
 }
 
 /* Maps a name list onto a bit mask. observed is false only when the property

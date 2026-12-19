@@ -16,7 +16,7 @@ the wrong blocks. The dual-system board defaults to unixnu; pass
 --partition userdata for the pre-split layout.
 
 Usage:
-  python3 scripts/read-yudi-log.py [--serial SERIAL] [--partition NAME] [--output DIR]
+  python3 scripts/read-yudi-log.py [--serial SERIAL] [--partition NAME] [--output DIR] [--wait-adb SECONDS]
 """
 import argparse
 import datetime
@@ -26,6 +26,7 @@ import re
 import struct
 import subprocess
 import sys
+import time
 import zlib
 from pathlib import Path
 
@@ -62,31 +63,58 @@ def adb(serial, *args, capture=False, check=True):
     return subprocess.run(command, check=check, capture_output=capture, text=capture)
 
 
-def resolve_serial(explicit):
+def wait_sleep(deadline):
+    remaining = deadline - time.monotonic()
+    seconds = min(2.0, max(0.1, remaining))
+    time.sleep(seconds)
+
+
+def resolve_serial(explicit, timeout=0.0):
     if explicit:
         return explicit
-    listing = adb(None, 'devices', capture=True).stdout.splitlines()[1:]
-    serials = [line.split()[0] for line in listing
-               if len(line.split()) > 1 and line.split()[1] in ('device', 'recovery', 'sideload')]
-    if len(serials) == 1:
-        return serials[0]
-    if not serials:
-        sys.exit('no adb device; boot the recovery image first (scripts/dev/read-log.sh)')
-    sys.exit('several adb devices; pass --serial: ' + ', '.join(serials))
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        listing = adb(None, 'devices', capture=True).stdout.splitlines()[1:]
+        serials = [line.split()[0] for line in listing
+                   if len(line.split()) > 1 and line.split()[1] in ('device', 'recovery', 'sideload')]
+        if len(serials) == 1:
+            return serials[0]
+        if len(serials) > 1:
+            sys.exit('several adb devices; pass --serial: ' + ', '.join(serials))
+        if time.monotonic() >= deadline:
+            sys.exit('no adb device; boot the recovery image first (scripts/dev/read-log.sh)')
+        print('waiting for recovery adb device (%d s left)...' %
+              int(deadline - time.monotonic() + 0.999), file=sys.stderr, flush=True)
+        wait_sleep(deadline)
 
 
-def reader_environment(serial, partition):
-    """The identity and block-device checks the log-capture procedure lists."""
-    result = adb(serial, 'shell', 'id', capture=True, check=False)
-    identity = result.stdout.strip()
-    if result.returncode or 'uid=0' not in identity:
-        sys.exit('recovery adbd is not a root shell (%s %s); boot build/recovery/recovery-boot.img'
-                 % (identity or '(no output)', result.stderr.strip()))
-    listing = adb(serial, 'shell', 'ls', '-l', '/dev/block/by-name', capture=True, check=False)
-    if listing.returncode or partition not in listing.stdout.split():
-        sys.exit('/dev/block/by-name/%s is missing in the reader:\n%s%s' %
-                 (partition, listing.stdout, listing.stderr))
-    return identity
+def reader_environment(serial, partition, timeout=0.0):
+    """The identity and block-device checks the log-capture procedure lists.
+
+    A freshly booted recovery image takes tens of seconds to bring adbd up, so
+    wait up to timeout seconds for the root shell instead of failing at the
+    first probe.
+    """
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        result = adb(serial, 'shell', 'id', capture=True, check=False)
+        identity = result.stdout.strip()
+        if result.returncode or 'uid=0' not in identity:
+            issue = ('recovery adbd is not a root shell (%s %s); boot build/recovery/recovery-boot.img'
+                     % (identity or '(no output)', result.stderr.strip()))
+        else:
+            listing = adb(serial, 'shell', 'ls', '-l', '/dev/block/by-name', capture=True, check=False)
+            if listing.returncode or partition not in listing.stdout.split():
+                issue = ('/dev/block/by-name/%s is missing in the reader:\n%s%s' %
+                         (partition, listing.stdout, listing.stderr))
+            else:
+                return identity
+        if time.monotonic() >= deadline:
+            sys.exit(issue)
+        print('waiting for recovery adbd root shell on %s (%d s left)...' %
+              (serial or 'default', int(deadline - time.monotonic() + 0.999)),
+              file=sys.stderr, flush=True)
+        wait_sleep(deadline)
 
 
 def board_partition_geometry(partition):
@@ -268,12 +296,14 @@ def main():
                         help='partition size override (default: query the device, then board.toml)')
     parser.add_argument('--output', type=Path, default=Path('logs'),
                         help='directory for the evidence directories (default: logs)')
+    parser.add_argument('--wait-adb', type=float, default=240.0, metavar='SECONDS',
+                        help='wait up to SECONDS for the recovery adbd root shell (default: 240; 0 no wait)')
     args = parser.parse_args()
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,36}', args.partition):
         sys.exit('invalid partition name')
 
-    serial = resolve_serial(args.serial)
-    identity = reader_environment(serial, args.partition)
+    serial = resolve_serial(args.serial, args.wait_adb)
+    identity = reader_environment(serial, args.partition, args.wait_adb)
     partition_bytes_value = partition_bytes(serial, args.partition, args.userdata_bytes)
     start = partition_bytes_value - LOG_BYTES
     if start <= 0 or start % BLOCK_BYTES:
