@@ -90,6 +90,29 @@ COMMON=(-std=c11 -Wall -Wextra -Werror
         -DYUDI_IRS_TRUSTED_PLATFORM -DYUDI_IRS_HOST_TEST_READINESS
         -DYUDI_GMU31_ARCHIVE_HOST_TEST
         -I "$HERE" -I "$ROOT/scripts")
+
+# GMU31 platform record validation: every missing node/value/prerequisite must
+# produce its own fixed code, and a complete host-only record must be the only
+# input that reports prepared=1.
+PLATFORM_SOURCES=("$HERE/test_yudi_gmu31_platform_resolve.c"
+                  "$HERE/yudi_gmu31_platform.c"
+                  "$HERE/yudi_gmu_platform.c")
+"${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror "${SAN_FLAGS[@]}" \
+  -I "$HERE" -I "$ROOT/scripts" "${PLATFORM_SOURCES[@]}" \
+  -o "$OUT/test-yudi-gmu31-platform-resolve"
+platform_lines=$("$OUT/test-yudi-gmu31-platform-resolve" | tee \
+  "$OUT/gmu31-platform-resolve.log" | grep -c '^PASS:')
+if [ "$platform_lines" -lt 26 ]; then
+  echo "FAIL: gmu31 platform validation reported $platform_lines PASS lines" >&2
+  exit 1
+fi
+echo "gmu31 platform record validation: PASS ($platform_lines cases)"
+
+"${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror "${SAN_FLAGS[@]}" -O2 \
+  -I "$HERE" -I "$ROOT/scripts" "${PLATFORM_SOURCES[@]}" \
+  -o "$OUT/test-yudi-gmu31-platform-resolve-o2"
+"$OUT/test-yudi-gmu31-platform-resolve-o2" > /dev/null
+
 SOURCES=("$HERE/test_yudi_gmu31_board_archive.c"
          "$HERE/yudi_gmu31_board_archive.c"
          "$HERE/yudi_gmu31_gate.c"
@@ -154,7 +177,7 @@ echo "weak-provider fail-closed ordering: PASS (disabled/not-prepared/order/bad 
 CXX_CMD=${CXX:-}
 if [ -z "$CXX_CMD" ]; then
   case "$CC_CMD" in
-    *"ziglang cc"*) CXX_CMD="${CC_CMD%cc}c++" ;;
+    *zig*c*) CXX_CMD="${CC_CMD%cc}c++" ;;
     *clang*) CXX_CMD="${CC_CMD%clang}clang++" ;;
     *gcc*) CXX_CMD="${CC_CMD%gcc}g++" ;;
     *) CXX_CMD="c++" ;;
@@ -326,6 +349,82 @@ PY
 
 check_object_symbols "$OUT/yudi_gmu31_board_archive_prod_host.o"
 
+# Reviewed-API export gate for the new production objects. Each spec is
+# "<object>|<comma separated exported names>"; the object must export exactly
+# those global functions with default visibility and no test seam at all.
+check_api_exports() {
+  python3 - "$@" <<'PY'
+import struct
+import sys
+
+failed = False
+for spec in sys.argv[1:]:
+    path, names = spec.split("|")
+    want = set(names.split(","))
+    data = open(path, "rb").read()
+    if data[:4] != b"\x7fELF" or data[4] != 2:
+        print(f"api export gate: {path}: not ELF64", file=sys.stderr)
+        sys.exit(1)
+    endian = "<" if data[5] == 1 else ">"
+    shoff = struct.unpack_from(endian + "Q", data, 40)[0]
+    shentsize, shnum = struct.unpack_from(endian + "HH", data, 58)
+    secs = [struct.unpack_from(endian + "IIQQQQIIQQ", data,
+                               shoff + i * shentsize) for i in range(shnum)]
+    defined = []
+    leaked = []
+    for sh in secs:
+        if sh[1] != 2:
+            continue
+        strtab = secs[sh[6]]
+        for j in range(1, sh[5] // sh[9]):
+            st = struct.unpack_from(endian + "IBBHQQ", data,
+                                    sh[4] + j * sh[9])
+            name_off, info, other, shndx = st[0], st[1], st[2], st[3]
+            end = data.index(b"\0", strtab[4] + name_off)
+            name = data[strtab[4] + name_off:end].decode()
+            if not name:
+                continue
+            if "_test_" in name or name.startswith("test_"):
+                leaked.append(name)
+            if shndx != 0 and (info >> 4) in (1, 2):
+                defined.append((name, info & 0xf, other & 3))
+    names_found = {n for n, _, _ in defined}
+    spec_failed = False
+    if names_found != want:
+        print(f"api export gate: {path}: unexpected exports "
+              f"{sorted(names_found)} (want {sorted(want)})", file=sys.stderr)
+        spec_failed = True
+    for name, typ, vis in defined:
+        if typ != 2 or vis != 0:
+            print(f"api export gate: {path}: bad ABI symbol {name} "
+                  f"type={typ} visibility={vis}", file=sys.stderr)
+            spec_failed = True
+    if leaked:
+        print(f"api export gate: {path}: test seam leaked {sorted(set(leaked))}",
+              file=sys.stderr)
+        spec_failed = True
+    if spec_failed:
+        failed = True
+    else:
+        print(f"api export gate: PASS ({path.rsplit('/', 1)[-1]}: "
+              f"{sorted(want)})")
+sys.exit(1 if failed else 0)
+PY
+}
+
+"${CC_ARR[@]}" -std=c11 -O2 -Wall -Wextra -Werror \
+  -I "$HERE" -I "$ROOT/scripts" \
+  -c "$HERE/yudi_gmu31_platform.c" \
+  -o "$OUT/yudi_gmu31_platform_prod_host.o"
+check_api_exports \
+  "$OUT/yudi_gmu31_platform_prod_host.o|yudi_gmu31_platform_evaluate,yudi_gmu31_platform_error_name,yudi_gmu31_platform_required_ready"
+if [ -f "$OUT/yudi_gmu31_platform_xnu_stub.o" ]; then
+  check_api_exports \
+    "$OUT/yudi_gmu31_platform_xnu_stub.o|yudi_gmu31_xnu_platform_backend,yudi_gmu31_xnu_platform_status"
+else
+  echo "NOT_RUN: XNU platform provider export gate (no stub object)" >&2
+fi
+
 # Weak-resolution fixture matching XNU weak_import behavior: absent resolves
 # NULL; linked production object resolves strongly and fails closed.
 cat > "$OUT/weak-probe-support.c" <<'EOF'
@@ -422,6 +521,16 @@ if [ "${YUDI_ARCHIVE_ARM64:-1}" = 1 ]; then
     exit 1
   fi
   check_object_symbols "$OUT/arm64/yudi_gmu31_board_archive.o"
+  if ! "${CROSS_ARR[@]}" -target "$CROSS_TARGET" -std=c11 -O2 \
+      -Wall -Wextra -Werror -ffreestanding -Wno-incompatible-sysroot \
+      -I "$HERE" -I "$ROOT/scripts" \
+      -c "$HERE/yudi_gmu31_platform.c" \
+      -o "$OUT/arm64/yudi_gmu31_platform.o"; then
+    echo "FAIL: arm64 platform core compile failed (target=$CROSS_TARGET)" >&2
+    exit 1
+  fi
+  check_api_exports \
+    "$OUT/arm64/yudi_gmu31_platform.o|yudi_gmu31_platform_evaluate,yudi_gmu31_platform_error_name,yudi_gmu31_platform_required_ready"
   ARM64_STATUS="PASS ($CROSS_TARGET)"
 fi
 

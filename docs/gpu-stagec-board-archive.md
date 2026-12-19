@@ -262,9 +262,9 @@ XNU 源码树。zig cc 结果不冒充 macOS 工具链结果。
 
 ## 6. 未关闭风险
 
-1. 当前没有真实平台 backend；生产 archive（若未来仅编译本文件）两个入口恒
-   `ERR_UNSUPPORTED`，XNU 侧会 retained 且 stage32 skip。这是有意的失败关闭，不是
-   硬件路径完成。
+1. 生产 backend 已存在（§9），但没有任何前置子系统 owner 上报 ready，因此
+   `platform_prepared()` 恒为 0，两个入口在真机上仍恒 `ERR_NOT_PREPARED`
+   （无 provider 链接时才是 `ERR_UNSUPPORTED`）。这是有意的失败关闭，不是硬件路径完成。
 2. `owner_epoch` producer、真实 ICC/RPMh transport、GMU 平台来源、HFI 队列/ACK
    真机读取均未接入；host fake 的 stage31/32 成功只证明入口适配和固定码映射，
    不构成任何 CM3 释放、HFI INIT/ACK、DDR/SMMU 或真机证据。
@@ -329,3 +329,100 @@ XNU 源码树。zig cc 结果不冒充 macOS 工具链结果。
   符号门要求 `_yudi_gmu31_xnu_platform_backend` 存在且无 test seam；内核构建
   通过（`39d306c3…`，0 error）。XNU 的 stage31/32 wiring 补丁仍未加入活动 series，
   `stage31_xnu_wiring_enabled=false`、`release_ready_production=0`。
+
+## 9. 2026-12-19 阶段 2：真实平台解析路径与 GMU31 平台校验核心（host-only）
+
+基线 `a1034cc6f4f7bd2117e54f8304e40bdc0a8ca86a`（tree
+`5730afe5eaf398ace81617b15becba481aade0d4`）。本轮把 §8 的 provider 骨架换成真实的
+平台树解析路径，并新增可离线测试的校验核心。仍未做真实 XNU 构建、未刷机、未设
+boot-arg、未读真机日志。
+
+### 9.1 审计到的 gap
+
+| gap | 现状（基线） | 本轮处理 |
+| --- | --- | --- |
+| provider 不读任何平台来源 | `platform_prepared()` 是字面 `return 0`，无 ADT/IOKit 调用 | 解析 GMU/GPU 窗口、GMU 中断、firmware 名并校验 |
+| 缺少“缺节点/缺值 → 明确错误”的可测核心 | 只有 provider 骨架，没有纯 C 校验层 | 新增 `yudi_gmu31_platform.h/.c`，12 个固定错误码 |
+| 平台契约无 host 用例 | 只有 weak-provider 失败关闭用例（外部 fake provider） | 新增 26 条校验用例 + 11 条 mutation |
+| 构建/符号门不覆盖新对象 | 只门禁 board archive 的两个入口符号 | 新增 API 导出门（host + arm64） |
+| 测试脚本 CXX 探测对 zig 失效 | `*"ziglang cc"*` 不匹配 `.../zig cc` | 改为 `*zig*c*`，stub 编译不再是 NOT_RUN |
+
+### 9.2 平台来源与映射
+
+`yudi_gmu31_platform_xnu.cpp` 只读设备树属性，不写任何寄存器、不做映射：
+
+| 事实 | 来源 | 缺失/畸形时的结果 |
+| --- | --- | --- |
+| GMU 窗口 | compat `qcom,adreno-gmu` 或 `qcom,gmu` 节点的 `reg[0]`（经 arm-io `ranges` 换算） | `ERR_NODE_MISSING` / `ERR_REG_MISSING` |
+| GPU 窗口 | 上述节点的父节点（GPU）`reg[0]` | `ERR_REG_MISSING` |
+| GMU 中断 | 同一节点 `interrupts` 的 cell[0] | `ERR_IRQ_MISSING` / `ERR_IRQ_RANGE` |
+| 固件名 | 同一节点 `firmware-name` | `ERR_FIRMWARE_MISSING` / `ERR_FIRMWARE_NAME` |
+| 前置就绪 | 由 ICC release / RPMh / clock / power / SMMU / GMU prepare 的 owner 上报 | `ERR_PREREQ` + `missing_mask` |
+
+窗口必须与 `yudi_gmu_platform.h` 已记录的板级证据（GMU `0x03d68000+0x37000`、GPU
+`0x03d00000+0x40000`）一致，且 `CM3_SYSRESET/FW_INIT_RESULT/CM3_CFG/HFI_CTRL_INIT`
+与 `GBIF_HALT` 必须落在窗口内；不一致是 `ERR_WINDOW_MISMATCH`/`ERR_WINDOW`，不会
+被静默接受。多个候选节点或超深度/超节点数截断是 `ERR_AMBIGUOUS`。
+
+真实 ADT 里 `interrupts` 的 cell 语义、`firmware-name` 的实际属性名与 `qcom,gmu`
+的 compatible 组合都**未经真实 XNU/ADT 验证**；三者任一不成立都会得到显式错误，
+不会伪造成功。
+
+### 9.3 失败关闭保证
+
+1. `ready_mask` 在生产 provider 中恒为 0（没有任何 owner 上报），因此
+   `platform_prepared()` 恒 0，archive 在 prepared 处返回 `ERR_NOT_PREPARED`，
+   `ERR_DISABLED`（boot-arg 关）、`ERR_UNSUPPORTED`（无 provider）语义不变。
+2. 解析结果每 boot 只做一次（`gStatusResolved`），retained 会话不会重新探测或换原因。
+3. 仍然不调用 gate、不写 MMIO/CM3/HFI、不做 RPMh/DDR/SMMU 操作、不改 eligibility 与
+   `release_ready()`。`stage31_request`/`stage32_inputs` 仍返回失败。
+4. stage40 只读 census 语义完全未改：boot-arg 默认关闭、`write32` 仍 BLOCKED、
+   三个 eligibility 仍为 0、stage31/32 不可达。
+
+### 9.4 新增/改动文件
+
+| 文件 | 变化 |
+| --- | --- |
+| `scripts/yudi-gpu/yudi_gmu31_platform.h` | 新增：record/status 结构、12 个固定错误码、观测/就绪位 |
+| `scripts/yudi-gpu/yudi_gmu31_platform.c` | 新增：纯 C 校验（无 libc/IOKit/MMIO） |
+| `scripts/yudi-gpu/yudi_gmu31_platform_xnu.cpp` | 重写：真实 ADT 解析 + `yudi_gmu31_xnu_platform_status` 只读导出 |
+| `scripts/yudi-gpu/test_yudi_gmu31_platform_resolve.c` | 新增：26 条 host 用例 |
+| `scripts/yudi-gpu/mutate-yudi-gmu31-platform.py` | 新增：11 条 mutation |
+| `scripts/yudi-gpu/run-board-archive-tests.sh` | 增加平台用例、CXX 探测修复、API 导出门（host + arm64） |
+| `scripts/build-yudi-gpu-clock-probe.py` | 纳入 `yudi_gmu31_platform.c`、头哈希、生产符号门与报告字段 |
+
+### 9.5 执行结果（本沙箱）
+
+```sh
+# 本沙箱无独立 clang；使用已安装的 zig 0.16.0 作为 C/C++ 编译器。
+CC="/home/trae/.local/lib/python3.13/site-packages/ziglang/zig cc" \
+  bash scripts/yudi-gpu/run-board-archive-tests.sh          # rc=0
+# SANITIZER: UBSan only; NOT_RUN: ASan (zig 无 asan 运行库)
+# 12 archive 用例 ×2 构建、6 weak-provider 用例、26 platform 用例 ×2 构建
+# production ELF 门 + 2 个 API 导出门（含 arm64 freestanding）全部 PASS
+
+CC=... CXX="/home/trae/.local/lib/python3.13/site-packages/ziglang/zig c++" \
+  bash scripts/yudi-gpu/run-stage40-board-tests.sh           # rc=0
+CC=... bash scripts/yudi-gpu/run-stage40-census-tests.sh     # rc=0，mutations 39/39
+python3 scripts/yudi-gpu/test_stage40_board_contract.py      # rc=0
+python3 scripts/yudi-gpu/test-stage40-wiring-script.py       # rc=0，11 tests
+CC=... python3 scripts/yudi-gpu/mutate-yudi-gmu31-platform.py # rc=0，11/11 killed
+```
+
+`NOT_RUN`（如实标注，不冒充通过）：
+
+- `python3 scripts/build-yudi-gpu-clock-probe.py`：本沙箱没有 UniXNU 检出、
+  `xcrun` 与 `--tree` 编译记录，运行在 `find_unixnu()` 处以
+  `cannot locate a UniXNU checkout with kits/ArmSmmu4K` 退出（rc=1）。因此本轮
+  **没有** archive 产物、`build-report.json` 或内核符号证据。
+- ASan（zig 无运行库）、arm64 cross-nm（无 nm 工具；内建 ELF64 符号门已跑）。
+- 真实 XNU 编译、内核链接、刷写、boot-arg、真机日志：全部未执行。
+
+### 9.6 仍未关闭
+
+1. 前置子系统 owner（ICC release authority、RPMh、clock、power、SMMU、GMU prepare）
+   一个都没接线，`ready_mask` 恒 0，真机仍不可达 stage31。
+2. `interrupts`/`firmware-name`/compatible 组合是待验证假设；真机首次开后必须用
+   `yudi-gmu31: platform <error> prepared=0` 日志核对落到了哪个错误码。
+3. 无真实 XNU 构建，无法证明该 provider 在真实 SDK 头文件下编译；仅以本地 stub
+   头通过语法/类型检查。
