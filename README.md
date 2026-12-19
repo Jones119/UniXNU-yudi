@@ -170,6 +170,7 @@ per-operation authorization. They are not offline checks.
 Read [AGENTS.md](AGENTS.md) before changing the port. For GPU work, the current
 evidence and ownership boundaries are in
 [docs/gpu-acceleration-plan.md](docs/gpu-acceleration-plan.md),
+[docs/gpu-stage31-honest-path.md](docs/gpu-stage31-honest-path.md),
 [docs/gpu-stagec-stage40-census.md](docs/gpu-stagec-stage40-census.md),
 [docs/gpu-stage40-board-registration.md](docs/gpu-stage40-board-registration.md),
 [docs/gpu-icc-release-source.md](docs/gpu-icc-release-source.md) and

@@ -19,6 +19,12 @@ mkdir -p "$OUT"
 
 python3 "$HERE/test-stage31-wiring-script.py"
 
+# Anti-forgery gate for this stage: production sources may not grow a test
+# symbol, a host-test seam, a ready registry write, a prepared=1 or a default-on
+# stage31 boot argument. The mutation suite proves every rule can turn red.
+python3 "$HERE/check-stage31-no-forgery.py"
+python3 "$HERE/test-stage31-no-forgery.py"
+
 if ! command -v "${CC_ARR[0]}" >/dev/null 2>&1; then
   echo "NOT_RUN: C compiler not found: ${CC_ARR[0]}" >&2
   exit "$NOT_RUN_EXIT"
@@ -118,3 +124,89 @@ grep -q "stage31_calls=0 stage32_calls=0" <<< "$absent_output" || {
 }
 
 echo "PASS: stage31 wiring candidate suite ($SAN_STATUS; host-only, no device)"
+
+# Platform-resolution diagnostics: the real yudi_gmu31_platform_xnu.cpp over a
+# fake ADT tree, plus the one-shot line and its formatter. Sanitizer use is
+# attempted and reported, never assumed.
+detect_cxx() {
+  local candidate
+  for candidate in "${CXX:-}" clang++ g++ c++ "python3 -m ziglang c++"; do
+    [ -n "$candidate" ] || continue
+    local words
+    read -r -a words <<< "$candidate"
+    if command -v "${words[0]}" >/dev/null 2>&1; then
+      case "$candidate" in
+        "python3 -m ziglang c++")
+          python3 -m ziglang version >/dev/null 2>&1 || continue ;;
+      esac
+      printf '%s' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+if CXX_CMD=$(detect_cxx); then
+  read -r -a CXX_ARR <<< "$CXX_CMD"
+  DIAG_OUT=$OUT/diag
+  mkdir -p "$DIAG_OUT"
+  DIAG_SRCS=(yudi_gmu31_platform yudi_gmu31_stage5 yudi_gmu31_ready
+             yudi_gmu_platform yudi_gmu31_diag)
+
+  build_diag() {
+    local output=$1
+    shift
+    local objects=()
+    local src
+    for src in "${DIAG_SRCS[@]}"; do
+      "${CC_ARR[@]}" -std=c11 "$@" -Wall -Wextra -Werror \
+        -I "$HERE" -I "$ROOT/scripts" \
+        -c "$HERE/$src.c" -o "$DIAG_OUT/$src.o" || return 1
+      objects+=("$DIAG_OUT/$src.o")
+    done
+    "${CXX_ARR[@]}" -std=c++14 "$@" -Wall -Wextra -Werror \
+      -I "$HERE/test-xnu-stubs/include" -I "$HERE" -I "$ROOT/scripts" \
+      "$HERE/test_yudi_gmu31_platform_diag_host.cpp" \
+      "$HERE/yudi_gmu31_platform_xnu.cpp" "${objects[@]}" -o "$output"
+  }
+
+  DIAG_SAN=NOT_RUN
+  DIAG_SAN_FLAGS=(-fsanitize=address,undefined -fno-sanitize-recover=all)
+  if build_diag "$DIAG_OUT/test-diag-san" "${DIAG_SAN_FLAGS[@]}" \
+      2>"$DIAG_OUT/san-build.log"; then
+    DIAG_SAN=ASan+UBSan
+    DIAG_BIN=$DIAG_OUT/test-diag-san
+  elif build_diag "$DIAG_OUT/test-diag-ubsan" \
+      -fsanitize=undefined -fno-sanitize-recover=all \
+      2>"$DIAG_OUT/ubsan-build.log"; then
+    DIAG_SAN=UBSan
+    DIAG_BIN=$DIAG_OUT/test-diag-ubsan
+    echo "NOT_RUN: platform diag ASan build (plain UBSan used)" >&2
+  else
+    build_diag "$DIAG_OUT/test-diag" || {
+      echo "FAIL: platform diag host test did not build" >&2
+      exit 1
+    }
+    DIAG_BIN=$DIAG_OUT/test-diag
+    echo "NOT_RUN: platform diag ASan/UBSan builds (plain build used)" >&2
+  fi
+
+  "$DIAG_BIN" > "$DIAG_OUT/run.log" || {
+    cat "$DIAG_OUT/run.log" >&2
+    echo "FAIL: platform diag host test failed" >&2
+    exit 1
+  }
+  grep -qx 'PASS: 7 GMU31 platform diag host cases' "$DIAG_OUT/run.log" || {
+    cat "$DIAG_OUT/run.log" >&2
+    echo "FAIL: platform diag cases did not reach their sentinel" >&2
+    exit 1
+  }
+  grep -qx 'PASS: 7 GMU31 platform diag unit checks' "$DIAG_OUT/run.log" || {
+    cat "$DIAG_OUT/run.log" >&2
+    echo "FAIL: platform diag unit checks did not reach their sentinel" >&2
+    exit 1
+  }
+  echo "PASS: GMU31 platform diag host test (7 cases + 7 unit checks; $DIAG_SAN)"
+else
+  echo "NOT_RUN: GMU31 platform diag host test (C++ compiler not found)" >&2
+fi

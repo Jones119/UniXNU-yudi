@@ -1,0 +1,434 @@
+#!/usr/bin/env python3
+"""Static anti-forgery gate for the yudi stage31 honest path.
+
+The 2026-12-19 device boot saw `stage31 rc=-3 prepared=0`, so this stage adds
+observability only: no CM3 release, no HFI, no ready bit. This gate keeps it
+that way by scanning the production sources in scripts/yudi-gpu/ and refusing
+the five shapes that would turn an honest "not prepared" into a fake success.
+
+Rules (a red line names one rule id):
+
+  test-symbol        a production file references a yudi_*_test_* symbol. Test
+                     entry points may only live in the host-test seam, never in
+                     a symbol the kernel link can resolve.
+  host-test-seam     a YUDI_*HOST_TEST macro is defined by a production file, or
+                     used outside a conditional guard, or a (file, macro) pair
+                     appears that is not in SEAM_BASELINE. Production builds
+                     never define these macros; a new pair is a new back door.
+  ready-mask-write   the owner registry is written outside yudi_gmu31_ready.c,
+                     yudi_gmu31_ready_report() is called by a non-owner, or a
+                     ready mask is assigned a constant outside READY_BASELINE.
+                     Only an owner may report its own bit.
+  prepared-forgery   the production glue assigns prepared = 1 or has
+                     platform_prepared() return a literal 1. `prepared` may
+                     only come from a validator that checked every fact.
+  boot-arg-default   a production file enables yudi-gmu31-xnu=1 or
+                     yudi-gmu31-cm3-release=1 by default (a literal "=1" boot
+                     argument, or a failed PE_parse_boot_argn() that still
+                     answers enabled).
+
+The scanner is textual: it reads comment-stripped source, ignores the body of a
+HOST_TEST conditional (production never compiles it) and never executes code.
+It cannot prove the absence of every forgery; it fails a merge on the shapes
+this stage would otherwise be tempted to write.
+
+Usage: check-stage31-no-forgery.py [--root DIR] [--list-sources] [--quiet]
+Exit codes: 0 clean, 1 violations, 2 usage error.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+# Baseline of host-test seams that already exist in this repository and belong
+# to other stages. Production builds never define these macros and the
+# guarded bodies are removed before any other rule runs; the baseline exists so
+# a *new* seam is red while the recorded ones stay auditable. Adding an entry
+# requires the same commit to explain why the seam cannot fake a ready bit.
+SEAM_BASELINE = {
+    ("yudi_gmu31_board_archive.c", "YUDI_GMU31_ARCHIVE_HOST_TEST"),
+    ("yudi_gmu31_board_archive.h", "YUDI_GMU31_ARCHIVE_HOST_TEST"),
+    ("yudi_gmu31_ready.c", "YUDI_GMU31_READY_HOST_TEST"),
+    ("yudi_gmu31_ready.h", "YUDI_GMU31_READY_HOST_TEST"),
+    ("yudi_rpmh_adapter.c", "YUDI_RPMH_ADAPTER_HOST_TEST"),
+    ("yudi_rpmh_adapter.h", "YUDI_RPMH_ADAPTER_HOST_TEST"),
+    ("yudi_stage40_board_archive.c", "YUDI_STAGE40_BOARD_HOST_TEST"),
+    ("yudi_stage40_board_archive.h", "YUDI_STAGE40_BOARD_HOST_TEST"),
+    ("yudi_stage40_census_adapter.c", "YUDI_STAGE40_CENSUS_ADAPTER_HOST_TEST"),
+    ("yudi_gmu31_gate.c", "YUDI_IRS_HOST_TEST_READINESS"),
+    ("yudi_gmu31_gate.c", "YUDI_IRS_HOST_TEST_SEAM"),
+    ("yudi_icc_release_source.c", "YUDI_IRS_HOST_TEST_READINESS"),
+    ("yudi_icc_release_source.c", "YUDI_IRS_HOST_TEST_SEAM"),
+}
+
+# Test symbols defined outside a HOST_TEST guard would be part of the production
+# link. Both entries below sit inside their own guard; they are listed only to
+# make a *new* unguarded one red.
+TEST_SYMBOL_BASELINE = set()
+
+# Constant ready masks that a reviewer already accepted. The stage5 validator
+# passes the v1 core a full mask on purpose so the v1 evaluator cannot report a
+# prerequisite error; stage5 immediately enforces the owner registry itself
+# (yudi_gmu31_stage5.c core_evaluate()).
+READY_BASELINE = {
+    ("yudi_gmu31_stage5.c", "ready_mask = YUDI_GMU31_PLATFORM_READY_ALL;"),
+}
+
+# Files that adapt the production platform to the stage31 archive. They may read
+# and report `prepared`, never set it.
+GLUE_FILES = {
+    "yudi_gmu31_board_archive.c",
+    "yudi_gmu31_diag.c",
+    "yudi_gmu_log31.c",
+    "yudi_gmu31_platform_xnu.cpp",
+    "yudi_gmu31_xnu.c",
+}
+
+REGISTRY_FILE = "yudi_gmu31_ready.c"
+REGISTRY_HEADER = "yudi_gmu31_ready.h"
+
+TEST_SYMBOL = re.compile(r"\byudi_[A-Za-z0-9_]*_test_[A-Za-z0-9_]*")
+HOST_TEST_MACRO = re.compile(r"YUDI_[A-Z0-9_]*HOST_TEST[A-Z0-9_]*")
+REGISTRY_WRITE = re.compile(r"\bgReadyMask\b\s*(?:[|&^+\-*/]?=)")
+REGISTRY_REPORT = re.compile(r"\byudi_gmu31_ready_report\s*\(")
+READY_CONSTANT = re.compile(
+    r"\bready_mask\s*=\s*"
+    r"(?:YUDI_GMU31_(?:PLATFORM_)?READY_ALL|\d+u?|0x[0-9a-fA-F]+u?)\s*;"
+)
+PREPARED_ONE = re.compile(r"\bprepared\s*=\s*1u?\b")
+PLATFORM_PREPARED = re.compile(r"\bplatform_prepared\s*\([^;{]*\)\s*\{")
+RETURN_ONE = re.compile(r"\breturn\s+([1-9][0-9]*)\s*;")
+DEFAULT_BOOT_ARG = re.compile(r"yudi-gmu31-(?:xnu|cm3-release)\s*=\s*[1-9][0-9]*")
+PARSE_BOOT_ARG = re.compile(r"!\s*PE_parse_boot_argn\s*\(")
+
+DIRECTIVE = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif|define|undef)\b(.*)$")
+
+SOURCE_SUFFIXES = (".c", ".cpp", ".h")
+
+
+def is_production_source(path: Path) -> bool:
+    name = path.name
+    if name.startswith("test_"):
+        return False
+    if name.endswith("_test.c") or name.endswith("_test.h"):
+        return False
+    if "_stub." in name:
+        return False
+    return name.endswith(SOURCE_SUFFIXES)
+
+
+def strip_comments(text: str) -> str:
+    """Replaces C/C++ comments with spaces, keeping every newline and offset."""
+    out = []
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char == "/" and text.startswith("//", index):
+            end = text.find("\n", index)
+            if end < 0:
+                end = length
+            out.append(" " * (end - index))
+            index = end
+        elif char == "/" and text.startswith("/*", index):
+            end = text.find("*/", index + 2)
+            end = length if end < 0 else end + 2
+            out.append("".join("\n" if c == "\n" else " " for c in text[index:end]))
+            index = end
+        elif char in "\"'":
+            quote = char
+            end = index + 1
+            while end < length:
+                if text[end] == "\\":
+                    end += 2
+                    continue
+                if text[end] == quote:
+                    end += 1
+                    break
+                if text[end] == "\n":
+                    break
+                end += 1
+            out.append(text[index:end])
+            index = end
+        else:
+            out.append(char)
+            index += 1
+    return "".join(out)
+
+
+class Source:
+    """One production file split into a raw view and the production view."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.lines = strip_comments(path.read_text(encoding="utf-8")).splitlines()
+        self.removed = set()
+        self.seams = []  # (line number, macro, guarded, is_define)
+        self._scan_preprocessor()
+
+    def _logical_directives(self):
+        # A #if whose condition continues on backslash-newline lines is one
+        # logical directive: the HOST_TEST macro may sit on a continuation.
+        directives = []
+        index = 0
+        while index < len(self.lines):
+            line = self.lines[index]
+            if DIRECTIVE.match(line):
+                start = index + 1
+                text = line
+                while text.rstrip().endswith("\\") and index + 1 < len(self.lines):
+                    index += 1
+                    text = text.rstrip()[:-1] + " " + self.lines[index]
+                directives.append((start, index + 1, text))
+            index += 1
+        return directives
+
+    def _scan_once(self, host_macros):
+        """Removes host-test branches. A branch also counts as a host branch
+        when its guard names a macro that a host branch defined (the repository
+        derives YUDI_GMU31_TEST_SEAM_BUILD from the three seam macros)."""
+        stack = []
+        ranges = []
+        derived = set()
+        directives = self._logical_directives()
+
+        for start, end, text in directives:
+            keyword = DIRECTIVE.match(text).group(1)
+            if keyword in ("if", "ifdef", "ifndef"):
+                host = "HOST_TEST" in text or any(
+                    re.search(rf"\b{re.escape(macro)}\b", text)
+                    for macro in host_macros
+                )
+                stack.append({"start": start, "host": host, "removed": host})
+            elif keyword in ("elif", "else") and stack:
+                top = stack[-1]
+                if top["host"] and top["removed"]:
+                    ranges.append((top["start"], start))
+                    top["removed"] = False
+            elif keyword == "endif" and stack:
+                top = stack.pop()
+                if top["removed"]:
+                    ranges.append((top["start"], end))
+
+        removed = set()
+        for start, end in ranges:
+            removed.update(range(start, end + 1))
+        for number in sorted(removed):
+            match = DIRECTIVE.match(self.lines[number - 1])
+            if match and match.group(1) == "define":
+                words = match.group(2).split()
+                if words:
+                    derived.add(words[0])
+        return removed, derived
+
+    def _scan_preprocessor(self):
+        # Production never defines the host-test macros, so every branch they
+        # guard is dead code and is removed from the production view. The
+        # fixed point resolves macros derived from them.
+        host_macros = set()
+        removed = set()
+        for _ in range(4):
+            removed, derived = self._scan_once(host_macros)
+            if derived <= host_macros:
+                break
+            host_macros |= derived
+        self.removed = removed
+        self.seams = []
+        for number, line in enumerate(self.lines, 1):
+            if "HOST_TEST" not in line:
+                continue
+            is_define = re.match(r"^\s*#\s*define\b", line) is not None
+            for macro in HOST_TEST_MACRO.findall(line):
+                self.seams.append((number, macro, is_define))
+
+    def production_lines(self):
+        for number, line in enumerate(self.lines, 1):
+            if number in self.removed:
+                continue
+            yield number, line
+
+    def production_text(self) -> str:
+        return "\n".join(line for _, line in self.production_lines())
+
+    def production_view(self):
+        """(text, offsets) where offsets maps a text offset to a real line."""
+        ordered = list(self.production_lines())
+        offsets = []
+        offset = 0
+        for number, line in ordered:
+            offsets.append((offset, number))
+            offset += len(line) + 1
+        return "\n".join(line for _, line in ordered), offsets
+
+
+def line_at_offset(offsets, offset):
+    low, high = 0, len(offsets) - 1
+    while low < high:
+        middle = (low + high + 1) // 2
+        if offsets[middle][0] <= offset:
+            low = middle
+        else:
+            high = middle - 1
+    return offsets[low][1]
+
+
+def find_violations(sources):
+    violations = []
+    ready_baseline_used = {}
+    for source in sources:
+        name = source.path.name
+        text, offsets = source.production_view()
+
+        for line_number, line in source.production_lines():
+            for symbol in TEST_SYMBOL.findall(line):
+                if (name, symbol) in TEST_SYMBOL_BASELINE:
+                    continue
+                violations.append(
+                    (name, line_number, "test-symbol",
+                     f"production source references the test symbol {symbol}")
+                )
+
+        for line_number, macro, is_define in source.seams:
+            if is_define:
+                violations.append(
+                    (name, line_number, "host-test-seam",
+                     f"production source defines the host-test macro {macro}")
+                )
+            elif line_number not in source.removed:
+                violations.append(
+                    (name, line_number, "host-test-seam",
+                     f"{macro} is used outside a conditional guard")
+                )
+            elif (name, macro) not in SEAM_BASELINE:
+                violations.append(
+                    (name, line_number, "host-test-seam",
+                     f"new host-test seam {macro} is not in SEAM_BASELINE")
+                )
+
+        if name != REGISTRY_FILE:
+            for line_number, line in source.production_lines():
+                if REGISTRY_WRITE.search(line):
+                    violations.append(
+                        (name, line_number, "ready-mask-write",
+                         "writes the owner ready registry outside "
+                         f"{REGISTRY_FILE}")
+                    )
+                if name not in (REGISTRY_FILE, REGISTRY_HEADER) and \
+                        REGISTRY_REPORT.search(line):
+                    violations.append(
+                        (name, line_number, "ready-mask-write",
+                         "reports an owner ready bit; no production owner is "
+                         "wired in this stage")
+                    )
+
+        for line_number, line in source.production_lines():
+            for match in READY_CONSTANT.finditer(line):
+                key = (name, match.group(0))
+                # A baselined constant is allowed exactly once; a second copy
+                # in the same file is a new write and turns red.
+                if key in READY_BASELINE and ready_baseline_used.get(key, 0) == 0:
+                    ready_baseline_used[key] = 1
+                    continue
+                violations.append(
+                    (name, line_number, "ready-mask-write",
+                     f"assigns a constant ready mask: {match.group(0)}")
+                )
+
+        if name in GLUE_FILES:
+            for line_number, line in source.production_lines():
+                if PREPARED_ONE.search(line):
+                    violations.append(
+                        (name, line_number, "prepared-forgery",
+                         "the production glue assigns prepared = 1")
+                    )
+            for match in PLATFORM_PREPARED.finditer(text):
+                body_start = match.end() - 1
+                depth = 0
+                body_end = len(text)
+                for position in range(body_start, len(text)):
+                    if text[position] == "{":
+                        depth += 1
+                    elif text[position] == "}":
+                        depth -= 1
+                        if depth == 0:
+                            body_end = position
+                            break
+                literal = RETURN_ONE.search(text[body_start:body_end])
+                if literal:
+                    violations.append(
+                        (name, line_at_offset(offsets, match.start()),
+                         "prepared-forgery",
+                         "platform_prepared() returns the literal "
+                         f"{literal.group(1)}")
+                    )
+
+        for match in DEFAULT_BOOT_ARG.finditer(text):
+            violations.append(
+                (name, line_at_offset(offsets, match.start()),
+                 "boot-arg-default",
+                 "enables a stage31 boot argument by default: "
+                 f"{match.group(0)}")
+            )
+        for match in PARSE_BOOT_ARG.finditer(text):
+            literal = RETURN_ONE.search(text[match.end():match.end() + 200])
+            if literal:
+                violations.append(
+                    (name, line_at_offset(offsets, match.start()),
+                     "boot-arg-default",
+                     "a failed PE_parse_boot_argn() still answers enabled")
+                )
+    return violations
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Stage31 anti-forgery static gate"
+    )
+    parser.add_argument("--root", default=str(Path(__file__).resolve().parent),
+                        help="directory holding the production sources")
+    parser.add_argument("--list-sources", action="store_true",
+                        help="print the scanned production files and exit")
+    parser.add_argument("--quiet", action="store_true",
+                        help="only print violations")
+    args = parser.parse_args(argv)
+
+    root = Path(args.root)
+    if not root.is_dir():
+        print(f"error: {root} is not a directory", file=sys.stderr)
+        return 2
+
+    paths = sorted(p for p in root.iterdir()
+                   if p.is_file() and is_production_source(p))
+    if not paths:
+        print(f"error: no production sources under {root}", file=sys.stderr)
+        return 2
+    if args.list_sources:
+        for path in paths:
+            print(path.name)
+        return 0
+
+    sources = []
+    for path in paths:
+        try:
+            sources.append(Source(path))
+        except UnicodeDecodeError as error:
+            print(f"error: {path}: {error}", file=sys.stderr)
+            return 2
+
+    violations = find_violations(sources)
+    for name, line_number, rule, detail in violations:
+        print(f"{name}:{line_number}: {rule}: {detail}", file=sys.stderr)
+    if violations:
+        print(f"FAIL: stage31 no-forgery gate: {len(violations)} violation(s) "
+              f"in {len(sources)} production files", file=sys.stderr)
+        return 1
+    if not args.quiet:
+        print(f"PASS: stage31 no-forgery gate (5 rules, {len(sources)} "
+              "production files)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
