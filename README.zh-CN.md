@@ -30,7 +30,7 @@ framebuffer 与 IOMobileFramebuffer 呈现可用；原生 DPU/双 DSI 驱动和�
 | 0 基线 | S1/S2 | — | M0 |
 | 1 契约入核 | — | — | M1 |
 | 2 生产接线 | — | — | M1 |
-| 3 ICC 权威 | — | stage25/29/30/40 只读 | M3 |
+| 3 ICC 权威 | — | stage25/26/28/29/30/40 只读 | M3 |
 | 4 RPMh/DDR | — | stage24 | M3 |
 | 5 GMU/HFI 前置 | — | stage17/22/23 | M3 |
 | 6 stage31 | — | stage31 | M3 |
@@ -55,7 +55,7 @@ framebuffer 与 IOMobileFramebuffer 呈现可用；原生 DPU/双 DSI 驱动和�
 | 4 | RPMh/DDR | 仅离线实现 | RPMh transport/adapter、由 `YudiVmModel` 生成的真实命令计划、ADT 绑定的 XNU 后端已编入 archive。绑定本身不读写寄存器。没有真实写/commit，没有 DDR commit；`release_ready = 0`。 |
 | 5 | GMU/HFI 前置 | 仅离线 | GMU 窗口、固件加载、HFI 队列合同与证据绑定已通过 host 测试，并保持 fail-closed。CM3 release 与 HFI INIT 尚未运行。 |
 | 6 | stage31 | 已真机执行一次、fail-closed | 生产入口在 2026-12-19 的 session `3C99CBED-…` 中于 `yudi-gmu31-xnu=1` 下被调用一次，返回 `rc=-3`（`ERR_NOT_PREPARED`），原因是 `platform_prepared() != 1`、`core=gmu-node-missing`；未到 archive gate、未释放 CM3、未读 `FW_INIT`。未启用 opt-in 时返回 `ERR_DISABLED`；`stage31_release_eligible = 0`。 |
-| 7 | stage32 | 未执行 | HFI INIT + 匹配 ACK 合同只有 host 测试代码，尚未对 GMU 硬件运行。 |
+| 7 | stage32 | NOT_RUN | HFI INIT + 匹配 ACK 合同只有 host 测试代码，尚未对 GMU 硬件运行。 |
 | 8 | SMMU/CP/ZAP | 仅离线 | BO/fence/ring/`a730_cp`/adapter/bring-up/GX/ZAP 对象已编入 archive 并带符号门。真实 `a730_zap.mdt` 只做了只读布局解析（required span `0x2000`）；SCM 认证尚未运行，`s2_runtime_installed = false`。 |
 | 9 | Metal/呈现 | 仅 host ABI 基线 | `metal/` 中有 21H461 IOGPU/Metal ABI 报告、fake transport 与 arm64 头文件编译。IOGPU provider/user-client start、Metal 提交与呈现均未执行；默认仍是 GOP/CPU 呈现。 |
 | 10 | 收尾 | 待做 | 需要闭合真机证据、eligibility 决策、打包验证与发布记录。本文不声称已完成构建、刷机或设备日志读取。 |
@@ -76,8 +76,11 @@ framebuffer 与 IOMobileFramebuffer 呈现可用；原生 DPU/双 DSI 驱动和�
   蕴含 E。R 已有；时钟/电源路径的 W 也已有：stage12/14 重编程 HUB RCG 行后
   AHB tap 从 19,200,144 Hz 移到 150,000,460 Hz，且恢复已校验；`A74D8623` 记录
   `CX vote/enable/collapse rc=0`。GPU 数据路径（CM3 释放、HFI INIT/ACK、DDR
-  commit、SMMU attach）仍 NOT_RUN，E 不存在；2026-12-19 stage31 是“已执行但被
-  fail-closed 拒绝”。census 只证明一次只读寄存器快照。
+  commit、GPU 侧 S2 stream attach）仍 NOT_RUN，E 不存在；2026-12-19 stage31 是
+  “已执行但被 fail-closed 拒绝”。已记录的 SMMU attach 只有 stage21 在 bank2 上的
+  SID5 masked 路由（2026-12-11，`rc=0`、已 observe），且只属证据准备：它证明寄存器
+  写入/回读与路由状态，不证明运行期 S2 stream attach、页表 walk 或 DMA。census 只
+  证明一次只读寄存器快照。
 
 ## 仓库结构
 

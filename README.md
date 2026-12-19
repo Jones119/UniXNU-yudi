@@ -35,7 +35,7 @@ same work is not confused across documents:
 | 0 Baseline | S1/S2 | — | M0 |
 | 1 Contract objects | — | — | M1 |
 | 2 Production wiring | — | — | M1 |
-| 3 ICC authority | — | stage25/29/30/40, read-only | M3 |
+| 3 ICC authority | — | stage25/26/28/29/30/40, read-only | M3 |
 | 4 RPMh/DDR | — | stage24 | M3 |
 | 5 GMU/HFI prerequisites | — | stage17/22/23 | M3 |
 | 6 stage31 | — | stage31 | M3 |
@@ -90,8 +90,12 @@ results.
   and stage14 reruns programmed the HUB RCG row and the AHB tap moved from
   19,200,144 Hz to 150,000,460 Hz with the restore verified. `A74D8623` recorded
   `CX vote/enable/collapse rc=0`. The GPU data path (CM3 release, HFI INIT/ACK,
-  DDR commit, SMMU attach) is still NOT_RUN, and E does not exist; the 2026-12-19
-  stage31 run executed but was rejected fail-closed. The census proves only a
+  DDR commit, GPU-side S2 stream attach) is still NOT_RUN, and E does not
+  exist; the 2026-12-19 stage31 run executed but was rejected fail-closed. The
+  only SMMU attach on record is stage21's masked SID5 route on bank2
+  (2026-12-11, `rc=0`, readback observed), and it counts as evidence preparation
+  only: it proves register write/readback and route state, not a runtime
+  S2 stream attach, page-table walks or DMA. The census proves only a
   read-only register snapshot.
 
 ## Repository layout

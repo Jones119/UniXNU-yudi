@@ -24,13 +24,13 @@ Read this README and the following UniXNU documentation before changing the port
 | 来源 | 在本仓库中的使用备注 |
 | --- | --- |
 | [移植设备流程与教程](https://unixnu.com/zh/porting/) | 先理解 BootShim/UEFI、UniXNU、DarwinBoot、XNU、IPSW 用户态等层级，再按移植顺序执行。GPU 必须保留阶段门：先有资源/电源/clock 证据，再做 GMU/HFI，之后才是 ZAP/CP、fence 与 Metal/呈现。通用流程不能覆盖 yudi 的 stock FDT、固定版本 `yudi-t-oss` 源码和真机日志。 |
-| [构建与启动](https://unixnu.com/zh/building) | 用于查询 `status`、`fetch/tree`、kernel/package/firmware/payload/bootimg 的输入和输出布局。本机 Linux/yudi 优先沿用已记录的 `scripts/dev/build-all.sh` 与 `UNIXNU_OUT`；必须核对打包后 `unixnu.toml` 的实际参数及 `payload.json`/哈希，不能照抄其他设备命令行。不要盲目执行 `clean`、`fetch --update`、`defconfig` 或覆盖活动输出配置：树中存在未提交的 GPU/PSCI 工作及候选专用 archive 链接。`UNIXNU_UNIQUE_CHIP_ID`、trust cache 和 Data seed 仍是必需的本地输入。 |
+| [构建与启动](https://unixnu.com/zh/building) | 用于查询 `status`、`fetch/tree`、kernel/package/firmware/payload/bootimg 的输入和输出布局。本机 Linux/yudi 优先沿用已记录的 `scripts/dev/build-all.sh` 与 `UNIXNU_OUT`；必须核对打包后 `unixnu.toml` 的实际参数及 `payload.json`/哈希，不能照抄其他设备命令行。不要盲目执行 `clean`、`fetch --update`、`defconfig` 或覆盖活动输出配置：树中存在未提交的 GPU/PSCI 工作及候选专用 archive 链接。`UNIXNU_UNIQUE_CHIP_ID` 有 `scripts/dev/build-all.sh` 的板级默认值，可用同名环境变量覆盖；固件缓存、UniXNU 检出与 trust cache 才是必需本地输入。 |
 | [设备仓库列表](https://unixnu.com/zh/devices/) | 用于查找官方及社区移植仓库，尤其是其他 SM8475/A730 设备的实现作对照。其他设备的 DTS、clock/reset、regulator vote、固件或 A740 序列，在与 yudi 运行时 FDT、stock 模块和直接证据匹配前只能作为假设；必须记录来源仓库、commit 和许可证，不得整仓照搬。 |
 | [移植技术参考](https://unixnu.com/zh/reference/) | 用于确定改动归属和验证方法：板级策略在 `board.toml`/`feeds.toml`/`configs/`，硬件资源在 SoC DTSI 与板级 DTS，可复用驱动在对应组件仓库，内核改动在所选 profile/patch series，启动参数在 payload 配置，设备证据在 `porting.toml`。需要解析路径时从主仓库运行 `./unixnu status --json`，随后执行受影响领域的聚焦测试；记录真实命令、版本、输出和未闭合所有权，不得臆造文件或 API。 |
 
 如果通用文档与 yudi 固定源码、已提取的 stock FDT 或新的可复现硬件结果冲突，应把差异和所选证据等级记录到 `porting.toml` 与 GPU 方案中，不得用其他设备的示例静默替换本板事实。
 
-### GPU 硬件与参考仓库结论（滚动更新）
+### GPU 硬件与参考仓库结论（截至 2026-12-19）
 
 - `./unixnu status --json -D .` 显示当前没有已启用的 GPU clock/regulator 组件，不要假定 XNU 已有 `clk`/`reset`/`regulator` 框架。`UniXNU-sm8550-common` 的 `Sm8550Gcc.c`/`ShengGmu.c` 是 SM8550 专用流程，没有可直接复用的 yudi GPUCC RCG/provider。
 - `nagatoquin33/UniXNU-diting`（commit `22875f51…`）只作硬件层参考：`DitingAdrenoClocks.c/.h` 为 BSD-2-Clause-Patent，但目标是 iPadOS 18.7.10/22H374，不能把其 Metal/用户态 ABI、ARC/TCS 投票、`0x9534` 或 GX/GMU/SMMU/CP 顺序直接套到 yudi 17.7.11/21H461。
@@ -150,9 +150,11 @@ Never commit raw kmsg or dumps: the conclusion belongs in `docs/` or in the
 
 ## porting.toml ownership
 
-Every area change records the area `id` and the owner. Changing an area's
-`status`, `completion` or evidence level requires the same commit to update the
-matching `evidence` entry. This repository has no automatic ownership check, so
+Every area change keeps the area `id` and its matching `evidence` entry
+consistent. Changing an area's `status`, `completion` or evidence level requires
+the same commit to update the matching `evidence` entry. `porting.toml` has no
+`owner` field: ownership is agreed in the review verdict and the commit message,
+not through a schema field. This repository has no automatic ownership check, so
 the reviewer confirms ownership by hand.
 
 ## Local builds and boot diagnosis
