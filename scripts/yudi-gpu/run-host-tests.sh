@@ -106,6 +106,17 @@ YUDI_GPU_BUILD="$OUT" CC="${CC:-clang}" bash "$HERE/run-stage40-census-tests.sh"
 python3 "$ROOT/scripts/test-yudi-rsc-runtime-build.py"
 python3 "$ROOT/scripts/test-yudi-gpu-power-probe.py"
 python3 "$ROOT/scripts/test-yudi-gpu-power.py"
+# S0 UniXNU-side ADT whitelist gate: the checked devicetree.py belongs to a
+# UniXNU checkout, so 77 (NOT_RUN) is a loud SKIP here, not a pass.  Point
+# UNIXNU at a checkout to actually gate the four STRINGS names and the
+# AAPL,phandle append/dedupe branch.
+python3 "$ROOT/scripts/test-devicetree-adt-strings.py" \
+  --devicetree "$UNIXNU/scripts/unixnu/devicetree.py" || {
+  rc=$?
+  if [ "$rc" -ne 77 ]; then exit "$rc"; fi
+  printf 'SKIP: UniXNU ADT whitelist gate (%s is not present)\n' \
+    "$UNIXNU/scripts/unixnu/devicetree.py"
+}
 clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
   -fno-omit-frame-pointer -I "$HERE" \
   "$HERE/test_yudi_session_id.c" "$HERE/yudi_session_id.c" \

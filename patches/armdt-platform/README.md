@@ -10,13 +10,19 @@
 | `0003-devicetree-adt-strings.patch` | UniXNU `scripts/unixnu/devicetree.py` | `STRINGS` 白名单加入 `unixnu,adt-name`、`firmware-name`、`unixnu,clock-names`、`unixnu,power-domain-names` |
 
 应用方式（在 UniXNU 检出内，`-p1`）。`0002` 与 `0003` 都改同一个文件，按
-**0002 → 0003** 的顺序应用，逐个先 `--check`：
+**0002 → 0003** 的顺序应用，逐个先 `--check`。`0002` 只对尚未应用它的检出执行；
+已应用的检出直接跳到 `0003`（否则 `--check` 会因上下文已被改写而失败）：
 
 ```sh
-git -C <UniXNU> apply --check /path/to/UniXNU-yudi/patches/armdt-platform/0002-devicetree-aapl-phandle.patch
-git -C <UniXNU> apply         /path/to/UniXNU-yudi/patches/armdt-platform/0002-devicetree-aapl-phandle.patch
-git -C <UniXNU> apply --check /path/to/UniXNU-yudi/patches/armdt-platform/0003-devicetree-adt-strings.patch
-git -C <UniXNU> apply         /path/to/UniXNU-yudi/patches/armdt-platform/0003-devicetree-adt-strings.patch
+U=<UniXNU>; P=/path/to/UniXNU-yudi/patches/armdt-platform
+if git -C "$U" apply --check --reverse "$P/0002-devicetree-aapl-phandle.patch" 2>/dev/null; then
+  echo "0002 已应用，跳过"
+else
+  git -C "$U" apply --check "$P/0002-devicetree-aapl-phandle.patch" &&
+    git -C "$U" apply       "$P/0002-devicetree-aapl-phandle.patch"
+fi
+git -C "$U" apply --check "$P/0003-devicetree-adt-strings.patch" &&
+  git -C "$U" apply       "$P/0003-devicetree-adt-strings.patch"
 ```
 
 在本仓库内执行 `git apply` 会因路径不存在而失败，这是预期结果；本仓库只保管补丁
@@ -31,8 +37,9 @@ python3 -m py_compile <UniXNU>/scripts/unixnu/devicetree.py
 ```
 
 `test-devicetree-adt-strings.py` 在未给 `--devicetree` 或该文件不存在时返回
-`77`（NOT_RUN，目标属于 UniXNU 检出），缺任一名字或缺 `AAPL,phandle` 别名分支时
-返回 `1`。
+`77`（NOT_RUN，目标属于 UniXNU 检出）；缺任一名字，或 `phandle`/`linux,phandle` 来源
+比较、`AAPL,phandle` 的 `append(...)`、其 `any(...)` 去重守卫缺任一项时返回 `1`。
+`scripts/yudi-gpu/run-host-tests.sh` 已接入该用例，`77` 在那里记为 SKIP。
 
 ## `0002` 解决什么问题
 

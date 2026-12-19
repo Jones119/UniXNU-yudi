@@ -38,10 +38,43 @@ def module_strings(tree: ast.Module):
     return None
 
 
-def phandle_alias(tree: ast.Module) -> bool:
-    """Whether an AAPL,phandle alias is emitted for the FDT phandle spellings."""
-    emits_alias = any(isinstance(node, ast.Constant) and node.value == PHANDLE_ALIAS
-                      for node in ast.walk(tree))
+def appends_alias(tree: ast.Module) -> bool:
+    """Whether a property tuple carrying AAPL,phandle is actually appended."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        function = node.func
+        if not (isinstance(function, ast.Attribute) and function.attr == 'append'):
+            continue
+        for argument in node.args:
+            if isinstance(argument, (ast.Tuple, ast.List)) and any(
+                    isinstance(element, ast.Constant) and element.value == PHANDLE_ALIAS
+                    for element in argument.elts):
+                return True
+    return False
+
+
+def alias_dedupe(tree: ast.Module) -> bool:
+    """Whether the alias append is guarded by an `any(...)` check on the name."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if not (isinstance(node.func, ast.Name) and node.func.id == 'any'):
+            continue
+        for argument in node.args:
+            for inner in ast.walk(argument):
+                if not isinstance(inner, ast.Compare):
+                    continue
+                compared = any(isinstance(operator, ast.Eq) for operator in inner.ops) and any(
+                    isinstance(value, ast.Constant) and value.value == PHANDLE_ALIAS
+                    for value in inner.comparators)
+                if compared:
+                    return True
+    return False
+
+
+def alias_source_test(tree: ast.Module) -> bool:
+    """Whether both FDT phandle spellings are tested as the alias source."""
     tested = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.Compare):
@@ -50,7 +83,7 @@ def phandle_alias(tree: ast.Module) -> bool:
             if isinstance(operand, (ast.Tuple, ast.Set, ast.List)):
                 tested |= {element.value for element in operand.elts
                            if isinstance(element, ast.Constant) and isinstance(element.value, str)}
-    return emits_alias and PHANDLE_SPELLINGS <= tested
+    return PHANDLE_SPELLINGS <= tested
 
 
 def check(path: Path) -> int:
@@ -64,13 +97,17 @@ def check(path: Path) -> int:
         print(f'devicetree-adt-strings: FAIL {path}: no module-level STRINGS set literal')
         return 1
     problems = [f'STRINGS missing {name}' for name in REQUIRED_STRINGS if name not in strings]
-    if not phandle_alias(tree):
-        problems.append('no AAPL,phandle alias for the phandle/linux,phandle branch')
+    if not alias_source_test(tree):
+        problems.append('no phandle/linux,phandle membership test for the alias')
+    if not appends_alias(tree):
+        problems.append('AAPL,phandle is never appended as a property tuple')
+    if not alias_dedupe(tree):
+        problems.append('AAPL,phandle append has no any(...) dedupe guard')
     if problems:
         print(f'devicetree-adt-strings: FAIL {path}: ' + '; '.join(problems))
         return 1
     print(f'devicetree-adt-strings: PASS {path}: strings={len(strings)} '
-          f'required={len(REQUIRED_STRINGS)} aapl_phandle=1')
+          f'required={len(REQUIRED_STRINGS)} aapl_phandle=append+dedupe')
     return 0
 
 

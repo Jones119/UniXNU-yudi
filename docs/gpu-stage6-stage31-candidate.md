@@ -277,14 +277,19 @@ ADT 的 `gpu`/`gmu` 等节点里没有它们，stage5 glue 的 `collect_nodes()`
 补丁已提供：`patches/armdt-platform/0003-devicetree-adt-strings.patch`，只把上述 4 个名字
 加入 UniXNU `scripts/unixnu/devicetree.py` 的 `STRINGS` 集合（均为合法 NUL 分隔字符串，
 沿用已有的 `entry.strings()` 校验路径）。它**不应用到本仓库**，只在 UniXNU 检出里按
-`0002` → `0003` 的顺序应用：
+`0002` → `0003` 的顺序应用。`0002` 只对未应用它的检出来说需要 check/apply，已应用的检出
+跳过，否则 `--check` 会因上下文已被改写而失败：
 
 ```sh
 U=<UniXNU 检出>; P=<UniXNU-yudi>/patches/armdt-platform
-git -C "$U" apply --check "$P/0002-devicetree-aapl-phandle.patch"
-git -C "$U" apply         "$P/0002-devicetree-aapl-phandle.patch"
-git -C "$U" apply --check "$P/0003-devicetree-adt-strings.patch"
-git -C "$U" apply         "$P/0003-devicetree-adt-strings.patch"
+if git -C "$U" apply --check --reverse "$P/0002-devicetree-aapl-phandle.patch" 2>/dev/null; then
+  echo "0002 已在 $U 中，跳过"
+else
+  git -C "$U" apply --check "$P/0002-devicetree-aapl-phandle.patch" &&
+    git -C "$U" apply       "$P/0002-devicetree-aapl-phandle.patch"
+fi
+git -C "$U" apply --check "$P/0003-devicetree-adt-strings.patch" &&
+  git -C "$U" apply       "$P/0003-devicetree-adt-strings.patch"
 
 python3 <UniXNU-yudi>/scripts/test-devicetree-adt-strings.py \
   --devicetree "$U/scripts/unixnu/devicetree.py"     # 期望 rc=0
@@ -292,17 +297,22 @@ python3 -m py_compile "$U/scripts/unixnu/devicetree.py"
 ```
 
 `scripts/test-devicetree-adt-strings.py` 只做 AST 检查：`STRINGS` 必须含上述 4 个名字，
-并且存在 `phandle`/`linux,phandle` → `AAPL,phandle` 别名分支；未给 `--devicetree` 或
-目标文件不存在时返回 `77`（NOT_RUN，目标属于 UniXNU 检出）。
+`phandle`/`linux,phandle` 必须被作为别名来源比较，`AAPL,phandle` 必须真的被
+`append((...))` 成属性元组，并且该 append 前有 `any(... name == 'AAPL,phandle' ...)`
+去重守卫；未给 `--devicetree` 或目标文件不存在时返回 `77`（NOT_RUN，目标属于 UniXNU
+检出）。`scripts/yudi-gpu/run-host-tests.sh` 已接入该用例，`77` 在那里记为 SKIP 而不是
+通过。
 
 本轮离线结果（2026-12-19，本仓库 host，无 UniXNU 检出）：
 
 | 输入 | rc | 说明 |
 | --- | --- | --- |
-| 补丁基线（附件 `devicetree.py`，已含 `AAPL,phandle` 修复） | 1 | 缺 4 个名字，符合预期 |
+| 补丁基线 `devicetree.py`（`0002` 已应用，git blob `25fabc37c6fb3a2c7242cebdea31b39ec93df1c6`，文件 sha256 `95967c03f58d2263c1f1ce869de2f79ae83fac78fc5613657f79d185a7416a48`） | 1 | 缺 4 个名字，符合预期 |
 | `0002`→`0003` 应用后的副本 | 0 | `git apply --check`/`apply` + `py_compile` 均通过 |
-| 去掉别名分支的副本 | 1 | 只锁名字不够，别名也在门内 |
-| 只缺 `unixnu,power-domain-names` 的副本 | 1 | 逐名检查 |
+| 变异：保留来源比较与去重，删掉 `AAPL,phandle` 的 append | 1 | 只查字符串存在抓不到，必须证明真的 append |
+| 变异：保留 append，删掉 `any(...)` 去重守卫 | 1 | 去重要求在门内 |
+| 变异：保留 append，删掉 `phandle`/`linux,phandle` 来源比较 | 1 | 别名来源必须在门内 |
+| 变异：只缺 `unixnu,power-domain-names` | 1 | 逐名检查 |
 | 无 `--devicetree` / 路径不存在 | 77 | NOT_RUN |
 
 边界：`0003` 目前只到“补丁原文 + 离线应用/`py_compile`/AST 用例”。它没有被应用到任何
