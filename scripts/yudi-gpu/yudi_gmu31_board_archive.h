@@ -24,6 +24,7 @@
 #include <stdint.h>
 
 #include "yudi_gmu31_gate.h"
+#include "yudi_gmu31_hfi_prep.h"
 #include "yudi_hfi_contract.h"
 
 #ifdef __cplusplus
@@ -31,7 +32,9 @@ extern "C" {
 #endif
 
 #define YUDI_GMU31_ARCHIVE_BACKEND_VERSION 1u
-#define YUDI_GMU31_ARCHIVE_INPUT_VERSION 1u
+/* v2 added firmware_len/firmware to the stage32 input; the entry rejects any
+ * other version with ERR_BACKEND and also checks struct_size exactly. */
+#define YUDI_GMU31_ARCHIVE_INPUT_VERSION 2u
 #define YUDI_GMU31_ARCHIVE_SESSION_BYTES 16u
 
 /* Fixed ABI return codes for the weak entry symbols. Only OK is success; the
@@ -68,12 +71,17 @@ enum {
     YUDI_GMU31_ARCHIVE_ERR_GATE_BLOCKED = -26,
     YUDI_GMU31_ARCHIVE_ERR_GATE_UNKNOWN = -27,
     /* HFI contract stage32 initialization/request/ACK failure. */
-    YUDI_GMU31_ARCHIVE_ERR_STAGE32_HFI = -28
+    YUDI_GMU31_ARCHIVE_ERR_STAGE32_HFI = -28,
+    /* yudi_gmu31_hfi_prep() rejected the firmware name, table IOVA/extent,
+     * table layout or a non-empty queue. Checked before any HFI INIT record. */
+    YUDI_GMU31_ARCHIVE_ERR_STAGE32_PREP = -29
 };
 
 /* Stage32 inputs are observed by the platform backend. They carry no write
- * capability; the adapter only hands already-read values to the HFI contract
- * for validation. ack[] holds the outer ACK and echoed request/result words. */
+ * capability; the adapter only hands already-read values to
+ * yudi_gmu31_hfi_prep() and the HFI contract for validation. ack[] holds the
+ * outer ACK and echoed request/result words. firmware_len/firmware are the
+ * exact observed "gmu_gen70000.bin" name; the adapter never substitutes one. */
 typedef struct {
     uint32_t struct_version;
     uint32_t struct_size;
@@ -86,6 +94,8 @@ typedef struct {
     uint32_t request_header;
     uint32_t ack[YUDI_HFI_CONTRACT_MAX_ACK_DWORDS];
     unsigned ack_dwords;
+    uint32_t firmware_len;
+    char firmware[YUDI_GMU31_HFI_PREP_MAX_FIRMWARE];
 } YudiGmu31ArchiveStage32Input;
 
 /* Board-provided platform backend. Every callback is mandatory. Per boot the
@@ -116,7 +126,14 @@ typedef struct {
  * definition per final link; the XNU side declares them weak_import.
  * Return: 0 only on complete success, otherwise one fixed negative code from
  * the enum above. Both entries are one-shot per boot; any failure retains the
- * session and forbids retry. */
+ * session and forbids retry.
+ *
+ * stage32 is reachable only after stage31 returned OK in the same boot. It
+ * then requires the platform to be prepared, the same nonzero session and the
+ * exact stage31 digest, a passing yudi_gmu31_hfi_prep() input (firmware name,
+ * table IOVA/extent, contract layout, empty rings), one HFI INIT record and
+ * one matching ACK. It never enters SMMU/CP/ZAP and never changes an
+ * eligibility or release_ready() value. */
 #if defined(__GNUC__) || defined(__clang__)
 #define YUDI_GMU31_ARCHIVE_ABI __attribute__((visibility("default")))
 #else
@@ -147,6 +164,13 @@ int yudi_gmu31_archive_test_register(
     const YudiGmu31ArchiveGateOps *gate_ops);
 /* Clears host registration and one-shot state. */
 void yudi_gmu31_archive_test_reset(void);
+/* Reports how many times the stage32 entry reached the HFI contract: init
+ * counts the stage32 contract-state initialization that gates every subsequent
+ * call, request/ack count actual request/ack calls. A stage32 rejected before
+ * the contract must leave all three at zero. */
+int yudi_gmu31_archive_test_hfi_calls(unsigned *init_calls,
+                                      unsigned *request_calls,
+                                      unsigned *ack_calls);
 #endif
 
 #ifdef __cplusplus

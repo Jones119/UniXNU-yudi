@@ -126,6 +126,8 @@ PROD_CORE=("$HERE/yudi_stage40_board_archive.c"
            "$HERE/yudi_icc_release_source.c"
            "$HERE/yudi_icc_lease.c"
            "$HERE/yudi_hfi_contract.c"
+           "$HERE/yudi_gmu31_hfi_prep.c"
+           "$HERE/yudi_gmu_platform.c"
            "$HERE/yudi_hfi.c")
 "${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror "${SAN_FLAGS[@]}" \
   -DYUDI_IRS_TRUSTED_PLATFORM -I "$HERE" -I "$ROOT/scripts" \

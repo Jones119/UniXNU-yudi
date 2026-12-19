@@ -29,6 +29,8 @@ SOURCES = [
     "yudi_icc_release_source.c",
     "yudi_icc_lease.c",
     "yudi_hfi_contract.c",
+    "yudi_gmu31_hfi_prep.c",
+    "yudi_gmu_platform.c",
     "yudi_hfi.c",
 ]
 
@@ -230,6 +232,25 @@ MUTATIONS = [
         "    if (rc != YUDI_GMU31_GATE_OK) return archive_map_gate_error(rc);\n",
         "    rc = ops->start_checked(&ticket, request, &result);\n"
         "    (void)rc;\n",
+    ),
+    (
+        "N05",
+        "skip stage32 queue/firmware preparation gate",
+        "    if (yudi_gmu31_hfi_prep(&prep, &prep_status) != YUDI_GMU31_HFI_PREP_OK ||\n"
+        "        prep_status.prepared != 1u)\n"
+        "        return YUDI_GMU31_ARCHIVE_ERR_STAGE32_PREP;\n",
+        "    (void)prep;\n"
+        "    (void)prep_status;\n",
+    ),
+    (
+        "N06",
+        "map stage32 preparation failure to the HFI code",
+        "    if (yudi_gmu31_hfi_prep(&prep, &prep_status) != YUDI_GMU31_HFI_PREP_OK ||\n"
+        "        prep_status.prepared != 1u)\n"
+        "        return YUDI_GMU31_ARCHIVE_ERR_STAGE32_PREP;\n",
+        "    if (yudi_gmu31_hfi_prep(&prep, &prep_status) != YUDI_GMU31_HFI_PREP_OK ||\n"
+        "        prep_status.prepared != 1u)\n"
+        "        return YUDI_GMU31_ARCHIVE_ERR_STAGE32_HFI;\n",
     ),
 ]
 

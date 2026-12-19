@@ -186,6 +186,8 @@ SOURCES=("$HERE/test_yudi_gmu31_board_archive.c"
          "$HERE/yudi_icc_release_source.c"
          "$HERE/yudi_icc_lease.c"
          "$HERE/yudi_hfi_contract.c"
+         "$HERE/yudi_gmu31_hfi_prep.c"
+         "$HERE/yudi_gmu_platform.c"
          "$HERE/yudi_hfi.c")
 
 "${CC_ARR[@]}" "${COMMON[@]}" "${SOURCES[@]}" \
@@ -206,6 +208,8 @@ PROD_SOURCES=("$HERE/test_yudi_gmu31_board_archive_production.c"
               "$HERE/yudi_icc_release_source.c"
               "$HERE/yudi_icc_lease.c"
               "$HERE/yudi_hfi_contract.c"
+              "$HERE/yudi_gmu31_hfi_prep.c"
+              "$HERE/yudi_gmu_platform.c"
               "$HERE/yudi_hfi.c")
 "${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror \
   "${SAN_FLAGS[@]}" -DYUDI_IRS_TRUSTED_PLATFORM \
@@ -225,6 +229,8 @@ PROVIDER_SOURCES=("$HERE/test_yudi_gmu31_platform_backend.c"
                   "$HERE/yudi_icc_release_source.c"
                   "$HERE/yudi_icc_lease.c"
                   "$HERE/yudi_hfi_contract.c"
+                  "$HERE/yudi_gmu31_hfi_prep.c"
+                  "$HERE/yudi_gmu_platform.c"
                   "$HERE/yudi_hfi.c")
 "${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror \
   "${SAN_FLAGS[@]}" -DYUDI_IRS_TRUSTED_PLATFORM \
@@ -753,7 +759,8 @@ fi
   "$HERE/yudi_gmu31_gate.c" "$HERE/yudi_gmu31_xnu.c" \
   "$HERE/yudi_gmu_evidence_source.c" "$HERE/yudi_gmu_log31.c" \
   "$HERE/yudi_icc_release_source.c" "$HERE/yudi_icc_lease.c" \
-  "$HERE/yudi_hfi_contract.c" "$HERE/yudi_hfi.c" \
+  "$HERE/yudi_hfi_contract.c" "$HERE/yudi_gmu31_hfi_prep.c" \
+  "$HERE/yudi_gmu_platform.c" "$HERE/yudi_hfi.c" \
   -I "$HERE" -I "$ROOT/scripts" \
   -o "$OUT/weak-probe-present"
 "$OUT/weak-probe-present"
