@@ -200,6 +200,10 @@ static void fake_init(Fake *fake)
     fake->input.ack[2] = 0u;
     fake->input.ack[3] = 0u;
     fake->input.ack_dwords = 3u;
+    memcpy(fake->input.firmware, YUDI_GMU31_HFI_PREP_FIRMWARE,
+           sizeof(YUDI_GMU31_HFI_PREP_FIRMWARE));
+    fake->input.firmware_len =
+        (uint32_t)(sizeof(YUDI_GMU31_HFI_PREP_FIRMWARE) - 1u);
 
     fake->backend.struct_version = YUDI_GMU31_ARCHIVE_BACKEND_VERSION;
     fake->backend.struct_size = (uint32_t)sizeof(fake->backend);
@@ -499,8 +503,61 @@ static void test_stage32_hfi_failure_retained(void)
     stage31_ok(&fake);
     fake.input.extent_bytes = YUDI_HFI_MEM_BYTES - 1u;
     CHECK(yudi_gmu31_xnu_stage32() ==
-          YUDI_GMU31_ARCHIVE_ERR_STAGE32_HFI);
+          YUDI_GMU31_ARCHIVE_ERR_STAGE32_PREP);
     CHECK(yudi_gmu31_xnu_stage32() == YUDI_GMU31_ARCHIVE_ERR_RETAINED);
+}
+
+/* Every queue/firmware preparation failure is one fixed code, is retained for
+ * the boot and never reaches the HFI INIT record. */
+static void test_stage32_prep_rejects_and_retained(void)
+{
+    Fake fake;
+
+    /* Firmware name is not the recorded gen7 name. */
+    stage31_ok(&fake);
+    memcpy(fake.input.firmware, "c500_gmu.bin", 12u);
+    fake.input.firmware[12] = '\0';
+    fake.input.firmware_len = 12u;
+    CHECK(yudi_gmu31_xnu_stage32() ==
+          YUDI_GMU31_ARCHIVE_ERR_STAGE32_PREP);
+    CHECK(fake.inputs_calls == 1u);
+    CHECK(yudi_gmu31_xnu_stage32() == YUDI_GMU31_ARCHIVE_ERR_RETAINED);
+    CHECK(fake.inputs_calls == 1u);
+
+    /* Empty firmware name is not a wildcard. */
+    stage31_ok(&fake);
+    fake.input.firmware_len = 0u;
+    fake.input.firmware[0] = '\0';
+    CHECK(yudi_gmu31_xnu_stage32() ==
+          YUDI_GMU31_ARCHIVE_ERR_STAGE32_PREP);
+    CHECK(yudi_gmu31_xnu_stage32() == YUDI_GMU31_ARCHIVE_ERR_RETAINED);
+
+    /* A queue that already advanced is a live ring, not an empty one. */
+    stage31_ok(&fake);
+    fake.input.table.qhdr[1].write_index = 4u;
+    CHECK(yudi_gmu31_xnu_stage32() ==
+          YUDI_GMU31_ARCHIVE_ERR_STAGE32_PREP);
+    CHECK(yudi_gmu31_xnu_stage32() == YUDI_GMU31_ARCHIVE_ERR_RETAINED);
+
+    /* Table IOVA no longer matches the snapshot table. */
+    stage31_ok(&fake);
+    fake.input.table_iova = TABLE_IOVA + 0x100u;
+    CHECK(yudi_gmu31_xnu_stage32() ==
+          YUDI_GMU31_ARCHIVE_ERR_STAGE32_PREP);
+    CHECK(yudi_gmu31_xnu_stage32() == YUDI_GMU31_ARCHIVE_ERR_RETAINED);
+
+    /* Broken table layout. */
+    stage31_ok(&fake);
+    fake.input.table.num_q = 2u;
+    CHECK(yudi_gmu31_xnu_stage32() ==
+          YUDI_GMU31_ARCHIVE_ERR_STAGE32_PREP);
+    CHECK(yudi_gmu31_xnu_stage32() == YUDI_GMU31_ARCHIVE_ERR_RETAINED);
+
+    /* The same tree succeeds once the preparation input is valid, so the
+     * rejection above is the prep gate and not a generic stage32 failure. */
+    stage31_ok(&fake);
+    CHECK(yudi_gmu31_xnu_stage32() == YUDI_GMU31_ARCHIVE_OK);
+    CHECK(fake.inputs_calls == 1u);
 }
 
 static void test_backend_missing_or_malformed(void)
@@ -692,6 +749,8 @@ int main(void)
                        test_success_host_fake_and_repeat);
     failed += run_test("stage32-hfi-failure-retained",
                        test_stage32_hfi_failure_retained);
+    failed += run_test("stage32-prep-rejects-retained",
+                       test_stage32_prep_rejects_and_retained);
     failed += run_test("backend-missing-malformed",
                        test_backend_missing_or_malformed);
     failed += run_test("reentry-one-shot-counts",

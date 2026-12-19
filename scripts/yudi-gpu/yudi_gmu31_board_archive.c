@@ -255,6 +255,8 @@ YUDI_GMU31_ARCHIVE_ABI int yudi_gmu31_xnu_stage32(void)
 {
     const YudiGmu31ArchiveBackend *backend = NULL;
     YudiGmu31ArchiveStage32Input input;
+    YudiGmu31HfiPrepInput prep;
+    YudiGmu31HfiPrepStatus prep_status;
     YudiHfiContract hfi;
     YudiHfiGen7Ack ack;
     int rc;
@@ -296,6 +298,25 @@ YUDI_GMU31_ARCHIVE_ABI int yudi_gmu31_xnu_stage32(void)
     if (!input.stage31_digest ||
         input.stage31_digest != g_archive_state.stage31_digest)
         return YUDI_GMU31_ARCHIVE_ERR_DIGEST;
+
+    /* Queue/firmware preparation gate: the platform-observed firmware name,
+     * table IOVA/extent, contract layout and empty rings must all pass before
+     * an HFI INIT record is even modelled. Nothing is written here; the check
+     * runs on the caller's snapshot only. */
+    archive_zero(&prep, sizeof(prep));
+    prep.struct_version = YUDI_GMU31_HFI_PREP_VERSION;
+    prep.struct_size = (uint32_t)sizeof(prep);
+    prep.stage = YUDI_HFI_CONTRACT_STAGE32;
+    prep.table_iova = input.table_iova;
+    prep.extent_bytes = input.extent_bytes;
+    prep.firmware_len = input.firmware_len;
+    if (input.firmware_len < YUDI_GMU31_HFI_PREP_MAX_FIRMWARE)
+        archive_copy(prep.firmware, input.firmware, input.firmware_len + 1u);
+    prep.table = &input.table;
+    archive_zero(&prep_status, sizeof(prep_status));
+    if (yudi_gmu31_hfi_prep(&prep, &prep_status) != YUDI_GMU31_HFI_PREP_OK ||
+        prep_status.prepared != 1u)
+        return YUDI_GMU31_ARCHIVE_ERR_STAGE32_PREP;
 
     rc = yudi_hfi_contract_init(&hfi, YUDI_HFI_CONTRACT_STAGE32);
     if (rc == YUDI_HFI_CONTRACT_OK)

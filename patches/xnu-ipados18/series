@@ -23,5 +23,19 @@
 #                  load_init_program(p) anchor, keeps stage32 unwired and does
 #                  not touch or require yudi_aks_run or the patch context.
 # Never apply both to one tree; see docs/gpu-stage6-stage31-candidate.md.
+#
+# Stage32 candidate path (stage 7). Same rule: one path per tree.
+#   clean tree  -> git apply yudi-gmu31-stage31-32-wiring.patch (both entries)
+#   dirty tree  -> stage31 block first:
+#                    python3 scripts/yudi-gpu/apply-stage31-wiring.py \
+#                        --file <bsd_init.c>
+#                  then the stage32 block on top of it:
+#                    python3 scripts/yudi-gpu/apply-stage32-wiring.py \
+#                        --file <bsd_init.c>
+#                  The stage32 script requires the stage31 block, refuses a
+#                  tree that already carries stage32 wiring and inserts only
+#                  the stage32 block before the same anchor. Revert newest
+#                  first (stage32, stage31) and see
+#                  docs/gpu-stage7-stage32-candidate.md.
 yudi-gmu31-stage31-32-wiring.patch
 yudi-stage40-census-wiring.patch
