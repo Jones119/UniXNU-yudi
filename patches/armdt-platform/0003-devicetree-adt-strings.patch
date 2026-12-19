@@ -1,0 +1,14 @@
+diff --git a/scripts/unixnu/devicetree.py b/scripts/unixnu/devicetree.py
+index 25fabc37..57a29bb1 100644
+--- a/scripts/unixnu/devicetree.py
++++ b/scripts/unixnu/devicetree.py
+@@ -202,7 +202,8 @@ def arm_io_window(hardware):
+     return base, top - base
+ 
+ 
+-STRINGS = {'compatible', 'device_type', 'reg-names', 'interrupt-names', 'clock-names', 'method'}
++STRINGS = {'compatible', 'device_type', 'reg-names', 'interrupt-names', 'clock-names', 'method',
++           'unixnu,adt-name', 'firmware-name', 'unixnu,clock-names', 'unixnu,power-domain-names'}
+ U32 = {'phandle', 'linux,phandle', '#interrupt-cells', '#iommu-cells', '#clock-cells', 'clock-frequency', 'timebase-frequency', 'transport-encoding', 'transport-speed',
+        'qcom,drv-id', 'qcom,tcs-offset'}
+ U32_ARRAYS = {'qcom,tcs-config'}

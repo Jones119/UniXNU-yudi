@@ -5,17 +5,34 @@
 
 | 文件 | 目标仓库与路径 | 作用 |
 | --- | --- | --- |
-| `0001-yudi-psci-halt-restart.patch` | UniXNU | `ArmDTPlatform.cpp` 增加 `haltRestart()`，重启/关机走 `/psci` 声明的 hvc/smc 通道 |
-| `0002-devicetree-aapl-phandle.patch` | UniXNU | `scripts/unixnu/devicetree.py` 为 FDT 的 `phandle` / `linux,phandle` 追加同值 `AAPL,phandle` 别名 |
+| `0001-yudi-psci-halt-restart.patch` | UniXNU `ArmDTPlatform.cpp` | 增加 `haltRestart()`，重启/关机走 `/psci` 声明的 hvc/smc 通道 |
+| `0002-devicetree-aapl-phandle.patch` | UniXNU `scripts/unixnu/devicetree.py` | 为 FDT 的 `phandle` / `linux,phandle` 追加同值 `AAPL,phandle` 别名 |
+| `0003-devicetree-adt-strings.patch` | UniXNU `scripts/unixnu/devicetree.py` | `STRINGS` 白名单加入 `unixnu,adt-name`、`firmware-name`、`unixnu,clock-names`、`unixnu,power-domain-names` |
 
-应用方式（在 UniXNU 检出内，`-p1`）：
+应用方式（在 UniXNU 检出内，`-p1`）。`0002` 与 `0003` 都改同一个文件，按
+**0002 → 0003** 的顺序应用，逐个先 `--check`：
 
 ```sh
-git -C <UniXNU> apply /path/to/UniXNU-yudi/patches/armdt-platform/0002-devicetree-aapl-phandle.patch
+git -C <UniXNU> apply --check /path/to/UniXNU-yudi/patches/armdt-platform/0002-devicetree-aapl-phandle.patch
+git -C <UniXNU> apply         /path/to/UniXNU-yudi/patches/armdt-platform/0002-devicetree-aapl-phandle.patch
+git -C <UniXNU> apply --check /path/to/UniXNU-yudi/patches/armdt-platform/0003-devicetree-adt-strings.patch
+git -C <UniXNU> apply         /path/to/UniXNU-yudi/patches/armdt-platform/0003-devicetree-adt-strings.patch
 ```
 
 在本仓库内执行 `git apply` 会因路径不存在而失败，这是预期结果；本仓库只保管补丁
 原文与说明，不复制 UniXNU 代码。
+
+应用后的离线校验（不构建、不接触真机）：
+
+```sh
+python3 <UniXNU-yudi>/scripts/test-devicetree-adt-strings.py \
+  --devicetree <UniXNU>/scripts/unixnu/devicetree.py    # 期望 rc=0
+python3 -m py_compile <UniXNU>/scripts/unixnu/devicetree.py
+```
+
+`test-devicetree-adt-strings.py` 在未给 `--devicetree` 或该文件不存在时返回
+`77`（NOT_RUN，目标属于 UniXNU 检出），缺任一名字或缺 `AAPL,phandle` 别名分支时
+返回 `1`。
 
 ## `0002` 解决什么问题
 
@@ -36,9 +53,27 @@ esr: 0x96000005  far: 0x0                    (null dereference)
 `0002` 让 ADT 生成器保留原属性并追加同值 little-endian `AAPL,phandle`，`FindPHandle()`
 因此能命中 `intc`，该 panic 消失。这不代表任何 GPU/GMU 硬件步骤成功。
 
-## 仍缺少的白名单（只记录要求，未提供补丁）
+## `0003` 解决什么问题
 
-同一 `hardware_properties()` 还按白名单选择性导出属性，`unixnu,adt-name`、
-`firmware-name`、`unixnu,clock-names`、`unixnu,power-domain-names` 目前不在其中，
-stage5 glue 因此读到空节点集合。要求与证据见
-`docs/gpu-stage6-stage31-candidate.md`。
+`hardware_properties()` 只导出 `STRINGS` 白名单里的属性，白名单缺 4 个名字时它们
+在 ADT 里被静默丢弃（不报错）：
+
+- `unixnu,adt-name`：`dts/yudi.dts` 用它标记要导出到 `/arm-io` 的硬件节点（gpu、gmu、
+  rsc-apps、cmd-db 等全部依赖它），缺失后 `/arm-io` 下没有这些子节点；
+- `firmware-name`：GPU/GMU 固件文件名；
+- `unixnu,clock-names`、`unixnu,power-domain-names`：stage5 解析 clock/power 名称用。
+
+后果是 stage5 glue 的节点收集得到空集合，v1 core 直接判 **`gmu-node-missing`**：
+2026-12-19 真机日志为 `yudi-gmu31: platform core core=gmu-node-missing missing=0x0
+ready=0x0 prepared=0` 与 `stage31 rc=-3 retained=1 stage32=unwired`，stage5 的窗口/IRQ/
+名称前置条件一个都没机会校验。因此缺这 4 个属性时 stage5 停在 `gmu-node-missing`，
+而不是走到真实窗口/IRQ 校验或 `owner-not-ready`。
+
+这 4 个属性都是合法 NUL 分隔字符串，`STRINGS` 分支已用 `entry.strings(key)` 校验
+终止符，不需要新的类型处理；`0003` 只改 `STRINGS` 集合一处（拆成两行）。
+
+边界：`0003` 目前只做到**补丁原文提供 + 离线应用/`py_compile` 校验**。它没有被应用到
+任何 UniXNU 检出、没有重建 ADT 或候选镜像、没有真机验证；补齐后的预期是 stage5 的
+失败点从 `gmu-node-missing` 前移到 `owner-not-ready`，`prepared` 仍为 0，stage31 仍
+`rc=-3`，三个 eligibility 仍为 0。要求与证据见
+`docs/gpu-stage6-stage31-candidate.md` §10.1。

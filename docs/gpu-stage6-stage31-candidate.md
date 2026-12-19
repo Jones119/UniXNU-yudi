@@ -260,21 +260,57 @@ host/离线 PASS 不等于真机；`UNKNOWN`、`NOT_RUN`、`0`、idle 是不同�
 （`pc 0xFFFFFFF007965054`、`esr 0x96000005`、`far 0x0`）。详见
 `patches/armdt-platform/README.md`。
 
-### 10.1 未完成的白名单要求（只记录，未提供补丁）
+### 10.1 白名单缺口与补丁 `0003`（已提供，未应用）
 
-`hardware_properties()` 只导出白名单属性。以下 4 个属性目前被忽略，ADT 的
-`gpu`/`gmu` 等节点里没有它们，stage5 glue 的 `collect_nodes()` 因此选不到节点：
+`hardware_properties()` 只导出 `STRINGS` 白名单属性。以下 4 个属性原先被静默忽略，
+ADT 的 `gpu`/`gmu` 等节点里没有它们，stage5 glue 的 `collect_nodes()` 因此选不到节点：
 
-- `unixnu,adt-name`（5 个节点全部依赖它）
+- `unixnu,adt-name`（`dts/yudi.dts` 里 7 个导出节点全部依赖它）
 - `firmware-name`
 - `unixnu,clock-names`
 - `unixnu,power-domain-names`
 
-要求：把上述 4 个属性加入 UniXNU `hardware_properties()` 的 `STRINGS` 白名单（均为
-合法 NUL 分隔字符串）。完成并重建候选后，预期 `yudi-gmu31: platform ...` 能解析出真实
-窗口、GPU IRQ=300、HFI=304、GMU=305 及 clock/power 名称，`prepared` 仍为 0 但原因推进
-到 stage5 的 `owner-not-ready`，stage31 仍返回 `rc=-3`。在补齐前，stage5 的平台校验
-只验证到“节点缺失”，不能声称真实 ADT 节点值已通过校验。
+缺这 4 个属性时 `/arm-io` 下没有 `gpu`/`gmu`/`rsc-apps`/`cmd-db` 子节点，v1 core 直接
+判 **`gmu-node-missing`**（真机 `core=gmu-node-missing missing=0x0 ready=0x0 prepared=0`，
+`stage31 rc=-3`），stage5 的窗口/IRQ/名称前置条件一个都不会被校验。
+
+补丁已提供：`patches/armdt-platform/0003-devicetree-adt-strings.patch`，只把上述 4 个名字
+加入 UniXNU `scripts/unixnu/devicetree.py` 的 `STRINGS` 集合（均为合法 NUL 分隔字符串，
+沿用已有的 `entry.strings()` 校验路径）。它**不应用到本仓库**，只在 UniXNU 检出里按
+`0002` → `0003` 的顺序应用：
+
+```sh
+U=<UniXNU 检出>; P=<UniXNU-yudi>/patches/armdt-platform
+git -C "$U" apply --check "$P/0002-devicetree-aapl-phandle.patch"
+git -C "$U" apply         "$P/0002-devicetree-aapl-phandle.patch"
+git -C "$U" apply --check "$P/0003-devicetree-adt-strings.patch"
+git -C "$U" apply         "$P/0003-devicetree-adt-strings.patch"
+
+python3 <UniXNU-yudi>/scripts/test-devicetree-adt-strings.py \
+  --devicetree "$U/scripts/unixnu/devicetree.py"     # 期望 rc=0
+python3 -m py_compile "$U/scripts/unixnu/devicetree.py"
+```
+
+`scripts/test-devicetree-adt-strings.py` 只做 AST 检查：`STRINGS` 必须含上述 4 个名字，
+并且存在 `phandle`/`linux,phandle` → `AAPL,phandle` 别名分支；未给 `--devicetree` 或
+目标文件不存在时返回 `77`（NOT_RUN，目标属于 UniXNU 检出）。
+
+本轮离线结果（2026-12-19，本仓库 host，无 UniXNU 检出）：
+
+| 输入 | rc | 说明 |
+| --- | --- | --- |
+| 补丁基线（附件 `devicetree.py`，已含 `AAPL,phandle` 修复） | 1 | 缺 4 个名字，符合预期 |
+| `0002`→`0003` 应用后的副本 | 0 | `git apply --check`/`apply` + `py_compile` 均通过 |
+| 去掉别名分支的副本 | 1 | 只锁名字不够，别名也在门内 |
+| 只缺 `unixnu,power-domain-names` 的副本 | 1 | 逐名检查 |
+| 无 `--devicetree` / 路径不存在 | 77 | NOT_RUN |
+
+边界：`0003` 目前只到“补丁原文 + 离线应用/`py_compile`/AST 用例”。它没有被应用到任何
+UniXNU 检出，未重建 ADT 或候选镜像，未上真机。补齐并重建后预期 `yudi-gmu31: platform ...`
+能解析出真实窗口、GPU IRQ=300、HFI=304、GMU=305 及 clock/power 名称，`prepared` 仍为 0
+但原因推进到 stage5 的 `owner-not-ready`，stage31 仍返回 `rc=-3`，三个 eligibility 仍为
+**0**。在真机重跑前，stage5 的平台校验只验证到“节点缺失”，不能声称真实 ADT 节点值已
+通过校验。
 
 ## 11. 本分支（`s2/stage6-hw-fixes`）host 结果
 
