@@ -108,6 +108,14 @@ run_case test-rpmh-adapter -DYUDI_RPMH_ADAPTER_HOST_TEST \
 run_case test-icc-lease \
   test_yudi_icc_lease.c yudi_icc_lease.c
 
+# Gated ICC -> RPMh commit backend: read-only default, explicit authorization,
+# ACK/timeout/partial/duplicate/cleanup fault injection over a simulated RSC
+# register window. No real MMIO, no hardware write.
+run_case test-icc-commit-rpmh \
+  test_yudi_icc_commit_rpmh.c yudi_icc_commit_rpmh.c yudi_icc_commit.c \
+  yudi_icc_txn.c yudi_provider_ledger.c yudi_voter_model.c \
+  yudi_rpmh_transport.c
+
 # Test seam visibility probes: production headers do not declare the construct
 # seam, and test-only headers refuse to compile without all test macros.
 PROBE_SEAM="$OUT/probe-production-seam.c"
@@ -158,6 +166,7 @@ if [ "${YUDI_PHASEC_SKIP_MUTATIONS:-0}" != 1 ]; then
   CC="$CC" python3 "$HERE/mutate-yudi-icc-owner-epoch.py"
   CC="$CC" python3 "$HERE/mutate-yudi-rpmh-adapter.py"
   CC="$CC" python3 "$HERE/mutate-yudi-icc-authority-binding.py"
+  CC="$CC" python3 "$HERE/mutate-yudi-icc-commit-rpmh.py"
 fi
 
 if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ] &&
@@ -184,6 +193,9 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ] &&
       -c yudi_icc_release_source.c \
       -o "$ARCH/yudi_icc_release_source-trusted.o"
     "${CC_CMD[@]}" -target "$TARGET_OK" -std=c11 -O2 -Wall -Wextra -Werror \
+      -Wno-incompatible-sysroot -ffreestanding -I "$HERE" -I "$ROOT/scripts" \
+      -c yudi_icc_commit_rpmh.c -o "$ARCH/yudi_icc_commit_rpmh.o"
+    "${CC_CMD[@]}" -target "$TARGET_OK" -std=c11 -O2 -Wall -Wextra -Werror \
       -Wno-incompatible-sysroot -ffreestanding -DYUDI_IRS_TRUSTED_PLATFORM \
       -I "$HERE" -I "$ROOT/scripts" -c yudi_gmu31_gate.c \
       -o "$ARCH/yudi_gmu31_gate.o"
@@ -191,7 +203,7 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ] &&
         "$ARCH/yudi_icc_release_source.o" \
         "$ARCH/yudi_icc_release_source-trusted.o" \
         "$ARCH/yudi_gmu31_gate.o" \
-        "$ARCH/yudi_rpmh_adapter.o"; then
+        "$ARCH/yudi_rpmh_adapter.o" "$ARCH/yudi_icc_commit_rpmh.o"; then
       echo "arm64 readiness-symbol gate: FAIL (ICC test seam in production)" >&2
       exit 1
     fi
@@ -199,7 +211,7 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ] &&
         "$ARCH/yudi_icc_release_source.o" \
         "$ARCH/yudi_icc_release_source-trusted.o" \
         "$ARCH/yudi_gmu31_gate.o" \
-        "$ARCH/yudi_rpmh_adapter.o"; then
+        "$ARCH/yudi_rpmh_adapter.o" "$ARCH/yudi_icc_commit_rpmh.o"; then
       echo "arm64 gate-symbol gate: FAIL (gate test seam in production)" >&2
       exit 1
     fi
@@ -207,7 +219,7 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ] &&
         "$ARCH/yudi_icc_release_source.o" \
         "$ARCH/yudi_icc_release_source-trusted.o" \
         "$ARCH/yudi_gmu31_gate.o" \
-        "$ARCH/yudi_rpmh_adapter.o"; then
+        "$ARCH/yudi_rpmh_adapter.o" "$ARCH/yudi_icc_commit_rpmh.o"; then
       echo "arm64 adapter-symbol gate: FAIL (adapter test backend in production)" >&2
       exit 1
     fi
@@ -281,6 +293,37 @@ if command -v "${CXX_ARR[0]}" >/dev/null 2>&1; then
   "$OUT/test-icc-release-xnu-host-o2"
 else
   echo "NOT_RUN: ICC release XNU host ADT test (C++ compiler not found)" >&2
+fi
+
+# Host execution of the real RPMh XNU MMIO backend: fake ADT tree, fake DRV
+# window, virtual time. Proves bind/error codes, mapped read/write and the
+# bounded completion wait refusing fake success. NOT real XNU/hardware.
+if command -v "${CXX_ARR[0]}" >/dev/null 2>&1; then
+  rpmh_xnu_host_build() {
+    local tag=$1
+    shift
+    local -a objs=()
+    local src
+    for src in yudi_icc_release_provider yudi_icc_release_source \
+               yudi_icc_lease yudi_cmd_db yudi_session_id yudi_rpmh_transport; do
+      "${CC_CMD[@]}" -std=c11 -Wall -Wextra -Werror -UNDEBUG "$@" \
+        -DYUDI_IRS_TRUSTED_PLATFORM -I "$HERE" -I "$ROOT/scripts" \
+        -c "$HERE/$src.c" -o "$OUT/$src-rpmh-xnu-host-$tag.o"
+      objs+=("$OUT/$src-rpmh-xnu-host-$tag.o")
+    done
+    "${CXX_ARR[@]}" -std=c++14 -Wall -Wextra -Werror -UNDEBUG "$@" \
+      -Wno-unused-command-line-argument -DYUDI_IRS_TRUSTED_PLATFORM \
+      -I "$HERE/test-xnu-stubs/include" -I "$HERE" -I "$ROOT/scripts" \
+      "$HERE/test_yudi_rpmh_xnu_host.cpp" \
+      "$HERE/yudi_rpmh_xnu.cpp" "$HERE/yudi_icc_release_xnu.cpp" \
+      "${objs[@]}" -o "$OUT/test-rpmh-xnu-host-$tag"
+  }
+  rpmh_xnu_host_build san "${SAN_FLAGS[@]}"
+  "$OUT/test-rpmh-xnu-host-san"
+  rpmh_xnu_host_build o2 -O2
+  "$OUT/test-rpmh-xnu-host-o2"
+else
+  echo "NOT_RUN: RPMh XNU host ADT/MMIO test (C++ compiler not found)" >&2
 fi
 
 echo "phase C offline tests: PASS"
