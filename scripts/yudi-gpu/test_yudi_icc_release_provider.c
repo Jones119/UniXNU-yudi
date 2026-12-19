@@ -52,11 +52,194 @@ static void make_commands(YudiIccLeaseCommand *u, uint32_t tcs)
     u[1].address = 0x12e08u; u[1].data = 3u;
 }
 
+static void make_input(YudiIccReleaseProviderInput *in,
+                       const YudiIccTopology *topology, const uint8_t *cmd_db,
+                       uint32_t cmd_db_len,
+                       const YudiIccLeaseCommand *commands)
+{
+    memset(in, 0, sizeof(*in));
+    in->struct_version = YUDI_IRP_PROVIDER_VERSION;
+    in->struct_size = (uint32_t)sizeof(*in);
+    memcpy(in->boot_session, kSession, YUDI_IRS_SESSION_BYTES);
+    in->tcs = 1u;
+    in->software_ledger_generation = 77u;
+    in->topology = topology;
+    in->cmd_db_bytes = cmd_db;
+    in->cmd_db_bytes_len = cmd_db_len;
+    in->commands = commands;
+    in->command_count = 2u;
+}
+
+/* Authority binding: boot-session digest, topology/cmd-db hashes, monotonic
+ * sequence, generation and poison latches. Every failure must be reported
+ * with its own code and must leave the binding poisoned. */
+static int authority_cases(const YudiIccTopology *topology, const uint8_t *cmd_db,
+                           uint32_t cmd_db_len,
+                           const YudiIccLeaseCommand *commands)
+{
+    YudiIccReleaseProviderInput in;
+    YudiIccReleaseProviderInput bad;
+    YudiIccReleaseAuthority a;
+    YudiIccTopology changed;
+    YudiIccLeaseCommand bad_commands[2];
+    uint8_t digest[YUDI_IRS_HASH_BYTES];
+    uint8_t topo_bytes[YUDI_IRP_TOPOLOGY_BYTES];
+
+    make_input(&in, topology, cmd_db, cmd_db_len, commands);
+
+    memset(&a, 0, sizeof(a));
+    CHECK(yudi_irp_authority_arm(&a, &in, 1u) == YUDI_IRP_OK);
+    CHECK(a.armed == 1u && a.poisoned == 0u && a.observations == 1u);
+    CHECK(a.first_read_sequence == 1u && a.last_read_sequence == 1u);
+    CHECK(a.software_ledger_generation == 77u);
+    CHECK(memcmp(a.boot_session, kSession, YUDI_IRS_SESSION_BYTES) == 0);
+    CHECK(yudi_irs_digest(kSession, YUDI_IRS_SESSION_BYTES, digest) ==
+          YUDI_IRS_OK);
+    CHECK(memcmp(a.session_digest, digest, YUDI_IRP_SESSION_DIGEST_BYTES) == 0);
+    CHECK(yudi_irp_topology_serialize(topology, topo_bytes) == 0);
+    CHECK(yudi_irs_digest(topo_bytes, sizeof(topo_bytes), digest) ==
+          YUDI_IRS_OK);
+    CHECK(memcmp(a.topology_hash, digest, YUDI_IRS_HASH_BYTES) == 0);
+    CHECK(yudi_irs_digest(cmd_db, cmd_db_len, digest) == YUDI_IRS_OK);
+    CHECK(memcmp(a.cmd_db_hash, digest, YUDI_IRS_HASH_BYTES) == 0);
+    CHECK(yudi_irp_authority_poisoned(&a) == 0u);
+
+    CHECK(yudi_irp_authority_observe(&a, &in, 2u) == YUDI_IRP_OK);
+    CHECK(a.observations == 2u && a.last_read_sequence == 2u && !a.poisoned);
+    /* Re-arm of an armed binding is a state error, not a new authority. */
+    CHECK(yudi_irp_authority_arm(&a, &in, 3u) == YUDI_IRP_ERR_UNBOUND);
+    CHECK(a.poisoned == 0u && a.observations == 2u);
+
+    /* Replayed/decreasing read sequence: explicit replay code, then poison. */
+    CHECK(yudi_irp_authority_observe(&a, &in, 2u) == YUDI_IRP_ERR_REPLAY);
+    CHECK(a.poisoned == 1u && a.poison_reason == YUDI_IRP_ERR_REPLAY);
+    CHECK(yudi_irp_authority_poisoned(&a) == 1u);
+    CHECK(yudi_irp_authority_observe(&a, &in, 4u) == YUDI_IRP_ERR_POISONED);
+    CHECK(yudi_irp_authority_arm(&a, &in, 9u) == YUDI_IRP_ERR_POISONED);
+
+    /* Every missing/invalid input has its own reason and poisons. */
+    memset(&a, 0, sizeof(a));
+    bad = in;
+    memset(bad.boot_session, 0, YUDI_IRS_SESSION_BYTES);
+    CHECK(yudi_irp_authority_arm(&a, &bad, 1u) == YUDI_IRP_ERR_SESSION);
+    CHECK(a.poisoned == 1u && a.poison_reason == YUDI_IRP_ERR_SESSION);
+
+    memset(&a, 0, sizeof(a));
+    bad = in;
+    bad.software_ledger_generation = 0u;
+    CHECK(yudi_irp_authority_arm(&a, &bad, 1u) == YUDI_IRP_ERR_GENERATION);
+    CHECK(a.poisoned == 1u && a.poison_reason == YUDI_IRP_ERR_GENERATION);
+
+    memset(&a, 0, sizeof(a));
+    bad = in;
+    bad.topology = NULL;
+    CHECK(yudi_irp_authority_arm(&a, &bad, 1u) == YUDI_IRP_ERR_TOPOLOGY);
+    CHECK(a.poisoned == 1u && a.poison_reason == YUDI_IRP_ERR_TOPOLOGY);
+
+    memset(&a, 0, sizeof(a));
+    bad = in;
+    bad.cmd_db_bytes = NULL;
+    CHECK(yudi_irp_authority_arm(&a, &bad, 1u) == YUDI_IRP_ERR_CMD_DB);
+    CHECK(a.poisoned == 1u && a.poison_reason == YUDI_IRP_ERR_CMD_DB);
+
+    memset(&a, 0, sizeof(a));
+    bad = in;
+    bad.cmd_db_bytes_len = cmd_db_len - 4u;
+    CHECK(yudi_irp_authority_arm(&a, &bad, 1u) == YUDI_IRP_ERR_PARTIAL);
+    CHECK(a.poisoned == 1u && a.poison_reason == YUDI_IRP_ERR_PARTIAL);
+
+    memset(&a, 0, sizeof(a));
+    CHECK(yudi_irp_authority_arm(&a, &in, 0u) == YUDI_IRP_ERR_REPLAY);
+    CHECK(a.poisoned == 1u && a.poison_reason == YUDI_IRP_ERR_REPLAY);
+
+    memset(&a, 0, sizeof(a));
+    make_commands(bad_commands, 1u);
+    bad_commands[1].slot = 1u;
+    bad = in;
+    bad.commands = bad_commands;
+    CHECK(yudi_irp_authority_arm(&a, &bad, 1u) == YUDI_IRP_ERR_INPUT);
+    CHECK(a.poisoned == 1u && a.poison_reason == YUDI_IRP_ERR_INPUT);
+
+    memset(&a, 0, sizeof(a));
+    bad = in;
+    bad.tcs = YUDI_IL_TCS_COUNT;
+    CHECK(yudi_irp_authority_arm(&a, &bad, 1u) == YUDI_IRP_ERR_INPUT);
+    CHECK(a.poisoned == 1u);
+
+    /* An unarmed binding refuses observation without poisoning. */
+    memset(&a, 0, sizeof(a));
+    CHECK(yudi_irp_authority_observe(&a, &in, 1u) == YUDI_IRP_ERR_UNBOUND);
+    CHECK(a.poisoned == 0u);
+
+    /* Post-arm content/generation drift: hash and generation poisons. */
+    memset(&a, 0, sizeof(a));
+    CHECK(yudi_irp_authority_arm(&a, &in, 1u) == YUDI_IRP_OK);
+    changed = *topology;
+    changed.tcs_offset = 0xe00u;
+    bad = in;
+    bad.topology = &changed;
+    CHECK(yudi_irp_authority_observe(&a, &bad, 2u) == YUDI_IRP_ERR_HASH);
+    CHECK(a.poisoned == 1u && a.poison_reason == YUDI_IRP_ERR_HASH);
+    CHECK(yudi_irp_authority_observe(&a, &in, 3u) == YUDI_IRP_ERR_POISONED);
+
+    memset(&a, 0, sizeof(a));
+    CHECK(yudi_irp_authority_arm(&a, &in, 1u) == YUDI_IRP_OK);
+    bad = in;
+    bad.software_ledger_generation = 78u;
+    CHECK(yudi_irp_authority_observe(&a, &bad, 2u) ==
+          YUDI_IRP_ERR_GENERATION);
+    CHECK(a.poisoned == 1u && a.poison_reason == YUDI_IRP_ERR_GENERATION);
+
+    memset(&a, 0, sizeof(a));
+    CHECK(yudi_irp_authority_arm(&a, &in, 1u) == YUDI_IRP_OK);
+    bad = in;
+    bad.boot_session[15] ^= 0xffu;
+    CHECK(yudi_irp_authority_observe(&a, &bad, 2u) == YUDI_IRP_ERR_SESSION);
+    CHECK(a.poisoned == 1u && a.poison_reason == YUDI_IRP_ERR_SESSION);
+
+    memset(&a, 0, sizeof(a));
+    CHECK(yudi_irp_authority_arm(&a, &in, 1u) == YUDI_IRP_OK);
+    bad = in;
+    bad.cmd_db_bytes_len = cmd_db_len - 4u;
+    CHECK(yudi_irp_authority_observe(&a, &bad, 2u) == YUDI_IRP_ERR_PARTIAL);
+    CHECK(a.poisoned == 1u && a.poison_reason == YUDI_IRP_ERR_PARTIAL);
+
+    /* One mutated cmd-db byte after arm is a hash mismatch, not success. */
+    memset(&a, 0, sizeof(a));
+    CHECK(yudi_irp_authority_arm(&a, &in, 1u) == YUDI_IRP_OK);
+    ((uint8_t *)cmd_db)[cmd_db_len - 1u] ^= 0x5au;
+    CHECK(yudi_irp_authority_observe(&a, &in, 2u) == YUDI_IRP_ERR_HASH);
+    CHECK(a.poisoned == 1u && a.poison_reason == YUDI_IRP_ERR_HASH);
+    ((uint8_t *)cmd_db)[cmd_db_len - 1u] ^= 0x5au;
+
+    /* Snapshot callback reports the same specific reasons. */
+    {
+        YudiIccReleaseProvider provider;
+        YudiIccReleasePlanSource plan;
+
+        bad = in;
+        memset(bad.boot_session, 0, YUDI_IRS_SESSION_BYTES);
+        CHECK(yudi_irp_provider_init(&provider, &bad) == YUDI_IRP_OK);
+        CHECK(yudi_irp_provider_snapshot(&provider, &plan) ==
+              YUDI_IRP_ERR_SESSION);
+        bad = in;
+        bad.cmd_db_bytes_len = cmd_db_len - 4u;
+        CHECK(yudi_irp_provider_init(&provider, &bad) == YUDI_IRP_OK);
+        CHECK(yudi_irp_provider_snapshot(&provider, &plan) == YUDI_IRP_OK);
+        CHECK(yudi_irp_provider_init(&provider, &in) == YUDI_IRP_OK);
+        CHECK(yudi_irp_provider_snapshot(&provider, &plan) == YUDI_IRP_OK);
+        CHECK(yudi_irp_provider_snapshot(NULL, &plan) == YUDI_IRP_ERR_INPUT);
+    }
+    return 0;
+}
+
 int main(void)
 {
     uint8_t cmd_db[0x200u];
+    uint8_t authority_db[0x2000u];
     uint8_t topo_bytes[YUDI_IRP_TOPOLOGY_BYTES];
     YudiIccTopology topology;
+    YudiIccTopology authority_topology;
     YudiIccReleaseProviderInput input;
     YudiIccReleaseProvider provider;
     YudiIccReleasePlanSource plan;
@@ -208,6 +391,15 @@ int main(void)
     CHECK(yudi_irs_owner_epoch_recompute(&source, &runtime, &writers,
                                          &epoch2) == YUDI_IRS_OK);
     CHECK(epoch2 == epoch);
-    printf("PASS: icc release provider snapshot/hashes/owner_epoch\n");
+
+    /* Authority binding uses the real ADT window size, so its cmd-db buffer and
+     * topology carry a full-size window. */
+    CHECK(make_cmd_db(authority_db, sizeof(authority_db)));
+    authority_topology = topology;
+    authority_topology.cmd_db_size = sizeof(authority_db);
+    CHECK(yudi_irp_topology_serialize(&authority_topology, topo_bytes) == 0);
+    CHECK(authority_cases(&authority_topology, authority_db,
+                          sizeof(authority_db), commands) == 0);
+    printf("PASS: icc release provider snapshot/hashes/owner_epoch/authority\n");
     return 0;
 }

@@ -10,13 +10,11 @@ mkdir -p "$OUT"
 cd "$HERE"
 
 CC=${CC:-clang}
-CFLAGS=(-std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined
-        -fno-sanitize-recover=all -fno-omit-frame-pointer
-        -DYUDI_IRS_TRUSTED_PLATFORM
-        -I "$HERE" -I "$ROOT/scripts")
 
 # Sanitizer self-checks: a compiler that accepts -fsanitize but does not link
-# or report must fail the suite rather than silently run uninstrumented.
+# or report must not silently run uninstrumented. ASan is preferred; when the
+# toolchain ships no ASan runtime it is recorded as NOT_RUN and UBSan is used
+# as the alternative (same policy as run-phasec-icc-offline.sh).
 ASAN_PROBE="$OUT/asan-probe.c"
 UBSAN_PROBE="$OUT/ubsan-probe.c"
 cat > "$ASAN_PROBE" <<'EOF'
@@ -27,28 +25,45 @@ cat > "$UBSAN_PROBE" <<'EOF'
 #include <stdio.h>
 int main(void) { int x = 2147483647; x += 1; printf("%d\n", x); return 0; }
 EOF
-if ! "$CC" -fsanitize=address -fno-sanitize-recover=all "$ASAN_PROBE" \
+SAN_FLAGS=()
+if "$CC" -fsanitize=address -fno-sanitize-recover=all "$ASAN_PROBE" \
     -o "$OUT/asan-probe" >/dev/null 2>&1; then
-  echo "ASan self-check: FAIL (cannot link -fsanitize=address)" >&2
-  exit 1
-fi
-if "$OUT/asan-probe" >/dev/null 2>&1; then
-  echo "ASan self-check: FAIL (heap overflow was not reported)" >&2
-  exit 1
-fi
-if ! "$CC" -fsanitize=undefined -fno-sanitize-recover=all "$UBSAN_PROBE" \
-    -o "$OUT/ubsan-probe" >/dev/null 2>&1; then
-  echo "UBSan self-check: FAIL (cannot link -fsanitize=undefined)" >&2
-  exit 1
-fi
-# -fno-sanitize-recover is the primary fix; halt_on_error also catches a
-# compiler that ignores the flag.
-if UBSAN_OPTIONS=halt_on_error=1 "$OUT/ubsan-probe" >/dev/null 2>&1; then
-  echo "UBSan self-check: FAIL (signed overflow was not reported)" >&2
-  exit 1
+  if "$OUT/asan-probe" >/dev/null 2>&1; then
+    echo "ASan self-check: FAIL (heap overflow was not reported)" >&2
+    exit 1
+  fi
+  if ! "$CC" -fsanitize=undefined -fno-sanitize-recover=all "$UBSAN_PROBE" \
+      -o "$OUT/ubsan-probe" >/dev/null 2>&1; then
+    echo "UBSan self-check: FAIL (cannot link -fsanitize=undefined)" >&2
+    exit 1
+  fi
+  # -fno-sanitize-recover is the primary fix; halt_on_error also catches a
+  # compiler that ignores the flag.
+  if UBSAN_OPTIONS=halt_on_error=1 "$OUT/ubsan-probe" >/dev/null 2>&1; then
+    echo "UBSan self-check: FAIL (signed overflow was not reported)" >&2
+    exit 1
+  fi
+  echo "sanitizer self-check: PASS (ASan+UBSan)"
+  SAN_FLAGS=(-fsanitize=address,undefined -fno-sanitize-recover=all
+             -fno-omit-frame-pointer)
+else
+  echo "ASan self-check: NOT_RUN (cannot link -fsanitize=address)"
+  if "$CC" -fsanitize=undefined -fno-sanitize-recover=all "$UBSAN_PROBE" \
+      -o "$OUT/ubsan-probe" >/dev/null 2>&1 &&
+      ! UBSAN_OPTIONS=halt_on_error=1 "$OUT/ubsan-probe" >/dev/null 2>&1; then
+    echo "UBSan self-check: PASS (ASan NOT_RUN; UBSan used as alternative)"
+    SAN_FLAGS=(-fsanitize=undefined -fno-sanitize-recover=all
+               -fno-omit-frame-pointer)
+  else
+    echo "sanitizer self-check: FAIL (neither ASan nor UBSan can report)" >&2
+    exit 1
+  fi
 fi
 rm -f "$ASAN_PROBE" "$UBSAN_PROBE" "$OUT/asan-probe" "$OUT/ubsan-probe"
-echo "sanitizer self-check: PASS"
+
+CFLAGS=(-std=c11 -Wall -Wextra -Werror -UNDEBUG "${SAN_FLAGS[@]}"
+        -DYUDI_IRS_TRUSTED_PLATFORM
+        -I "$HERE" -I "$ROOT/scripts")
 
 # Trusted-attach gate: the ordinary public header must not expose provider
 # attachment. A caller that only includes it cannot install arbitrary bytes.
@@ -182,7 +197,8 @@ PROD_SRCS=(test_yudi_phasec_production.c yudi_icc_release_source.c
 "$CC" "${CFLAGS[@]}" "${PROD_SRCS[@]}" \
   -o "$OUT/test-yudi-phasec-production-san"
 "$OUT/test-yudi-phasec-production-san"
-"$CC" -std=c11 -O2 -Wall -Wextra -Werror -DYUDI_IRS_TRUSTED_PLATFORM \
+"$CC" -std=c11 -O2 -Wall -Wextra -Werror -UNDEBUG \
+  -DYUDI_IRS_TRUSTED_PLATFORM \
   -I "$HERE" -I "$ROOT/scripts" "${PROD_SRCS[@]}" \
   -o "$OUT/test-yudi-phasec-production-o2"
 "$OUT/test-yudi-phasec-production-o2"
