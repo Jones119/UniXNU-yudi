@@ -4,7 +4,8 @@
  * Drives the real yudi_gmu31_platform_xnu.cpp over an in-process fake device
  * tree. The board GIC declares #interrupt-cells = 4, so the ADT carries
  * <type number flags 0> entries; the 3-cell <type number flags> and bare
- * 1-cell forms must stay accepted. Each case differs only in the GMU
+ * 1-cell forms must stay accepted, and a names list containing an empty slot
+ * is refused. Each case differs only in the GMU
  * "interrupts"/"interrupt-names" properties, and the observed result is the
  * fixed validator code the provider reports:
  *
@@ -193,6 +194,8 @@ const uint32_t kCells1Gpu[1] = { 300u };
 
 const char kNamesHfiGmu[] = "hfi\0gmu\0";
 const char kNamesGmuHfi[] = "gmu\0hfi\0";
+/* Empty slot between the two names. */
+const char kNamesEmptySlot[] = "hfi\0\0gmu\0";
 
 const Case kCases[] = {
     /* 4-cell <type number flags 0>: the board encoding. */
@@ -236,6 +239,11 @@ const Case kCases[] = {
       YUDI_GMU31_STAGE5_ERR_IRQ_MISMATCH, YUDI_GMU31_PLATFORM_OK },
     { "cells1-no-names-multi", kCells1HfiGmu, 2u, nullptr, 0u, kCells1Gpu, 1u,
       YUDI_GMU31_STAGE5_ERR_CORE, YUDI_GMU31_PLATFORM_ERR_IRQ_MISSING },
+    /* An empty name slot would shift every later index onto the wrong
+     * specifier, so the list is refused instead of remapped. */
+    { "cells4-empty-name-slot", kCells4HfiGmu, 8u, kNamesEmptySlot,
+      sizeof(kNamesEmptySlot), kCells4Gpu, 4u, YUDI_GMU31_STAGE5_ERR_CORE,
+      YUDI_GMU31_PLATFORM_ERR_IRQ_MISSING },
 };
 
 bool build_tree(const Case &c)

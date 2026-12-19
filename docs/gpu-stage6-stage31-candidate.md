@@ -251,7 +251,7 @@ host/离线 PASS 不等于真机；`UNKNOWN`、`NOT_RUN`、`0`、idle 是不同�
 | 修复 | 位置 | 内容 |
 | --- | --- | --- |
 | A | UniXNU `scripts/unixnu/devicetree.py` | 为 `phandle`/`linux,phandle` 追加同值 `AAPL,phandle` 别名。补丁原文存 `patches/armdt-platform/0002-devicetree-aapl-phandle.patch`，**只应用到 UniXNU 检出**，本仓库不含该代码 |
-| B | `scripts/yudi-gpu/yudi_gmu31_platform_xnu.cpp` | 按 `interrupt-names` 数量推导每条 specifier 宽度，统一支持 1/3/4-cell；4-cell 要求 `cell[0]==0`（SPI）且 `cell[3]==0`；无 names 时只接受单条 1/3/4-cell |
+| B | `scripts/yudi-gpu/yudi_gmu31_platform_xnu.cpp` | 按 `interrupt-names` 数量推导每条 specifier 宽度，统一支持 1/3/4-cell；4-cell 要求 `cell[0]==0`（SPI）且 `cell[3]==0`；无 names 时只接受单条 1/3/4-cell；名称之间出现空槽（例如 `hfi\0\0gmu\0`）整份列表被拒绝，不重新编号，仅允许末尾 NUL 填充 |
 | C | `scripts/read-yudi-log.py` | `resolve_serial()`/`reader_environment()` 轮询等待 recovery adbd 出现且为 `uid=0(root)`；新增 `--wait-adb SECONDS`（默认 240，`0` 不等待） |
 | D | `dts/yudi.dts`、`scripts/yudi-gpu/test-yudi-stage5-dts.py` | GPU/GMU 中断改 4-cell（已由 `00dfa26f` 入库） |
 
@@ -280,7 +280,7 @@ host/离线 PASS 不等于真机；`UNKNOWN`、`NOT_RUN`、`0`、idle 是不同�
 
 | 套件 | rc | 说明 |
 | --- | --- | --- |
-| `run-board-archive-tests.sh` | 0 | 新增 `test_yudi_gmu31_platform_xnu_irq_host.cpp` 10/10（1/3/4-cell、宽度推导、非 SPI 拒绝、名称索引错位）；UBSan；ASan NOT_RUN；arm64 freestanding PASS |
+| `run-board-archive-tests.sh` | 0 | 新增 `test_yudi_gmu31_platform_xnu_irq_host.cpp` 11/11（1/3/4-cell、宽度推导、非 SPI 拒绝、名称索引错位、空名称槽拒绝）；UBSan；ASan NOT_RUN；arm64 freestanding PASS |
 | `run-stage40-board-tests.sh` | 0 | stage40 契约与补丁 dry-run |
 | `test_stage40_board_contract.py` | 0 | 契约 |
 | `run-stage31-wiring-tests.sh` | 0 | 14 Python + 7 C 场景 |
@@ -301,16 +301,19 @@ host/离线 PASS 不等于真机；`UNKNOWN`、`NOT_RUN`、`0`、idle 是不同�
 | `mutate-yudi-stage40-board-registration.py` | 34/34 killed |
 | `run-s2-mutations.sh` | 17/17 killed, 0 survived |
 
-修复 B 的 10 个新用例不是只跑一遍就通过：把 `00dfa26f` 版本（未修复）的
+修复 B 的 11 个新用例不是只跑一遍就通过：把 `00dfa26f` 版本（未修复）的
 `yudi_gmu31_platform_xnu.cpp` 换回来编译同一份测试，4-cell 相关 6 例失败
 （`cells4-hfi-gmu`、`cells4-gmu-first`、`cells4-type-not-spi`、`cells4-flag-nonzero`、
 `cells4-count-mismatch`、`cells4-no-names`），证明这些用例确实锁定了 4-cell 解析与
-名称索引行为，而不是恒真断言。
+名称索引行为，而不是恒真断言。空名称槽用例（`cells4-empty-name-slot`）锁定的是
+“拒绝而不是重新编号”的失败路径：`interrupt-names` 中两个名字之间出现空槽时整份
+列表被拒绝，只有末尾的 NUL 填充允许通过。
 
-修复 C 同样可区分：`00dfa26f` 版本的 `--help` 不含 `--wait-adb`，且
-`reader_environment()` 没有等待参数（`takes 2 positional arguments but 3 were given`），
-新用例在旧实现上无法通过。
+修复 C 同样可区分：把 `00dfa26f` 版本的 `read-yudi-log.py` 交给同一份测试，10 例
+中出现 **7 个 error + 2 个 failure**。error 全部是
+`AttributeError: module 'read_yudi_log' has no attribute 'time'`（旧模块没有
+`import time`，等待相关用例在 `setUp` 里给 `read_log.time` 赋值时即失败），failure
+来自 `--help` 缺少 `--wait-adb` 与 `reader_environment()` 不接受等待参数。
 
 未运行的项：ASan（沙箱编译器无 ASan runtime）、arm64 cross-nm（无 nm 工具）、
 真实 XNU 编译、真实 ADT 生成与解析、dtc 编译、任何镜像构建、刷写、启动、真机读取。
-

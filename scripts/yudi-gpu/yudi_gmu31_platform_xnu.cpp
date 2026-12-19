@@ -33,7 +33,8 @@
  *     <type number flags> and bare 1-cell forms stay accepted. The SPI number
  *     is cell[1] for 3/4 cells (type must be 0, and cell[3] must be 0 for 4)
  *     and cell[0] for 1 cell. The width of one entry is derived from the
- *     interrupt-names count, never assumed.
+ *     interrupt-names count, never assumed; a list containing an empty name
+ *     slot is refused rather than re-indexed.
  *   - "firmware-name" is a NUL-terminated file name without path separators.
  *
  * This file performs no MMIO, no CM3/HFI write, no RPMh/DDR/SMMU operation and
@@ -230,16 +231,25 @@ static bool interrupt_by_name(IORegistryEntry *entry, const char *want,
     if (property_bytes(entry, "interrupt-names", &names, &names_len)) {
         want_len = strlen(want);
         word = 0;
-        for (size_t i = 0; i <= names_len; ++i) {
-            if (i == names_len || names[i] == 0u) {
-                if (i > start) {
-                    if (index < 0 && i - start == want_len &&
-                        memcmp(names + start, want, want_len) == 0)
-                        index = (int)word;
-                    ++word;
+        /* An empty slot between names has no specifier to name. Skipping it
+         * would shift every later index onto the wrong interrupt, so the list
+         * is refused (fail-closed). A trailing run of NUL bytes is padding
+         * after the last name, not a slot. */
+        while (start < names_len) {
+            size_t end = start;
+
+            while (end < names_len && names[end] != 0u) ++end;
+            if (end == start) {
+                for (size_t i = start; i < names_len; ++i) {
+                    if (names[i] != 0u) return false;
                 }
-                start = i + 1u;
+                break;
             }
+            if (index < 0 && end - start == want_len &&
+                memcmp(names + start, want, want_len) == 0)
+                index = (int)word;
+            ++word;
+            start = end + 1u;
         }
         names_count = word;
         if (index < 0 || names_count == 0u || cells % names_count != 0u)

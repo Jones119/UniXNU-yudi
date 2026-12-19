@@ -284,13 +284,13 @@ if command -v "${CXX_ARR[0]}" >/dev/null 2>&1; then
     "$HERE/yudi_gmu31_platform_xnu.cpp" "${IRQ_OBJS[@]}" \
     -o "$OUT/test-yudi-gmu31-platform-xnu-irq"
   "$OUT/test-yudi-gmu31-platform-xnu-irq" > "$OUT/gmu31-platform-xnu-irq.log"
-  if ! grep -qx 'PASS: 10 GMU31 interrupt specifier host cases' \
+  if ! grep -qx 'PASS: 11 GMU31 interrupt specifier host cases' \
       "$OUT/gmu31-platform-xnu-irq.log"; then
     echo "FAIL: GMU31 interrupt specifier host test did not reach its sentinel" >&2
     cat "$OUT/gmu31-platform-xnu-irq.log" >&2
     exit 1
   fi
-  echo "GMU31 interrupt specifier host test: PASS (10 cases; fake tree)"
+  echo "GMU31 interrupt specifier host test: PASS (11 cases; fake tree)"
 else
   echo "NOT_RUN: GMU31 interrupt specifier host test (C++ compiler not found)" >&2
 fi
