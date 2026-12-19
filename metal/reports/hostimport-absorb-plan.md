@@ -1,7 +1,7 @@
 # HostImport 吸收方案与验收矩阵（纯文档）
 
 - 任务线：S3 Metal/IOGPU
-- 仓库基线：`route30-baseline` @ `e7376616e70d1fe088a3a5747d7bc7743971e352`
+- 仓库基线：`route30-baseline` @ `e7376616e70d1fe088a3a5747d7bc7743971e352`（历史引用，该分支已退役）；当前复核基线：`main @ 45d8d67d32c8f57dd6426069c3620170c299bdef`
 - 分支：`agent/s3-hostimport-absorb`
 - 日期：2026-12-18
 - 上游对照：`nagatoquin33/UniXNU-diting` @ `8451e9de61c5eb6144bcb888609bff5a5efc34d6`（iPadOS 18.7.10 / 22H374）
@@ -218,7 +218,7 @@ yudi 的固定源码不在本设备仓内；下表只引用本仓库既有报告
 - 静态检查：核心 `query()` 不再无条件置 `HostImport`；AGX wrapper 在成功 Query 后按入口置位；mailbox/独立 service 默认清零；16 的 dispatch 行为与 Query 一致。
 - 主机测试：T1-T12 中适用于 `Adreno740` 的用例全部通过（rc=0），负例全部返回预期错误且无输出污染/资源泄漏。
 - 证据边界：`metal/reports/evidence-boundaries.json` 中 `gpu_execution_verified`、`metal_submission_verified`、`presentation_verified`、`iosurface_import_verified`、`hardware_capability_verified` 在无新真机证据前保持 `false`。
-- 审批：语义 B 获唯一跨 owner 批准并有记录；组件 pin 更新由集成 owner 执行；S4 独立复核通过前不合并入 `route30-baseline`。
+- 审批：语义 B 获唯一跨 owner 批准并有记录；组件 pin 更新由集成 owner 执行；S5 独立复核给出可合并结论（写明 commit/tree、测试命令与 rc）前不合并入 `main`。
 
 ## 6. 绝不能照搬的 diting 做法
 
@@ -249,13 +249,13 @@ yudi 的固定源码不在本设备仓内；下表只引用本仓库既有报告
 ## 8. 与 owner 审批的关系
 
 - **当前状态**：`missing-selectors-structures.md` §3.5.2 与 `delivery.md` 记录语义 B 为推荐方案，状态 OPEN，等待唯一跨 owner 批准；截至本任务基线 `e7376616...` 仍未实施。
-- **本文性质**：吸收方案与验收矩阵，不是审批记录，也不是实施授权。本文不修改 `Adreno740`、不修改 `AdrenoMetal` pin/patch、不修改 `components.toml`/`unixnu.lock`、不合并入 `route30-baseline`。
+- **本文性质**：吸收方案与验收矩阵，不是审批记录，也不是实施授权。本文不修改 `Adreno740`、不修改 `AdrenoMetal` pin/patch、不修改 `components.toml`/`unixnu.lock`、不合并入 `main`。
 - **需要 owner 明确的事项**：
   1. 是否批准语义 B 作为 `NativeAdrenoParamsHostImport` 的正式定义；
   2. 是否批准 AGX wrapper 在成功 Query 后按连接置位、核心/mailbox/独立 service 默认清零；
   3. kernel client 与 handoff-only 连接是否允许导入，以及旧独立 `NativeAdrenoGpuClient` 是保留清零、补 selector 16 还是标记停用；
   4. 组件 pin 更新与 `AdrenoMetal` 测试 profile 改动的授权与集成窗口。
-- **批准后的责任边界**：`Adreno740` 生产改动由组件 owner/集成执行；S4 独立复核测试与证据；S3 只在获授权的范围内修改或评审 Metal/IOGPU 相关文档与测试；真机操作每次单独授权。
+- **批准后的责任边界**：`Adreno740` 生产改动由组件 owner/集成执行；S5 独立复核测试与证据；S3 只在获授权的范围内修改或评审 Metal/IOGPU 相关文档与测试；真机操作每次单独授权。
 - **禁止事项**：未获批准前不得把语义 B 写进生产代码、不得改 pin/patch、不得用 fake transport 或单次 Query 代替审批与真机证据、不得把 `HostImport=1` 解释为 IOSurface 导入或 Metal 呈现成功。
 
 ## 9. 非声明与证据边界

@@ -1,8 +1,9 @@
 # 阶段 C 真机候选（只读 census）：MMIO 后端 host 契约与 stage40 只读核心
 
 日期：2026-12-18
-基线：`route30-baseline` = `5c5fd2af709ab94a3ce18ac6bd76dd9f3d3f9239`
+基线（历史引用，该分支已退役）：`route30-baseline` = `5c5fd2af709ab94a3ce18ac6bd76dd9f3d3f9239`
 （tree `9e4140a529f473a869eacc3b9d2662e1c0b43c46`）。
+当前复核基线：`main @ 45d8d67d32c8f57dd6426069c3620170c299bdef`。
 本任务分支：`s0/stage40-census`，只实现 S0 所有权内的 host 契约、只读
 census 核心、测试、mutation 与本文；不注册 archive（S1 负责）、不设
 boot-arg、不接 XNU、不改 `board.toml`/DTS/`unixnu.lock`/组件 pin、不刷机、

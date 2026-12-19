@@ -1,6 +1,6 @@
 # 阶段 B：stage31/32 XNU 接线（S1，2026-12-18）
 
-基线：`route30-baseline` = `41c95520e83f99ca2bb94fc013cca644bd662b70`，
+基线：`route30-baseline` = `41c95520e83f99ca2bb94fc013cca644bd662b70`（历史引用，该分支已退役；当前复核基线：`main @ 45d8d67d32c8f57dd6426069c3620170c299bdef`），
 分支 `agent/s1-stageb-xnu-wiring`。本阶段只做 host 合同/离线补齐与可审阅补丁，
 没有真机构建、刷机、启动或硬件证据；`stage31_release_eligible` 保持 **0**。
 

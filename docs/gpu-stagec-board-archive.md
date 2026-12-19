@@ -1,7 +1,8 @@
 # 阶段 C：stage31/stage32 板级 archive 入口契约（S1，2026-12-18，host-only）
 
-基线：`route30-baseline` = `29c88ee231531193dc21fbb91b4fbe672df39311`
+基线（历史引用，该分支已退役）：`route30-baseline` = `29c88ee231531193dc21fbb91b4fbe672df39311`
 （tree `bfde04a42f569c0a4f66bf45e4f509bc6f55a93c`）。
+当前复核基线：`main @ 45d8d67d32c8f57dd6426069c3620170c299bdef`。
 本任务只定义/实现板级 archive 的 host 参考入口契约，不注册 archive、不改
 `board.toml`/`dts`/`unixnu.lock`/组件 pin，不构建内核，不刷机、不设 boot-arg、
 不接真机、不写 CM3/HFI/DDR/SMMU；所有验证均为 host/离线对象检查。
@@ -334,8 +335,9 @@ XNU 源码树。zig cc 结果不冒充 macOS 工具链结果。
 
 ## 9. 2026-12-19 阶段 2：真实平台解析路径与 GMU31 平台校验核心（host-only）
 
-基线 `a1034cc6f4f7bd2117e54f8304e40bdc0a8ca86a`（tree
-`5730afe5eaf398ace81617b15becba481aade0d4`）。本轮把 §8 的 provider 骨架换成真实的
+基线（历史引用）：`a1034cc6f4f7bd2117e54f8304e40bdc0a8ca86a`（tree
+`5730afe5eaf398ace81617b15becba481aade0d4`）。当前复核基线：
+`main @ 45d8d67d32c8f57dd6426069c3620170c299bdef`。本轮把 §8 的 provider 骨架换成真实的
 平台树解析路径，并新增可离线测试的校验核心。仍未做真实 XNU 构建、未刷机、未设
 boot-arg、未读真机日志。
 

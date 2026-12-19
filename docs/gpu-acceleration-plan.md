@@ -112,7 +112,7 @@ zizhan、rmx3551、mondrian、PongAdreno 可用于查找已踩过的坑，例如
 | Turnip / m2v | 官方固定版本面向 A740，但 Mesa 有 A730 支持 | 保持 chip id，验证 FD725 profile、编译/缓存和提交；M6 |
 | 显示 | GOP Legacy CPU 路径已有基础 | GPU→GOP copy 的 NGPSwap sequence/fence、IOSurface 生命周期；M7 |
 | 性能 | 官方有 `[vm map]`、`[bo memory]`、gpu-trace 和帧诊断 | yudi 先接计数与时间源，再测冷/热 pipeline；M8 |
-| 启动参数 | 移除默认 `yudi-iocount-trace=1` 后为 932 B，剩余 68 B，`test-yudi-preflight.py` 已通过 | 新增参数前仍须核算 1000 B 硬上限并优先复用 `yudi-gmu`/`yudi-log`；不得在未记录时删除并行诊断；M0 |
+| 启动参数 | 默认 board 932/1000 B（余 68 B）；stage6 候选实测 949/1000 B（余 51 B）；preflight 硬下限 <1000 且余量 ≥50 | 新增参数必须 budget-neutral（合并/替换或同提交给出删除项与前后字节数），不得静默删并行诊断；M0 |
 
 ## 4. 本轮已经完成的离线事项
 
@@ -514,7 +514,7 @@ Task 16 仅关闭离线还原。Task 17 已选择 **A：最小 GMU/GCC clock pro
 - `clk_rcg2_set_force_enable()` 的 `!ROOT_OFF` 轮询（500×1 µs）目前在 `yudi_gpu_rcg_force_root()` 中**未实现**；A1 要么补轮询与超时负例，要么把“未轮询”作为显式已知限制并在序列中采样 `CMD` 记录，不能静默略过。
 - 撤销测试：模拟进入前已置位的 vote/branch，确认失败路径不清除他人请求；模拟本候选置位，确认只清自己新增的位。
 - 并发 ownership：GCC AXI/MEMNOC 是否被 ICC 或其他驱动持有仍未知；stage3 只读值只能说明当时状态，不能推出独占权。
-- 镜像门：默认关闭、≤1000 B 唯一参数、strong 符号、FAT kernel/ramdisk 与哈希核对；任何刷写/启动/recovery 仍逐次授权。
+- 镜像门：默认关闭、<1000 B 且剩余 ≥50 B、开关数量不增（budget-neutral）、strong 符号、FAT kernel/ramdisk 与哈希核对；任何刷写/启动/recovery 仍逐次授权。
 
 ### 4.7.8 stage3b 实测结果与 A1 范围收缩（2026-12-09）
 
@@ -2126,7 +2126,9 @@ yudi-log=<0..3>:<hex mask>      # 仅 mask 选中模块使用该级别，其余�
 
 ## 7. 设备命令与授权边界
 
-### 7.1 当前 fastboot：只允许只读查询
+> 状态声明：§7.1–§7.4 是 2026-12-10 快照。当前授权以 `AGENTS.md` 为准；两者冲突时以 `AGENTS.md` 为准，本节仅作历史记录。
+
+### 7.1 2026-12-10 的 fastboot 状态：当时只允许只读查询
 
 以下命令由用户在**普通终端**执行；助手所在沙箱曾出现 fastboot `no permissions`，因此没有继续重试，也没有执行任何写操作。
 
@@ -2171,7 +2173,7 @@ DATA/GPT: 未改动确认
 RESTORE: 恢复镜像、时间、结果
 ```
 
-现有 `scripts/dev/yudi-debug.sh` 可用于 `check`、经批准的 `flash-vb`、`boot`、`read-log`、`restore-vb`。其 `read-log` 也会刷 stock/恢复 vendor_boot，**不是只读操作**；当前限制下不得运行。
+现有 `scripts/dev/yudi-debug.sh` 可用于 `check`、经批准的 `flash-vb`、`boot`、`read-log`、`restore-vb`。其 `read-log` 也会刷 stock/恢复 vendor_boot，**不是只读操作**。当时不运行；现按 `AGENTS.md` 脚本注意事项执行，必须显式 `SLOT=b`、`OUR_VB=本次批准镜像`、`FB_TIMEOUT=10`，且每次读写单独授权。
 
 ### 7.4 GPUCC 一次性候选的未来执行单（本轮未执行）
 

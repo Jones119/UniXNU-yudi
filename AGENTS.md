@@ -30,13 +30,13 @@ Read this README and the following UniXNU documentation before changing the port
 
 如果通用文档与 yudi 固定源码、已提取的 stock FDT 或新的可复现硬件结果冲突，应把差异和所选证据等级记录到 `porting.toml` 与 GPU 方案中，不得用其他设备的示例静默替换本板事实。
 
-### 2026-12-09 针对 GPU 任务的复查结论
+### GPU 硬件与参考仓库结论（滚动更新）
 
 - `./unixnu status --json -D .` 显示当前没有已启用的 GPU clock/regulator 组件，不要假定 XNU 已有 `clk`/`reset`/`regulator` 框架。`UniXNU-sm8550-common` 的 `Sm8550Gcc.c`/`ShengGmu.c` 是 SM8550 专用流程，没有可直接复用的 yudi GPUCC RCG/provider。
 - `nagatoquin33/UniXNU-diting`（commit `22875f51…`）只作硬件层参考：`DitingAdrenoClocks.c/.h` 为 BSD-2-Clause-Patent，但目标是 iPadOS 18.7.10/22H374，不能把其 Metal/用户态 ABI、ARC/TCS 投票、`0x9534` 或 GX/GMU/SMMU/CP 顺序直接套到 yudi 17.7.11/21H461。
 - `tiann/iDroid`（commit `12e1b91adc2aa3c3543602c562298b1f099b3877`，GPL-3.0-or-later；第三方组件另计许可）只作 Metal/IOGPU 用户态兼容、iOS 进程/IOKit 边界和 Metal→Vulkan 翻译路线参考。它在 Android 应用内以 `ikernel` 替代 XNU，不是 UniXNU 裸机驱动或 yudi 硬件证据；不得据此复制代码，或推导 GMU/HFI/SMMU/时钟/电源/寄存器序列。
 - 本机 gen7-4-0 的 HUB 默认 150 MHz；父源链为 GPLL0 → `gcc_gpll0_out_even /2` → GCC `0x62000` bit16 → GPUCC `gpll0_out_main_div`（bit15 为 `gpll0_out_main`）。`gcc_gpll0` 是无 `set_rate` 的 LUCID_EVO fixed PLL：只能解码 L/ALPHA、在 FSM 模式投票 `0x62018` bit0 并请求 `0x62000` bit16；RCG 必须按 `clk-rcg2.c` 的 safe-config/ROOT_EN 语义实现。
-- 提交 GPU/显示改动前必须检索 [UniXNU/LLM-Docs](https://github.com/UniXNU/LLM-Docs)；已检索 `yudi`/`A730`/`gen7-4`/`GPLL0`/`RCG`/`0x62000` 无匹配，现有内容主要是 `sheng` A740，不能当 yudi 证据。未完成自测的 PR 保持 Draft；本任务未建 PR、未同步 LLM-Docs。
+- 提交 GPU/显示改动前必须检索 [UniXNU/LLM-Docs](https://github.com/UniXNU/LLM-Docs)；已检索 `yudi`/`A730`/`gen7-4`/`GPLL0`/`RCG`/`0x62000` 无匹配，现有内容主要是 `sheng` A740，不能当 yudi 证据。未完成自测的 PR 保持 Draft。
 
 ## Work
 
@@ -59,10 +59,13 @@ scripts/package.sh --check --os <profile>              # deps, preflight, patche
 scripts/package.sh --os <profile> --uefi ../uefi-example
 ```
 
-The platform seed (`UNIXNU_UNIQUE_CHIP_ID`) and the firmware checkout are not in
-any repository. `.github/workflows/package.yml` runs the same script on a macOS
-runner: run it in a fork, set the seed as the fork's secret, download the images,
-then delete the run.
+The platform seed is this board's cpuid: read it with `fastboot getvar all`, and
+`scripts/dev/build-all.sh` carries it as the board default. It is a board-level
+value, so it must not be copied to another device, and it is not a random value
+per build; `UNIXNU_UNIQUE_CHIP_ID` overrides it. The firmware checkout is not
+stored in any repository. `.github/workflows/package.yml` runs the same script on
+a macOS runner: run it in a fork, set the seed as the fork's secret, download the
+images, then delete the run.
 
 For a Mu-Silicium initrd payload, include `UniXNURamDiskDxe`, DiskIoDxe and
 FAT support in the firmware DSC and FDF. Follow
@@ -85,6 +88,72 @@ For storage, also read the [UFS guide](https://unixnu.com/porting/ufs).
 Update each affected area's findings or evidence with its code change.
 The documentation site renders this same record. Follow its schema and
 completion levels for both maintainer and agent work.
+
+A document baseline names only `main @ <commit>` or the actual working branch
+`@ <commit>`; a retired branch is never a baseline. Historical hashes may stay
+only when they are marked as historical references.
+
+## Evidence on disk
+
+`logs/`, `.attachments/` and build outputs are ignored, so they are never
+committed. Device evidence therefore has to be self-describing in the record:
+boot session, rc, the decisive raw log line, the image SHA-256, and the commit
+that produced the image. Every `kind = "device"` evidence entry carries
+`artifact_committed` and `artifact_sha256` for its `report.md`, `kmsg-early.txt`
+or `cycle.json`. Until the artifact is committed, use
+`artifact_committed = false`, `artifact_sha256 = "UNKNOWN"` and
+`artifact_pending = true`; do not invent a hash and do not substitute an image
+hash for a log hash.
+
+Field meaning: `artifact_committed = true` means the named artifact is inside the
+repository at `reference`; `false` means it is maintainer-local only.
+`artifact_sha256` is the hash of that committed artifact and stays `"UNKNOWN"`
+while `artifact_pending = true`; `artifact_path_note` explains where the
+maintainer-local copy lives. A device entry whose image hash is not recorded uses
+`image_sha256 = "UNKNOWN"` with `image_pending = true`. These keys live inside
+the `result` text because `porting.toml` has no independent schema field for
+them; write them as `key = value;` fragments so they stay greppable and never
+conflict with the surrounding prose.
+
+A path that is not in the repository must not be presented as a clickable
+evidence link. A maintainer-local `file:///home/...` path is only a plain-text
+location note: it is not verifiable evidence and not a deliverable link. Bulk
+cleanup of the existing `file:///home/...` occurrences is a separate task.
+Never commit raw kmsg or dumps: the conclusion belongs in `docs/` or in the
+`porting.toml` text. Attachments keep only a summary and the SHA-256.
+
+## Repository and branch hygiene
+
+- Never commit images, credentials, per-build secrets, caches, build outputs, raw
+  logs or `out/`. The board seed is not a per-build secret: it is this board's
+  cpuid, committed as the board default by `scripts/dev/build-all.sh` and never
+  copied to another device.
+- Stage precisely with `git add <path>`; `git add -A`, `git add .` and
+  `git commit -a` are forbidden.
+- Platform `trae/agent-*` branches stay local and are not pushed. Before a push,
+  `git log --oneline origin/main..HEAD` must contain only your own commits and
+  `git status --porcelain` must be empty.
+- No force-push, rebase, amend or squash; use ordinary merges.
+- If automatic synchronisation pollutes an already pushed branch, do not force
+  clean it; move the commits worth keeping onto a new branch and report the
+  pollution range.
+- A merge requires an independent review verdict of "mergeable" that names the
+  commit/tree, the test commands and their rc, with blockers closed and the tree
+  clean.
+- After a merge, delete only your own source branch and confirm its content is in
+  `main`; never delete another owner's branch.
+- Credentials never go into the repository, a remote URL, a script or a log.
+  Authentication comes from the platform first; a token is used only in the
+  current session and is never reused from another task. Do not ask the user for
+  a PAT; on an authentication failure, paste the original error and stop. On any
+  suspected leak, stop immediately and report it.
+
+## porting.toml ownership
+
+Every area change records the area `id` and the owner. Changing an area's
+`status`, `completion` or evidence level requires the same commit to update the
+matching `evidence` entry. This repository has no automatic ownership check, so
+the reviewer confirms ownership by hand.
 
 ## Local builds and boot diagnosis
 
@@ -113,14 +182,14 @@ for loader stalls and record the last confirmed stage.
 
 ### 标准路径与命令
 
-固定输入（使用前仍重新哈希）。注意 `OUT_ROOT` 在仓库外，不是仓库内的 `out/`：
+固定输入：路径固定，哈希每次用 `sha256sum` 现算并写入本次日志；本文档不保留历史候选哈希，当前候选以 `porting.toml` gpu 区最新条目为准。注意 `OUT_ROOT` 在仓库外，不是仓库内的 `out/`：
 
 ```text
 OUT_ROOT=/home/gaojie/work/out/yudi/ipados-17.7.11-21H461/yudi
-stock vendor_boot:  .cache/firmware/yudi-stock/images/vendor_boot.img  fce671b5…
-root recovery:       build/recovery/recovery-boot.img                  6ff06bbc…
-UniXNU vendor_boot:  OUT_ROOT/vendor_boot/vendor_boot.img               109c06b8…
-空 ramdisk boot:     OUT_ROOT/boot/boot.img                             dce319bc…
+stock vendor_boot:  .cache/firmware/yudi-stock/images/vendor_boot.img
+root recovery:       build/recovery/recovery-boot.img
+UniXNU vendor_boot:  OUT_ROOT/vendor_boot/vendor_boot.img
+空 ramdisk boot:     OUT_ROOT/boot/boot.img
 ```
 
 ```sh
@@ -132,7 +201,7 @@ adb devices -l
 sha256sum <待写镜像>
 ```
 
-> 所有 fastboot/adb 命令必须在可访问 USB 设备节点的环境运行（文件/命令沙箱会拦截 `/dev/bus/usb`，需要沙箱外执行）。以下流程中的哈希是 2026-12-13 左右的快照，每次使用前重新计算并记录。
+> 命令需在可访问 USB 的环境运行（文件/命令沙箱会拦截 `/dev/bus/usb`，需要沙箱外执行）。哈希一律视为占位，每次重算并记录。
 
 #### 固定流程 1：引导进入 Android（A 槽 stock）
 
@@ -212,7 +281,7 @@ fastboot -s 5329c7f4 getvar current-slot
 fastboot -s 5329c7f4 set_active a
 
 # 2) 临时启动 root recovery（不写入 recovery 分区）
-sha256sum build/recovery/recovery-boot.img   # 当前 6ff06bbc…
+sha256sum build/recovery/recovery-boot.img
 fastboot -s 5329c7f4 boot build/recovery/recovery-boot.img
 ```
 
@@ -278,3 +347,10 @@ Follow [Port a device](https://unixnu.com/porting/) in order. Read the
 components. Follow each subsystem guide for board inputs, implementation paths,
 archive integration and expected results. Include board-package services such as
 brightness, buttons, Wi-Fi, DSP, battery and CPU frequency in the porting record.
+
+Boot-argument budget: the command line stays below 1000 B with at least 50 B
+left over, and the number of switches does not grow (budget-neutral). A new
+argument must merge or replace an existing one, or the same commit must name the
+removed argument and give the byte counts before and after. Parallel diagnostics
+are never deleted silently. The preflight check only validates bytes and the
+remaining margin; keeping the switch count flat is the reviewer's job.
