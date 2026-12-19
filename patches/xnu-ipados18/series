@@ -12,5 +12,16 @@
 # yudi-stage40-census=1, default off; applies after the stage31/32 patch on a
 # clean tree). Not enabled by board.toml; see
 # docs/gpu-stage40-board-registration.md.
+#
+# Stage31 candidate path selection (stage 6). Pick exactly one per tree:
+#   clean tree  -> git apply yudi-gmu31-stage31-32-wiring.patch
+#                  (stage31 and stage32 entries; depends on the original hunk
+#                  context)
+#   dirty tree  -> python3 scripts/yudi-gpu/apply-stage31-wiring.py \
+#                      --file <bsd_init.c>            (recommended candidate)
+#                  inserts only the stage31 block before the unique
+#                  load_init_program(p) anchor, keeps stage32 unwired and does
+#                  not touch or require yudi_aks_run or the patch context.
+# Never apply both to one tree; see docs/gpu-stage6-stage31-candidate.md.
 yudi-gmu31-stage31-32-wiring.patch
 yudi-stage40-census-wiring.patch
