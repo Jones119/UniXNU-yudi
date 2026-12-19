@@ -119,6 +119,15 @@ A path that is not in the repository must not be presented as a clickable
 evidence link. A maintainer-local `file:///home/...` path is only a plain-text
 location note: it is not verifiable evidence and not a deliverable link. Bulk
 cleanup of the existing `file:///home/...` occurrences is a separate task.
+
+Two read-only helpers index and check this record without changing a value:
+[docs/evidence-index.md](docs/evidence-index.md) lists every device entry by
+R/W/E tier with session, rc, decisive line, hashes and `image_pending` state,
+and `python3 scripts/yudi-gpu/check-evidence-consistency.py` validates the
+artifact/image field format, the `pending`/`UNKNOWN` semantics, device-reference
+uniqueness, and that the three eligibilities and `release_ready()` are never
+written non-zero. Neither promotes a status or an eligibility.
+
 Never commit raw kmsg or dumps: the conclusion belongs in `docs/` or in the
 `porting.toml` text. Attachments keep only a summary and the SHA-256.
 
