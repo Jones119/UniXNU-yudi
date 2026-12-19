@@ -119,6 +119,64 @@ echo "gmu31 platform record validation: PASS ($platform_lines PASS lines)"
   -o "$OUT/test-yudi-gmu31-platform-resolve-o2"
 "$OUT/test-yudi-gmu31-platform-resolve-o2" > /dev/null
 
+# Stage5 platform preparation: RSCC/PDC/AO windows, HFI/GPU interrupts, the
+# clock/power name lists and the owner readiness registry. The registry reset
+# seam is compiled only into this host-test build.
+STAGE5_SOURCES=("$HERE/test_yudi_gmu31_stage5.c"
+                "$HERE/yudi_gmu31_stage5.c"
+                "$HERE/yudi_gmu31_ready.c"
+                "$HERE/yudi_gmu31_platform.c"
+                "$HERE/yudi_gmu_platform.c")
+"${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror "${SAN_FLAGS[@]}" \
+  -DYUDI_GMU31_READY_HOST_TEST \
+  -I "$HERE" -I "$ROOT/scripts" "${STAGE5_SOURCES[@]}" \
+  -o "$OUT/test-yudi-gmu31-stage5"
+"$OUT/test-yudi-gmu31-stage5" > "$OUT/gmu31-stage5.log"
+if ! grep -qx 'PASS: gmu31 stage5 platform preparation' \
+    "$OUT/gmu31-stage5.log"; then
+  echo "FAIL: gmu31 stage5 validation did not reach its sentinel" >&2
+  cat "$OUT/gmu31-stage5.log" >&2
+  exit 1
+fi
+stage5_lines=$(grep -c '^PASS:' "$OUT/gmu31-stage5.log")
+echo "gmu31 stage5 platform preparation: PASS ($stage5_lines PASS lines)"
+
+"${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror "${SAN_FLAGS[@]}" -O2 \
+  -DYUDI_GMU31_READY_HOST_TEST \
+  -I "$HERE" -I "$ROOT/scripts" "${STAGE5_SOURCES[@]}" \
+  -o "$OUT/test-yudi-gmu31-stage5-o2"
+"$OUT/test-yudi-gmu31-stage5-o2" > /dev/null
+
+# Stage32 HFI queue preparation: firmware name, table IOVA/extent, the S2
+# contract layout and empty rings.
+HFI_PREP_SOURCES=("$HERE/test_yudi_gmu31_hfi_prep.c"
+                  "$HERE/yudi_gmu31_hfi_prep.c"
+                  "$HERE/yudi_hfi_contract.c"
+                  "$HERE/yudi_hfi.c"
+                  "$HERE/yudi_gmu_platform.c")
+"${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror "${SAN_FLAGS[@]}" \
+  -I "$HERE" -I "$ROOT/scripts" "${HFI_PREP_SOURCES[@]}" \
+  -o "$OUT/test-yudi-gmu31-hfi-prep"
+"$OUT/test-yudi-gmu31-hfi-prep" > "$OUT/gmu31-hfi-prep.log"
+if ! grep -qx 'PASS: gmu31 hfi queue preparation' \
+    "$OUT/gmu31-hfi-prep.log"; then
+  echo "FAIL: gmu31 hfi preparation did not reach its sentinel" >&2
+  cat "$OUT/gmu31-hfi-prep.log" >&2
+  exit 1
+fi
+hfi_prep_lines=$(grep -c '^PASS:' "$OUT/gmu31-hfi-prep.log")
+echo "gmu31 hfi queue preparation: PASS ($hfi_prep_lines PASS lines)"
+
+"${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror "${SAN_FLAGS[@]}" -O2 \
+  -I "$HERE" -I "$ROOT/scripts" "${HFI_PREP_SOURCES[@]}" \
+  -o "$OUT/test-yudi-gmu31-hfi-prep-o2"
+"$OUT/test-yudi-gmu31-hfi-prep-o2" > /dev/null
+
+# DTS structural check for the five stage5 descriptor nodes. dtc and the
+# pinned sm8475.dtsi are not part of this sandbox, so the script reports dtc
+# as NOT_RUN instead of claiming a device-tree compile.
+python3 "$HERE/test-yudi-stage5-dts.py"
+
 SOURCES=("$HERE/test_yudi_gmu31_board_archive.c"
          "$HERE/yudi_gmu31_board_archive.c"
          "$HERE/yudi_gmu31_gate.c"
@@ -583,9 +641,24 @@ api_gate() {
   -o "$OUT/yudi_gmu31_platform_prod_host.o"
 api_gate "platform core export gate" \
   "$OUT/yudi_gmu31_platform_prod_host.o|yudi_gmu31_platform_evaluate,yudi_gmu31_platform_error_name,yudi_gmu31_platform_required_ready"
+
+# Stage5 production objects. yudi_gmu31_ready.c is compiled without the host
+# reset macro, so the production object has no reset seam at all.
+for src in yudi_gmu31_stage5 yudi_gmu31_ready yudi_gmu31_hfi_prep; do
+  "${CC_ARR[@]}" -std=c11 -O2 -Wall -Wextra -Werror \
+    -I "$HERE" -I "$ROOT/scripts" \
+    -c "$HERE/$src.c" -o "$OUT/${src}_prod_host.o"
+done
+api_gate "stage5 core export gate" \
+  "$OUT/yudi_gmu31_stage5_prod_host.o|yudi_gmu31_stage5_evaluate,yudi_gmu31_stage5_error_name,yudi_gmu31_stage5_required_ready"
+api_gate "ready registry export gate" \
+  "$OUT/yudi_gmu31_ready_prod_host.o|yudi_gmu31_ready_report,yudi_gmu31_ready_mask,yudi_gmu31_ready_required,yudi_gmu31_ready_error_name"
+api_gate "hfi prep export gate" \
+  "$OUT/yudi_gmu31_hfi_prep_prod_host.o|yudi_gmu31_hfi_prep,yudi_gmu31_hfi_prep_error_name"
+
 if [ -f "$OUT/yudi_gmu31_platform_xnu_stub.o" ]; then
   api_gate "XNU platform provider export gate" \
-    "$OUT/yudi_gmu31_platform_xnu_stub.o|yudi_gmu31_xnu_platform_backend,yudi_gmu31_xnu_platform_status"
+    "$OUT/yudi_gmu31_platform_xnu_stub.o|yudi_gmu31_xnu_platform_backend,yudi_gmu31_xnu_platform_status,yudi_gmu31_xnu_platform_stage5_status"
 else
   echo "NOT_RUN: XNU platform provider export gate (no fresh stub object)" >&2
 fi
@@ -696,6 +769,23 @@ if [ "${YUDI_ARCHIVE_ARM64:-1}" = 1 ]; then
   fi
   api_gate "arm64 platform core export gate" \
     "$OUT/arm64/yudi_gmu31_platform.o|yudi_gmu31_platform_evaluate,yudi_gmu31_platform_error_name,yudi_gmu31_platform_required_ready"
+  platform_gate_status=$API_GATE_STATUS
+  for src in yudi_gmu31_stage5 yudi_gmu31_ready yudi_gmu31_hfi_prep; do
+    if ! "${CROSS_ARR[@]}" -target "$CROSS_TARGET" -std=c11 -O2 \
+        -Wall -Wextra -Werror -ffreestanding -Wno-incompatible-sysroot \
+        -I "$HERE" -I "$ROOT/scripts" \
+        -c "$HERE/$src.c" -o "$OUT/arm64/$src.o"; then
+      echo "FAIL: arm64 compile failed for $src (target=$CROSS_TARGET)" >&2
+      exit 1
+    fi
+  done
+  api_gate "arm64 stage5 core export gate" \
+    "$OUT/arm64/yudi_gmu31_stage5.o|yudi_gmu31_stage5_evaluate,yudi_gmu31_stage5_error_name,yudi_gmu31_stage5_required_ready"
+  api_gate "arm64 ready registry export gate" \
+    "$OUT/arm64/yudi_gmu31_ready.o|yudi_gmu31_ready_report,yudi_gmu31_ready_mask,yudi_gmu31_ready_required,yudi_gmu31_ready_error_name"
+  api_gate "arm64 hfi prep export gate" \
+    "$OUT/arm64/yudi_gmu31_hfi_prep.o|yudi_gmu31_hfi_prep,yudi_gmu31_hfi_prep_error_name"
+  API_GATE_STATUS=$platform_gate_status
   if [ "$API_GATE_STATUS" = PASS ]; then
     ARM64_STATUS="PASS ($CROSS_TARGET)"
   else
