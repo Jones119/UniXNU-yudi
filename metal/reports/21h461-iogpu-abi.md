@@ -2,7 +2,7 @@
 
 - 任务线：S3 Metal/IOGPU
 - 工作树：`/home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal`
-- 基线：`gpu-metal` @ `896d1d33`（route30-baseline）
+- 基线：`gpu-metal` @ `896d1d33`（历史引用；`route30-baseline` 已退役）；当前复核基线：`main @ 45d8d67d32c8f57dd6426069c3620170c299bdef`
 - 日期：2026-12-13
 - 范围：iPadOS 17.7.11 / 21H461，`com.apple.iokit.IOGPUFamily`；不包含 Metal 前端、Turnip 或硬件执行成功声明。
 

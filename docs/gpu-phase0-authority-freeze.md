@@ -1,6 +1,6 @@
 # GPU stage31 Phase 0 权威冻结 v7（S0，2026-12-17，纯文档）
 
-基线：`route30-baseline` @ `0eb0d814e2f6ac69c29f837780c244a065262f93`。
+基线：`route30-baseline` @ `0eb0d814e2f6ac69c29f837780c244a065262f93`（历史引用，该分支已退役）。当前复核基线：`main @ 45d8d67d32c8f57dd6426069c3620170c299bdef`。
 状态：**Phase 0 文档冻结（v7，回应 S4 3 Minor；v1–v6 已关闭项保持）；未实现桥接，未修改生产代码、测试、构建脚本、archive、probe、pin、DTS/board。**
 
 证据等级：本文对现有接口、字段和返回值的描述来自当前仓库源码/头文件（STATIC）；

@@ -26,10 +26,28 @@ hashes are in `porting.toml`.
 
 ## GPU bring-up progress (stages 0–10; GPU milestones, not boot-chain stages)
 
-The stage numbers 0–10 are GPU bring-up milestones defined for this README.
-They are not the boot-chain stages recorded in `porting.toml` (for example its
-Stage 2 hardware pass), and they are not the internal stage10 clock-probe
-number used by the GPUCC measurement work.
+The stage numbers 0–10 are GPU bring-up milestones defined for this README. Four
+numbering schemes appear in this repository; the table below maps them so the
+same work is not confused across documents:
+
+| This README | `porting.toml` boot chain (S1/S2, Stage 2/3/4/7) | Internal probe (`stage5`…`stage40`) | `docs/gpu-acceleration-plan.md` (M0–M9) |
+| --- | --- | --- | --- |
+| 0 Baseline | S1/S2 | — | M0 |
+| 1 Contract objects | — | — | M1 |
+| 2 Production wiring | — | stage5 | M1/M3 |
+| 3 ICC authority | — | stage25/29/30/40, read-only | M3 |
+| 4 RPMh/DDR | — | stage24 | M3 |
+| 5 GMU/HFI prerequisites | — | stage17/22/23 | M3 |
+| 6 stage31 | — | stage31 | M3 |
+| 7 stage32 | — | stage32 | M3 |
+| 8 SMMU/CP/ZAP | — | stage18/19/20/21/33+ and the stage8 contracts | M2/M4/M5 |
+| 9 Metal/presentation | — | METAL/HostImport | M6/M7 |
+| 10 Wrap-up | — | — | M9 |
+
+The mapping only disambiguates references; it changes no recorded stage, result
+or hash. A `—` cell has no documented counterpart. The table still needs
+maintainer confirmation, and where it disagrees with code or a document, that
+source wins.
 
 Status reflects what is present in this repository at this revision. Host and
 offline PASS results, kernel link checks and symbol gates are not device
@@ -43,8 +61,8 @@ results.
 | 3 | ICC authority | Host/offline only; production blocked | Release-source handles, seals, lease and TCS quarantine have host negative tests. Production `yudi_il_runtime_acquire()` still rejects the ICC purpose (`-147`); there is no real RPMh transport and no authorization path. Eligibility remains 0. |
 | 4 | RPMh/DDR | Offline implementation only | RPMh transport/adapter, the real command plan built from `YudiVmModel`, and the ADT-bound XNU backend exist in the archive. Binding performs no register access. No real write/commit, no DDR commit; `release_ready = 0`. |
 | 5 | GMU/HFI prerequisites | Offline only | GMU windows, firmware loading, HFI queue contracts and evidence binding are host-tested and fail-closed. CM3 release and HFI INIT have not run. |
-| 6 | stage31 | Not executed | CM3 release / `FW_INIT` gate and contracts exist, but the production entry is not runnable: without the opt-in it returns `ERR_DISABLED`, and `platform_prepared = 0` returns `ERR_NOT_PREPARED`; `stage31_release_eligible = 0`. |
-| 7 | stage32 | Not executed | The HFI INIT + matching ACK contract exists only as host-tested code; it has not run against GMU hardware. |
+| 6 | stage31 | Executed once on device; fail-closed | The production entry ran once on 2026-12-19, in session `3C99CBED-…`, under `yudi-gmu31-xnu=1`, and returned `rc=-3` (`ERR_NOT_PREPARED`) because `platform_prepared() != 1` with `core=gmu-node-missing`. It never reached the archive gate, never released CM3 and never read `FW_INIT`. Without the opt-in the entry returns `ERR_DISABLED`; `stage31_release_eligible = 0`. |
+| 7 | stage32 | NOT_RUN | The HFI INIT + matching ACK contract exists only as host-tested code; it has not run against GMU hardware. |
 | 8 | SMMU/CP/ZAP | Offline only | BO/fence/ring/`a730_cp`/adapter/bring-up/GX/ZAP objects are compiled into the archive with a symbol gate. The real `a730_zap.mdt` layout was parsed read-only (required span `0x2000`); SCM authentication has not run. `s2_runtime_installed = false`. |
 | 9 | Metal/presentation | Host ABI baseline only | 21H461 IOGPU/Metal ABI reports, a fake transport and an arm64 header compile exist in `metal/`. IOGPU provider/user-client start, Metal submission and presentation have not been executed; GOP/CPU presentation remains the default. |
 | 10 | Wrap-up | Pending | Requires closed device evidence, eligibility decisions, packaging verification and publication records. No build, flash or device-log claim is made here. |
@@ -57,13 +75,18 @@ results.
   on the tablet under per-operation authorization. This repository records the
   commands, hashes and results; it does not claim them as done here.
 - The three eligibility flags — `scoped_transfer_eligible`,
-  `global_commit_eligible` and `stage31_release_eligible` — remain 0 until the
-  corresponding evidence is closed.
-- The separate stage40 read-only ICC census (an internal probe number, not
-  progress stage 4) recorded on 2026-12-18 reached `rc=0`, 145 records and
-  `read_errors=0` in session `6D0B910D-…`. It proves only a read-only register
-  snapshot; it does not prove writes, RSC ownership/generation, floor, DDR
-  commit or GPU execution.
+  `global_commit_eligible` and `stage31_release_eligible` — are set to 0
+  unconditionally by `scripts/yudi-gpu/yudi_icc_lease.c`. They are code gates,
+  not evidence status fields: more evidence never turns them into 1, and the same
+  applies to `yudi_irs_release_ready()`.
+- Device evidence has three tiers. R: a read-only path was executed on the device
+  — the 2026-12-18 stage40 census, session `6D0B910D-…`, `rc=0`, 145 records,
+  `read_errors=0`. W: a write path was executed on the device and read back.
+  E: end to end (commit, CM3 release, HFI INIT/ACK). R does not imply W, and W
+  does not imply E. Only R exists today; the 2026-12-19 stage31 run was executed
+  but rejected fail-closed, so W and E are both NOT_RUN. The census proves only a
+  read-only register snapshot; it does not prove writes, RSC
+  ownership/generation, floor, DDR commit or GPU execution.
 
 ## Repository layout
 
@@ -111,8 +134,11 @@ host/offline result.
 ## Build entry points
 
 ```sh
-# Requires a UniXNU checkout next to this repository, the stock firmware cache
-# and UNIXNU_UNIQUE_CHIP_ID; none of these are stored in this repository.
+# Requires a UniXNU checkout next to this repository and the stock firmware
+# cache; neither is stored here. UNIXNU_UNIQUE_CHIP_ID is this board's cpuid
+# (read it with `fastboot getvar all`); scripts/dev/build-all.sh passes the board
+# default and the variable overrides it. The seed is board-level and must not be
+# copied to another device.
 scripts/package.sh --os 17 --uefi ../uefi-yudi
 python3 scripts/build-yudi-gpu-clock-probe.py --tree "$TREE" --enable-link
 scripts/dev/build-all.sh

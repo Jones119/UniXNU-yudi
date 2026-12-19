@@ -2,7 +2,7 @@
 
 日期：2026-12-18
 
-- 本地主线：`route30-baseline` @ `e7376616e70d1fe088a3a5747d7bc7743971e352`（tree `e26371af172b13abdfa58af61f507d644f2f5b88`）。
+- 本地主线：`route30-baseline` @ `e7376616e70d1fe088a3a5747d7bc7743971e352`（tree `e26371af172b13abdfa58af61f507d644f2f5b88`；历史引用，该分支已退役）。当前复核基线：`main @ 45d8d67d32c8f57dd6426069c3620170c299bdef`。
 - 本任务分支：`agent/s0-rpmh-transport-host`，只做阶段 A host 合同、负例与文档；不合并、不改 pin、不碰硬件。
 - 上游只读参考：`nagatoquin33/UniXNU-diting` @ `8451e9de61c5eb6144bcb888609bff5a5efc34d6`（下称“上游参考”）。
 - 证据等级：本文对 diting 的描述来自该 commit 的源码静态阅读；对本仓新合同的描述来自本仓源码与 host 测试（HOST）。没有新增 DIRECT 硬件证据，也没有设备操作。

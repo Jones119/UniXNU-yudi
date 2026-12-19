@@ -1,7 +1,8 @@
 # 阶段 C：stage40 只读 census board archive 注册与平台 MMIO 绑定（S1）
 
-基线：`route30-baseline` = `5c668099a6744960e7b838126314f7ba20966f01`
-（tree `2c210eb583da2cf9e9227bf4a9e39f03ae8f3942`）；
+基线（历史引用，该分支已退役）：`route30-baseline` = `5c668099a6744960e7b838126314f7ba20966f01`
+（tree `2c210eb583da2cf9e9227bf4a9e39f03ae8f3942`）。
+当前复核基线：`main @ 45d8d67d32c8f57dd6426069c3620170c299bdef`；
 分支：`s1/stage40-wiring-script`。
 stage40 只读 census 与 board archive 接线已在主线基线 `5c66809` 中（S4 已完成
 host/离线复核）。本分支新增独立插入脚本

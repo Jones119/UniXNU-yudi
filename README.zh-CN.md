@@ -22,9 +22,25 @@ framebuffer 与 IOMobileFramebuffer 呈现可用；原生 DPU/双 DSI 驱动和�
 
 ## GPU bring-up 进度（阶段 0–10；GPU 里程碑编号，不是启动链 Stage）
 
-这里的 0–10 是本文定义的 GPU bring-up 里程碑编号，不是 `porting.toml` 记录的
-启动链 Stage（例如其中 Stage 2 的真机通过），也不等于 GPUCC 测量工作中的
-stage10 探针编号。
+这里的 0–10 是本文定义的 GPU bring-up 里程碑编号。仓库里同时存在四套编号，下表
+只用于消歧，避免同一件工作在不同文档中被混称：
+
+| 本文 | `porting.toml` 启动链（S1/S2、Stage 2/3/4/7） | 内部探针（`stage5`…`stage40`） | `docs/gpu-acceleration-plan.md`（M0–M9） |
+| --- | --- | --- | --- |
+| 0 基线 | S1/S2 | — | M0 |
+| 1 契约入核 | — | — | M1 |
+| 2 生产接线 | — | stage5 | M1/M3 |
+| 3 ICC 权威 | — | stage25/29/30/40 只读 | M3 |
+| 4 RPMh/DDR | — | stage24 | M3 |
+| 5 GMU/HFI 前置 | — | stage17/22/23 | M3 |
+| 6 stage31 | — | stage31 | M3 |
+| 7 stage32 | — | stage32 | M3 |
+| 8 SMMU/CP/ZAP | — | stage18/19/20/21/33+ 与 stage8 合同 | M2/M4/M5 |
+| 9 Metal/呈现 | — | METAL/HostImport | M6/M7 |
+| 10 收尾 | — | — | M9 |
+
+映射只用于消歧，不改变任何已记录的阶段、结果或哈希；`—` 表示没有对应记录。
+本表仍需维护者确认，凡与代码或文档冲突处，以代码或文档为准。
 
 下表只反映当前 revision 中仓库已有的事实。host/离线 PASS、内核链接检查与符号
 门都不是真机结果。
@@ -37,7 +53,7 @@ stage10 探针编号。
 | 3 | ICC 权威 | 仅 host/离线；生产路径阻塞 | release source 的 handle、seal、lease 与 TCS quarantine 已有 host 负例。生产 `yudi_il_runtime_acquire()` 仍拒绝 ICC purpose（`-147`）；没有真实 RPMh transport，也没有授权路径。eligibility 保持 0。 |
 | 4 | RPMh/DDR | 仅离线实现 | RPMh transport/adapter、由 `YudiVmModel` 生成的真实命令计划、ADT 绑定的 XNU 后端已编入 archive。绑定本身不读写寄存器。没有真实写/commit，没有 DDR commit；`release_ready = 0`。 |
 | 5 | GMU/HFI 前置 | 仅离线 | GMU 窗口、固件加载、HFI 队列合同与证据绑定已通过 host 测试，并保持 fail-closed。CM3 release 与 HFI INIT 尚未运行。 |
-| 6 | stage31 | 未执行 | CM3 release / `FW_INIT` 门与合同已存在，但生产入口不可运行：未启用 opt-in 时返回 `ERR_DISABLED`，`platform_prepared = 0` 时返回 `ERR_NOT_PREPARED`；`stage31_release_eligible = 0`。 |
+| 6 | stage31 | 已真机执行一次、fail-closed | 生产入口在 2026-12-19 的 session `3C99CBED-…` 中于 `yudi-gmu31-xnu=1` 下被调用一次，返回 `rc=-3`（`ERR_NOT_PREPARED`），原因是 `platform_prepared() != 1`、`core=gmu-node-missing`；未到 archive gate、未释放 CM3、未读 `FW_INIT`。未启用 opt-in 时返回 `ERR_DISABLED`；`stage31_release_eligible = 0`。 |
 | 7 | stage32 | 未执行 | HFI INIT + 匹配 ACK 合同只有 host 测试代码，尚未对 GMU 硬件运行。 |
 | 8 | SMMU/CP/ZAP | 仅离线 | BO/fence/ring/`a730_cp`/adapter/bring-up/GX/ZAP 对象已编入 archive 并带符号门。真实 `a730_zap.mdt` 只做了只读布局解析（required span `0x2000`）；SCM 认证尚未运行，`s2_runtime_installed = false`。 |
 | 9 | Metal/呈现 | 仅 host ABI 基线 | `metal/` 中有 21H461 IOGPU/Metal ABI 报告、fake transport 与 arm64 头文件编译。IOGPU provider/user-client start、Metal 提交与呈现均未执行；默认仍是 GOP/CPU 呈现。 |
@@ -50,10 +66,14 @@ stage10 探针编号。
 - 完整构建、刷写、启动与设备日志读取由维护者在平板上按每次单独授权执行。
   本仓库记录命令、哈希与结果，但不在 README 中声称这些操作已经完成。
 - 三个 eligibility 标志——`scoped_transfer_eligible`、`global_commit_eligible`
-  与 `stage31_release_eligible`——在对应证据闭合前保持 0。
-- 单独的 stage40 只读 ICC census（内部探针编号，不是进度阶段 4）在
-  2026-12-18 的 session `6D0B910D-…` 中达到 `rc=0`、145 条记录、
-  `read_errors=0`。它只证明一次只读寄存器快照，不证明写入、RSC
+  与 `stage31_release_eligible`——由 `scripts/yudi-gpu/yudi_icc_lease.c` 无条件
+  置 0。它们是代码门，不是证据状态字段：证据再多也不会自动变成 1，
+  `yudi_irs_release_ready()` 同理。
+- 真机证据分 R/W/E 三档。R：只读路径在真机执行——2026-12-18 stage40 census，
+  session `6D0B910D-…`，`rc=0`、145 条记录、`read_errors=0`。W：写路径在真机
+  执行并回读。E：端到端（commit、CM3 释放、HFI INIT/ACK）。R 不蕴含 W，W 不
+  蕴含 E；当前只有 R，2026-12-19 stage31 是“已执行但被 fail-closed 拒绝”，
+  W/E 均为 NOT_RUN。census 只证明一次只读寄存器快照，不证明写入、RSC
   ownership/generation、floor、DDR commit 或 GPU 执行。
 
 ## 仓库结构
@@ -100,8 +120,10 @@ runner 的前置条件以脚本说明为准。这里的 PASS 都是 host/离线�
 ## 构建入口
 
 ```sh
-# 需要与本仓库相邻的 UniXNU 检出、stock 固件缓存和 UNIXNU_UNIQUE_CHIP_ID；
-# 这些输入都不存放在本仓库。
+# 需要与本仓库相邻的 UniXNU 检出和 stock 固件缓存；两者都不存放在本仓库。
+# UNIXNU_UNIQUE_CHIP_ID 是本板 cpuid（可用 fastboot getvar all 读出），
+# scripts/dev/build-all.sh 传入本板默认值，该变量可覆盖；它属板级，不得复制到
+# 其他设备。
 scripts/package.sh --os 17 --uefi ../uefi-yudi
 python3 scripts/build-yudi-gpu-clock-probe.py --tree "$TREE" --enable-link
 scripts/dev/build-all.sh
