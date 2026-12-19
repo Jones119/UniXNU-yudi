@@ -24,7 +24,12 @@ power management are planned.
 default; GOP/CPU presentation remains the working display path. Details and
 hashes are in `porting.toml`.
 
-## GPU bring-up progress (stages 0–10)
+## GPU bring-up progress (stages 0–10; GPU milestones, not boot-chain stages)
+
+The stage numbers 0–10 are GPU bring-up milestones defined for this README.
+They are not the boot-chain stages recorded in `porting.toml` (for example its
+Stage 2 hardware pass), and they are not the internal stage10 clock-probe
+number used by the GPUCC measurement work.
 
 Status reflects what is present in this repository at this revision. Host and
 offline PASS results, kernel link checks and symbol gates are not device
@@ -33,12 +38,12 @@ results.
 | Stage | Scope | Status | Current evidence |
 | --- | --- | --- | --- |
 | 0 | Baseline | Complete | Board inputs, stock FDT/firmware inventory and GPU stage gates are recorded in `porting.toml`, `docs/gpu-acceleration-plan.md` and `scripts/data/yudi-gpu-*.json`. |
-| 1 | Contract objects into the kernel | Complete (build/link only) | Phase B/C contracts are compiled into `libYudiGpuClockProbe.a` with a production symbol gate: required production symbols present, test seams absent, kernel links with 0 errors. No XNU call point or boot argument is added, and no device result is claimed. |
-| 2 | Production wiring | In progress | The GMU31 board archive resolves a weak `yudi_gmu31_xnu_platform_backend` provider; a missing provider or `platform_prepared = 0` stays fail-closed (`ERR_UNSUPPORTED`). The XNU platform skeleton does not fake success. The ICC release provider and RPMh XNU backend are kernel-linked offline, but the command plan is unconfigured and no adapter call site exists. |
+| 1 | Contract objects into the kernel | Complete (build/link only) | Phase B/C contracts are compiled into `libYudiGpuClockProbe.a` with a production symbol gate: required production symbols present, test seams absent, kernel links with 0 errors. No GPU-stage XNU call point or GPU boot argument is added, and no device result is claimed. |
+| 2 | Production wiring | In progress | The GMU31 board archive resolves a weak `yudi_gmu31_xnu_platform_backend` provider. A missing provider returns `ERR_UNSUPPORTED`; a present provider without the `yudi-gmu31-xnu=1` opt-in returns `ERR_DISABLED`; `platform_prepared = 0` returns `ERR_NOT_PREPARED`. The XNU platform skeleton does not fake success, and there is no production call site yet. The ICC release provider and RPMh XNU backend are kernel-linked offline, but the command plan is unconfigured and no adapter call site exists. |
 | 3 | ICC authority | Host/offline only; production blocked | Release-source handles, seals, lease and TCS quarantine have host negative tests. Production `yudi_il_runtime_acquire()` still rejects the ICC purpose (`-147`); there is no real RPMh transport and no authorization path. Eligibility remains 0. |
 | 4 | RPMh/DDR | Offline implementation only | RPMh transport/adapter, the real command plan built from `YudiVmModel`, and the ADT-bound XNU backend exist in the archive. Binding performs no register access. No real write/commit, no DDR commit; `release_ready = 0`. |
 | 5 | GMU/HFI prerequisites | Offline only | GMU windows, firmware loading, HFI queue contracts and evidence binding are host-tested and fail-closed. CM3 release and HFI INIT have not run. |
-| 6 | stage31 | Not executed | CM3 release / `FW_INIT` gate and contracts exist, but the production entry still returns `ERR_UNSUPPORTED`; `stage31_release_eligible = 0`. |
+| 6 | stage31 | Not executed | CM3 release / `FW_INIT` gate and contracts exist, but the production entry is not runnable: without the opt-in it returns `ERR_DISABLED`, and `platform_prepared = 0` returns `ERR_NOT_PREPARED`; `stage31_release_eligible = 0`. |
 | 7 | stage32 | Not executed | The HFI INIT + matching ACK contract exists only as host-tested code; it has not run against GMU hardware. |
 | 8 | SMMU/CP/ZAP | Offline only | BO/fence/ring/`a730_cp`/adapter/bring-up/GX/ZAP objects are compiled into the archive with a symbol gate. The real `a730_zap.mdt` layout was parsed read-only (required span `0x2000`); SCM authentication has not run. `s2_runtime_installed = false`. |
 | 9 | Metal/presentation | Host ABI baseline only | 21H461 IOGPU/Metal ABI reports, a fake transport and an arm64 header compile exist in `metal/`. IOGPU provider/user-client start, Metal submission and presentation have not been executed; GOP/CPU presentation remains the default. |
@@ -95,8 +100,13 @@ python3 scripts/check-yudi-gpu-fdt.py
 python3 scripts/test-yudi-gpu-clock.py
 ```
 
-Some runners need a local UniXNU checkout and the stock firmware cache; each
-runner documents its own prerequisites. A PASS here is a host/offline result.
+Host runners take their compiler from `CC` (default: the system `cc`). The
+`run-icc-release-tests.sh` line is the only one that requires `CC=clang`,
+because its sanitizer self-check expects clang; set it for that runner only.
+Some runners need a local UniXNU checkout and the stock firmware cache, and the
+FDT check reads `logs/yudi-dram-20261203/runtime.dts`, which is not part of a
+fresh checkout. Each runner documents its own prerequisites. A PASS here is a
+host/offline result.
 
 ## Build entry points
 
@@ -114,13 +124,13 @@ per-operation authorization. They are not offline checks.
 
 ## Reference documentation
 
-- [Port a device](https://unixnu.com/zh/porting/)
-- [Building and booting](https://unixnu.com/zh/building)
-- [Device repositories](https://unixnu.com/zh/devices/)
-- [Porting reference](https://unixnu.com/zh/reference/)
+- [Port a device](https://unixnu.com/porting/)
+- [Building and booting](https://unixnu.com/building)
+- [Device repositories](https://unixnu.com/devices/)
+- [Porting reference](https://unixnu.com/reference/)
 - [Device repository rules](https://unixnu.com/porting/device-repository)
 - [Porting records](https://unixnu.com/porting/records)
-- [GPU guide](https://unixnu.com/zh/porting/gpu)
+- [GPU guide](https://unixnu.com/porting/gpu)
 - [UniXNU/LLM-Docs](https://github.com/UniXNU/LLM-Docs)
 
 ## Verification record and contributions

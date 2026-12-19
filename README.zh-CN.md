@@ -20,7 +20,11 @@ framebuffer 与 IOMobileFramebuffer 呈现可用；原生 DPU/双 DSI 驱动和�
 **GPU 加速尚未完成。** 默认没有启用任何 XNU GPU 驱动路径；当前可用的显示路径
 仍是 GOP/CPU 呈现。具体细节与哈希见 `porting.toml`。
 
-## GPU bring-up 进度（阶段 0–10）
+## GPU bring-up 进度（阶段 0–10；GPU 里程碑编号，不是启动链 Stage）
+
+这里的 0–10 是本文定义的 GPU bring-up 里程碑编号，不是 `porting.toml` 记录的
+启动链 Stage（例如其中 Stage 2 的真机通过），也不等于 GPUCC 测量工作中的
+stage10 探针编号。
 
 下表只反映当前 revision 中仓库已有的事实。host/离线 PASS、内核链接检查与符号
 门都不是真机结果。
@@ -28,12 +32,12 @@ framebuffer 与 IOMobileFramebuffer 呈现可用；原生 DPU/双 DSI 驱动和�
 | 阶段 | 范围 | 现状 | 当前证据 |
 | --- | --- | --- | --- |
 | 0 | 基线 | 已完成 | 板级输入、原厂 FDT/固件清单与 GPU 阶段门已记录在 `porting.toml`、`docs/gpu-acceleration-plan.md` 与 `scripts/data/yudi-gpu-*.json`。 |
-| 1 | 契约入核 | 已完成（仅构建/链接） | Phase B/C 合同对象已编入 `libYudiGpuClockProbe.a`，并带生产符号门：必需生产符号存在、test seam 不存在、内核 0 error 链接。没有新增 XNU 调用点或启动参数，也不声称任何真机结果。 |
-| 2 | 生产接线 | 进行中 | GMU31 board archive 会解析 weak `yudi_gmu31_xnu_platform_backend` provider；provider 缺失或 `platform_prepared = 0` 时保持 fail-closed（`ERR_UNSUPPORTED`），XNU 平台骨架不伪造成功。ICC release provider 与 RPMh XNU 后端已离线入核链接，但命令计划尚未配置，adapter 也没有调用点。 |
+| 1 | 契约入核 | 已完成（仅构建/链接） | Phase B/C 合同对象已编入 `libYudiGpuClockProbe.a`，并带生产符号门：必需生产符号存在、test seam 不存在、内核 0 error 链接。没有新增 GPU 阶段的 XNU 调用点或 GPU 启动参数，也不声称任何真机结果。 |
+| 2 | 生产接线 | 进行中 | GMU31 board archive 会解析 weak `yudi_gmu31_xnu_platform_backend` provider。无 provider 时返回 `ERR_UNSUPPORTED`；provider 存在但未启用 `yudi-gmu31-xnu=1` 时返回 `ERR_DISABLED`；`platform_prepared = 0` 时返回 `ERR_NOT_PREPARED`。XNU 平台骨架不伪造成功，当前也没有生产调用点。ICC release provider 与 RPMh XNU 后端已离线入核链接，但命令计划尚未配置，adapter 也没有调用点。 |
 | 3 | ICC 权威 | 仅 host/离线；生产路径阻塞 | release source 的 handle、seal、lease 与 TCS quarantine 已有 host 负例。生产 `yudi_il_runtime_acquire()` 仍拒绝 ICC purpose（`-147`）；没有真实 RPMh transport，也没有授权路径。eligibility 保持 0。 |
 | 4 | RPMh/DDR | 仅离线实现 | RPMh transport/adapter、由 `YudiVmModel` 生成的真实命令计划、ADT 绑定的 XNU 后端已编入 archive。绑定本身不读写寄存器。没有真实写/commit，没有 DDR commit；`release_ready = 0`。 |
 | 5 | GMU/HFI 前置 | 仅离线 | GMU 窗口、固件加载、HFI 队列合同与证据绑定已通过 host 测试，并保持 fail-closed。CM3 release 与 HFI INIT 尚未运行。 |
-| 6 | stage31 | 未执行 | CM3 release / `FW_INIT` 门与合同已存在，但生产入口仍返回 `ERR_UNSUPPORTED`；`stage31_release_eligible = 0`。 |
+| 6 | stage31 | 未执行 | CM3 release / `FW_INIT` 门与合同已存在，但生产入口不可运行：未启用 opt-in 时返回 `ERR_DISABLED`，`platform_prepared = 0` 时返回 `ERR_NOT_PREPARED`；`stage31_release_eligible = 0`。 |
 | 7 | stage32 | 未执行 | HFI INIT + 匹配 ACK 合同只有 host 测试代码，尚未对 GMU 硬件运行。 |
 | 8 | SMMU/CP/ZAP | 仅离线 | BO/fence/ring/`a730_cp`/adapter/bring-up/GX/ZAP 对象已编入 archive 并带符号门。真实 `a730_zap.mdt` 只做了只读布局解析（required span `0x2000`）；SCM 认证尚未运行，`s2_runtime_installed = false`。 |
 | 9 | Metal/呈现 | 仅 host ABI 基线 | `metal/` 中有 21H461 IOGPU/Metal ABI 报告、fake transport 与 arm64 头文件编译。IOGPU provider/user-client start、Metal 提交与呈现均未执行；默认仍是 GOP/CPU 呈现。 |
@@ -87,8 +91,11 @@ python3 scripts/check-yudi-gpu-fdt.py
 python3 scripts/test-yudi-gpu-clock.py
 ```
 
-部分 runner 需要本地 UniXNU 检出与 stock 固件缓存，各自的前置条件以脚本说明为
-准。这里的 PASS 都是 host/离线结果。
+部分 runner 需要本地 UniXNU 检出与 stock 固件缓存，FDT 检查还需要
+`logs/yudi-dram-20261203/runtime.dts`，该文件不在新检出的仓库中。host runner
+从 `CC` 取编译器（默认系统 `cc`）；只有 `run-icc-release-tests.sh` 需要
+`CC=clang`，因为它的 sanitizer 自检要求 clang，请只对该 runner 设置。各
+runner 的前置条件以脚本说明为准。这里的 PASS 都是 host/离线结果。
 
 ## 构建入口
 
