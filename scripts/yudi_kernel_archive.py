@@ -90,7 +90,8 @@ def compile_command(record: dict, source: Path, output: Path, includes: list[Pat
 
 
 def build_sources(tree: Path, out: Path, sources: list[Path],
-                 includes: list[Path]) -> list[Path]:
+                  includes: list[Path],
+                  defines: dict[Path, list[str]] | None = None) -> list[Path]:
     record_path = tree / RECORD
     if not record_path.is_file():
         raise SystemExit(f'missing compile record {record_path}')
@@ -99,7 +100,10 @@ def build_sources(tree: Path, out: Path, sources: list[Path],
     objects = []
     for source in sources:
         output = out / (source.stem + '.o')
-        result = subprocess.run(compile_command(record, source, output, includes),
+        command = compile_command(record, source, output, includes)
+        if defines and defines.get(source):
+            command += list(defines[source])
+        result = subprocess.run(command,
                                 cwd=record['directory'], capture_output=True, text=True)
         (out / f'{output.stem}.compile.log').write_text(result.stdout + result.stderr)
         if result.returncode:

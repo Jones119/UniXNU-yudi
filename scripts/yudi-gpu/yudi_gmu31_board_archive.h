@@ -10,10 +10,12 @@
  * DDR or SMMU operations, never copies gate policy and never creates a
  * second ticket/evidence decision.
  *
- * Production builds compile without YUDI_GMU31_ARCHIVE_HOST_TEST and have no
- * platform backend registered, so both entry symbols fail closed with
- * YUDI_GMU31_ARCHIVE_ERR_UNSUPPORTED. No eligibility or release_ready() bit is
- * changed by this module.
+ * Production builds compile without YUDI_GMU31_ARCHIVE_HOST_TEST and resolve
+ * the weak XNU provider `yudi_gmu31_xnu_platform_backend(const
+ * YudiGmu31ArchiveBackend **)` once on first entry. Without a provider (or
+ * with a malformed one) both entry symbols fail closed with
+ * YUDI_GMU31_ARCHIVE_ERR_UNSUPPORTED / ERR_BACKEND before any callback or
+ * gate call. No eligibility or release_ready() bit is changed by this module.
  */
 #ifndef YUDI_GMU31_BOARD_ARCHIVE_H
 #define YUDI_GMU31_BOARD_ARCHIVE_H

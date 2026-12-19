@@ -34,6 +34,11 @@ build_run test-yudi-gpu-bringup test_yudi_gpu_bringup.c yudi_gpu_bringup.c
   test_yudi_gpu_bringup.c yudi_gpu_bringup.c \
   -o "$OUT/test-yudi-gpu-bringup-o2"
 "$OUT/test-yudi-gpu-bringup-o2"
+build_run test-yudi-zap test_yudi_zap.c yudi_zap.c
+ZAP_FW="$ROOT/.cache/firmware/stock-firmware/vendor/firmware/a730_zap.mdt"
+if [ -f "$ZAP_FW" ]; then
+  "$OUT/test-yudi-zap" "$ZAP_FW"
+fi
 
 if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
   ARCH="$OUT/arm64"
@@ -41,7 +46,7 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
   CROSS_CC=${CROSS_CC:-clang}
   TARGET=${CROSS_TARGET:-arm64-apple-ios17.0}
   for src in yudi_gpu_bo yudi_fence yudi_gpu_ring yudi_a730_cp \
-             yudi_gpu_adapter yudi_gpu_bringup; do
+             yudi_gpu_adapter yudi_gpu_bringup yudi_zap; do
     "$CROSS_CC" -target "$TARGET" -std=c11 -O2 -Wall -Wextra -Werror \
       -Wno-incompatible-sysroot -ffreestanding -I "$HERE" \
       -c "$HERE/$src.c" -o "$ARCH/$src.o"
@@ -63,7 +68,7 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ]; then
       for symbol in $($NM -u "$obj" 2>/dev/null || true); do
         case "$symbol" in
           U|_memset|_memcpy|_memmove|___stack_chk_fail|___stack_chk_guard) ;;
-          _yudi_gpu_*|_yudi_fence_*|_yudi_a730_*) ;;
+          _yudi_gpu_*|_yudi_fence_*|_yudi_a730_*|_yudi_zap_*) ;;
           *) printf 'Unexpected %s undefined symbol: %s\n' "$(basename "$obj")" \
                "$symbol" >&2; exit 1 ;;
         esac

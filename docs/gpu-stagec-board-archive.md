@@ -116,10 +116,12 @@ ENTRY_BUSY/STAGE31_RETAINED/STAGE32_RETAINED 上的其它重入 --> ERR_RETAINED
      （docs 与测试措辞以此为准）。
    - 已合法安装并进入入口后，回调返回非 0 / NULL / 输入 version/size 不符等返回
      `ERR_BACKEND` 并 retained，不再重试。
-6. 生产构建不定义 `YUDI_GMU31_ARCHIVE_HOST_TEST`，不存在注册入口，没有 backend
-   可被安装，因此两个 ABI 符号恒返回 `ERR_UNSUPPORTED`（`-O2` 下生产对象只导出
-   这两个全局函数，无门禁/HFI 依赖）。host-test 宏仅用于测试注入 fake gate 与
-   fake backend，不得进入任何生产/内核编译。
+6. 生产构建不定义 `YUDI_GMU31_ARCHIVE_HOST_TEST`，不存在注册入口；首次进入时
+   通过 weak provider `yudi_gmu31_xnu_platform_backend(const YudiGmu31ArchiveBackend **)`
+   懒解析平台 backend（不存在或非法时保持 `ERR_UNSUPPORTED` / `ERR_BACKEND`，
+   不消耗入口状态）。host-test 宏仅用于测试注入 fake gate 与 fake backend，不得
+   进入任何生产/内核编译。`-O2` 下生产对象仍只导出两个 ABI 函数；weak provider
+   引用不是定义。
 
 ## 4. host 测试、sanitizer 与 mutation
 
@@ -307,3 +309,23 @@ XNU 源码树。zig cc 结果不冒充 macOS 工具链结果。
   `CC="python3 -m ziglang cc"`，runner 对含 `zig`/`ziglang` 的 CC 命令自动选
   `aarch64-freestanding`；Mach-O 符号门收紧为恰好两个外部 text 定义、无未解析全局
   符号、无 test seam，并降低文档对可见性验证的措辞。
+
+## 8. 2026-12-18 生产 backend 解析路径与 XNU 平台骨架
+
+- `yudi_gmu31_board_archive.c` 增加生产 weak provider
+  `yudi_gmu31_xnu_platform_backend(const YudiGmu31ArchiveBackend **out)`（C linkage，
+  C++ 编译下显式 `extern "C"`）。首次进入懒解析一次；provider 缺失返回
+  `ERR_UNSUPPORTED`，provider 返回非 0/NULL 或 backend 结构非法返回
+  `ERR_BACKEND`，均不进入状态机、不置 retained；host test seam 注册路径保持不变。
+- 新增 `yudi_gmu31_platform_xnu.cpp`：提供上述 provider 与 4 个回调；
+  `boot_arg_enabled` 严格解析 `yudi-gmu31-xnu==1`；`platform_prepared` 目前恒 0
+  （真实 ICC/RPMh/时钟/SMMU/GMU prepare 尚未接线），`stage31_request` /
+  `stage32_inputs` 也返回失败，因此即使 boot-arg 开启也会在 prepared 处
+  fail-closed（`ERR_NOT_PREPARED`），不调用 gate、不写 MMIO/CM3/HFI。
+- 新增 host 用例 `test_yudi_gmu31_platform_backend.c`：覆盖 disabled 缓存、
+  not-prepared retained、stage32 早于 stage31 的 order、provider 失败/NULL、
+  backend 字段非法，均由弱 provider 路径触发且 gate/HFI 调用次数为 0。
+- 构建：9 个 Phase B/C 合约 + 新 provider 编译进 `libYudiGpuClockProbe.a`，
+  符号门要求 `_yudi_gmu31_xnu_platform_backend` 存在且无 test seam；内核构建
+  通过（`39d306c3…`，0 error）。XNU 的 stage31/32 wiring 补丁仍未加入活动 series，
+  `stage31_xnu_wiring_enabled=false`、`release_ready_production=0`。

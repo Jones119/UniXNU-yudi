@@ -27,3 +27,18 @@
 - 拒绝参数/配置/跳步/重复调用或 ZAP 前置未就绪时对象和证据不变；接受的步骤置 retained；证据失败置 poisoned+retained 并记录 failed_step/failures；`yudi_gpu_bringup_reset()` 是唯一清理路径且必须给出该地址已发出的 generation。
 - 串行化约束：`bringup_live[]` 与 `bringup_lifecycle_counter` 是静态存储且无内部锁，模块不可重入、非线程安全；调用方必须由单一 owner 在独占上下文里串行调用全部 init/step/查询/reset 接口，并发调用不属于契约。
 - 测试负例：跳步、重复 init/步骤、ZAP 失败、ZAP `platform_ready=0` 前置拒绝（不 poison、不计数、可重试）、fence 未确认/idle-only、`fence_word_offset_seen`/`fence_bytes_seen` 证据不匹配、非法 SID/配置、SMR/CB 上界、`fence_bytes` 边界、IOVA 对齐/重叠/2^48 边界、ZAP 字节数与区间边界、SCTLR/几何/bank/asid/逐流绑定/ACTLR/FSR/GBIF/CP/secure-mode 证据失败、reset 后无证明重启、memset/手改字段、live table 容量。
+
+## 2026-12-19 离线补齐：ZAP ELF/layout/SCM host 合同与 S2 合约入核链接
+
+- 新增 `scripts/yudi-gpu/yudi_zap.h/.c` 与 `test_yudi_zap.c`：解析 ELF32 LE
+  Qualcomm MDT（要求恰有一个 PT_LOAD、filesz/memsz 合法、page 对齐偏移、alignment
+  为 2 的幂且不超过 1 MiB；MDT 仅含头，segment 数据在 bNN 文件所以不按 MDT 文件长度
+  截断）；计算 page 对齐 `required_span`；校验 metadata/reserved 物理区间对齐、
+  不重叠、`image_span` 覆盖 ELF span 且不超 reserved；三阶段 SCM 回调
+  （init_image → set_reloc → auth_reset）任一失败即 poison/retained，一次尝试，
+  `platform_ready==0` 为前置拒绝且不消耗 attempt。
+- 用本地真实 `a730_zap.mdt` 只读解析验证：`filesz=memsz=2236`，`required_span=0x2000`
+  （与 8 KiB 保留区一致）；该验证只证明布局，不代表 SCM 认证。
+- S2 host 合约 `yudi_gpu_bo/fence/ring/a730_cp/gpu_adapter/gpu_bringup/gx/zap`
+  已加入 `libYudiGpuClockProbe.a` archive 构建与生产符号门；`s2_runtime_installed=false`，
+  没有 XNU 调用点，不改变任何 eligibility/release_ready。

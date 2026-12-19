@@ -193,8 +193,10 @@ MUTATIONS = [
     (
         "M17",
         "treat missing backend as success",
-        "    if (!g_archive_has_backend) return YUDI_GMU31_ARCHIVE_ERR_UNSUPPORTED;\n",
-        "    if (!g_archive_has_backend) return YUDI_GMU31_ARCHIVE_OK;\n",
+        "        if (!yudi_gmu31_xnu_platform_backend)\n"
+        "            return YUDI_GMU31_ARCHIVE_ERR_UNSUPPORTED;\n",
+        "        if (!yudi_gmu31_xnu_platform_backend)\n"
+        "            return YUDI_GMU31_ARCHIVE_ERR_DISABLED;\n",
     ),
     (
         "N01",

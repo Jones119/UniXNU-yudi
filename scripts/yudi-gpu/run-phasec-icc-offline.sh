@@ -74,6 +74,15 @@ run_case() {
 run_case test-icc-release-source -DYUDI_IRS_TRUSTED_PLATFORM \
   test_yudi_icc_release_source.c yudi_icc_release_source.c yudi_icc_lease.c
 
+run_case test-icc-release-provider -DYUDI_IRS_TRUSTED_PLATFORM \
+  test_yudi_icc_release_provider.c yudi_icc_release_provider.c \
+  yudi_icc_release_source.c yudi_icc_lease.c yudi_cmd_db.c
+
+run_case test-icc-cmd-plan -DYUDI_IRS_TRUSTED_PLATFORM \
+  test_yudi_icc_cmd_plan.c yudi_icc_cmd_plan.c yudi_voter_model.c \
+  yudi_icc_release_provider.c yudi_icc_release_source.c \
+  yudi_icc_lease.c yudi_cmd_db.c
+
 run_case test-icc-owner-epoch -DYUDI_IRS_TRUSTED_PLATFORM \
   -DYUDI_IRS_HOST_TEST_READINESS -DYUDI_IRS_HOST_TEST_SEAM \
   test_yudi_icc_owner_epoch.c yudi_icc_release_source.c yudi_icc_lease.c
@@ -206,4 +215,39 @@ if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ] &&
     echo "arm64 object/symbol check: NOT_RUN (no arm64 iOS target)"
   fi
 fi
+# XNU platform glue stub compile (ICC release XNU provider). Not real XNU.
+CXX_CMD=${CXX:-}
+if [ -z "$CXX_CMD" ]; then
+  case "$CC_CMD" in
+    *"ziglang cc"*) CXX_CMD="${CC_CMD%cc}c++" ;;
+    *clang*) CXX_CMD="${CC_CMD%clang}clang++" ;;
+    *gcc*) CXX_CMD="${CC_CMD%gcc}g++" ;;
+    *) CXX_CMD="c++" ;;
+  esac
+fi
+read -r -a CXX_ARR <<< "$CXX_CMD"
+if command -v "${CXX_ARR[0]}" >/dev/null 2>&1; then
+  if ! "${CXX_ARR[@]}" -std=c++14 -O2 -Wall -Wextra -Werror \
+      -Wno-unused-command-line-argument \
+      -I "$HERE/test-xnu-stubs/include" -I "$HERE" -I "$ROOT/scripts" \
+      -DYUDI_IRS_TRUSTED_PLATFORM \
+      -c "$HERE/yudi_icc_release_xnu.cpp" \
+      -o "$OUT/yudi_icc_release_xnu_stub.o"; then
+    echo "FAIL: ICC release XNU provider stub compile failed" >&2
+    exit 1
+  fi
+  echo "ICC release XNU provider stub compile: PASS (stub headers; NOT real XNU)"
+  if ! "${CXX_ARR[@]}" -std=c++14 -O2 -Wall -Wextra -Werror \
+      -Wno-unused-command-line-argument \
+      -I "$HERE/test-xnu-stubs/include" -I "$HERE" -I "$ROOT/scripts" \
+      -c "$HERE/yudi_rpmh_xnu.cpp" \
+      -o "$OUT/yudi_rpmh_xnu_stub.o"; then
+    echo "FAIL: RPMh XNU backend stub compile failed" >&2
+    exit 1
+  fi
+  echo "RPMh XNU backend stub compile: PASS (stub headers; NOT real XNU)"
+else
+  echo "NOT_RUN: ICC release XNU provider stub compile (C++ compiler not found)" >&2
+fi
+
 echo "phase C offline tests: PASS"

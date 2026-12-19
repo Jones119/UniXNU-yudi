@@ -295,7 +295,8 @@ int yudi_rpmh_adapter_execute(YudiRpmhAdapter *adapter,
     }
     /* Platform backend isolation: production has no usable real MMIO path. */
 #if defined(YUDI_RPMH_ADAPTER_HOST_TEST)
-    if (ops->backend != YUDI_RPMH_BACKEND_TEST_OPS) {
+    if (ops->backend != YUDI_RPMH_BACKEND_TEST_OPS &&
+        ops->backend != YUDI_RPMH_BACKEND_PLATFORM) {
         result->adapter_rc = YUDI_RPMH_ADAPTER_ERR_BACKEND;
         result->outcome = YUDI_RPMH_OUTCOME_BLOCKED;
         return result->adapter_rc;
@@ -306,10 +307,19 @@ int yudi_rpmh_adapter_execute(YudiRpmhAdapter *adapter,
         return result->adapter_rc;
     }
 #else
-    /* No test backend and no real MMIO implementation are compiled here. */
-    result->adapter_rc = YUDI_RPMH_ADAPTER_ERR_BACKEND;
-    result->outcome = YUDI_RPMH_OUTCOME_BLOCKED;
-    return result->adapter_rc;
+    /* Production has no fake/test backend. The only usable backend is an
+     * explicit platform-supplied reg_ops bundle (XNU binding); NONE/REAL_MMIO/
+     * unknown backends remain blocked before any command or register work. */
+    if (ops->backend != YUDI_RPMH_BACKEND_PLATFORM) {
+        result->adapter_rc = YUDI_RPMH_ADAPTER_ERR_BACKEND;
+        result->outcome = YUDI_RPMH_OUTCOME_BLOCKED;
+        return result->adapter_rc;
+    }
+    if (!ops->reg_ops) {
+        result->adapter_rc = YUDI_RPMH_ADAPTER_ERR_INPUT;
+        result->outcome = YUDI_RPMH_OUTCOME_INVALID;
+        return result->adapter_rc;
+    }
 #endif
     rc = yudi_rpmh_adapter_derive_tcs(&platform->tcs, &desc);
     if (rc != YUDI_RPMH_ADAPTER_OK) {

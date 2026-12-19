@@ -142,8 +142,86 @@ CC=clang scripts/yudi-gpu/mutate-yudi-icc-release-source.py
 3. 同进程同权限代码若在带 `YUDI_IRS_TRUSTED_PLATFORM` 的构建里 attach 假 provider，仍可提供任意字节；该宏是集成门控，不是硬件 attestation。普通构建没有 attach 符号。
 4. `other_writers_state` 固定 `PRESENT`：共享 registry 只覆盖已知 XNU 写者。
 5. 未做内核最终链接唯一性、archive 打包与真机验证；host PASS 不是 DIRECT 证据。
-6. 本模块尚未加入任何 package/archive。
+6. 本模块已链接进 `libYudiGpuClockProbe.a`（生产宏、无 trusted attach/source 符号）；未注册真实平台 provider、未安装到运行时路径。
 7. handle 是 bearer capability：逐字节复制会共享同一私有 slot，模块无法区分副本与原件。
 8. secret 由私有 cookie/session/slot 确定性派生；权威防线是私有 emission 的逐字节比较，secret 只是纵深防御，不是熵源或硬件根信任。
 9. 固定 `YUDI_IRS_MAX_SOURCES=8`，无 release API；超过容量返回 `YUDI_IRS_ERR_STATE`。生产按每 boot 一个 collector source 设计，host 用例逐 case fork。
 10. 静态状态无内部锁；平台必须串行调用，并发调用不在契约内。
+
+## 9. 2026-12-18 真实 XNU 平台 snapshot provider（已入核链接，命令计划未配置时 fail-closed）
+
+新增：
+
+- `scripts/yudi-gpu/yudi_icc_release_provider.h/.c`：provider 核心（freestanding），
+  把平台真实输入（16B boot session、ADT 推导的 apps RSC/cmd-db 几何、只读 cmd-db
+  字节、已配置的 ICC 命令计划、software ledger generation）规范化为
+  `YudiIccReleasePlanSource`。topology snapshot 是 88 B 小端规范格式（magic `YTOP`、
+  version 1、controller/drv/cmd-db 窗口、drv-id、tcs-offset、wait-mask、total_tcs、
+  10 格 tcs-config）；拓扑几何与 tcs-config/窗口边界全部校验，cmd-db 必须通过
+  `yudi_cmd_db_init`，命令必须非空且 tcs/slot/字段合法。任何缺失/非法输入返回失败，
+  不填占位字节。
+- `scripts/yudi-gpu/yudi_icc_release_xnu.cpp`：XNU 真实 provider
+  - boot session：解析 `bootsessionuuid_string`（`yudi_session_id_parse`），无效则失败；
+  - topology：从 live ADT `/arm-io` 读取 `qcom,rpmh-rsc`（multi-window 选择）与
+    `qcom,cmd-db`，按 little-endian cells + reg 对 + arm-io `ranges` 换算物理地址；
+  - cmd-db：`IODeviceMemory::withRange(cmd_db_base, cmd_db_size)` +
+    `kIOMapReadOnly|kIOMapInhibitCache` 只读映射并拷贝真实字节（不写寄存器）；
+  - read sequence：boot 内单调计数器，导出 `yudi_icc_release_xnu_next_read_sequence`
+    与 `yudi_icc_release_xnu_observe_read`；
+  - software ledger generation：boot 内计数器（初始 1，`..._ledger_advance` 递增），
+    导出 getter；
+  - 命令计划必须由平台通过 `yudi_icc_release_xnu_configure(tcs, commands, count)`
+    显式配置；未配置时 snapshot 失败 → `install_plan` 失败（fail-closed），不伪造命令。
+  - provider attach：`yudi_icc_release_xnu_provider_attach(source)` 调用
+    `yudi_irs_attach_snapshot_source`。
+- `yudi_icc_release_source.c` 在内核 archive 构建中使用
+  `-DYUDI_IRS_TRUSTED_PLATFORM`（仅平台镜像可见 attach API；普通 host 构建仍无该
+  符号）；`yudi_kernel_archive.build_sources` 支持按源文件附加编译定义。
+- `owner_epoch` producer 复用既有 `yudi_irs_owner_epoch_produce/recompute`，host 测试
+  在 provider 安装的真实 plan 与 runtime/writers 上验证非零且可复算一致。
+
+验证（host/离线 + 内核链接，非硬件）：
+
+- 新增 `test_yudi_icc_release_provider.c`：规范序列化、provider snapshot 字段、
+  非法 boot session/ledger/tcs/cmd-db magic/命令负例、trusted release source
+  install_plan + topology/cmd-db SHA-256 对照 + expected/validate + owner_epoch
+  produce/recompute；`run-phasec-icc-offline.sh` 通过（ASan+UBSan 与 -O2）。
+- `yudi_icc_release_xnu.cpp` 通过 stub 头编译检查；内核以
+  `-DYUDI_IRS_TRUSTED_PLATFORM` 编译并链接成功（kernel `03876e08…`，0 error），
+  符号表含 `_yudi_icc_release_xnu_provider_attach`、
+  `_yudi_irs_attach_snapshot_source`、`_yudi_icc_release_xnu_next_read_sequence`、
+  `_yudi_irs_owner_epoch_produce`。
+- 仍未闭合：真实 ICC 命令计划（DDR/ICC vote 命令）尚未配置；`yudi_il_runtime_acquire`
+  仍拒绝 ICC purpose（-147）；真实 RPMh transport 未安装；无真机/写入证据。
+
+## 10. 2026-12-19 真实 ICC 命令计划与 RPMh XNU 后端（离线实现，未启用调用点）
+
+- 新增 `scripts/yudi-gpu/yudi_icc_cmd_plan.h/.c`：从真实 `YudiVmModel`
+  （由平台用真实 yudi topology/cmd-db 与当前 client request 构建）调用
+  `yudi_vm_batch()` 生成 `YudiIccLeaseCommand` 计划；强制 apps voter 0
+  （lease plan 合同 `slot==0`）、tcs<3、命令非零且 ≤16 条；任何非 0 voter、
+  空计划或 tcs 非法均整单失败。无内置命令表/板级地址。
+- 新增 `test_yudi_icc_cmd_plan.c`：使用真实 yudi apps path 数值
+  （SH0 `0x50004`/4200000/64、MC0 `0x50000`/3200000/16、ACV `0x50058`/1/width 0、
+  EBI 781250）通过 voter model 生成 3 条命令，并交给 release provider +
+  trusted release source `install_plan` 成功；含 tcs/bucket/空模型负例。
+- `yudi_rpmh_adapter` 新增显式平台后端值 `YUDI_RPMH_BACKEND_PLATFORM`：
+  生产构建仅当调用方提供真实 `YudiRpmhRegOps` 时允许，否则返回
+  `ERR_BACKEND/ERR_INPUT`；`NONE/REAL_MMIO` 仍被拒绝且无默认 backend、无调用点。
+  host test 新增 PLATFORM + fake ops 成功与缺 reg_ops 拒绝用例。
+- 新增 `scripts/yudi-gpu/yudi_rpmh_xnu.cpp`：`yudi_rpmh_xnu_bind()` 通过
+  `yudi_icc_release_xnu_platform_read()` 读取 live ADT apps RSC 几何，映射真实
+  RSC DRV 窗口（`IODeviceMemory::withRange` + `kIOMapInhibitCache`），提供
+  read32/write32/barrier/now_us(`mach_absolute_time`+`absolutetime_to_nanoseconds`)
+  /delay_us(`IODelay`) ops 与 `YudiRpmhTcsPlatform` 几何；
+  `yudi_rpmh_xnu_adapter_ops()` 仅返回 `YUDI_RPMH_BACKEND_PLATFORM` ops bundle。
+  bind/ops 构造本身不读不写寄存器；无 boot-arg、无 lease/gate 调用点，默认未绑定。
+- `yudi_icc_release_xnu.cpp` 额外导出 `yudi_icc_release_xnu_platform_read()` 供
+  RPMh 后端复用同一 ADT 几何/只读 cmd-db 映射路径。
+- 构建与验证：两个新源文件编入 `libYudiGpuClockProbe.a` 并通过符号门；
+  `run-phasec-icc-offline.sh`（含新计划测试与 RPMh XNU stub 编译）PASS；
+  `run-rpmh-adapter-tests.sh` PASS；内核构建通过（kernel `af9abeea…`，0 error）
+  并含 `_yudi_iccp_build_from_model`、`_yudi_rpmh_xnu_bind`、
+  `_yudi_rpmh_xnu_adapter_ops`、`_yudi_icc_release_xnu_platform_read` 符号。
+  仍未进行真机 RPMh 写入、CM3/HFI 或 ICC commit 认证；`release_ready=0`、
+  ICC lease purpose 仍保持 fail-closed。

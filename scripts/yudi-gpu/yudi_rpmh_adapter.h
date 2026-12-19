@@ -6,13 +6,14 @@
  * platform data. There are no built-in slots, addresses, command tables or
  * power tables, and no diting-derived tables.
  *
- * The real MMIO backend is deliberately unavailable. Register access is
- * isolated behind YudiRpmhAdapterOps: NONE and REAL_MMIO both return
- * YUDI_RPMH_ADAPTER_ERR_BACKEND (unsupported/blocked) before any command work.
- * Only host test builds define YUDI_RPMH_ADAPTER_HOST_TEST and include
- * yudi_rpmh_adapter_test.h to obtain the TEST_OPS backend with fake callbacks;
- * production builds compile no test backend branch, refuse every backend as
- * UNSUPPORTED/BLOCKED, and export no real register read/write function.
+ * Register access is isolated behind YudiRpmhAdapterOps. Production only
+ * accepts YUDI_RPMH_BACKEND_PLATFORM with an explicit, platform-supplied
+ * YudiRpmhRegOps bundle (for example yudi_rpmh_xnu.cpp mapping the ADT RSC DRV
+ * window); NONE/REAL_MMIO/unknown backends still return
+ * YUDI_RPMH_ADAPTER_ERR_BACKEND before any command work. No default backend,
+ * boot-arg or call site installs one. Host test builds define
+ * YUDI_RPMH_ADAPTER_HOST_TEST and accept TEST_OPS or PLATFORM with fake
+ * callbacks; production compiles no fake/test backend branch.
  */
 #ifndef YUDI_RPMH_ADAPTER_H
 #define YUDI_RPMH_ADAPTER_H
@@ -50,6 +51,10 @@ enum {
      * yudi_rpmh_adapter_test.h; production refuses value 1 like any unknown. */
     /* Reserved but always refused by production adapter logic. */
     YUDI_RPMH_BACKEND_REAL_MMIO = 2,
+    /* Trusted XNU platform-supplied MMIO ops (see yudi_rpmh_xnu.cpp). Only
+     * accepted with an explicit reg_ops pointer; production still refuses
+     * NONE/REAL_MMIO/unknown and has no default backend. */
+    YUDI_RPMH_BACKEND_PLATFORM = 3,
 };
 
 /* Caller-supplied TCS geometry relative to the caller's RPMh window base. */

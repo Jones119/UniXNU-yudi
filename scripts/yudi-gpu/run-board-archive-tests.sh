@@ -126,6 +126,55 @@ PROD_SOURCES=("$HERE/test_yudi_gmu31_board_archive_production.c"
   -o "$OUT/test-yudi-gmu31-board-archive-production"
 "$OUT/test-yudi-gmu31-board-archive-production"
 
+# Weak XNU provider path: a strong platform provider is resolved lazily by
+# the production archive; disabled/not-prepared/order/malformed providers must
+# all fail closed before any gate or CM3/HFI call.
+PROVIDER_SOURCES=("$HERE/test_yudi_gmu31_platform_backend.c"
+                  "$HERE/yudi_gmu31_board_archive.c"
+                  "$HERE/yudi_gmu31_gate.c"
+                  "$HERE/yudi_gmu31_xnu.c"
+                  "$HERE/yudi_gmu_evidence_source.c"
+                  "$HERE/yudi_gmu_log31.c"
+                  "$HERE/yudi_icc_release_source.c"
+                  "$HERE/yudi_icc_lease.c"
+                  "$HERE/yudi_hfi_contract.c"
+                  "$HERE/yudi_hfi.c")
+"${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror \
+  "${SAN_FLAGS[@]}" -DYUDI_IRS_TRUSTED_PLATFORM \
+  -I "$HERE" -I "$ROOT/scripts" "${PROVIDER_SOURCES[@]}" \
+  -o "$OUT/test-yudi-gmu31-platform-backend"
+for case_name in disabled not_prepared order bad_provider null_provider \
+                 invalid_backend; do
+  "$OUT/test-yudi-gmu31-platform-backend" "$case_name"
+done
+echo "weak-provider fail-closed ordering: PASS (disabled/not-prepared/order/bad provider)"
+
+# XNU platform glue stub compile: validates syntax/types with local stub
+# headers only. This is explicitly NOT a compile against real XNU headers.
+CXX_CMD=${CXX:-}
+if [ -z "$CXX_CMD" ]; then
+  case "$CC_CMD" in
+    *"ziglang cc"*) CXX_CMD="${CC_CMD%cc}c++" ;;
+    *clang*) CXX_CMD="${CC_CMD%clang}clang++" ;;
+    *gcc*) CXX_CMD="${CC_CMD%gcc}g++" ;;
+    *) CXX_CMD="c++" ;;
+  esac
+fi
+read -r -a CXX_ARR <<< "$CXX_CMD"
+if command -v "${CXX_ARR[0]}" >/dev/null 2>&1; then
+  if ! "${CXX_ARR[@]}" -std=c++14 -O2 -Wall -Wextra -Werror \
+      -Wno-unused-command-line-argument \
+      -I "$HERE/test-xnu-stubs/include" -I "$HERE" -I "$ROOT/scripts" \
+      -c "$HERE/yudi_gmu31_platform_xnu.cpp" \
+      -o "$OUT/yudi_gmu31_platform_xnu_stub.o"; then
+    echo "FAIL: GMU31 XNU platform glue stub compile failed" >&2
+    exit 1
+  fi
+  echo "GMU31 XNU platform glue stub compile: PASS (stub headers; NOT real XNU)"
+else
+  echo "NOT_RUN: GMU31 XNU platform glue stub compile (C++ compiler not found)" >&2
+fi
+
 # Verify production object symbols, format-specific, and weak resolution.
 "${CC_ARR[@]}" -std=c11 -O2 -Wall -Wextra -Werror \
   -I "$HERE" -I "$ROOT/scripts" \
@@ -215,6 +264,7 @@ import sys
 obj = sys.argv[1]
 text = open(sys.argv[2], "r", encoding="utf-8", errors="replace").read()
 entries = {"_yudi_gmu31_xnu_stage31", "_yudi_gmu31_xnu_stage32"}
+allowed_weak = {"_yudi_gmu31_xnu_platform_backend"}
 defined = {}
 undefined = set()
 for line in text.splitlines():
@@ -224,8 +274,14 @@ for line in text.splitlines():
     parts = line.split()
     if len(parts) < 2:
         continue
-    if parts[-2] == "U" or parts[-1] == "U":
-        undefined.add(parts[-1] if parts[-1] != "U" else parts[-2])
+    if len(parts) == 2 and parts[0] in ("U", "w"):
+        undefined.add(parts[1])
+        continue
+    if len(parts) == 2 and parts[1] in ("U", "w"):
+        undefined.add(parts[0])
+        continue
+    if len(parts) >= 3 and parts[-2] in ("U", "w"):
+        undefined.add(parts[-1])
         continue
     if len(parts) >= 3:
         typ, name = parts[-2], parts[-1]
@@ -238,11 +294,11 @@ for name, typ in defined.items():
     if typ != "T":
         print(f"unexpected Mach-O symbol type for {name}: {typ}", file=sys.stderr)
         sys.exit(1)
-if undefined:
-    print(f"unresolved global symbols in production object: {sorted(undefined)}",
+if undefined - allowed_weak:
+    print(f"unresolved global symbols in production object: {sorted(undefined - allowed_weak)}",
           file=sys.stderr)
     sys.exit(1)
-print("production Mach-O symbol gate: PASS (2 external text definitions, no undefined/test seam; visibility needs local otool/llvm-nm review)")
+print("production Mach-O symbol gate: PASS (2 external text definitions, weak provider import only, no test seam; visibility needs local otool/llvm-nm review)")
 PY
 }
 
@@ -272,6 +328,29 @@ check_object_symbols "$OUT/yudi_gmu31_board_archive_prod_host.o"
 
 # Weak-resolution fixture matching XNU weak_import behavior: absent resolves
 # NULL; linked production object resolves strongly and fails closed.
+cat > "$OUT/weak-probe-support.c" <<'EOF'
+/* Link-time stubs for the real gate's low-level calls; the weak-present
+ * production archive returns UNSUPPORTED before reaching either symbol. */
+#include "yudi_gmu.h"
+#include <string.h>
+YudiGmuStatus yudi_gmu_start_stage31(YudiGmuDevice *d, const YudiGmuOps *ops,
+                                     const YudiGmuReleaseExpected *want,
+                                     const YudiGmuReleaseEvidence *ev,
+                                     unsigned poll_count, YudiGmuResult *r)
+{
+    (void)d; (void)ops; (void)want; (void)ev; (void)poll_count;
+    if (r) memset(r, 0, sizeof(*r));
+    return YUDI_GMU_IO;
+}
+uint32_t yudi_gmu_release_evidence_check(const YudiGmuReleaseExpected *want,
+                                         const YudiGmuReleaseEvidence *ev,
+                                         YudiGmuStatus *out_status)
+{
+    (void)want; (void)ev;
+    if (out_status) *out_status = YUDI_GMU_PREREQUISITE;
+    return YUDI_GMU_BLOCK_TRANSPORT;
+}
+EOF
 cat > "$OUT/weak-probe.c" <<'EOF'
 #include <stdio.h>
 extern int yudi_gmu31_xnu_stage31(void) __attribute__((weak));
@@ -303,7 +382,13 @@ if [ "$weak_absent_rc" -ne 10 ]; then
   exit 1
 fi
 "${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror "$OUT/weak-probe.c" \
-  "$OUT/yudi_gmu31_board_archive_prod_host.o" -o "$OUT/weak-probe-present"
+  "$OUT/yudi_gmu31_board_archive_prod_host.o" "$OUT/weak-probe-support.c" \
+  "$HERE/yudi_gmu31_gate.c" "$HERE/yudi_gmu31_xnu.c" \
+  "$HERE/yudi_gmu_evidence_source.c" "$HERE/yudi_gmu_log31.c" \
+  "$HERE/yudi_icc_release_source.c" "$HERE/yudi_icc_lease.c" \
+  "$HERE/yudi_hfi_contract.c" "$HERE/yudi_hfi.c" \
+  -I "$HERE" -I "$ROOT/scripts" \
+  -o "$OUT/weak-probe-present"
 "$OUT/weak-probe-present"
 echo "weak-resolution gate: PASS (absent NULL, present strong fail-closed)"
 

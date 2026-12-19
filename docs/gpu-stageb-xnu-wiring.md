@@ -150,3 +150,28 @@ apply，也不是构建成功；真实 apply/build 需在本地执行。
   `owner_epoch` producer，不能通过放宽当前 fail-closed 实现。
 - 真实 ASan 执行、`test-yudi-gmu`/`test-yudi-gmu-prepare`、真实 XNU apply/build
   需在本地/CI 补跑。
+
+## 6. 2026-12-18 Phase B/C 合约入核链接（未启用运行时路径）
+
+`scripts/build-yudi-gpu-clock-probe.py` 已将下列 host-tested 合约对象编译并链接进
+`libYudiGpuClockProbe.a`（生产宏、无 test seam）：
+`yudi_icc_release_source.c`、`yudi_gmu_evidence_source.c`、`yudi_gmu_log31.c`、
+`yudi_gmu31_xnu.c`、`yudi_gmu31_gate.c`、`yudi_hfi_contract.c`、
+`yudi_gmu31_board_archive.c`、`yudi_rpmh_transport.c`、`yudi_rpmh_adapter.c`。
+
+- 构建脚本增加 archive 符号门：要求 `_yudi_gmu31_xnu_stage31/stage32`、
+  `_yudi_gmu31_ticket_prepare`、`_yudi_irs_begin`、`_yudi_rpmh_transport_execute`
+  等生产符号存在，禁止 `yudi_irs_test_`/`yudi_gmu31_test_`/
+  `yudi_rpmh_adapter_test_`/`yudi_gmu31_archive_test_` 等 test seam 混入。
+- 仅完成链接与符号门；`stage31_xnu_wiring_enabled=False`、
+  `runtime_transport_installed=False`、`release_ready_production=0`、
+  `stage31_release_eligible=0`。没有 boot-arg、XNU 调用点或平台 backend 注册路径；
+  `yudi_gmu31_xnu_stage31()/stage32()` 生产仍返回 `ERR_UNSUPPORTED`。
+- 验证：内核构建成功（0 error、archive 符号门 PASS），`test_stage40_board_contract.py`
+  与 `test-yudi-gpu-clock.py`（40 tests）通过；未构建真机候选、未刷机。
+- 2026-12-18 后续：新增 `scripts/yudi-gpu/yudi_gmu31_platform_xnu.cpp` 作为生产
+  weak provider `yudi_gmu31_xnu_platform_backend` 的 XNU 骨架（`boot_arg_enabled`
+  严格解析 `yudi-gmu31-xnu==1`，`platform_prepared` 恒 0 fail-closed，
+  `stage31_request`/`stage32_inputs` 返回失败），并编入 `libYudiGpuClockProbe.a`。
+  仅 `yudi-gmu31-xnu=1` 且 provider 存在时才会走到 `ERR_NOT_PREPARED`，不会调用
+  gate/MMIO/CM3/HFI；XNU 补丁仍未应用到活动树。

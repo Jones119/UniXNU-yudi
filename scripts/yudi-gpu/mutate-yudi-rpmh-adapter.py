@@ -32,7 +32,8 @@ MUTATIONS = [
     (
         "AD01",
         "accept missing/real MMIO backend",
-        "    if (ops->backend != YUDI_RPMH_BACKEND_TEST_OPS) {\n",
+        "    if (ops->backend != YUDI_RPMH_BACKEND_TEST_OPS &&\n"
+        "        ops->backend != YUDI_RPMH_BACKEND_PLATFORM) {\n",
         "    if (0) {\n",
     ),
     (

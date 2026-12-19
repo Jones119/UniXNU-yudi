@@ -699,6 +699,25 @@ static void test_backend_unavailable(void)
     CHECK(yudi_rpmh_adapter_execute(&c.adapter, &c.platform, &c.ops,
                                     k_votes, 2u, 1000u, &c.result) ==
           YUDI_RPMH_OK);
+
+    /* Explicit platform backend (XNU-supplied reg ops) executes the same
+     * contract; missing reg_ops is rejected before any register access. */
+    {
+        Ctx p;
+        Fake pf;
+        setup_ctx(&p, 0u);
+        bind_fake(&p, &pf);
+        p.ops.backend = YUDI_RPMH_BACKEND_PLATFORM;
+        p.ops.reg_ops = NULL;
+        CHECK(yudi_rpmh_adapter_execute(&p.adapter, &p.platform, &p.ops,
+                                        k_votes, 2u, 100u, &p.result) ==
+              YUDI_RPMH_ADAPTER_ERR_INPUT);
+        CHECK(pf.reads == 0u && pf.writes == 0u);
+        p.ops.reg_ops = &p.regs;
+        CHECK(yudi_rpmh_adapter_execute(&p.adapter, &p.platform, &p.ops,
+                                        k_votes, 2u, 1000u, &p.result) ==
+              YUDI_RPMH_OK);
+    }
 }
 
 static void test_ops_abi_format(void)

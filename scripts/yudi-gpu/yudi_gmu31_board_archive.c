@@ -5,6 +5,27 @@
  * the HFI contract. This file only maps inputs/results and fixed error codes. */
 #include "yudi_gmu31_board_archive.h"
 
+/* Production platform provider (XNU glue). Absent in host/standalone builds;
+ * when present it must return a valid, platform-owned backend. Resolution is
+ * lazy and only for the production path: host tests register explicitly and
+ * never consult the weak provider. */
+#if defined(__APPLE__)
+#define YUDI_GMU31_ARCHIVE_WEAK_IMPORT __attribute__((weak_import))
+#elif defined(__GNUC__) || defined(__clang__)
+#define YUDI_GMU31_ARCHIVE_WEAK_IMPORT __attribute__((weak))
+#else
+#define YUDI_GMU31_ARCHIVE_WEAK_IMPORT
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern int yudi_gmu31_xnu_platform_backend(
+    const YudiGmu31ArchiveBackend **out) YUDI_GMU31_ARCHIVE_WEAK_IMPORT;
+#ifdef __cplusplus
+}
+#endif
+
 typedef enum {
     ARCHIVE_PHASE_IDLE = 0,
     /* Set before the one-time boot-arg callback so a re-entrant entry during
@@ -77,16 +98,35 @@ static int archive_backend_valid(const YudiGmu31ArchiveBackend *backend)
            backend->stage31_request && backend->stage32_inputs;
 }
 
-/* Common fail-closed entry checks. Production has no registered backend and
- * returns UNSUPPORTED before any callback or gate call. Boot-arg is not
- * checked here: it is observed only on the first entry attempt. */
-static int archive_common_checks(const YudiGmu31ArchiveBackend **out_backend)
+/* Resolve the backend once. Host tests install through the test seam; the
+ * production path resolves the weak XNU platform provider. Missing provider
+ * fails closed with UNSUPPORTED and changes no state; a present but invalid
+ * provider/backend returns ERR_BACKEND without consuming the entry attempt. */
+static int archive_resolve_backend(const YudiGmu31ArchiveBackend **out_backend)
 {
-    if (!g_archive_has_backend) return YUDI_GMU31_ARCHIVE_ERR_UNSUPPORTED;
+    if (!g_archive_has_backend) {
+        const YudiGmu31ArchiveBackend *provided = NULL;
+        if (!yudi_gmu31_xnu_platform_backend)
+            return YUDI_GMU31_ARCHIVE_ERR_UNSUPPORTED;
+        if (yudi_gmu31_xnu_platform_backend(&provided) != 0 || !provided)
+            return YUDI_GMU31_ARCHIVE_ERR_BACKEND;
+        if (!archive_backend_valid(provided))
+            return YUDI_GMU31_ARCHIVE_ERR_BACKEND;
+        archive_copy(&g_archive_backend, provided, sizeof(g_archive_backend));
+        g_archive_has_backend = 1u;
+    }
     if (!archive_backend_valid(&g_archive_backend))
         return YUDI_GMU31_ARCHIVE_ERR_BACKEND;
     if (out_backend) *out_backend = &g_archive_backend;
     return YUDI_GMU31_ARCHIVE_OK;
+}
+
+/* Common fail-closed entry checks. Without a backend (test registration or
+ * production provider) the entries return UNSUPPORTED before any callback or
+ * gate call. Boot-arg is observed only on the first entry attempt. */
+static int archive_common_checks(const YudiGmu31ArchiveBackend **out_backend)
+{
+    return archive_resolve_backend(out_backend);
 }
 
 /* One-time boot-arg observation. Caller is in ARCHIVE_PHASE_IDLE; phase is

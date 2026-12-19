@@ -173,7 +173,7 @@ stage31/32 分隔在打印器层也成立：`stage31` 永远输出 `hfi_init sta
 ## 6. 未关闭风险
 
 1. 回调可信度问题无法在 host 侧闭合（§2.4-1）；DIRECT 证据仍为 0。
-2. 新模块没有进任何 archive、没有 XNU 调用点、没有 boot-arg，因此**没有**改变真机可执行面（这是本轮的安全属性，也是接线工作的剩余量）。
+2. 新模块已链接进 `libYudiGpuClockProbe.a`（符号门通过），但仍没有 XNU 调用点、boot-arg 或真实平台 provider，因此**没有**改变真机可执行面。
 3. `writer_registry`/`commit_report`/`memory_session` 的来源约定是本模块单方面定义的最小原语；S0/S2 的真实 registry 是否直接提供这些计数需在接线轮对齐，若不一致应以平台为准改本模块的派生，而不是放宽 gate。`memory_session` 现在要求平台回传**自己的 16 字节 boot token**（与 `boot_session` 同一份字节），不再比较内部摘要。
 4. 13A.6 第 5 项（真实 collector、结构化 gmu31 输出、kernel 符号/归档门）本轮只完成了前两项的**离线合同**；符号/归档门与真机证据仍未完成。
 5. arm64 未定义符号门只在 macOS 的 `run-gmu-tests.sh` 里用 `xcrun llvm-nm` 执行；本沙箱没有 `xcrun`，改用等价的 ELF 符号解析复核（结果见 §7），脚本本身的执行路径仍需在本地/CI 复核一次。
