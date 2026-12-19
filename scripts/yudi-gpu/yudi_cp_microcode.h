@@ -120,6 +120,11 @@ typedef struct {
     YudiGpuStage8Gate *gate;
     YudiCpSqePlan plan;
     uint8_t digest[YUDI_CP_DIGEST_BYTES];
+    /* Identity of the payload verify() accepted. upload() recomputes the
+     * digest of its own buffer and requires the same IOVA and byte count, so a
+     * different (or relocated) payload cannot ride on a previous verify. */
+    uint64_t verified_iova;
+    uint64_t verified_payload;
 } YudiCpMicrocode;
 
 /* Fence evidence as observed by the platform after a submission. */

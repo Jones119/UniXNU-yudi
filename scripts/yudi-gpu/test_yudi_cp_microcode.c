@@ -14,18 +14,33 @@ typedef struct {
     int fail_upload;
     uint64_t upload_iova;
     uint32_t upload_len;
-    uint8_t fill;
 } FakeMc;
+
+/* Content-derived digest: swapping the payload changes the expected bytes, so
+ * the verify -> upload binding is exercised with real byte differences. */
+static void mc_hash(const uint8_t *bytes, uint32_t len,
+                    uint8_t out[YUDI_CP_DIGEST_BYTES])
+{
+    uint32_t h = UINT32_C(2166136261);
+    uint32_t i;
+
+    for (i = 0; i < len; ++i) {
+        h ^= bytes[i];
+        h *= UINT32_C(16777619);
+    }
+    for (i = 0; i < YUDI_CP_DIGEST_BYTES; ++i) {
+        out[i] = (uint8_t)(h & 0xffu);
+        h = h * UINT32_C(1664525) + UINT32_C(1013904223);
+    }
+}
 
 static int mc_digest(void *cookie, const uint8_t *bytes, uint32_t len,
                      uint8_t out[YUDI_CP_DIGEST_BYTES])
 {
     FakeMc *fake = (FakeMc *)cookie;
 
-    (void)bytes;
-    (void)len;
     ++fake->digests;
-    memset(out, fake->fill, YUDI_CP_DIGEST_BYTES);
+    mc_hash(bytes, len, out);
     return 0;
 }
 
@@ -71,13 +86,14 @@ static void make_queue(YudiCpSqeQueue *queue)
 static void make_image(YudiCpMicrocodeImage *image, uint8_t *bytes,
                        uint8_t fill)
 {
-    memset(bytes, 0x33, 68u);
+    memset(bytes, fill, 68u);
     memset(image, 0, sizeof(*image));
     image->bytes = bytes;
     image->bytes_len = 68u;
     image->header_bytes = 4u;
     image->iova = UINT64_C(0x90000000);
-    memset(image->digest, fill, YUDI_CP_DIGEST_BYTES);
+    /* The expected digest covers the payload only (header skipped). */
+    mc_hash(bytes + 4u, 64u, image->digest);
 }
 
 static int authorize(YudiGpuStage8Gate *gate)
@@ -106,7 +122,7 @@ static int test_plan(void)
     make_image(&image, bytes, 0x5au);
     CHECK(yudi_cp_microcode_plan(&image, &queue, &plan) == YUDI_CP_OK);
     CHECK(plan.payload_bytes == 64u && plan.payload_dwords == 16u);
-    CHECK(plan.ring_bytes == 32768u && plan.regions == 4u);
+    CHECK(plan.ring_bytes == 32768u && plan.regions == 5u);
 
     CHECK(yudi_cp_microcode_plan(NULL, &queue, &plan) == YUDI_CP_ERR_INPUT);
     CHECK(yudi_cp_microcode_plan(&image, NULL, &plan) == YUDI_CP_ERR_INPUT);
@@ -165,6 +181,10 @@ static int test_plan(void)
     CHECK(yudi_cp_microcode_plan(&image, &bad, &plan) == YUDI_CP_ERR_INPUT);
     bad = queue;
     bad.hardware_contexts = 0u;
+    CHECK(yudi_cp_microcode_plan(&image, &bad, &plan) == YUDI_CP_ERR_INPUT);
+    /* A zero fence value cannot prove a CP write, so it is refused up front. */
+    bad = queue;
+    bad.scratch_value = 0u;
     CHECK(yudi_cp_microcode_plan(&image, &bad, &plan) == YUDI_CP_ERR_INPUT);
     return 0;
 }
@@ -227,9 +247,9 @@ static int test_microcode(void)
     make_queue(&queue);
     make_image(&image, bytes, 0x5au);
     memset(&fake, 0, sizeof(fake));
-    fake.fill = 0x5au;
     make_ops(&ops, &fake);
     memset(&mc, 0, sizeof(mc));
+    memset(&gate, 0, sizeof(gate));
     yudi_stage8_gate_init(&gate);
     CHECK(yudi_cp_microcode_plan(&image, &queue, &plan) == YUDI_CP_OK);
 
@@ -248,12 +268,12 @@ static int test_microcode(void)
               YUDI_CP_ERR_GEOMETRY);
     }
     /* Digest mismatch is a clean rejection with no state change. */
-    fake.fill = 0x5bu;
+    image.digest[0] ^= 0xffu;
     CHECK(yudi_cp_microcode_verify(&mc, &image, &plan, &ops) ==
           YUDI_CP_ERR_VERIFY);
     CHECK(mc.verified == 0u && mc.poisoned == 0u &&
           mc.state == YUDI_CP_STATE_FRESH);
-    fake.fill = 0x5au;
+    image.digest[0] ^= 0xffu;
     CHECK(yudi_cp_microcode_verify(&mc, &image, &plan, &ops) == YUDI_CP_OK);
     CHECK(mc.verified == 1u && mc.state == YUDI_CP_STATE_VERIFIED);
     CHECK(yudi_cp_microcode_verify(&mc, &image, &plan, &ops) ==
@@ -265,6 +285,29 @@ static int test_microcode(void)
     CHECK(fake.uploads == 0u);
 
     CHECK(authorize(&gate) == YUDI_STAGE8_OK);
+
+    /* verify(A) does not authorize upload(B): the payload, its length and its
+     * IOVA must all match what verify() accepted, and a rejection writes
+     * nothing and does not consume the token. */
+    {
+        uint8_t other[68];
+        YudiCpMicrocodeImage swapped;
+
+        make_image(&swapped, other, 0x77u);
+        CHECK(yudi_cp_microcode_upload(&mc, &swapped, &plan, &ops) ==
+              YUDI_CP_ERR_VERIFY);
+        CHECK(fake.uploads == 0u);
+        swapped = image;
+        swapped.iova = UINT64_C(0x90001000);
+        CHECK(yudi_cp_microcode_upload(&mc, &swapped, &plan, &ops) ==
+              YUDI_CP_ERR_VERIFY);
+        CHECK(fake.uploads == 0u);
+        swapped = image;
+        swapped.bytes_len = 72u;
+        CHECK(yudi_cp_microcode_upload(&mc, &swapped, &plan, &ops) ==
+              YUDI_CP_ERR_VERIFY);
+        CHECK(fake.uploads == 0u);
+    }
     CHECK(yudi_cp_microcode_upload(&mc, &image, &plan, &ops) == YUDI_CP_OK);
     CHECK(fake.uploads == 1u);
     CHECK(fake.upload_iova == image.iova);
@@ -296,10 +339,10 @@ static int test_retained(void)
     make_queue(&queue);
     make_image(&image, bytes, 0x5au);
     memset(&fake, 0, sizeof(fake));
-    fake.fill = 0x5au;
     fake.fail_upload = 1;
     make_ops(&ops, &fake);
     memset(&mc, 0, sizeof(mc));
+    memset(&gate, 0, sizeof(gate));
     yudi_stage8_gate_init(&gate);
     CHECK(authorize(&gate) == YUDI_STAGE8_OK);
     CHECK(yudi_cp_microcode_plan(&image, &queue, &plan) == YUDI_CP_OK);

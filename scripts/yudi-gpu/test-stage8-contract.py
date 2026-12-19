@@ -86,6 +86,12 @@ def check_modules() -> None:
     assert "if (gate->granted) return YUDI_STAGE8_ERR_STATE;" in authority
     assert "YUDI_STAGE8_ERR_DOMAIN" in authority
     assert "gate->domains = auth->domains;" in authority
+    # init must not re-stamp an armed or revoked object.
+    assert "if (gate->magic == YUDI_STAGE8_GATE_MAGIC) return;" in authority
+    authority_header = (HERE / "yudi_stage8_authority.h").read_text(
+        encoding="utf-8"
+    )
+    assert "refusals" not in authority_header, "unused gate field must be gone"
 
     smmu = strip_comments(
         (HERE / "yudi_smmu_streams.c").read_text(encoding="utf-8")
@@ -118,12 +124,26 @@ def check_modules() -> None:
     assert "YUDI_CP_ERR_AUTHORITY" in cp
     assert "YUDI_CP_ERR_FENCE" in cp and "YUDI_CP_ERR_FAULT" in cp
     assert "idle_only" in cp
+    # verify -> upload binding: IOVA, length and digest are re-checked.
+    assert "mc->verified_iova" in upload and "mc->verified_payload" in upload
+    assert "mc->digest" in upload
+    assert "if (!queue->scratch_value) return YUDI_CP_ERR_INPUT;" in cp
+    assert "plan->regions = 5u;" in cp
 
-    zap = strip_comments((HERE / "yudi_zap.c").read_text(encoding="utf-8"))
+    zap_text = (HERE / "yudi_zap.c").read_text(encoding="utf-8")
+    check_balance("yudi_zap.c", strip_comments(zap_text))
+    check_balance("yudi_zap.h",
+                  strip_comments((HERE / "yudi_zap.h").read_text(
+                      encoding="utf-8")))
+    zap = strip_comments(zap_text)
     load = zap.split("yudi_zap_fw_load", 1)[1]
     assert load.index("yudi_stage8_gate_domain") < load.index(
         "ops->copy_segment("
     )
+    # verify -> load binding: the copied bytes are re-hashed against the stored
+    # digest before the first copy.
+    assert load.index("ops->verify_digest(") < load.index("ops->copy_segment(")
+    assert "fw->digest" in load
     assert "YUDI_ZAP_SCM_NOT_RUN" in zap
     assert "YUDI_ZAP_FW_NOT_RUN" in zap
     assert "yudi_zap_fw_run_state" in zap
@@ -191,12 +211,34 @@ def check_runner() -> None:
     assert runner.is_file(), "missing run-stage8-tests.sh"
     text = runner.read_text(encoding="utf-8")
     assert "exit 77" in text and "NOT_RUN" in text
+    # The suite compiles bare file names, so it must not depend on caller cwd.
+    assert 'cd "$HERE"' in text, "runner must cd into its own directory"
     for test in TEST_SOURCES:
         assert test in text, f"runner does not build {test}"
+    mutation = HERE / "mutate-yudi-stage8-contract.py"
+    assert mutation.is_file(), "missing mutate-yudi-stage8-contract.py"
     host = (HERE / "run-host-tests.sh").read_text(encoding="utf-8")
     assert "run-stage8-tests.sh" in host, (
         "run-host-tests.sh must call the stage8 suite"
     )
+    assert "mutate-yudi-stage8-contract.py" in host, (
+        "run-host-tests.sh must run the stage8 mutations"
+    )
+
+
+def check_patches() -> None:
+    """Stage 8 stays out of XNU patches this round."""
+    for path in sorted((ROOT / "patches").rglob("*")):
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for symbol in ENTRY_SYMBOLS + ["yudi_smmu_streams",
+                                       "yudi_cp_microcode",
+                                       "yudi_stage8_gate"]:
+            assert symbol not in text, (
+                f"{path.relative_to(ROOT)} references {symbol}: stage 8 must "
+                "not change the XNU patch series"
+            )
 
 
 def check_docs() -> None:
@@ -214,6 +256,7 @@ if __name__ == "__main__":
     check_no_call_site()
     check_builder()
     check_runner()
+    check_patches()
     check_docs()
     print("stage8 offline contract checks: PASS")
     sys.exit(0)

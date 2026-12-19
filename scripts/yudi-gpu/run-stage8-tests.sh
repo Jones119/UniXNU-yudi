@@ -15,6 +15,9 @@ OUT=${YUDI_GPU_BUILD:-$ROOT/build/yudi-gpu-host}/stage8
 CC=${CC:-cc}
 
 mkdir -p "$OUT"
+# Compile from this directory: build_run passes bare file names, so the suite
+# must not depend on the caller's cwd (repo root, run-host-tests.sh, CI).
+cd "$HERE"
 
 python3 "$HERE/test-stage8-contract.py"
 

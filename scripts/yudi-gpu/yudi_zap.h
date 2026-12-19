@@ -178,6 +178,10 @@ typedef struct {
     uint32_t failures;
     YudiGpuStage8Gate *gate;
     YudiZapFwPlan plan;
+    /* Digest of the segment bytes verify() accepted. load() re-derives the
+     * digest of its own buffer before the first copy, so a caller cannot swap
+     * the payload between verify and load. */
+    uint8_t digest[32];
 } YudiZapFirmware;
 
 /* Zero-initialize the storage, stamp magic and take one lifecycle generation.

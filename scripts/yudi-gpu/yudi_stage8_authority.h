@@ -67,10 +67,11 @@ typedef struct {
     uint32_t armed;
     uint32_t domains;
     uint32_t granted;
-    uint32_t refusals;
 } YudiGpuStage8Gate;
 
-/* Zero-initialize the storage and stamp magic/version. Never arms. */
+/* Zero-initialize virgin storage and stamp magic/version. Never arms. A
+ * stamped gate object (armed or revoked) is left untouched: revocation is
+ * terminal, so only zeroed storage can be initialized again. */
 void yudi_stage8_gate_init(YudiGpuStage8Gate *gate);
 
 /* Grant the requested domains once. Requires the documented

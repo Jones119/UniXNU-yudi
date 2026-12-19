@@ -201,6 +201,9 @@ YUDI_GPU_BUILD="$OUT" bash "$HERE/run-stage8-tests.sh" || {
   if [ "$rc" -ne 77 ]; then exit "$rc"; fi
   printf 'NOT_RUN: stage8 C host tests (no C compiler)\n'
 }
+# Stage 8 mutations: every guard above must be reachable by at least one
+# negative test.  The script reports 1 on any survivor or unapplied edit.
+CC="$CC" python3 "$HERE/mutate-yudi-stage8-contract.py"
 # S3 Metal/IOGPU: the suite needs the nested components/AdrenoMetal checkout,
 # which is a separate repository and not present in every worktree.  Skip it
 # loudly instead of failing the whole suite; the ABI reports are still checked

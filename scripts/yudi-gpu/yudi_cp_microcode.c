@@ -66,7 +66,8 @@ static int cp_mc_is_fresh(const YudiCpMicrocode *mc)
 {
     return !mc->magic && !mc->generation && !mc->state && !mc->poisoned &&
            !mc->retained && !mc->verified && !mc->uploaded && !mc->failures &&
-           !mc->gate && !mc->plan.payload_bytes;
+           !mc->gate && !mc->plan.payload_bytes && !mc->verified_iova &&
+           !mc->verified_payload;
 }
 
 int yudi_cp_microcode_plan(const YudiCpMicrocodeImage *image,
@@ -123,6 +124,10 @@ int yudi_cp_microcode_plan(const YudiCpMicrocodeImage *image,
         queue->scratch_bytes < 4u ||
         !cp_range(queue->scratch_iova, queue->scratch_bytes))
         return YUDI_CP_ERR_QUEUE;
+    /* The fence proof is "CP wrote the configured value". A zero value cannot
+     * distinguish a CP write from untouched memory, so it is refused here
+     * rather than accepted as an unprovable pass. */
+    if (!queue->scratch_value) return YUDI_CP_ERR_INPUT;
 
     if (cp_overlap(image->iova, payload, queue->ring_iova, ring_bytes) ||
         cp_overlap(image->iova, payload, queue->fence_iova,
@@ -156,7 +161,8 @@ int yudi_cp_microcode_plan(const YudiCpMicrocodeImage *image,
     plan->payload_bytes = payload;
     plan->payload_dwords = payload / 4u;
     plan->ring_bytes = (uint32_t)ring_bytes;
-    plan->regions = 4u;
+    /* image, ring, shadow, fence and scratch never alias. */
+    plan->regions = 5u;
     return YUDI_CP_OK;
 }
 
@@ -248,6 +254,8 @@ int yudi_cp_microcode_verify(YudiCpMicrocode *mc,
     mc->plan = *plan;
     for (uint32_t i = 0; i < YUDI_CP_DIGEST_BYTES; ++i)
         mc->digest[i] = digest[i];
+    mc->verified_iova = image->iova;
+    mc->verified_payload = payload;
     mc->verified = 1u;
     mc->state = YUDI_CP_STATE_VERIFIED;
     return YUDI_CP_OK;
@@ -258,6 +266,7 @@ int yudi_cp_microcode_upload(YudiCpMicrocode *mc,
                              const YudiCpSqePlan *plan,
                              const YudiCpMicrocodeOps *ops)
 {
+    uint8_t digest[YUDI_CP_DIGEST_BYTES];
     uint64_t payload;
 
     if (!mc || !image || !plan || !ops || !image->bytes)
@@ -271,8 +280,24 @@ int yudi_cp_microcode_upload(YudiCpMicrocode *mc,
         return YUDI_CP_ERR_STATE;
     if (!yudi_stage8_gate_domain(mc->gate, YUDI_STAGE8_DOMAIN_CP))
         return YUDI_CP_ERR_AUTHORITY;
-    if (!ops->upload) return YUDI_CP_ERR_GEOMETRY;
+    if (!ops->digest || !ops->upload) return YUDI_CP_ERR_GEOMETRY;
     payload = plan->payload_bytes;
+
+    /* The verified token names one payload at one IOVA. Re-deriving it here
+     * keeps a swapped buffer or a relocated upload from reusing it: nothing is
+     * written and the token is not consumed on a mismatch. */
+    if (image->iova != mc->verified_iova ||
+        payload != mc->verified_payload ||
+        image->bytes_len <= image->header_bytes ||
+        (uint64_t)(image->bytes_len - image->header_bytes) != payload)
+        return YUDI_CP_ERR_VERIFY;
+    cp_zero(digest, sizeof(digest));
+    if (ops->digest(ops->cookie, image->bytes + image->header_bytes,
+                    (uint32_t)payload, digest))
+        return YUDI_CP_ERR_VERIFY;
+    for (uint32_t i = 0; i < YUDI_CP_DIGEST_BYTES; ++i)
+        if (digest[i] != mc->digest[i]) return YUDI_CP_ERR_VERIFY;
+
     if (ops->upload(ops->cookie, image->iova,
                     image->bytes + image->header_bytes, (uint32_t)payload)) {
         mc->poisoned = 1u;

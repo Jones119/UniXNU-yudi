@@ -458,6 +458,10 @@ int yudi_smmu_domain_detach(YudiSmmuDomain *domain,
         return YUDI_SMMU_ERR_STATE;
     if (domain->state != YUDI_SMMU_DOMAIN_ATTACHED)
         return YUDI_SMMU_ERR_STATE;
+    /* A fault (or a failed program/tables step) leaves the domain poisoned:
+     * detaching would write S2CR while the cause is still unknown, so the
+     * reset owner keeps the context and no register is written here. */
+    if (domain->poisoned || domain->retained) return YUDI_SMMU_ERR_STATE;
     if (!yudi_stage8_gate_domain(domain->gate, YUDI_STAGE8_DOMAIN_SMMU))
         return YUDI_SMMU_ERR_AUTHORITY;
     for (uint32_t i = 0; i < domain->plan.route_count; ++i) {

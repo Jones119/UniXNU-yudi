@@ -343,6 +343,7 @@ int yudi_zap_fw_verify(YudiZapFirmware *fw, const YudiZapFwPlan *plan,
         return YUDI_ZAP_FW_ERR_VERIFY;
     }
     fw->plan = *plan;
+    for (uint32_t i = 0; i < 32u; ++i) fw->digest[i] = digest[i];
     fw->verified = 1u;
     fw->state = YUDI_ZAP_FW_STATE_VERIFIED;
     return YUDI_ZAP_FW_OK;
@@ -365,6 +366,13 @@ int yudi_zap_fw_load(YudiZapFirmware *fw, const YudiZapFwPlan *plan,
     if (!ops->copy_segment) return YUDI_ZAP_FW_ERR_NOT_RUN;
     /* A tail that cannot be zeroed is missing information, not a write. */
     if (plan->tail && !ops->zero_tail) return YUDI_ZAP_FW_ERR_NOT_RUN;
+    if (!ops->verify_digest) return YUDI_ZAP_FW_ERR_NOT_RUN;
+
+    /* Only the verified bytes may be copied: re-derive the digest of this
+     * buffer against the one verify() stored. A swap is a clean VERIFY with no
+     * write and no state change. */
+    if (ops->verify_digest(ops->cookie, segment, segment_len, fw->digest))
+        return YUDI_ZAP_FW_ERR_VERIFY;
 
     if (ops->copy_segment(ops->cookie, plan->phys, segment, segment_len)) {
         fw->poisoned = 1u;

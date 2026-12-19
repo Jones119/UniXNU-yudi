@@ -40,15 +40,39 @@ static int fw_zero(void *cookie, uint64_t phys, uint32_t len)
     return fake->fail_zero ? -1 : 0;
 }
 
+/* Content-derived digest: a swapped segment changes the expected bytes, so
+ * the verify -> load binding is exercised with real byte differences. */
+static void fw_hash(const uint8_t *bytes, uint32_t len, uint8_t out[32])
+{
+    uint32_t h = UINT32_C(2166136261);
+    uint32_t i;
+
+    for (i = 0; i < len; ++i) {
+        h ^= bytes[i];
+        h *= UINT32_C(16777619);
+    }
+    for (i = 0; i < 32u; ++i) {
+        out[i] = (uint8_t)(h & 0xffu);
+        h = h * UINT32_C(1664525) + UINT32_C(1013904223);
+    }
+}
+
 static int fw_verify(void *cookie, const uint8_t *bytes, uint32_t len,
                      const uint8_t expected[32])
 {
     Fake *fake = (Fake *)cookie;
+    uint8_t want[32];
 
-    (void)bytes;
-    (void)len;
     ++fake->verifies;
-    return expected[0] == 0xa5u ? 0 : -1;
+    fw_hash(bytes, len, want);
+    for (uint32_t i = 0; i < 32u; ++i)
+        if (expected[i] != want[i]) return -1;
+    return 0;
+}
+
+static void make_digest(const uint8_t *bytes, uint32_t len, uint8_t out[32])
+{
+    fw_hash(bytes, len, out);
 }
 
 static void make_fw_ops(YudiZapFwOps *ops, Fake *fake)
@@ -171,11 +195,11 @@ static int test_load(void)
     memset(&fake, 0, sizeof(fake));
     memset(&fw, 0, sizeof(fw));
     memset(segment, 0x11, sizeof(segment));
-    memset(digest, 0, sizeof(digest));
-    digest[0] = 0xa5u;
+    make_digest(segment, (uint32_t)sizeof(segment), digest);
     make_config(&config);
     make_plan(&elf);
     make_fw_ops(&ops, &fake);
+    memset(&gate, 0, sizeof(gate));
     yudi_stage8_gate_init(&gate);
     CHECK(yudi_zap_fw_plan(&config, &elf, (uint32_t)sizeof(segment), &plan) ==
           YUDI_ZAP_FW_OK);
@@ -196,12 +220,12 @@ static int test_load(void)
               YUDI_ZAP_FW_ERR_NOT_RUN);
     }
     /* Digest mismatch is a clean rejection. */
-    digest[0] = 0x00u;
+    digest[0] ^= 0xffu;
     CHECK(yudi_zap_fw_verify(&fw, &plan, segment, (uint32_t)sizeof(segment),
                              digest, &ops) == YUDI_ZAP_FW_ERR_VERIFY);
     CHECK(fw.verified == 0u && fw.poisoned == 0u && fw.state ==
           YUDI_ZAP_FW_STATE_FRESH);
-    digest[0] = 0xa5u;
+    digest[0] ^= 0xffu;
     CHECK(yudi_zap_fw_verify(&fw, &plan, segment, (uint32_t)sizeof(segment),
                              digest, &ops) == YUDI_ZAP_FW_OK);
     CHECK(fw.verified == 1u && fw.state == YUDI_ZAP_FW_STATE_VERIFIED);
@@ -212,6 +236,16 @@ static int test_load(void)
     CHECK(fake.copies == 0u && fake.zeros == 0u);
 
     CHECK(authorize(&gate) == YUDI_STAGE8_OK);
+    /* verify(A) does not authorize load(B): the copied bytes must be the ones
+     * whose digest verify() accepted. A swap writes nothing. */
+    {
+        uint8_t other[16];
+
+        memset(other, 0x55, sizeof(other));
+        CHECK(yudi_zap_fw_load(&fw, &plan, other, (uint32_t)sizeof(other),
+                               &ops) == YUDI_ZAP_FW_ERR_VERIFY);
+        CHECK(fake.copies == 0u && fake.zeros == 0u);
+    }
     CHECK(yudi_zap_fw_load(&fw, &plan, segment, (uint32_t)sizeof(segment),
                            &ops) == YUDI_ZAP_FW_OK);
     CHECK(fake.copies == 1u && fake.zeros == 1u);
@@ -247,11 +281,11 @@ static int test_retained(void)
     fake.fail_copy = 1;
     memset(&fw, 0, sizeof(fw));
     memset(segment, 0x22, sizeof(segment));
-    memset(digest, 0, sizeof(digest));
-    digest[0] = 0xa5u;
+    make_digest(segment, (uint32_t)sizeof(segment), digest);
     make_config(&config);
     make_plan(&elf);
     make_fw_ops(&ops, &fake);
+    memset(&gate, 0, sizeof(gate));
     yudi_stage8_gate_init(&gate);
     CHECK(authorize(&gate) == YUDI_STAGE8_OK);
     CHECK(yudi_zap_fw_plan(&config, &elf, (uint32_t)sizeof(segment), &plan) ==

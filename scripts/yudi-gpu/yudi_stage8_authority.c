@@ -10,6 +10,9 @@ static void gate_zero(void *destination, unsigned bytes)
 void yudi_stage8_gate_init(YudiGpuStage8Gate *gate)
 {
     if (!gate) return;
+    /* init only prepares virgin storage. A stamped object (armed or revoked)
+     * is left alone, so a revoke cannot be undone by re-initializing. */
+    if (gate->magic == YUDI_STAGE8_GATE_MAGIC) return;
     gate_zero(gate, (unsigned)sizeof(*gate));
     gate->magic = YUDI_STAGE8_GATE_MAGIC;
     gate->version = YUDI_STAGE8_GATE_VERSION;

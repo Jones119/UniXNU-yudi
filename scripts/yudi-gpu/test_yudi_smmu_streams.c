@@ -129,7 +129,8 @@ static YudiSmmuStreamConfig make_config(void)
     memset(&config, 0, sizeof(config));
     config.smr_count = 24u;
     config.cb_count = 21u;
-    config.sid_bits = 10u;
+    /* 11 SID bits: the fixture masks bit 10 (0x400), which must stay in range. */
+    config.sid_bits = 11u;
     config.ssid_bits = 0u;
     config.cb_base = 0x1f000u;
     config.page_shift = 12u;
@@ -236,7 +237,7 @@ static int test_plan(void)
     bad.streams[0].ssid = 1u;
     CHECK(yudi_smmu_stream_plan(&bad, &plan) == YUDI_SMMU_OK);
     CHECK(plan.routes[0].ssid_unverified == 1u);
-    CHECK(plan.routes[0].smr == ((UINT32_C(1) << 10) | 0x04000000u));
+    CHECK(plan.routes[0].smr == ((UINT32_C(1) << 11) | 0x04000000u));
     bad = config;
     bad.ttbr0 = 0x80000001u;
     CHECK(yudi_smmu_stream_plan(&bad, &plan) == YUDI_SMMU_ERR_INPUT);
@@ -271,6 +272,7 @@ static int test_lifecycle(void)
     memset(&fake, 0, sizeof(fake));
     memset(&domain, 0, sizeof(domain));
     fake_io(&io, &fake);
+    memset(&gate, 0, sizeof(gate));
     yudi_stage8_gate_init(&gate);
 
     CHECK(yudi_smmu_domain_init(&domain, &gate, &config) == YUDI_SMMU_OK);
@@ -329,6 +331,7 @@ static int test_destroy_rules(void)
     memset(&fake, 0, sizeof(fake));
     memset(&domain, 0, sizeof(domain));
     fake_io(&io, &fake);
+    memset(&gate, 0, sizeof(gate));
     yudi_stage8_gate_init(&gate);
     CHECK(authorize(&gate, YUDI_STAGE8_DOMAIN_SMMU) == YUDI_STAGE8_OK);
     CHECK(yudi_smmu_domain_init(&domain, &gate, &config) == YUDI_SMMU_OK);
@@ -360,6 +363,7 @@ static int test_error_injection(void)
     fake.fail_alloc_at = 2;
     memset(&domain, 0, sizeof(domain));
     fake_io(&io, &fake);
+    memset(&gate, 0, sizeof(gate));
     yudi_stage8_gate_init(&gate);
     CHECK(authorize(&gate, YUDI_STAGE8_DOMAIN_SMMU) == YUDI_STAGE8_OK);
     CHECK(yudi_smmu_domain_init(&domain, &gate, &config) == YUDI_SMMU_OK);
@@ -377,6 +381,7 @@ static int test_error_injection(void)
     memset(&fake, 0, sizeof(fake));
     memset(&domain, 0, sizeof(domain));
     fake_io(&io, &fake);
+    memset(&gate, 0, sizeof(gate));
     yudi_stage8_gate_init(&gate);
     CHECK(authorize(&gate, YUDI_STAGE8_DOMAIN_SMMU) == YUDI_STAGE8_OK);
     CHECK(yudi_smmu_domain_init(&domain, &gate, &config) == YUDI_SMMU_OK);
@@ -394,6 +399,7 @@ static int test_error_injection(void)
     memset(&fake, 0, sizeof(fake));
     memset(&domain, 0, sizeof(domain));
     fake_io(&io, &fake);
+    memset(&gate, 0, sizeof(gate));
     yudi_stage8_gate_init(&gate);
     CHECK(authorize(&gate, YUDI_STAGE8_DOMAIN_SMMU) == YUDI_STAGE8_OK);
     CHECK(yudi_smmu_domain_init(&domain, &gate, &config) == YUDI_SMMU_OK);
@@ -411,6 +417,7 @@ static int test_error_injection(void)
     memset(&fake, 0, sizeof(fake));
     memset(&domain, 0, sizeof(domain));
     fake_io(&io, &fake);
+    memset(&gate, 0, sizeof(gate));
     yudi_stage8_gate_init(&gate);
     CHECK(authorize(&gate, YUDI_STAGE8_DOMAIN_SMMU) == YUDI_STAGE8_OK);
     CHECK(yudi_smmu_domain_init(&domain, &gate, &config) == YUDI_SMMU_OK);
@@ -441,6 +448,7 @@ static int test_fault(void)
     memset(&fake, 0, sizeof(fake));
     memset(&domain, 0, sizeof(domain));
     fake_io(&io, &fake);
+    memset(&gate, 0, sizeof(gate));
     yudi_stage8_gate_init(&gate);
     CHECK(authorize(&gate, YUDI_STAGE8_DOMAIN_SMMU) == YUDI_STAGE8_OK);
     CHECK(yudi_smmu_domain_init(&domain, &gate, &config) == YUDI_SMMU_OK);
@@ -452,6 +460,7 @@ static int test_fault(void)
     CHECK(yudi_smmu_domain_fault(&domain, &io) == YUDI_SMMU_ERR_STATE);
     CHECK(yudi_smmu_domain_tables(&domain, &io) == YUDI_SMMU_OK);
     CHECK(yudi_smmu_domain_program(&domain, &io) == YUDI_SMMU_OK);
+    CHECK(yudi_smmu_domain_attach(&domain, &io) == YUDI_SMMU_OK);
     fake_store(&fake, YUDI_SMMU_GR0_SGFSR, 0x00000400u);
     fake_store(&fake, cb + YUDI_SMMU_CB_FSR, 0x00000040u);
     fake_store(&fake, cb + YUDI_SMMU_CB_FAR_LO, 0x12345000u);
@@ -462,6 +471,16 @@ static int test_fault(void)
     CHECK(domain.fault.far_lo == 0x12345000u);
     CHECK(domain.fault.candidates == 0xfu);
     CHECK(domain.fault.sid_valid == 0u);
+
+    /* A poisoned domain is never detached: writing S2CR while the fault cause
+     * is unknown would hide it. No register write happens here. */
+    {
+        uint32_t before = fake.writes;
+
+        CHECK(yudi_smmu_domain_detach(&domain, &io, generation) ==
+              YUDI_SMMU_ERR_STATE);
+        CHECK(fake.writes == before);
+    }
 
     /* The first record is sticky; the count still grows. */
     CHECK(yudi_smmu_domain_fault(&domain, &io) == YUDI_SMMU_ERR_FAULT);
@@ -474,6 +493,7 @@ static int test_fault(void)
     memset(&fake, 0, sizeof(fake));
     memset(&domain, 0, sizeof(domain));
     fake_io(&io, &fake);
+    memset(&gate, 0, sizeof(gate));
     yudi_stage8_gate_init(&gate);
     CHECK(authorize(&gate, YUDI_STAGE8_DOMAIN_SMMU) == YUDI_STAGE8_OK);
     CHECK(yudi_smmu_domain_init(&domain, &gate, &config) == YUDI_SMMU_OK);
@@ -496,6 +516,7 @@ static int test_lifecycle_guards(void)
     YudiGpuStage8Gate gate;
 
     memset(&domain, 0, sizeof(domain));
+    memset(&gate, 0, sizeof(gate));
     yudi_stage8_gate_init(&gate);
     CHECK(yudi_smmu_domain_init(NULL, &gate, &config) == YUDI_SMMU_ERR_INPUT);
     CHECK(yudi_smmu_domain_init(&domain, NULL, &config) == YUDI_SMMU_ERR_INPUT);

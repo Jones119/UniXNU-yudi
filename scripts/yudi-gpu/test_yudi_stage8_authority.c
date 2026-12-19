@@ -35,6 +35,7 @@ int main(void)
     CHECK(yudi_stage8_gate_authorize(&gate, &auth) == YUDI_STAGE8_ERR_STATE);
 
     /* init never arms. */
+    memset(&gate, 0, sizeof(gate));
     yudi_stage8_gate_init(&gate);
     CHECK(yudi_stage8_gate_armed(&gate) == 0u);
     CHECK(yudi_stage8_gate_domain(&gate, YUDI_STAGE8_DOMAIN_SMMU) == 0);
@@ -91,6 +92,11 @@ int main(void)
     CHECK(yudi_stage8_gate_armed(&gate) == 0u);
     CHECK(yudi_stage8_gate_domain(&gate, YUDI_STAGE8_DOMAIN_SMMU) == 0);
     auth = make_auth(YUDI_STAGE8_DOMAIN_SMMU);
+    CHECK(yudi_stage8_gate_authorize(&gate, &auth) == YUDI_STAGE8_ERR_STATE);
+    /* Re-initializing the same object must not resurrect a revoked gate. */
+    yudi_stage8_gate_init(&gate);
+    CHECK(yudi_stage8_gate_armed(&gate) == 0u);
+    CHECK(yudi_stage8_gate_domain(&gate, YUDI_STAGE8_DOMAIN_SMMU) == 0);
     CHECK(yudi_stage8_gate_authorize(&gate, &auth) == YUDI_STAGE8_ERR_STATE);
     CHECK(yudi_stage8_gate_revoke(NULL) == YUDI_STAGE8_ERR_INPUT);
     memset(&gate, 0, sizeof(gate));
