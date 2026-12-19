@@ -1,0 +1,21 @@
+diff --git a/scripts/unixnu/devicetree.py b/scripts/unixnu/devicetree.py
+index f09ad7f1..25fabc37 100644
+--- a/scripts/unixnu/devicetree.py
++++ b/scripts/unixnu/devicetree.py
+@@ -218,7 +218,15 @@ def hardware_properties(entry, handles, base=0):
+             entry.strings(key)
+             properties.append((key, raw))
+         elif key in U32:
+-            properties.append((key, struct.pack('<I', entry.scalar(key))))
++            value = struct.pack('<I', entry.scalar(key))
++            properties.append((key, value))
++            # XNU IODT registers interrupt parents and DMA providers by
++            # AAPL,phandle; the FDT spelling is phandle (linux,phandle is its
++            # legacy alias). Keep the source property and add the Apple-name
++            # alias with the same little-endian value.
++            if key in ('phandle', 'linux,phandle') and not any(
++                    name == 'AAPL,phandle' for name, _ in properties):
++                properties.append(('AAPL,phandle', value))
+         elif key in U32_ARRAYS:
+             cells = entry.cells(key)
+             if not cells:

@@ -94,6 +94,8 @@ revert stage40），乱序 revert 被拒绝且文件不变。
 若第 3 项出现 `rc=0`、或出现 CM3/HFI 写、或 eligibility 变化，则视为候选失败并
 retain，不做重试，不进入 stage32。
 
+> 2026-12-19 已按本节上机一次，实测结果见 §9。本节保留当时的预测原文。
+
 ## 4. 失败如何 retained
 
 `yudi-gmu31` 块自身只做三件事：解析 boot-arg、置 `attempted`、调用一次
@@ -195,3 +197,120 @@ host/离线 PASS 不等于真机；`UNKNOWN`、`NOT_RUN`、`0`、idle 是不同�
 - `strings kernel.macho` 确认 stage31 日志串与 `yudi-gmu31-xnu`；kernel 符号含
   `_yudi_gmu31_xnu_stage31/_stage32/_platform_backend`；`bsd_init.c` 中 stage32 调用次数 0。
 - 真机刷写/启动/读日志仍 NOT_RUN，需用户单独执行并授权。
+
+## 9. 2026-12-19 真机结果（stage31 候选，用户本地执行）
+
+本节只记录**已经发生**的事。刷写、`set_active`、`fastboot boot`、recovery 读日志
+均由用户在本机执行并单独授权；本分支的 Agent 没有执行其中任何一步。
+
+修复后候选 `out/yudi-gpu-parallel/candidate-stage6-fix-887184b8/`：
+
+| 产物 | SHA-256 |
+| --- | --- |
+| `kernel.macho` | `887184b80fd1e432376cc90f347c6ce0d7fe5019769d74a49383c5f9c86e6f41` |
+| `payload.img` | `adade49908181c2e5d3de29bab1fed6666b7cd6b3dc3a8c53840ff7da74d6c47` |
+| `vendor_boot.img` | `35e57e308efc6b292aba15c3cb90de2a463663fea2d05996c12c88f4b1aef9fe` |
+| `boot-empty-ramdisk.img` | `dce319bc642a8d28f0f62f5b61827b0a5938acca1d3e92e8fa2c9b7d55959b2a` |
+| `payload-kernel.macho.adt` | `11db5e2f3ed37a46a4f16e23b3edb7388d14bc78282c361d0e869e6f15ee0970` |
+
+启动参数含 `log=1`、唯一 `yudi-gmu31-xnu=1`，长度 949/1000 B。
+
+持久日志（`unixnu` 分区，`logs/yudi-log-3C99CBED/`）：
+
+- 新 boot session `3C99CBED-3626-474B-BAC6-3EECA8E17578`（sequence 90，非旧 `6D0B910D`），
+  snapshot CRC `ok`；stream `reason=early`，`ring_overruns=0 dropped=0 overflow=0`；
+- 无 panic、无 data abort；
+- `kmsg-early.txt` 第 492–493 行：
+
+```text
+[   47.157205]: yudi-gmu31: platform core core=gmu-node-missing missing=0x0 ready=0x0 prepared=0
+[   47.202538]: yudi-gmu31: stage31 rc=-3 retained=1 stage32=unwired
+```
+
+- `stage31 rc=-3 retained=1 stage32=unwired` 恰好出现一次；无第二次 stage31 调用
+  （无 `one-shot already`）；无 stage32 调用；
+- 无 CM3 reset 写、无 HFI INIT 写：日志中没有任何 CM3/HFI 记录；provider 在
+  `platform_prepared()!=1` 处以 `ERR_NOT_PREPARED(-3)` 返回，按代码路径未进入 archive
+  gate，因此不产生 CM3/HFI 写。`cm3_release_attempted` 等 gate 内部字段本次日志未输出，
+  属于未观测事实；
+- 系统正常推进：`Data mount returned error=0`、`launchd started`、
+  `yudi-perf: frames=77 ... presented=77 retired=77`。
+
+结论边界：
+
+- 阶段 6 的 fail-closed 目标达成：单次尝试、失败 retained、不重试、不进 stage32、
+  不产生 CM3/HFI 写。
+- 这**不是** CM3 释放成功，也不是 HFI INIT/ACK 成功；stage31 与 stage32 均未成功。
+- 本次 `rc=-3` 的判定点是 v1 core 的 `gmu-node-missing`（§10 的 ADT 白名单缺口），
+  **不是** stage5 完成真实窗口/IRQ/名称校验后因 owner 未上报返回 `prepared=0`。
+- 三个 eligibility（`stage31_release_eligible`、scoped、global）与 `release_ready()`
+  仍为 **0**。
+
+## 10. 修复 A/B/C/D 与本分支入库内容
+
+| 修复 | 位置 | 内容 |
+| --- | --- | --- |
+| A | UniXNU `scripts/unixnu/devicetree.py` | 为 `phandle`/`linux,phandle` 追加同值 `AAPL,phandle` 别名。补丁原文存 `patches/armdt-platform/0002-devicetree-aapl-phandle.patch`，**只应用到 UniXNU 检出**，本仓库不含该代码 |
+| B | `scripts/yudi-gpu/yudi_gmu31_platform_xnu.cpp` | 按 `interrupt-names` 数量推导每条 specifier 宽度，统一支持 1/3/4-cell；4-cell 要求 `cell[0]==0`（SPI）且 `cell[3]==0`；无 names 时只接受单条 1/3/4-cell |
+| C | `scripts/read-yudi-log.py` | `resolve_serial()`/`reader_environment()` 轮询等待 recovery adbd 出现且为 `uid=0(root)`；新增 `--wait-adb SECONDS`（默认 240，`0` 不等待） |
+| D | `dts/yudi.dts`、`scripts/yudi-gpu/test-yudi-stage5-dts.py` | GPU/GMU 中断改 4-cell（已由 `00dfa26f` 入库） |
+
+修复 A 解决的是内核 `InitIOKit` 阶段 `IODTGetICellCounts` 空指针：ADT 只导出 FDT
+拼写的 `phandle` 时 `FindPHandle(1)` 返回 `NULL`，`IODTGetICellCounts(NULL)` 解引用
+（`pc 0xFFFFFFF007965054`、`esr 0x96000005`、`far 0x0`）。详见
+`patches/armdt-platform/README.md`。
+
+### 10.1 未完成的白名单要求（只记录，未提供补丁）
+
+`hardware_properties()` 只导出白名单属性。以下 4 个属性目前被忽略，ADT 的
+`gpu`/`gmu` 等节点里没有它们，stage5 glue 的 `collect_nodes()` 因此选不到节点：
+
+- `unixnu,adt-name`（5 个节点全部依赖它）
+- `firmware-name`
+- `unixnu,clock-names`
+- `unixnu,power-domain-names`
+
+要求：把上述 4 个属性加入 UniXNU `hardware_properties()` 的 `STRINGS` 白名单（均为
+合法 NUL 分隔字符串）。完成并重建候选后，预期 `yudi-gmu31: platform ...` 能解析出真实
+窗口、GPU IRQ=300、HFI=304、GMU=305 及 clock/power 名称，`prepared` 仍为 0 但原因推进
+到 stage5 的 `owner-not-ready`，stage31 仍返回 `rc=-3`。在补齐前，stage5 的平台校验
+只验证到“节点缺失”，不能声称真实 ADT 节点值已通过校验。
+
+## 11. 本分支（`s2/stage6-hw-fixes`）host 结果
+
+| 套件 | rc | 说明 |
+| --- | --- | --- |
+| `run-board-archive-tests.sh` | 0 | 新增 `test_yudi_gmu31_platform_xnu_irq_host.cpp` 10/10（1/3/4-cell、宽度推导、非 SPI 拒绝、名称索引错位）；UBSan；ASan NOT_RUN；arm64 freestanding PASS |
+| `run-stage40-board-tests.sh` | 0 | stage40 契约与补丁 dry-run |
+| `test_stage40_board_contract.py` | 0 | 契约 |
+| `run-stage31-wiring-tests.sh` | 0 | 14 Python + 7 C 场景 |
+| `test-read-yudi-log.py`（新增） | 0 | 10 例：`--help`、非法分区、`--wait-adb` 参数、等待/超时 0/多设备/分区缺失 |
+| `test-yudi-stage5-dts.py` | 0 | 5 个描述节点与 stock FDT 值一致；dtc 编译 NOT_RUN |
+| mutation 套件 | 0 | 见 §12，全部 killed |
+
+真机读取、真实 XNU/ADT 解析、镜像构建与刷写在本分支全部 **NOT_RUN**；§9 的真机事实
+来自用户执行，不是本轮 Agent 执行。
+
+## 12. mutation 与新增用例的真实性
+
+| 目标 | 结果 |
+| --- | --- |
+| `mutate-yudi-gmu31-board-archive.py` | 21/21 killed |
+| `mutate-yudi-gmu31-platform.py` | 11/11 killed |
+| `mutate-yudi-gmu31-stage5.py` | 12/12 killed |
+| `mutate-yudi-stage40-board-registration.py` | 34/34 killed |
+| `run-s2-mutations.sh` | 17/17 killed, 0 survived |
+
+修复 B 的 10 个新用例不是只跑一遍就通过：把 `00dfa26f` 版本（未修复）的
+`yudi_gmu31_platform_xnu.cpp` 换回来编译同一份测试，4-cell 相关 6 例失败
+（`cells4-hfi-gmu`、`cells4-gmu-first`、`cells4-type-not-spi`、`cells4-flag-nonzero`、
+`cells4-count-mismatch`、`cells4-no-names`），证明这些用例确实锁定了 4-cell 解析与
+名称索引行为，而不是恒真断言。
+
+修复 C 同样可区分：`00dfa26f` 版本的 `--help` 不含 `--wait-adb`，且
+`reader_environment()` 没有等待参数（`takes 2 positional arguments but 3 were given`），
+新用例在旧实现上无法通过。
+
+未运行的项：ASan（沙箱编译器无 ASan runtime）、arm64 cross-nm（无 nm 工具）、
+真实 XNU 编译、真实 ADT 生成与解析、dtc 编译、任何镜像构建、刷写、启动、真机读取。
+
