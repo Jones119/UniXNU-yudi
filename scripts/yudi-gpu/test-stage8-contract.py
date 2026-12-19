@@ -213,13 +213,25 @@ def check_runner() -> None:
     assert "exit 77" in text and "NOT_RUN" in text
     # The suite compiles bare file names, so it must not depend on caller cwd.
     assert 'cd "$HERE"' in text, "runner must cd into its own directory"
+    # A relative YUDI_GPU_BUILD must be resolved against the caller, and an
+    # unset CC must default while an explicitly empty CC reports NOT_RUN.
+    assert "OUT_BASE=" in text and 'case "$OUT_BASE"' in text
+    assert "CC=${CC-cc}" in text
+    assert "flag presence is not proof of instrumentation" in text
     for test in TEST_SOURCES:
         assert test in text, f"runner does not build {test}"
     mutation = HERE / "mutate-yudi-stage8-contract.py"
     assert mutation.is_file(), "missing mutate-yudi-stage8-contract.py"
+    mutation_text = mutation.read_text(encoding="utf-8")
+    assert "return 77" in mutation_text and "NOT_RUN" in mutation_text, (
+        "mutation must report NOT_RUN instead of a traceback"
+    )
     host = (HERE / "run-host-tests.sh").read_text(encoding="utf-8")
     assert "run-stage8-tests.sh" in host, (
         "run-host-tests.sh must call the stage8 suite"
+    )
+    assert 'CC="${CC:-}"' in host, (
+        "run-host-tests.sh must not expand an unset CC under set -u"
     )
     assert "mutate-yudi-stage8-contract.py" in host, (
         "run-host-tests.sh must run the stage8 mutations"

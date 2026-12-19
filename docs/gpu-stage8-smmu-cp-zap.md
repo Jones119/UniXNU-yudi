@@ -50,7 +50,7 @@
 ## 5. CP microcode / SQE / 真实 fence（`yudi_cp_microcode`）
 
 - **微码加载**：`YudiCpMicrocodeImage` 描述文件、4 字节头偏移、IOVA 与期望 digest；`yudi_cp_microcode_verify()` 只算 digest 比对（不写设备）并把 digest/IOVA/长度存进门状态；`yudi_cp_microcode_upload()` 在 **CP 授权**后先重算缓冲 digest 并核对 `verified_iova/verified_payload`，只接受 verify 见过的那一份负载（换 buffer、换 IOVA 或改长度返回 `VERIFY`，不写、不消费令牌），失败 poison+retained，无重试。
-- **队列/SQE 描述**：`YudiCpSqeQueue` 绑定 `CP_SQE_INSTR_BASE`、ring IOVA/dwords/block、rptr shadow、fence dword、scratch；`yudi_cp_microcode_plan()` 要求 `sqe_instr_base == image iova`、ring 为 2 的幂且在 8 KiB–1 MiB、block 32–2048 B、fence/scratch 4 字节对齐、`scratch_value != 0`（0 无法区分“CP 写过”与“未写”），并校验五段区域（image/ring/shadow/fence/scratch）互不重叠（`plan.regions == 5`，shadow 允许位于 fence 页内，与 ring 模块默认布局一致）。
+- **队列/SQE 描述**：`YudiCpSqeQueue` 绑定 `CP_SQE_INSTR_BASE`、ring IOVA/dwords/block、rptr shadow、fence dword、scratch；`yudi_cp_microcode_plan()` 要求 `sqe_instr_base == image iova`、ring 为 2 的幂且在 8 KiB–1 MiB、block 32–2048 B、fence/scratch 4 字节对齐、`scratch_value != 0`（0 无法区分“CP 写过”与“未写”），并校验五段区域（image/ring/shadow/fence/scratch）：image、ring、fence、scratch 互不重叠，shadow 或独占一段、或位于 fence 页内（与 ring 模块默认布局一致），`plan.regions == 5` 表示描述到的段数，不表示五段两两分离。
 - **ring/BO 生命周期复用**：`yudi_cp_queue_check()` 直接比对 `YudiGpuRing`/`YudiGpuBo` 的 `programmed/poisoned/initialized`、`ring_bytes/block_bytes/fence_word_offset`、BO `mapped/iova/mapped_bytes`，不重新实现 ring 或 BO。
 - **真实 fence 契约**：`yudi_cp_fence_confirm()` 要求 target 非零且 `observed==target`、`scratch_expected==scratch_value` 且 `scratch_observed==scratch_expected`、fence/scratch 地址与偏移和队列一致、无 fault、`idle_only==0`；`idle_only` 或地址不符返回 `FENCE`，fault 返回 `FAULT`。fence 完成不等于提交生效，只有这些条件同时成立才算首个真实 fence。
 
@@ -64,6 +64,7 @@
 | `python3 scripts/yudi-gpu/test_stage40_board_contract.py` | PASS（stage40 语义未受影响） |
 | `python3 scripts/yudi-gpu/test-stage31-wiring-script.py` | PASS（stage31 接线未受影响） |
 | C host 负例（authority / smmu-streams / zap-fw / cp-microcode） | PASS：覆盖缺信息固定错误码、授权前零回调、部分分配/写失败 poison+retained、ACTLR/路由读回不一致、fault sticky/不可读、poison 后 detach 不写 S2CR、digest 不符不污染、verify→upload/load 换 buffer/错 IOVA 拒绝、idle-only fence、lifecycle/重入/revoke 后不可重授权 |
+| 编译器缺失路径 | `env -u CC` → rc=0（默认 `cc`）；`CC=` → rc=77；`CC=/nonexistent-cc` → rc=77；mutation 同样 77 且无 traceback。**ASan 标志存在 ≠ 已插桩**：runner 会打印该提示，zig 0.16 只插桩 UBSan |
 | arm64 交叉编译与 `nm -u` | **NOT_RUN**（需 `xcrun clang`/`llvm-nm`，`run-stage8-tests.sh` 中由 `YUDI_GPU_CROSS_COMPILE=1` 开启） |
 | `build-yudi-gpu-clock-probe.py` | **NOT_RUN**（需 UniXNU checkout 与 xcrun；本轮只改了源列表/header pin/符号门/evidence 键） |
 | 真实 XNU 编译、真机 SMMU/CP/ZAP/fence | **NOT_RUN**，未刷机、未启动、未读日志 |

@@ -11,8 +11,17 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-OUT=${YUDI_GPU_BUILD:-$ROOT/build/yudi-gpu-host}/stage8
-CC=${CC:-cc}
+# Resolve the build root before changing directory: a relative YUDI_GPU_BUILD
+# must stay relative to the caller, not to this script.
+OUT_BASE=${YUDI_GPU_BUILD:-$ROOT/build/yudi-gpu-host}
+case "$OUT_BASE" in
+  /*) ;;
+  *) OUT_BASE="$PWD/$OUT_BASE" ;;
+esac
+OUT="$OUT_BASE/stage8"
+# Unset CC means the default compiler; an explicitly empty CC stays empty and
+# is reported as NOT_RUN instead of silently falling back.
+CC=${CC-cc}
 
 mkdir -p "$OUT"
 # Compile from this directory: build_run passes bare file names, so the suite
@@ -26,6 +35,11 @@ if ! command -v "$CC" >/dev/null 2>&1; then
     "$CC" >&2
   exit 77
 fi
+
+# The sanitizer flags below are only effective where the toolchain instruments
+# them. zig 0.16 instruments UBSan but not ASan, so "flag present" must never be
+# read as "ASan coverage exists" in the result log.
+printf 'note: CFLAGS carry -fsanitize=address,undefined; flag presence is not proof of instrumentation\n'
 
 CFLAGS=(-std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined
         -fno-omit-frame-pointer -I "$HERE")

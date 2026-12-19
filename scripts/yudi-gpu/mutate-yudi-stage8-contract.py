@@ -154,7 +154,14 @@ def run(argv, cwd=None):
 
 
 def main():
-    compiler = os.environ.get("CC", "clang")
+    raw = os.environ.get("CC")
+    compiler = "clang" if raw is None else raw
+    if not compiler or shutil.which(compiler) is None:
+        # An unset CC means the documented default (clang); an explicitly empty
+        # or missing compiler is NOT_RUN, never a traceback and never a pass.
+        print("NOT_RUN: no C compiler (%r); stage8 mutations were not executed"
+              % compiler, file=sys.stderr)
+        return 77
     extra = os.environ.get("CFLAGS", "").split()
     failures = []
     survivors = []

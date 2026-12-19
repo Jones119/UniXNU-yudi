@@ -161,7 +161,8 @@ int yudi_cp_microcode_plan(const YudiCpMicrocodeImage *image,
     plan->payload_bytes = payload;
     plan->payload_dwords = payload / 4u;
     plan->ring_bytes = (uint32_t)ring_bytes;
-    /* image, ring, shadow, fence and scratch never alias. */
+    /* Five described regions: image, ring, fence and scratch never alias;
+     * shadow either owns its own extent or is contained in the fence page. */
     plan->regions = 5u;
     return YUDI_CP_OK;
 }

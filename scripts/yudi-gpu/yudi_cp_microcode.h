@@ -88,7 +88,7 @@ typedef struct {
     uint64_t payload_bytes;
     uint64_t payload_dwords;
     uint32_t ring_bytes;
-    uint32_t regions; /* non-aliasing regions validated by the plan */
+    uint32_t regions; /* described regions (5); shadow may sit in the fence page */
 } YudiCpSqePlan;
 
 typedef struct {
