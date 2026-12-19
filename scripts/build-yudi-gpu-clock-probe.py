@@ -138,6 +138,7 @@ def main() -> int:
                ROOT / 'scripts/yudi-gpu/yudi_rpmh_adapter.c',
                ROOT / 'scripts/yudi-gpu/yudi_icc_commit.c',
                ROOT / 'scripts/yudi-gpu/yudi_icc_commit_gmu.c',
+               ROOT / 'scripts/yudi-gpu/yudi_icc_commit_rpmh.c',
                ROOT / 'scripts/yudi-gpu/yudi_icc_txn.c',
                ROOT / 'scripts/yudi-gpu/yudi_provider_ledger.c',
                ROOT / 'scripts/yudi-gpu/yudi_voter_model.c',
@@ -207,7 +208,7 @@ def main() -> int:
     if archive_nm.returncode != 0 or not archive_nm.stdout.strip():
         raise SystemExit('clock build: empty/failed archive nm report')
     for forbidden in ('yudi_irs_test_', 'yudi_gmu31_test_',
-                      'yudi_rpmh_adapter_test_',
+                      'yudi_rpmh_adapter_test_', 'yudi_iccr_test_',
                       'yudi_gmu31_archive_test_',
                       'yudi_stage40_board_test_'):
         if forbidden in archive_nm.stdout:
@@ -220,6 +221,10 @@ def main() -> int:
                      '_yudi_icc_release_xnu_platform_read',
                      '_yudi_iccp_build_from_model',
                      '_yudi_rpmh_xnu_bind', '_yudi_rpmh_xnu_adapter_ops',
+                     '_yudi_rpmh_xnu_platform', '_yudi_rpmh_xnu_execute',
+                     '_yudi_iccr_init', '_yudi_iccr_authorize',
+                     '_yudi_iccr_transport', '_yudi_iccr_send',
+                     '_yudi_iccr_ddr_enabled',
                      '_yudi_irs_owner_epoch_produce',
                      '_yudi_ges_collector_init', '_yudi_gmu31_ticket_prepare',
                      '_yudi_gmu31_start_checked', '_yudi_gmu31_xnu_stage31',
@@ -311,6 +316,8 @@ def main() -> int:
             'yudi_rpmh_adapter.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_rpmh_adapter.h'),
             'yudi_icc_commit.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_icc_commit.h'),
             'yudi_icc_commit_gmu.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_icc_commit_gmu.h'),
+            'yudi_icc_commit_rpmh.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_icc_commit_rpmh.h'),
+            'yudi_rpmh_xnu.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_rpmh_xnu.h'),
             'yudi_icc_txn.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_icc_txn.h'),
             'yudi_provider_ledger.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_provider_ledger.h'),
             'yudi_voter_model.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_voter_model.h'),
@@ -390,6 +397,8 @@ def main() -> int:
             'icc_cmd_plan_builder': 'yudi_iccp_build_from_model (real voter model -> lease commands; apps voter 0 only)',
             'rpmh_xnu_backend': 'yudi_rpmh_xnu_bind / yudi_rpmh_xnu_adapter_ops (maps real ADT RSC DRV window; no default binding or call site)',
             'rpmh_adapter_platform_backend': 'YUDI_RPMH_BACKEND_PLATFORM requires explicit reg_ops; REAL_MMIO/NONE still blocked',
+            'icc_commit_rpmh_backend': 'yudi_iccr_transport/yudi_iccr_send (read-only until explicit YudiIccRpmhAuth; ACK/timeout/partial/duplicate retained+poison; DDR disabled; no call site)',
+            'icc_commit_rpmh_authorized_default': False,
             'owner_epoch_producer': 'yudi_irs_owner_epoch_produce',
             's2_contract_objects': ['yudi_gpu_bo', 'yudi_fence',
                                     'yudi_gpu_ring', 'yudi_a730_cp',
@@ -404,7 +413,8 @@ def main() -> int:
         'scope': 'stage24 is an independent read-only PDC/RSC/main-GMU-AO audit after CX power and the existing read-only clock screen: 33 fixed entries cover PDC enable/start, RSC config/hidden-TCS/ucode words/TCS status and RSCC request/ack controls; no stage21-23 context, firmware, SMMU, HFI backing or prepare operation runs. Stock releases CM3 before loading PDC/RSC, so observed signatures are not prerequisites for CM3 release and never set ready_for_cm3 or ready_for_hfi. AOP and ICC are not accessed. stage1 GPUCC read; stage2 AHB/SMMU bit0 gates with rollback; stage3 read-only GCC/GPLL0, GPU branches and GPUCC PLL0/1/0x9534 plus hub/reset controls; stage4 bounded A1 GCC div request + GMU/HUB RCG + AHB with prerequisite gate and rollback; stage5 one AHB RMW and 0/1/10/50/100/500/1000us samples with adjacent CBCR snapshots and no retry/disable; stage6 CX CLK_DIS_WAIT=8 before enable, readback gate before the same AHB trace, collapse then original wait-field restore; stage7 non-AHB CX/HUB/GCC prerequisite screen then five read-only GMU/GBIF registers in two 4KiB pages; stage8 same prerequisite screen then seven read-only GBIF HALT/ACK samples at 0/10/100us/1/10/50/100ms from one GPU page, no GMU mapping and no write; stage9 same prerequisite screen then the fixed 27-entry GPUCC/GCC route table read-only, no GPU/GMU mapping and no write; stage10 measurement v1 was run on hardware and exposed a missing parent GCC debug CBCR plus a CLK_OFF-aware restore bug; stage11 uses measurement v2: eight fixed GPUCC sources through the GCC counter, GPUCC+GCC debug mux/postdiv (vendor val-1 encoding), both debug CBCRs and XO/4 enabled, count read after CNT_EN clears, rate x4 for both postdivs, 0/0 reported as no_edges rather than clock_off, and restore/check limited to CBCR_ENA because bit31 is live CLK_OFF; stage12 programs only the gpu_cc_hub_clk_src 150 MHz row (0x93ec/0x93f0, raw 3 = /4, source 6, HW_CLK_CTRL) with bounded ROOT_OFF/UPDATE polls, measures the ahb tap before and after to see whether it leaves the parked 19.2 MHz CXO rate, then requests gpu_cc_ahb_clk bit0 0x911c with five readbacks at 0/1/10/50/100 us and restores cfg/cmd/branch bit0 (0x9430 is read-only and reported only); stage14 reruns the stage12 HUB/AHB sequence with an observer that reads the same 28-entry audit immediately after the five bit0 readbacks and before any restore, so the refusal-point GDSCR/HW_CTRL/CBCR state is captured; stage13 is a read-only audit of the vendor reset/BCR addresses (XO 0x9000, GX 0x9058, CX 0x9104, GFX3D_AON 0x9198, GMU 0x9314, FAST_HUB 0x93e4, FF 0x9470), every CX/hub CBCR, CX GDSCR/HW_CTRL, the hub/XO RCGs with both dividers, HLOS1 vote and the GCC GPLL0 vote/branches, read through separate read-only GPUCC and GCC mappings with no write of any kind; stage12 writes touch only those debug/measurement/branch registers and restore all saved values; stage15 is the branch write probe: gpu_cc_freq_measure_clk 0x9008 (plain clk_branch2 + BRANCH_HALT, XO domain, currently off) is the writability/CLK_OFF control, and only when its bit0 holds are gpu_cc_memnoc_gfx 0x9150 and gpu_cc_ahb_clk 0x911c written with five readbacks at 0/1/10/50/100 us and an exact baseline restore; a channel whose baseline has CLK_DIS bit22 is never written and no write value can set it; stage16 programs the GMU RCG 200 MHz row (0x9318/0x931c, pre_div raw 2, source 6, HW_CLK_CTRL) and the XO-only row (0x9010/0x9014, raw 1, source 0), verifies them with the cx_gmu/cxo taps, then chases the 0x911c refusal with repeated 32-bit writes of bit0 (the 8/16-bit variants were removed in stage16d after session B19D3C1E proved the 8-bit write hard-resets the SoC), each restored exactly and with CLK_DIS never set; stage16c keeps that register sequence unchanged but adds a per-step observer that logs and force-flushes through weak yudi_log_flush_wait after enter, baseline, every RCG/root/cfg/program/measure group and before/after the 32-bit AHB write group, so a reset is localized to the last durable step; stage16e fixes the RCG tap sources to use the yudi_gpu_measure kSources indices (cxo 7, cx_gmu 4, gx_gmu 12) instead of hardware selector values, which previously returned INVALID for cxo/cx_gmu and measured the wrong gx_gmu source; stage17 is a read-only GMU/HFI preflight: it maps the GMU 0x3d68000+0x37000 and GPU 0x3d00000+0x40000 windows read-only, reads a fixed 26-entry audit (CM3_SYSRESET/BOOT_CONFIG/FW_INIT/CM3_CFG, HFI status/tables/init, cache/bus/AHB-fence, GBIF HALT/ACK, GPUCC clocks), and builds/validates the 840-byte HFI table plus three queue addresses locally with no GPU writes and no firmware load; stage18 is an offline memory/SMMU dry-run that runs before any RSC vote or CX enable: it parses the embedded hash-pinned GMU firmware, reserves the four SMMU-backed firmware blocks plus the two persistent NONCACHED blocks, the HFI table/queues and the 16 KiB GMU log, assigns synthetic physical pages (0x80000000 backing, 0x90000000 table pool), and builds the native-4K stage-1 tables with ArmSmmu4KBuild; it performs no MMIO at all and does not read SMMU ID registers, choose a context bank/ASID or attach streams; HFI command IDs and payload sizes are recorded in yudi_hfi; ICC/BW votes, PDC/RSC ucode and AOP ACD remain device-gated and out of this stage; stage19 first requests the already validated shared HLOS1 SMMU clock, then maps 0x03da0000+0x40000 read-only and audits ID0/1/2, global fault policy, every implemented SMR/S2CR and every CB (CBAR/CBA2R/SCTLR/TCR/TCR2/TTBR/MAIR/FSR/FAR) without writing SMMU registers, clearing faults, programming a context or attaching a route; its purpose is to choose a genuinely owned bank/ASID/slot before stage20/21; stage20 runs before CX and without any SMMU MMIO, allocates one real physically contiguous 384KiB cacheable buffer (32 table pages + 64 backing pages) below ID2.OAS=36, builds the same 8-block/59-leaf plan with real PA values and walks every descriptor through ArmSmmu4KAuditTables, then releases the buffer because no context is installed; stage21/22 install the reviewed GMU context and retain resources; stage23 reuses one stage22 load, initializes the planned HFI table/queues and zeroes the GMU log in CPU backing, publishes those exact ranges, then performs the stock gen7 non-BCL register sequence: FAL/FALNEXT, independent cx_misc TCM retention, FW_INIT clear, boot config, QTBL_ADDR/INFO, AHB fence, CM3_CFG, whole-word GBIF_HALT clear, retained GENERAL_9, encoded chipid GENERAL_10, log GENERAL_8 and SYS_BUS/ICACHE/DCACHE disable, each with a 32-bit readback. The probe write gate rejects CM3_SYSRESET and HFI_CTRL_INIT; CM3 remains in reset and no IRQ/HFI command/ICC vote/PDC-RSC ucode/AOP/GX/PAS/ZAP operation is issued. ICC/DDR bandwidth remains unproven, and register readback does not prove SMMU walks, coherence, DMA, log validity or CM3 execution; all resources and CX are retained. All other stages use CX vote/enable/collapse and no GPUCC PLL/BCR/GX writes except stage7/8 reads',
         'runtime_qualified': False,
         'icc_link_verification': {
-            'included': ['yudi_icc_commit', 'yudi_icc_commit_gmu', 'yudi_icc_txn',
+            'included': ['yudi_icc_commit', 'yudi_icc_commit_gmu',
+                          'yudi_icc_commit_rpmh', 'yudi_icc_txn',
                           'yudi_provider_ledger', 'yudi_voter_model', 'yudi_icc_evidence',
                           'yudi_icc_census', 'yudi_icc_census_probe'],
             'retention_anchor_symbols': list(ICC_ANCHOR_SYMBOLS),
