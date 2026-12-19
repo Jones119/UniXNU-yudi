@@ -61,7 +61,7 @@ static int tcs_block_fits(const YudiRpmhPlatformDesc *desc, uint32_t tcs_id)
 
 int yudi_rpmh_platform_validate_desc(const YudiRpmhPlatformDesc *desc)
 {
-    uint32_t seen = 0;
+    uint64_t seen = 0;
     if (!desc) return YUDI_RPMH_PLATFORM_ERR_INPUT;
     if (desc->struct_version != YUDI_RPMH_PLATFORM_ABI_VERSION ||
         desc->struct_size != (uint32_t)sizeof(*desc))
@@ -90,9 +90,12 @@ int yudi_rpmh_platform_validate_desc(const YudiRpmhPlatformDesc *desc)
 
     for (uint32_t i = 0; i < desc->tcs_count; ++i) {
         uint32_t id = desc->tcs_ids[i];
-        uint32_t bit;
+        uint64_t bit;
+        /* Reject ids outside the 32-slot TCS map before shifting. The 64-bit
+         * constant keeps 1ull << id defined for any surviving shift site and
+         * never folds a 32-bit out-of-range shift into a duplicate bit. */
         if (id >= 32u) return YUDI_RPMH_PLATFORM_ERR_TCS;
-        bit = 1u << id;
+        bit = 1ull << id;
         if (seen & bit) return YUDI_RPMH_PLATFORM_ERR_TCS;
         seen |= bit;
         if (!tcs_block_fits(desc, id))
