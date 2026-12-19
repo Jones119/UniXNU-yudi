@@ -2,7 +2,7 @@
 
 - 任务线：S3 Metal/IOGPU
 - 工作树：`/home/gaojie/work/UniXNU-Yudi/worktrees/gpu-metal`
-- 基线：`gpu-metal` @ `896d1d331e3633a1443ba07056793a9281184185`（历史引用；`route30-baseline` 已退役）；当前复核基线：`main @ 45d8d67d32c8f57dd6426069c3620170c299bdef`
+- 基线：`gpu-metal` @ `896d1d331e3633a1443ba07056793a9281184185`（历史引用；`route30-baseline` 已退役）；当前复核基线：`main @ 45d8d67d32c8f57dd6426069c3620170c299bdef`。`896d1d33…` 的完整哈希来自仓库内 `scripts/yudi_icc_census_decode.py` 的 `topology_archive_commit` 与 `reused_decoder` 记录（前缀加上下文匹配）；本轮**未在 `gpu-metal` 工作树直接核验**该完整哈希。
 - 日期：2026-12-13
 - 范围：iPadOS 17.7.11 / 21H461，`com.apple.iokit.IOGPUFamily`；不包含 Metal 前端、Turnip 或硬件执行成功声明。
 
