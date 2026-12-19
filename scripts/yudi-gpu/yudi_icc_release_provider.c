@@ -25,6 +25,15 @@ static int irp_any_nonzero(const void *bytes, size_t length)
     return bits != 0;
 }
 
+static int irp_bytes_equal(const void *a, const void *b, size_t length)
+{
+    const uint8_t *x = (const uint8_t *)a;
+    const uint8_t *y = (const uint8_t *)b;
+    for (size_t i = 0; i < length; ++i)
+        if (x[i] != y[i]) return 0;
+    return 1;
+}
+
 static void put_le32(uint8_t *out, uint32_t value)
 {
     out[0] = (uint8_t)(value & 0xffu);
@@ -127,40 +136,161 @@ int yudi_irp_topology_serialize(const YudiIccTopology *topology,
     return 0;
 }
 
-static int provider_input_valid(const YudiIccReleaseProviderInput *input)
+/* Return 0 when every provider input is real and usable, otherwise the
+ * specific fail-closed reason. Shared by the snapshot callback and the
+ * authority binding so both report the same code for the same defect. */
+static int provider_input_reason(const YudiIccReleaseProviderInput *input)
 {
     YudiCmdDb db;
 
     if (!input || input->struct_version != YUDI_IRP_PROVIDER_VERSION ||
         input->struct_size != (uint32_t)sizeof(*input))
-        return 0;
+        return YUDI_IRP_ERR_INPUT;
     if (!irp_any_nonzero(input->boot_session, YUDI_IRS_SESSION_BYTES))
-        return 0;
-    if (input->tcs >= YUDI_IL_TCS_COUNT ||
-        !input->software_ledger_generation)
-        return 0;
-    if (!input->topology || !topology_valid(input->topology)) return 0;
-    if (!input->cmd_db_bytes || !input->cmd_db_bytes_len ||
-        input->cmd_db_bytes_len > YUDI_IRP_MAX_CMD_DB_BYTES)
-        return 0;
+        return YUDI_IRP_ERR_SESSION;
+    if (input->tcs >= YUDI_IL_TCS_COUNT) return YUDI_IRP_ERR_INPUT;
+    if (!input->software_ledger_generation) return YUDI_IRP_ERR_GENERATION;
+    if (!input->topology || !topology_valid(input->topology))
+        return YUDI_IRP_ERR_TOPOLOGY;
+    if (!input->cmd_db_bytes || !input->cmd_db_bytes_len)
+        return YUDI_IRP_ERR_CMD_DB;
+    if (input->cmd_db_bytes_len > YUDI_IRP_MAX_CMD_DB_BYTES)
+        return YUDI_IRP_ERR_CMD_DB;
     if (yudi_cmd_db_init(&db, input->cmd_db_bytes,
                          input->cmd_db_bytes_len) != 0)
-        return 0;
+        return YUDI_IRP_ERR_CMD_DB;
     if (!input->commands || input->command_count == 0u ||
         input->command_count > YUDI_IRP_MAX_COMMANDS)
-        return 0;
+        return YUDI_IRP_ERR_INPUT;
     for (uint32_t i = 0; i < input->command_count; ++i) {
         const YudiIccLeaseCommand *cmd = &input->commands[i];
-        if (cmd->tcs != input->tcs || cmd->slot != 0u) return 0;
-        if (!(cmd->msgid | cmd->address | cmd->data)) return 0;
+        if (cmd->tcs != input->tcs || cmd->slot != 0u)
+            return YUDI_IRP_ERR_INPUT;
+        if (!(cmd->msgid | cmd->address | cmd->data))
+            return YUDI_IRP_ERR_INPUT;
     }
-    return 1;
+    return 0;
+}
+
+/* A cmd-db copy shorter or longer than the ADT window is a partial read. */
+static int authority_snapshot_reason(
+    const YudiIccReleaseProviderInput *input,
+    uint8_t topology_bytes[YUDI_IRP_TOPOLOGY_BYTES],
+    uint8_t session_digest[YUDI_IRP_SESSION_DIGEST_BYTES],
+    uint8_t topology_hash[YUDI_IRS_HASH_BYTES],
+    uint8_t cmd_db_hash[YUDI_IRS_HASH_BYTES])
+{
+    int reason = provider_input_reason(input);
+
+    if (reason) return reason;
+    if (input->cmd_db_bytes_len != input->topology->cmd_db_size)
+        return YUDI_IRP_ERR_PARTIAL;
+    if (yudi_irp_topology_serialize(input->topology, topology_bytes) != 0)
+        return YUDI_IRP_ERR_TOPOLOGY;
+    if (yudi_irs_digest(input->boot_session, YUDI_IRS_SESSION_BYTES,
+                        session_digest) != YUDI_IRS_OK)
+        return YUDI_IRP_ERR_SESSION;
+    if (yudi_irs_digest(topology_bytes, YUDI_IRP_TOPOLOGY_BYTES,
+                        topology_hash) != YUDI_IRS_OK)
+        return YUDI_IRP_ERR_HASH;
+    if (yudi_irs_digest(input->cmd_db_bytes, input->cmd_db_bytes_len,
+                        cmd_db_hash) != YUDI_IRS_OK)
+        return YUDI_IRP_ERR_HASH;
+    return 0;
+}
+
+int yudi_irp_authority_poison(YudiIccReleaseAuthority *authority, int reason)
+{
+    if (!authority) return YUDI_IRP_ERR_INPUT;
+    if (!authority->poisoned) {
+        authority->poisoned = 1u;
+        authority->poison_reason = reason;
+    } else if (authority->poison_reason == 0) {
+        authority->poison_reason = reason;
+    }
+    return reason ? reason : YUDI_IRP_ERR_POISONED;
+}
+
+unsigned yudi_irp_authority_poisoned(const YudiIccReleaseAuthority *authority)
+{
+    return authority && authority->poisoned ? 1u : 0u;
+}
+
+int yudi_irp_authority_arm(YudiIccReleaseAuthority *authority,
+                           const YudiIccReleaseProviderInput *input,
+                           uint64_t read_sequence)
+{
+    uint8_t topology_bytes[YUDI_IRP_TOPOLOGY_BYTES];
+    uint8_t session_digest[YUDI_IRP_SESSION_DIGEST_BYTES];
+    uint8_t topology_hash[YUDI_IRS_HASH_BYTES];
+    uint8_t cmd_db_hash[YUDI_IRS_HASH_BYTES];
+    int reason;
+
+    if (!authority) return YUDI_IRP_ERR_INPUT;
+    if (authority->poisoned) return YUDI_IRP_ERR_POISONED;
+    if (authority->armed) return YUDI_IRP_ERR_UNBOUND;
+    reason = authority_snapshot_reason(input, topology_bytes, session_digest,
+                                       topology_hash, cmd_db_hash);
+    if (reason) return yudi_irp_authority_poison(authority, reason);
+    if (!read_sequence)
+        return yudi_irp_authority_poison(authority, YUDI_IRP_ERR_REPLAY);
+    irp_zero(authority, sizeof(*authority));
+    authority->armed = 1u;
+    authority->observations = 1u;
+    authority->first_read_sequence = read_sequence;
+    authority->last_read_sequence = read_sequence;
+    authority->software_ledger_generation = input->software_ledger_generation;
+    irp_copy(authority->boot_session, input->boot_session,
+             YUDI_IRS_SESSION_BYTES);
+    irp_copy(authority->session_digest, session_digest,
+             YUDI_IRP_SESSION_DIGEST_BYTES);
+    irp_copy(authority->topology_hash, topology_hash, YUDI_IRS_HASH_BYTES);
+    irp_copy(authority->cmd_db_hash, cmd_db_hash, YUDI_IRS_HASH_BYTES);
+    return 0;
+}
+
+int yudi_irp_authority_observe(YudiIccReleaseAuthority *authority,
+                               const YudiIccReleaseProviderInput *input,
+                               uint64_t read_sequence)
+{
+    uint8_t topology_bytes[YUDI_IRP_TOPOLOGY_BYTES];
+    uint8_t session_digest[YUDI_IRP_SESSION_DIGEST_BYTES];
+    uint8_t topology_hash[YUDI_IRS_HASH_BYTES];
+    uint8_t cmd_db_hash[YUDI_IRS_HASH_BYTES];
+    int reason;
+
+    if (!authority) return YUDI_IRP_ERR_INPUT;
+    if (authority->poisoned) return YUDI_IRP_ERR_POISONED;
+    if (!authority->armed) return YUDI_IRP_ERR_UNBOUND;
+    /* A repeated or decreasing sequence is a replayed read. */
+    if (!read_sequence || read_sequence <= authority->last_read_sequence)
+        return yudi_irp_authority_poison(authority, YUDI_IRP_ERR_REPLAY);
+    reason = authority_snapshot_reason(input, topology_bytes, session_digest,
+                                       topology_hash, cmd_db_hash);
+    if (reason) return yudi_irp_authority_poison(authority, reason);
+    if (!irp_bytes_equal(input->boot_session, authority->boot_session,
+                         YUDI_IRS_SESSION_BYTES))
+        return yudi_irp_authority_poison(authority, YUDI_IRP_ERR_SESSION);
+    if (input->software_ledger_generation !=
+        authority->software_ledger_generation)
+        return yudi_irp_authority_poison(authority, YUDI_IRP_ERR_GENERATION);
+    if (!irp_bytes_equal(session_digest, authority->session_digest,
+                         YUDI_IRP_SESSION_DIGEST_BYTES))
+        return yudi_irp_authority_poison(authority, YUDI_IRP_ERR_SESSION);
+    if (!irp_bytes_equal(topology_hash, authority->topology_hash,
+                         YUDI_IRS_HASH_BYTES) ||
+        !irp_bytes_equal(cmd_db_hash, authority->cmd_db_hash,
+                         YUDI_IRS_HASH_BYTES))
+        return yudi_irp_authority_poison(authority, YUDI_IRP_ERR_HASH);
+    authority->last_read_sequence = read_sequence;
+    ++authority->observations;
+    return 0;
 }
 
 int yudi_irp_provider_init(YudiIccReleaseProvider *provider,
                            const YudiIccReleaseProviderInput *input)
 {
-    if (!provider || !input) return -1;
+    if (!provider || !input) return YUDI_IRP_ERR_INPUT;
     irp_zero(provider, sizeof(*provider));
     provider->input = *input;
     return 0;
@@ -169,12 +299,14 @@ int yudi_irp_provider_init(YudiIccReleaseProvider *provider,
 int yudi_irp_provider_snapshot(void *ctx, YudiIccReleasePlanSource *out)
 {
     YudiIccReleaseProvider *provider = (YudiIccReleaseProvider *)ctx;
+    int reason;
 
-    if (!provider || !out || !provider_input_valid(&provider->input))
-        return -1;
+    if (!provider || !out) return YUDI_IRP_ERR_INPUT;
+    reason = provider_input_reason(&provider->input);
+    if (reason) return reason;
     if (yudi_irp_topology_serialize(provider->input.topology,
                                     provider->topology_snapshot) != 0)
-        return -1;
+        return YUDI_IRP_ERR_TOPOLOGY;
     irp_zero(out, sizeof(*out));
     irp_copy(out->boot_session, provider->input.boot_session,
              YUDI_IRS_SESSION_BYTES);

@@ -227,3 +227,103 @@ harness 为每个 mutant 声明编辑及其**预期出现次数**：`lease_curre
   `_yudi_rpmh_xnu_adapter_ops`、`_yudi_icc_release_xnu_platform_read` 符号。
   仍未进行真机 RPMh 写入、CM3/HFI 或 ICC commit 认证；`release_ready=0`、
   ICC lease purpose 仍保持 fail-closed。
+
+## 11. 2026-12-19 阶段 3：真实 XNU provider 的 boot-session/topology/cmd-db 绑定与 poison（仅离线）
+
+本节只闭合“provider 侧真实绑定与 fail-closed 失败语义”。**没有**打开 RPMh 写、
+DDR 提交、stage31/32、lease 授权或 eligibility；生产 `yudi_il_runtime_acquire()`
+对 ICC purpose 仍返回 -147，仍无 adapter 调用点。
+
+### 11.1 新增契约（`yudi_icc_release_provider.h/.c`，freestanding，可 host 运行）
+
+| 符号 | 语义 |
+| --- | --- |
+| `YUDI_IRP_ERR_*` | 明确失败码：`MISSING_NODE -2`、`TOPOLOGY -3`、`CMD_DB -4`、`PARTIAL -5`、`HASH -6`、`SESSION -7`、`GENERATION -8`、`REPLAY -9`、`POISONED -10`、`UNBOUND -11`（`INPUT -1` 保留） |
+| `YudiIccReleaseAuthority` | boot 生命周期绑定：`armed/poisoned/poison_reason/observations/first-last read_sequence/software_ledger_generation` + `boot_session`、`session_digest[32]`、`topology_hash[32]`、`cmd_db_hash[32]` |
+| `yudi_irp_authority_arm()` | 用第一份真实快照冻结绑定；seq 必须非 0，cmd-db 长度必须等于 ADT 窗口，任何失败按原因码 poison |
+| `yudi_irp_authority_observe()` | 后续快照必须 seq 严格递增、同 boot session、同 ledger generation、topology/cmd-db 字节哈希一致；否则按原因码 poison |
+| `yudi_irp_authority_poison()` / `_poisoned()` | 粘滞 poison：本模块不提供清除路径，只有重启才开始新绑定 |
+| `yudi_irp_provider_snapshot()` | 仍不接受调用方字节；非法输入现在返回具体 `YUDI_IRP_ERR_*` 而不是笼统 -1 |
+
+哈希全部用 `yudi_irs_digest()`（同一 SHA-256 实现）对 **provider 交给 release source
+的同一批字节** 计算：session=16 B boot session、topology=88 B 规范序列化、cmd-db=真实
+只读映射拷贝。core 测试用独立重算的 digest 对照，证明不是常量或复用字段。
+
+```cpp
+/* scripts/yudi-gpu/yudi_icc_release_xnu.cpp（节选，实际实现见文件） */
+static int xnu_snapshot(void *ctx, YudiIccReleasePlanSource *out)
+{
+    ...
+    if (yudi_irp_authority_poisoned(&gAuthority)) return YUDI_IRP_ERR_POISONED;
+    if (yudi_session_id_parse(bootsessionuuid_string, session) != YUDI_SESSION_OK)
+        return yudi_irp_authority_poison(&gAuthority, YUDI_IRP_ERR_SESSION);
+    rc = release_platform_read(&topology, nullptr, nullptr);   /* ADT only */
+    if (rc != YUDI_IRP_OK) return yudi_irp_authority_poison(&gAuthority, rc);
+    ...
+    ++gSnapshotSequence;   /* 每次平台快照一个单调序号 */
+    rc = gAuthority.armed ? yudi_irp_authority_observe(&gAuthority, &input, gSnapshotSequence)
+                          : yudi_irp_authority_arm(&gAuthority, &input, gSnapshotSequence);
+    ...
+}
+```
+
+### 11.2 XNU 侧（`yudi_icc_release_xnu.cpp`）
+
+- `read_arm_io`/`read_topology`/`copy_cmd_db` 改为返回原因码：`/arm-io`、`qcom,rpmh-rsc`、
+  `qcom,cmd-db` 缺失 → `MISSING_NODE`；多候选/`drv-id` 越界/`reg` 形态不符 → `TOPOLOGY`；
+  `IODeviceMemory::withRange`/`map` 失败 → `CMD_DB`。
+- cmd-db 拷贝后**第二遍**回读同一只读映射并与拷贝字节逐字比较，不一致 → `PARTIAL`
+  （半新半旧字节不得进入 plan 哈希）。该分支需要真机/并发改写才能触发，host 只做编译。
+- 每次 snapshot 使用独立的 boot 内单调 `gSnapshotSequence`；collector 的 evidence
+  read sequence（`yudi_icc_release_xnu_next_read_sequence`）保持独立，两者都是
+  boot 内单调，不互相冒充。粘滞 poison 后不再触碰 ADT/映射，直接 `POISONED`。
+- `yudi_icc_release_xnu_ledger_advance()` 在已 arm 时主动 poison（`GENERATION`）：
+  ledger 换代即令旧快照身份失效，需要重启才能重新建立绑定。
+- 新导出：`yudi_icc_release_xnu_authority()`（诊断拷贝）、
+  `yudi_icc_release_xnu_last_error()`（最近一次具体原因码）、
+  `yudi_icc_release_xnu_owner_epoch()`（要求已 arm 且未 poison，然后委托
+  `yudi_irs_owner_epoch_produce()`，不接受调用方 epoch）。
+- 未配置命令计划时 snapshot 仍失败（`UNBOUND`）；未接调用点、无 boot-arg。
+
+### 11.3 证据分级（本轮实际执行）
+
+| 项 | 级别 | 说明 |
+| --- | --- | --- |
+| provider authority 语义（arm/observe/poison/原因码/digest/hash） | **host 已执行** | `test_yudi_icc_release_provider.c`，UBSan + `-O2` |
+| XNU glue 的 ADT 解析、原因码、poison、hash 来源 | **host 已执行（fake ADT）** | 新增 `test_yudi_icc_release_xnu_host.cpp`：进程内假 `/arm-io` 树 + 假只读 cmd-db 映射，8 个 fork 用例；`test-xnu-stubs` 的 `IOMemoryMap` 增加 address 供 host 映射 |
+| 真实 XNU/IOKit 链接、内核 archive 符号门 | **由 `build-yudi-gpu-clock-probe.py` 负责；本沙箱 NOT_RUN** | 需要 `xcrun`、UniXNU 主源码与固件；未在本轮执行 |
+| cmd-db 双遍回读（torn/partial） | **仅编译，未触发** | 需要真机映射在两次读取间被改写 |
+| ASan | **NOT_RUN** | 本沙箱工具链（zig 0.16 / clang 21）无 ASan runtime；UBSan 作为替代并单独自检 |
+| 真机 RPMh 写、DDR、stage31/32、lease 授权、eligibility | **未改变、未验证** | 与 §6 相同，仍为 0/fail-closed |
+
+### 11.4 命令与结果（本沙箱，`CC`/`CXX` 为 zig 0.16 包装脚本）
+
+```sh
+CC=<zig cc> CROSS_CC=<zig cc> CROSS_TARGET=aarch64-ios.17.0 NM=llvm-nm \
+  scripts/yudi-gpu/run-icc-release-tests.sh        # rc=0, 92 PASS, ASan NOT_RUN
+CC=<zig cc> CXX=<zig c++> scripts/yudi-gpu/run-phasec-icc-offline.sh
+                                                   # rc=0, 含 host ADT 8×2 PASS
+CC=<zig cc> scripts/yudi-gpu/run-rpmh-adapter-tests.sh   # rc=0, 2 PASS
+CC=<zig cc> scripts/yudi-gpu/mutate-yudi-icc-authority-binding.py
+                                                   # 12/12 killed
+```
+
+- `run-icc-release-tests.sh` / `run-rpmh-adapter-tests.sh` 的 sanitizer 自检改为与
+  `run-phasec-icc-offline.sh` 相同策略：有 ASan 则 ASan+UBSan；无 ASan 时打印
+  `ASan self-check: NOT_RUN` 并降级到 UBSan；两者都不能报错才失败。`-O2` 构建补
+  `-UNDEBUG`（与 phasec 一致）。
+- arm64 符号门在本沙箱用 zig 产出 Mach-O（`-target aarch64-ios.17.0`）并以
+  Mach-O 解析器执行 `-g` 符号检查：普通对象无 `yudi_irs_attach_snapshot_source`、
+  trusted 对象有，且两者均无 `yudi_irs_test_*`。
+- mutation 覆盖：replay 序号、ledger 换代、两处 session 比较、topology hash、
+  cmd-db hash、partial 长度、poison 粘滞、arm 零序号、重复 arm、未 arm observe、
+  snapshot 忽略原因码、arm 不写 session digest；全部 killed，0 survived，
+  0 not applied。
+
+### 11.5 仍未闭合
+
+1. 真实 XNU 编译/链接与内核 archive 符号门未在本沙箱执行（NOT_RUN）。
+2. torn/partial cmd-db 回读分支未在 host 触发（需真机并发改写）。
+3. `yudi_il_runtime_acquire()` 对 ICC purpose 仍为 -147；本阶段未修改该跨所有权门。
+4. 命令计划仍需平台显式 `yudi_icc_release_xnu_configure()`；无调用点、无 boot-arg。
+5. host/fake-ADT PASS 不是硬件证据，也不是 release 授权；`release_ready()` 仍恒为 0。

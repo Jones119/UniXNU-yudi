@@ -157,6 +157,7 @@ echo "test seam visibility/header probes: PASS"
 if [ "${YUDI_PHASEC_SKIP_MUTATIONS:-0}" != 1 ]; then
   CC="$CC" python3 "$HERE/mutate-yudi-icc-owner-epoch.py"
   CC="$CC" python3 "$HERE/mutate-yudi-rpmh-adapter.py"
+  CC="$CC" python3 "$HERE/mutate-yudi-icc-authority-binding.py"
 fi
 
 if [ "${YUDI_GPU_CROSS_COMPILE:-1}" = 1 ] &&
@@ -248,6 +249,38 @@ if command -v "${CXX_ARR[0]}" >/dev/null 2>&1; then
   echo "RPMh XNU backend stub compile: PASS (stub headers; NOT real XNU)"
 else
   echo "NOT_RUN: ICC release XNU provider stub compile (C++ compiler not found)" >&2
+fi
+
+# Host execution of the ICC release XNU provider glue over a fake ADT tree and
+# a fake read-only cmd-db mapping. Proves the fail-closed reason codes, the
+# boot-lifetime poison and the frozen session/topology/cmd-db hashes without a
+# device. NOT real XNU and NOT hardware evidence.
+if command -v "${CXX_ARR[0]}" >/dev/null 2>&1; then
+  xnu_host_build() {
+    local tag=$1
+    shift
+    local -a objs=()
+    local src
+    for src in yudi_icc_release_provider yudi_icc_release_source \
+               yudi_icc_lease yudi_cmd_db yudi_session_id; do
+      "${CC_CMD[@]}" -std=c11 -Wall -Wextra -Werror -UNDEBUG "$@" \
+        -DYUDI_IRS_TRUSTED_PLATFORM -I "$HERE" -I "$ROOT/scripts" \
+        -c "$HERE/$src.c" -o "$OUT/$src-xnu-host-$tag.o"
+      objs+=("$OUT/$src-xnu-host-$tag.o")
+    done
+    "${CXX_ARR[@]}" -std=c++14 -Wall -Wextra -Werror -UNDEBUG "$@" \
+      -DYUDI_IRS_TRUSTED_PLATFORM \
+      -I "$HERE/test-xnu-stubs/include" -I "$HERE" -I "$ROOT/scripts" \
+      "$HERE/test_yudi_icc_release_xnu_host.cpp" \
+      "$HERE/yudi_icc_release_xnu.cpp" "${objs[@]}" \
+      -o "$OUT/test-icc-release-xnu-host-$tag"
+  }
+  xnu_host_build san "${SAN_FLAGS[@]}"
+  "$OUT/test-icc-release-xnu-host-san"
+  xnu_host_build o2 -O2
+  "$OUT/test-icc-release-xnu-host-o2"
+else
+  echo "NOT_RUN: ICC release XNU host ADT test (C++ compiler not found)" >&2
 fi
 
 echo "phase C offline tests: PASS"

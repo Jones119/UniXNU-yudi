@@ -7,7 +7,16 @@
  * command-db bytes copied from a read-only mapping, a boot-local monotonic
  * read sequence and software ledger generation. The ICC command plan is not
  * invented here: the caller must configure it before install_plan succeeds.
- * No RPMh send, CM3/HFI access or eligibility change is performed. */
+ *
+ * Every snapshot additionally passes through the boot-lifetime authority
+ * binding in the provider core: the first snapshot freezes the boot-session
+ * digest and the topology/cmd-db hashes computed from the real bytes, and each
+ * later snapshot must present a strictly larger read sequence, the same boot
+ * session, the same ledger generation and byte-identical content. A missing
+ * node, failed mapping, short/torn cmd-db, hash mismatch, generation change or
+ * replayed sequence returns its own YUDI_IRP_ERR_* code and poisons the
+ * binding until reboot. No RPMh send, CM3/HFI access or eligibility change is
+ * performed. */
 
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IODeviceTreeSupport.h>
@@ -21,6 +30,10 @@
 #include "yudi_session_id.h"
 
 extern "C" char bootsessionuuid_string[37];
+
+extern "C" int yudi_irs_owner_epoch_produce(
+    YudiIccReleaseSource *source, const YudiIccRuntime *runtime,
+    const YudiRscRegistrySnapshot *writers, uint64_t *out_epoch);
 
 namespace {
 
@@ -51,12 +64,15 @@ static ArmIo gArmIo;
 static uint8_t gCmdDbBytes[YUDI_IRP_MAX_CMD_DB_BYTES];
 static YudiIccTopology gTopology;
 static YudiIccReleaseProvider gProvider;
+static YudiIccReleaseAuthority gAuthority;
 static YudiIccLeaseCommand gCommands[YUDI_IRP_MAX_COMMANDS];
 static uint32_t gCommandCount;
 static uint32_t gTcs;
 static uint32_t gConfigured;
 static uint64_t gReadSequence;
+static uint64_t gSnapshotSequence;
 static uint64_t gLedgerGeneration;
+static int gLastError;
 
 static uint32_t read_le32(const uint8_t *p)
 {
@@ -282,7 +298,7 @@ static bool parse_rsc_candidate(const Candidate *candidate,
     return true;
 }
 
-static bool read_topology(IORegistryEntry *root, YudiIccTopology *out)
+static int read_topology(IORegistryEntry *root, YudiIccTopology *out)
 {
     Candidate rsc[kMaxCandidates];
     Candidate cmd[kMaxCandidates];
@@ -291,39 +307,41 @@ static bool read_topology(IORegistryEntry *root, YudiIccTopology *out)
     bool have_best = false;
     YudiIccTopology selected;
 
-    if (!root || !out) return false;
+    if (!root || !out) return YUDI_IRP_ERR_INPUT;
     memset(&selected, 0, sizeof(selected));
-    if (!find_nodes(root, "qcom,rpmh-rsc", rsc, &rsc_count)) return false;
+    if (!find_nodes(root, "qcom,rpmh-rsc", rsc, &rsc_count))
+        return YUDI_IRP_ERR_MISSING_NODE;
     for (unsigned i = 0; i < rsc_count; ++i) {
         YudiIccTopology geometry;
         unsigned reg_count = 0;
         memset(&geometry, 0, sizeof(geometry));
         if (!parse_rsc_candidate(&rsc[i], &geometry, &reg_count))
-            return false;
+            return YUDI_IRP_ERR_TOPOLOGY;
         if (!have_best || reg_count > best_regs) {
             best_regs = reg_count;
             selected = geometry;
             have_best = true;
         } else if (reg_count == best_regs) {
-            return false;
+            return YUDI_IRP_ERR_TOPOLOGY;
         }
     }
-    if (!have_best) return false;
-    if (!find_nodes(root, "qcom,cmd-db", cmd, &cmd_count) || cmd_count != 1u)
-        return false;
+    if (!have_best) return YUDI_IRP_ERR_MISSING_NODE;
+    if (!find_nodes(root, "qcom,cmd-db", cmd, &cmd_count) || cmd_count == 0u)
+        return YUDI_IRP_ERR_MISSING_NODE;
+    if (cmd_count != 1u) return YUDI_IRP_ERR_TOPOLOGY;
     {
         RegEntry entries[2];
         unsigned count = 0;
         if (!reg_entries(cmd[0].entry, entries, 2u, &count) || count != 1u)
-            return false;
+            return YUDI_IRP_ERR_TOPOLOGY;
         selected.cmd_db_base = entries[0].base;
         selected.cmd_db_size = entries[0].size;
     }
     *out = selected;
-    return true;
+    return YUDI_IRP_OK;
 }
 
-static bool copy_cmd_db(const YudiIccTopology *topology)
+static int copy_cmd_db(const YudiIccTopology *topology)
 {
     IODeviceMemory *memory;
     IOMemoryMap *map;
@@ -333,17 +351,17 @@ static bool copy_cmd_db(const YudiIccTopology *topology)
     if (!topology || !topology->cmd_db_base || !topology->cmd_db_size ||
         topology->cmd_db_size > sizeof(gCmdDbBytes) ||
         (topology->cmd_db_size & 3u))
-        return false;
+        return YUDI_IRP_ERR_CMD_DB;
     memory = IODeviceMemory::withRange(topology->cmd_db_base,
                                        topology->cmd_db_size);
-    if (!memory) return false;
+    if (!memory) return YUDI_IRP_ERR_CMD_DB;
     map = memory->map(kIOMapAnywhere | kIOMapInhibitCache | kIOMapReadOnly);
     memory->release();
-    if (!map) return false;
+    if (!map) return YUDI_IRP_ERR_CMD_DB;
     words = reinterpret_cast<volatile uint32_t *>(map->getVirtualAddress());
     if (!words) {
         map->release();
-        return false;
+        return YUDI_IRP_ERR_CMD_DB;
     }
     size = topology->cmd_db_size;
     for (uint32_t offset = 0; offset < size; offset += 4u) {
@@ -353,8 +371,17 @@ static bool copy_cmd_db(const YudiIccTopology *topology)
         gCmdDbBytes[offset + 2u] = (uint8_t)((word >> 16) & 0xffu);
         gCmdDbBytes[offset + 3u] = (uint8_t)((word >> 24) & 0xffu);
     }
+    /* Second pass over the same mapping: any word that no longer matches the
+     * copied bytes means the read was torn/partial. Refuse instead of feeding
+     * half-old/half-new bytes into the plan hashes. */
+    for (uint32_t offset = 0; offset < size; offset += 4u) {
+        if (words[offset >> 2] != read_le32(gCmdDbBytes + offset)) {
+            map->release();
+            return YUDI_IRP_ERR_PARTIAL;
+        }
+    }
     map->release();
-    return true;
+    return YUDI_IRP_OK;
 }
 
 static int release_platform_read(YudiIccTopology *topology,
@@ -363,25 +390,25 @@ static int release_platform_read(YudiIccTopology *topology,
 {
     IORegistryEntry *root;
     YudiIccTopology parsed;
+    int rc;
 
-    if (!topology) return -1;
+    if (!topology) return YUDI_IRP_ERR_INPUT;
     root = IORegistryEntry::fromPath("/arm-io", gIODTPlane);
-    if (!root) return -1;
+    if (!root) return YUDI_IRP_ERR_MISSING_NODE;
     if (!read_arm_io(root)) {
         root->release();
-        return -1;
+        return YUDI_IRP_ERR_TOPOLOGY;
     }
-    if (!read_topology(root, &parsed)) {
-        root->release();
-        return -1;
-    }
+    rc = read_topology(root, &parsed);
     root->release();
-    if (!copy_cmd_db(&parsed)) return -1;
+    if (rc != YUDI_IRP_OK) return rc;
+    rc = copy_cmd_db(&parsed);
+    if (rc != YUDI_IRP_OK) return rc;
     gTopology = parsed;
     *topology = parsed;
     if (cmd_db) *cmd_db = gCmdDbBytes;
     if (cmd_db_len) *cmd_db_len = parsed.cmd_db_size;
-    return 0;
+    return YUDI_IRP_OK;
 }
 
 static int xnu_snapshot(void *ctx, YudiIccReleasePlanSource *out)
@@ -389,13 +416,28 @@ static int xnu_snapshot(void *ctx, YudiIccReleasePlanSource *out)
     uint8_t session[YUDI_IRS_SESSION_BYTES];
     YudiIccReleaseProviderInput input;
     YudiIccTopology topology;
+    int rc;
 
     (void)ctx;
-    if (!out || !gConfigured || !gLedgerGeneration) return -1;
+    if (!out || !gConfigured || !gLedgerGeneration) {
+        gLastError = YUDI_IRP_ERR_UNBOUND;
+        return gLastError;
+    }
+    if (yudi_irp_authority_poisoned(&gAuthority)) {
+        gLastError = YUDI_IRP_ERR_POISONED;
+        return gLastError;
+    }
     if (yudi_session_id_parse(bootsessionuuid_string, session) !=
-        YUDI_SESSION_OK)
-        return -1;
-    if (release_platform_read(&topology, nullptr, nullptr) != 0) return -1;
+        YUDI_SESSION_OK) {
+        gLastError = yudi_irp_authority_poison(&gAuthority,
+                                               YUDI_IRP_ERR_SESSION);
+        return gLastError;
+    }
+    rc = release_platform_read(&topology, nullptr, nullptr);
+    if (rc != YUDI_IRP_OK) {
+        gLastError = yudi_irp_authority_poison(&gAuthority, rc);
+        return gLastError;
+    }
 
     memset(&input, 0, sizeof(input));
     input.struct_version = YUDI_IRP_PROVIDER_VERSION;
@@ -408,8 +450,33 @@ static int xnu_snapshot(void *ctx, YudiIccReleasePlanSource *out)
     input.cmd_db_bytes_len = gTopology.cmd_db_size;
     input.commands = gCommands;
     input.command_count = gCommandCount;
-    if (yudi_irp_provider_init(&gProvider, &input) != 0) return -1;
-    return yudi_irp_provider_snapshot(&gProvider, out);
+
+    if (gSnapshotSequence == UINT64_MAX) {
+        gLastError = yudi_irp_authority_poison(&gAuthority,
+                                               YUDI_IRP_ERR_REPLAY);
+        return gLastError;
+    }
+    ++gSnapshotSequence;
+    if (gAuthority.armed) {
+        rc = yudi_irp_authority_observe(&gAuthority, &input, gSnapshotSequence);
+    } else {
+        rc = yudi_irp_authority_arm(&gAuthority, &input, gSnapshotSequence);
+    }
+    if (rc != YUDI_IRP_OK) {
+        gLastError = rc;
+        return rc;
+    }
+    if (yudi_irp_provider_init(&gProvider, &input) != YUDI_IRP_OK) {
+        gLastError = yudi_irp_authority_poison(&gAuthority, YUDI_IRP_ERR_INPUT);
+        return gLastError;
+    }
+    rc = yudi_irp_provider_snapshot(&gProvider, out);
+    if (rc != YUDI_IRP_OK) {
+        gLastError = rc;
+        return rc;
+    }
+    gLastError = 0;
+    return YUDI_IRP_OK;
 }
 
 } // namespace
@@ -486,6 +553,39 @@ extern "C" int yudi_icc_release_xnu_ledger_advance(uint64_t *out)
     if (!out || gLedgerGeneration == UINT64_MAX) return -1;
     if (!gLedgerGeneration) gLedgerGeneration = 1u;
     else ++gLedgerGeneration;
+    /* A ledger generation change invalidates every frozen snapshot identity.
+     * Once armed, the authority stays poisoned until reboot instead of letting
+     * a later snapshot look consistent with the previous generation. */
+    if (gAuthority.armed && !gAuthority.poisoned) {
+        (void)yudi_irp_authority_poison(&gAuthority, YUDI_IRP_ERR_GENERATION);
+        gLastError = YUDI_IRP_ERR_GENERATION;
+    }
     *out = gLedgerGeneration;
     return 0;
+}
+
+extern "C" int yudi_icc_release_xnu_authority(YudiIccReleaseAuthority *out)
+{
+    if (!out) return YUDI_IRP_ERR_INPUT;
+    *out = gAuthority;
+    return YUDI_IRP_OK;
+}
+
+extern "C" int yudi_icc_release_xnu_last_error(void)
+{
+    return gLastError;
+}
+
+/* Owner-epoch producer bound to this provider: refuses to produce an epoch
+ * before the real snapshot identity is frozen or after any poison, then
+ * delegates to the release-source producer. It never accepts a caller epoch. */
+extern "C" int yudi_icc_release_xnu_owner_epoch(
+    YudiIccReleaseSource *source, const YudiIccRuntime *runtime,
+    const YudiRscRegistrySnapshot *writers, uint64_t *out_epoch)
+{
+    if (!source || !runtime || !writers || !out_epoch)
+        return YUDI_IRS_ERR_INPUT;
+    if (yudi_irp_authority_poisoned(&gAuthority)) return YUDI_IRP_ERR_POISONED;
+    if (!gAuthority.armed) return YUDI_IRP_ERR_UNBOUND;
+    return yudi_irs_owner_epoch_produce(source, runtime, writers, out_epoch);
 }
