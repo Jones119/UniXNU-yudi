@@ -103,15 +103,31 @@ that produced the image. Every `kind = "device"` evidence entry carries
 or `cycle.json`. Until the artifact is committed, use
 `artifact_committed = false`, `artifact_sha256 = "UNKNOWN"` and
 `artifact_pending = true`; do not invent a hash and do not substitute an image
-hash for a log hash. A path that is not in the repository must not be presented
-as a clickable evidence link. Never commit raw kmsg or dumps: the conclusion
-belongs in `docs/` or in the `porting.toml` text. Attachments keep only a summary
-and the SHA-256.
+hash for a log hash.
+
+Field meaning: `artifact_committed = true` means the named artifact is inside the
+repository at `reference`; `false` means it is maintainer-local only.
+`artifact_sha256` is the hash of that committed artifact and stays `"UNKNOWN"`
+while `artifact_pending = true`; `artifact_path_note` explains where the
+maintainer-local copy lives. A device entry whose image hash is not recorded uses
+`image_sha256 = "UNKNOWN"` with `image_pending = true`. These keys live inside
+the `result` text because `porting.toml` has no independent schema field for
+them; write them as `key = value;` fragments so they stay greppable and never
+conflict with the surrounding prose.
+
+A path that is not in the repository must not be presented as a clickable
+evidence link. A maintainer-local `file:///home/...` path is only a plain-text
+location note: it is not verifiable evidence and not a deliverable link. Bulk
+cleanup of the existing `file:///home/...` occurrences is a separate task.
+Never commit raw kmsg or dumps: the conclusion belongs in `docs/` or in the
+`porting.toml` text. Attachments keep only a summary and the SHA-256.
 
 ## Repository and branch hygiene
 
-- Never commit images, the platform seed, credentials, caches, build outputs, raw
-  logs or `out/`.
+- Never commit images, credentials, per-build secrets, caches, build outputs, raw
+  logs or `out/`. The board seed is not a per-build secret: it is this board's
+  cpuid, committed as the board default by `scripts/dev/build-all.sh` and never
+  copied to another device.
 - Stage precisely with `git add <path>`; `git add -A`, `git add .` and
   `git commit -a` are forbidden.
 - Platform `trae/agent-*` branches stay local and are not pushed. Before a push,
@@ -126,9 +142,11 @@ and the SHA-256.
   clean.
 - After a merge, delete only your own source branch and confirm its content is in
   `main`; never delete another owner's branch.
-- Credentials never go into the repository, a remote URL, a script or a log. Do
-  not ask the user for a PAT; on an authentication failure, paste the original
-  error and stop.
+- Credentials never go into the repository, a remote URL, a script or a log.
+  Authentication comes from the platform first; a token is used only in the
+  current session and is never reused from another task. Do not ask the user for
+  a PAT; on an authentication failure, paste the original error and stop. On any
+  suspected leak, stop immediately and report it.
 
 ## porting.toml ownership
 

@@ -34,20 +34,22 @@ same work is not confused across documents:
 | --- | --- | --- | --- |
 | 0 Baseline | S1/S2 | — | M0 |
 | 1 Contract objects | — | — | M1 |
-| 2 Production wiring | — | stage5 | M1/M3 |
+| 2 Production wiring | — | — | M1 |
 | 3 ICC authority | — | stage25/29/30/40, read-only | M3 |
 | 4 RPMh/DDR | — | stage24 | M3 |
 | 5 GMU/HFI prerequisites | — | stage17/22/23 | M3 |
 | 6 stage31 | — | stage31 | M3 |
 | 7 stage32 | — | stage32 | M3 |
-| 8 SMMU/CP/ZAP | — | stage18/19/20/21/33+ and the stage8 contracts | M2/M4/M5 |
-| 9 Metal/presentation | — | METAL/HostImport | M6/M7 |
+| 8 SMMU/CP/ZAP | — | stage18/19/20/21 and the stage8 contracts | M2/M4/M5 |
+| 9 Metal/presentation | — | — | M6/M7 |
 | 10 Wrap-up | — | — | M9 |
 
 The mapping only disambiguates references; it changes no recorded stage, result
-or hash. A `—` cell has no documented counterpart. The table still needs
-maintainer confirmation, and where it disagrees with code or a document, that
-source wins.
+or hash. A `—` cell has no documented counterpart, and a cell is filled only when
+the repository documents that counterpart by name or by an explicit section; the
+internal probe numbers are not a total order over these rows. The table still
+needs maintainer confirmation, and where it disagrees with code or a document,
+that source wins.
 
 Status reflects what is present in this repository at this revision. Host and
 offline PASS results, kernel link checks and symbol gates are not device
@@ -77,16 +79,20 @@ results.
 - The three eligibility flags — `scoped_transfer_eligible`,
   `global_commit_eligible` and `stage31_release_eligible` — are set to 0
   unconditionally by `scripts/yudi-gpu/yudi_icc_lease.c`. They are code gates,
-  not evidence status fields: more evidence never turns them into 1, and the same
-  applies to `yudi_irs_release_ready()`.
+  not evidence status fields: more evidence never turns them into 1.
+  `yudi_irs_release_ready()` is a separate code gate as well; evidence does not
+  flip it either.
 - Device evidence has three tiers. R: a read-only path was executed on the device
   — the 2026-12-18 stage40 census, session `6D0B910D-…`, `rc=0`, 145 records,
   `read_errors=0`. W: a write path was executed on the device and read back.
   E: end to end (commit, CM3 release, HFI INIT/ACK). R does not imply W, and W
-  does not imply E. Only R exists today; the 2026-12-19 stage31 run was executed
-  but rejected fail-closed, so W and E are both NOT_RUN. The census proves only a
-  read-only register snapshot; it does not prove writes, RSC
-  ownership/generation, floor, DDR commit or GPU execution.
+  does not imply E. R exists, and so does W on the clock/power paths: the stage12
+  and stage14 reruns programmed the HUB RCG row and the AHB tap moved from
+  19,200,144 Hz to 150,000,460 Hz with the restore verified. `A74D8623` recorded
+  `CX vote/enable/collapse rc=0`. The GPU data path (CM3 release, HFI INIT/ACK,
+  DDR commit, SMMU attach) is still NOT_RUN, and E does not exist; the 2026-12-19
+  stage31 run executed but was rejected fail-closed. The census proves only a
+  read-only register snapshot.
 
 ## Repository layout
 

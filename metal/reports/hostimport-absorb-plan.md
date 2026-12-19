@@ -255,7 +255,7 @@ yudi 的固定源码不在本设备仓内；下表只引用本仓库既有报告
   2. 是否批准 AGX wrapper 在成功 Query 后按连接置位、核心/mailbox/独立 service 默认清零；
   3. kernel client 与 handoff-only 连接是否允许导入，以及旧独立 `NativeAdrenoGpuClient` 是保留清零、补 selector 16 还是标记停用；
   4. 组件 pin 更新与 `AdrenoMetal` 测试 profile 改动的授权与集成窗口。
-- **批准后的责任边界**：`Adreno740` 生产改动由组件 owner/集成执行；S4 独立复核测试与证据；S3 只在获授权的范围内修改或评审 Metal/IOGPU 相关文档与测试；真机操作每次单独授权。
+- **批准后的责任边界**：`Adreno740` 生产改动由组件 owner/集成执行；S5 独立复核测试与证据；S3 只在获授权的范围内修改或评审 Metal/IOGPU 相关文档与测试；真机操作每次单独授权。
 - **禁止事项**：未获批准前不得把语义 B 写进生产代码、不得改 pin/patch、不得用 fake transport 或单次 Query 代替审批与真机证据、不得把 `HostImport=1` 解释为 IOSurface 导入或 Metal 呈现成功。
 
 ## 9. 非声明与证据边界

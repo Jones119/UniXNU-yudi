@@ -29,17 +29,18 @@ framebuffer 与 IOMobileFramebuffer 呈现可用；原生 DPU/双 DSI 驱动和�
 | --- | --- | --- | --- |
 | 0 基线 | S1/S2 | — | M0 |
 | 1 契约入核 | — | — | M1 |
-| 2 生产接线 | — | stage5 | M1/M3 |
+| 2 生产接线 | — | — | M1 |
 | 3 ICC 权威 | — | stage25/29/30/40 只读 | M3 |
 | 4 RPMh/DDR | — | stage24 | M3 |
 | 5 GMU/HFI 前置 | — | stage17/22/23 | M3 |
 | 6 stage31 | — | stage31 | M3 |
 | 7 stage32 | — | stage32 | M3 |
-| 8 SMMU/CP/ZAP | — | stage18/19/20/21/33+ 与 stage8 合同 | M2/M4/M5 |
-| 9 Metal/呈现 | — | METAL/HostImport | M6/M7 |
+| 8 SMMU/CP/ZAP | — | stage18/19/20/21 与 stage8 合同 | M2/M4/M5 |
+| 9 Metal/呈现 | — | — | M6/M7 |
 | 10 收尾 | — | — | M9 |
 
 映射只用于消歧，不改变任何已记录的阶段、结果或哈希；`—` 表示没有对应记录。
+只有仓库按名称或明确章节记录了对应项时才填格，内部探针编号不是这些行的全序。
 本表仍需维护者确认，凡与代码或文档冲突处，以代码或文档为准。
 
 下表只反映当前 revision 中仓库已有的事实。host/离线 PASS、内核链接检查与符号
@@ -67,14 +68,16 @@ framebuffer 与 IOMobileFramebuffer 呈现可用；原生 DPU/双 DSI 驱动和�
   本仓库记录命令、哈希与结果，但不在 README 中声称这些操作已经完成。
 - 三个 eligibility 标志——`scoped_transfer_eligible`、`global_commit_eligible`
   与 `stage31_release_eligible`——由 `scripts/yudi-gpu/yudi_icc_lease.c` 无条件
-  置 0。它们是代码门，不是证据状态字段：证据再多也不会自动变成 1，
-  `yudi_irs_release_ready()` 同理。
+  置 0。它们是代码门，不是证据状态字段：证据再多也不会自动变成 1。
+  `yudi_irs_release_ready()` 同样是独立代码门，也不由证据翻转。
 - 真机证据分 R/W/E 三档。R：只读路径在真机执行——2026-12-18 stage40 census，
   session `6D0B910D-…`，`rc=0`、145 条记录、`read_errors=0`。W：写路径在真机
   执行并回读。E：端到端（commit、CM3 释放、HFI INIT/ACK）。R 不蕴含 W，W 不
-  蕴含 E；当前只有 R，2026-12-19 stage31 是“已执行但被 fail-closed 拒绝”，
-  W/E 均为 NOT_RUN。census 只证明一次只读寄存器快照，不证明写入、RSC
-  ownership/generation、floor、DDR commit 或 GPU 执行。
+  蕴含 E。R 已有；时钟/电源路径的 W 也已有：stage12/14 重编程 HUB RCG 行后
+  AHB tap 从 19,200,144 Hz 移到 150,000,460 Hz，且恢复已校验；`A74D8623` 记录
+  `CX vote/enable/collapse rc=0`。GPU 数据路径（CM3 释放、HFI INIT/ACK、DDR
+  commit、SMMU attach）仍 NOT_RUN，E 不存在；2026-12-19 stage31 是“已执行但被
+  fail-closed 拒绝”。census 只证明一次只读寄存器快照。
 
 ## 仓库结构
 

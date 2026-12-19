@@ -335,8 +335,9 @@ XNU 源码树。zig cc 结果不冒充 macOS 工具链结果。
 
 ## 9. 2026-12-19 阶段 2：真实平台解析路径与 GMU31 平台校验核心（host-only）
 
-基线 `a1034cc6f4f7bd2117e54f8304e40bdc0a8ca86a`（tree
-`5730afe5eaf398ace81617b15becba481aade0d4`）。本轮把 §8 的 provider 骨架换成真实的
+基线（历史引用）：`a1034cc6f4f7bd2117e54f8304e40bdc0a8ca86a`（tree
+`5730afe5eaf398ace81617b15becba481aade0d4`）。当前复核基线：
+`main @ 45d8d67d32c8f57dd6426069c3620170c299bdef`。本轮把 §8 的 provider 骨架换成真实的
 平台树解析路径，并新增可离线测试的校验核心。仍未做真实 XNU 构建、未刷机、未设
 boot-arg、未读真机日志。
 
