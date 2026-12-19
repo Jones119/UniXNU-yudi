@@ -25,6 +25,12 @@
  * failing closed with ERR_NOT_PREPARED before any gate, CM3 write or HFI call.
  * stage31_request()/stage32_inputs() remain unimplemented.
  *
+ * The same resolution publishes a read-only YudiGmu31Diag snapshot through
+ * yudi_gmu31_xnu_platform_diag() and emits one diagnostic line per boot that
+ * names the error codes, the missing node/attribute masks, ready_mask and
+ * stage31=unwired. The line is best effort: it changes no return code, is not
+ * emitted twice and cannot report an unprepared platform as prepared.
+ *
  * Compile assumptions to verify against a real XNU build (NOT verified here):
  *   - ADT properties are little-endian cells and exported arm-io children carry
  *     arm-io-relative reg offsets translated by the arm-io ranges property.
@@ -49,6 +55,7 @@
 #include <string.h>
 
 #include "yudi_gmu31_board_archive.h"
+#include "yudi_gmu31_diag.h"
 #include "yudi_gmu31_platform.h"
 #include "yudi_gmu31_stage5.h"
 
@@ -88,6 +95,7 @@ static ArmIoWindow gArmIo;
 
 static YudiGmu31PlatformStatus gCoreStatus;
 static YudiGmu31Stage5Status gStage5Status;
+static YudiGmu31Diag gDiag;
 static bool gStatusResolved;
 static int gCoreError = YUDI_GMU31_PLATFORM_ERR_INPUT;
 static int gStage5Error = YUDI_GMU31_STAGE5_ERR_INPUT;
@@ -393,12 +401,15 @@ static bool find_nodes(NodeSet *set)
 }
 
 /* Fill both records from the live device tree. Absent values stay unobserved
- * so each validator reports its exact missing fact. */
-static void resolve_records(YudiGmu31Stage5Record *stage5)
+ * so each validator reports its exact missing fact. The node mask reports the
+ * five ADT names the collector actually selected, which is a discovery fact
+ * and not an inference from a parsed value. */
+static void resolve_records(YudiGmu31Stage5Record *stage5, uint32_t *out_nodes)
 {
     NodeSet nodes;
     uint32_t base = 0, size = 0, irq = 0;
 
+    if (out_nodes) *out_nodes = 0u;
     if (!stage5) return;
     memset(stage5, 0, sizeof(*stage5));
     stage5->struct_version = YUDI_GMU31_STAGE5_VERSION;
@@ -412,6 +423,14 @@ static void resolve_records(YudiGmu31Stage5Record *stage5)
             stage5->core.ambiguous = 1u;
         }
         return;
+    }
+
+    if (out_nodes) {
+        if (nodes.gpu) *out_nodes |= YUDI_GMU31_DIAG_NODE_GPU;
+        if (nodes.gmu) *out_nodes |= YUDI_GMU31_DIAG_NODE_GMU;
+        if (nodes.rscc) *out_nodes |= YUDI_GMU31_DIAG_NODE_RSCC;
+        if (nodes.pdc) *out_nodes |= YUDI_GMU31_DIAG_NODE_PDC;
+        if (nodes.ao) *out_nodes |= YUDI_GMU31_DIAG_NODE_AO;
     }
 
     if (nodes.gmu) {
@@ -488,14 +507,38 @@ static void resolve_records(YudiGmu31Stage5Record *stage5)
     }
 }
 
+static void diag_log_sink(void *, const char *line)
+{
+    IOLog("%s\n", line);
+}
+
+/* One diagnostic line per boot, after the fixed platform line. Best effort by
+ * contract: nothing here can change gStage5Error, and a failure (unavailable
+ * sink, short buffer, malformed record) is silent instead of retried. */
+static void emit_platform_diag(const YudiGmu31Stage5Record *record,
+                               uint32_t node_mask)
+{
+    static char text[YUDI_GMU31_DIAG_MIN_BYTES];
+    static unsigned emitted;
+
+    /* stage31_wired is 0: stage31_request()/stage32_inputs() are not
+     * implemented, so this boot cannot enter the gate or HFI. */
+    if (yudi_gmu31_diag_build(node_mask, record, &gStage5Status, 0u, &gDiag) !=
+        YUDI_GMU31_DIAG_OK)
+        return;
+    yudi_gmu31_diag_emit_once(&gDiag, &emitted, text, sizeof(text),
+                              diag_log_sink, nullptr, nullptr);
+}
+
 /* Resolve once per boot. The status is stable afterwards: a retained session
  * must not re-probe the tree and must not report a different reason. */
 static int resolve_status(void)
 {
     YudiGmu31Stage5Record record;
+    uint32_t node_mask = 0;
 
     if (gStatusResolved) return gStage5Error;
-    resolve_records(&record);
+    resolve_records(&record, &node_mask);
     gCoreError = yudi_gmu31_platform_evaluate(&record.core, &gCoreStatus);
     gStage5Error = yudi_gmu31_stage5_evaluate(&record, &gStage5Status);
     gStatusResolved = true;
@@ -505,6 +548,7 @@ static int resolve_status(void)
           (unsigned)gStage5Status.missing_mask,
           (unsigned)gStage5Status.ready_mask,
           (unsigned)gStage5Status.prepared);
+    emit_platform_diag(&record, node_mask);
     return gStage5Error;
 }
 
@@ -582,5 +626,18 @@ extern "C" int yudi_gmu31_xnu_platform_stage5_status(
 
     (void)rc;
     if (out_status) *out_status = &gStage5Status;
+    return gStage5Error;
+}
+
+/* Read-only diagnostic export: error codes plus the missing node/attribute
+ * masks and the readiness snapshot behind them. It is built once per boot at
+ * the same resolution point, changes no return code and never reports
+ * prepared=1 or a stage31 that is not wired. */
+extern "C" int yudi_gmu31_xnu_platform_diag(const YudiGmu31Diag **out_diag)
+{
+    int rc = resolve_status();
+
+    (void)rc;
+    if (out_diag) *out_diag = &gDiag;
     return gStage5Error;
 }

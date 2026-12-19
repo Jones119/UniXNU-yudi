@@ -30,9 +30,12 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "test_yudi_gmu31_xnu_fake_tree.h"
 #include "yudi_gmu31_platform.h"
 #include "yudi_gmu31_stage5.h"
 #include "yudi_gmu_platform.h"
+
+using namespace fake_adt;
 
 extern "C" int yudi_gmu31_xnu_platform_status(
     const YudiGmu31PlatformStatus **out_status);
@@ -43,12 +46,6 @@ extern "C" int yudi_gmu31_xnu_platform_stage5_status(
     fprintf(stderr, "line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 
 namespace {
-
-constexpr unsigned kMaxNodes = 6u;
-constexpr unsigned kMaxProps = 8u;
-constexpr unsigned kMaxChildren = 5u;
-constexpr unsigned kPoolBytes = 4096u;
-constexpr uint32_t kArmIoSize = 0x40000000u;
 
 /* Board windows recorded from the decoded stock FDT. */
 constexpr uint64_t kGpuBase = YUDI_GMU_PLATFORM_GPU_BASE;
@@ -61,110 +58,6 @@ const char kClockNames[] = "gmu_clk\0cxo_clk\0axi_clk\0memnoc_clk"
                            "\0ahb_clk\0hub_clk\0apb_pclk";
 const char kPowerNames[] = "vddcx\0vdd";
 const char kGpuIrqName[] = "kgsl_3d0_irq";
-
-class FakeData : public OSData {
-public:
-    const void *bytes = nullptr;
-    size_t length = 0;
-    const void *getBytesNoCopy() const override { return bytes; }
-    size_t getLength() const override { return length; }
-};
-
-struct Prop {
-    const char *name;
-    FakeData data;
-};
-
-struct Node {
-    Prop props[kMaxProps];
-    unsigned prop_count;
-    int children[kMaxChildren];
-    unsigned child_count;
-};
-
-Node gNodes[kMaxNodes];
-IORegistryEntry gEntries[kMaxNodes];
-unsigned gNodeCount;
-uint8_t gPool[kPoolBytes];
-unsigned gPoolUsed;
-
-class FakeIterator : public OSIterator {
-public:
-    unsigned index = 0;
-    int node = -1;
-    OSObject *getNextObject() override
-    {
-        if (node < 0 || (unsigned)node >= gNodeCount) return nullptr;
-        const Node &n = gNodes[node];
-        if (index >= n.child_count) return nullptr;
-        return &gEntries[n.children[index++]];
-    }
-};
-
-FakeIterator gIterators[kMaxNodes];
-
-int node_index(const IORegistryEntry *entry)
-{
-    for (unsigned i = 0; i < gNodeCount; ++i) {
-        if (&gEntries[i] == entry) return (int)i;
-    }
-    return -1;
-}
-
-bool add_prop(int node, const char *name, const void *bytes, size_t length)
-{
-    Node &n = gNodes[node];
-    if (n.prop_count >= kMaxProps || gPoolUsed + length > kPoolBytes)
-        return false;
-    void *copy = gPool + gPoolUsed;
-    memcpy(copy, bytes, length);
-    gPoolUsed += (unsigned)length;
-    n.props[n.prop_count].name = name;
-    n.props[n.prop_count].data.bytes = copy;
-    n.props[n.prop_count].data.length = length;
-    ++n.prop_count;
-    return true;
-}
-
-bool add_cells(int node, const char *name, const uint32_t *cells,
-               unsigned count)
-{
-    uint8_t bytes[16 * 4];
-    if (count > 16u) return false;
-    for (unsigned i = 0; i < count; ++i)
-        for (unsigned w = 0; w < 4u; ++w)
-            bytes[i * 4u + w] = (uint8_t)((cells[i] >> (w * 8u)) & 0xffu);
-    return add_prop(node, name, bytes, (size_t)count * 4u);
-}
-
-/* ADT strings keep their NUL terminators; the parser reads either form. */
-bool add_strings(int node, const char *name, const char *text, size_t length)
-{
-    return add_prop(node, name, text, length);
-}
-
-bool add_reg(int node, uint64_t base, uint64_t size)
-{
-    uint8_t bytes[16];
-    for (unsigned w = 0; w < 8u; ++w) {
-        bytes[w] = (uint8_t)((base >> (w * 8u)) & 0xffu);
-        bytes[8u + w] = (uint8_t)((size >> (w * 8u)) & 0xffu);
-    }
-    return add_prop(node, "reg", bytes, sizeof(bytes));
-}
-
-int new_node(int parent)
-{
-    if (gNodeCount >= kMaxNodes) return -1;
-    int index = (int)gNodeCount++;
-    gNodes[index] = Node();
-    if (parent >= 0) {
-        Node &p = gNodes[parent];
-        if (p.child_count >= kMaxChildren) return -1;
-        p.children[p.child_count++] = index;
-    }
-    return index;
-}
 
 /* One GMU interrupt layout per case. */
 struct Case {
@@ -252,15 +145,7 @@ bool build_tree(const Case &c)
     int node;
 
     if (root < 0) return false;
-    {
-        const uint64_t ranges[3] = { 0u, 0u, kArmIoSize };
-        uint8_t bytes[24];
-        for (unsigned i = 0; i < 3u; ++i)
-            for (unsigned w = 0; w < 8u; ++w)
-                bytes[i * 8u + w] =
-                    (uint8_t)((ranges[i] >> (w * 8u)) & 0xffu);
-        if (!add_prop(root, "ranges", bytes, sizeof(bytes))) return false;
-    }
+    if (!add_ranges(root)) return false;
 
     node = new_node(root);
     if (node < 0) return false;
@@ -324,9 +209,6 @@ int run_case(const Case &c)
 
 } // namespace
 
-/* Fake IOKit implementation used by yudi_gmu31_platform_xnu.cpp. */
-IORegistryPlane *gIODTPlane = nullptr;
-
 extern "C" void IOLog(const char *, ...)
 {
 }
@@ -334,48 +216,6 @@ extern "C" void IOLog(const char *, ...)
 bool PE_parse_boot_argn(const char *, void *, int)
 {
     return false;
-}
-
-const void *OSData::getBytesNoCopy() const
-{
-    return nullptr;
-}
-
-size_t OSData::getLength() const
-{
-    return 0u;
-}
-
-OSObject *OSIterator::getNextObject()
-{
-    return nullptr;
-}
-
-IORegistryEntry *IORegistryEntry::fromPath(const char *, const IORegistryPlane *)
-{
-    if (gNodeCount == 0u) return nullptr;
-    return &gEntries[0];
-}
-
-OSObject *IORegistryEntry::getProperty(const char *name) const
-{
-    int index = node_index(this);
-    if (index < 0 || !name) return nullptr;
-    const Node &n = gNodes[index];
-    for (unsigned i = 0; i < n.prop_count; ++i) {
-        if (strcmp(n.props[i].name, name) == 0)
-            return const_cast<FakeData *>(&n.props[i].data);
-    }
-    return nullptr;
-}
-
-OSIterator *IORegistryEntry::getChildIterator(const IORegistryPlane *)
-{
-    int index = node_index(this);
-    if (index < 0) return nullptr;
-    gIterators[index].index = 0u;
-    gIterators[index].node = index;
-    return &gIterators[index];
 }
 
 int main(void)

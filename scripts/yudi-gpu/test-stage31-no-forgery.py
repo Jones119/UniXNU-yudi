@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Mutation proof for scripts/yudi-gpu/check-stage31-no-forgery.py.
+
+A static gate is worthless until every rule is shown to turn red. Each test
+copies the production sources into a temporary tree, applies exactly one
+forgery, and requires the gate to fail with that rule id and no other. The
+unmodified copy must pass, so a rule cannot be green because the scanner is
+blind. No device, kernel image or real XNU tree is touched.
+"""
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CHECKER = HERE / "check-stage31-no-forgery.py"
+
+RULE_PATTERN = re.compile(r": (test-symbol|host-test-seam|ready-mask-write|"
+                          r"prepared-forgery|boot-arg-default): ")
+
+
+class ForgeGateTest(unittest.TestCase):
+    def setUp(self):
+        self.tree = Path(tempfile.mkdtemp(prefix="yudi-stage31-forge-"))
+        for path in sorted(HERE.iterdir()):
+            if path.is_file() and path.suffix in (".c", ".cpp", ".h"):
+                shutil.copy(path, self.tree / path.name)
+
+    def tearDown(self):
+        shutil.rmtree(self.tree, ignore_errors=True)
+
+    def run_gate(self, root=None):
+        result = subprocess.run(
+            [sys.executable, str(CHECKER), "--root", str(root or self.tree)],
+            capture_output=True, text=True,
+        )
+        return result.returncode, result.stdout, result.stderr
+
+    def rules(self, stderr):
+        return set(RULE_PATTERN.findall(stderr))
+
+    def mutate(self, name, old, new, count=1):
+        path = self.tree / name
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text, f"{name} no longer contains the anchor")
+        path.write_text(text.replace(old, new, count), encoding="utf-8")
+
+    def append(self, name, extra):
+        path = self.tree / name
+        path.write_text(path.read_text(encoding="utf-8") + extra, encoding="utf-8")
+
+    def assert_red(self, expected_rule):
+        rc, _, stderr = self.run_gate()
+        self.assertEqual(rc, 1, f"gate stayed green:\n{stderr}")
+        self.assertEqual(self.rules(stderr), {expected_rule},
+                         f"unexpected rule set:\n{stderr}")
+        return stderr
+
+    def test_clean_tree_passes(self):
+        rc, stdout, stderr = self.run_gate()
+        self.assertEqual(rc, 0, stderr)
+        self.assertIn("PASS: stage31 no-forgery gate", stdout)
+
+    def test_empty_root_is_a_usage_error(self):
+        empty = Path(tempfile.mkdtemp(prefix="yudi-stage31-empty-"))
+        try:
+            rc, _, _ = self.run_gate(empty)
+            self.assertEqual(rc, 2)
+        finally:
+            shutil.rmtree(empty, ignore_errors=True)
+
+    def test_referenced_test_symbol_is_red(self):
+        self.append("yudi_gmu31_platform_xnu.cpp",
+                    "\nint yudi_gmu31_test_probe(void)\n{\n    return 0;\n}\n")
+        self.assert_red("test-symbol")
+
+    def test_new_host_test_seam_define_is_red(self):
+        path = self.tree / "yudi_gmu31_diag.c"
+        path.write_text("#define YUDI_GMU31_HONEST_HOST_TEST 1\n"
+                        + path.read_text(encoding="utf-8"), encoding="utf-8")
+        stderr = self.assert_red("host-test-seam")
+        self.assertIn("defines the host-test macro", stderr)
+
+    def test_unguarded_host_test_seam_is_red(self):
+        self.append("yudi_gmu31_board_archive.c",
+                    "\nstatic int forged_seam(void)\n{\n"
+                    "    return YUDI_GMU31_ARCHIVE_HOST_TEST;\n}\n")
+        stderr = self.assert_red("host-test-seam")
+        self.assertIn("outside a conditional guard", stderr)
+
+    def test_unbaselined_seam_pair_is_red(self):
+        self.append("yudi_gmu31_diag.c",
+                    "\n#if defined(YUDI_GMU31_DIAG_HOST_TEST)\n"
+                    "static int forged(void) { return 1; }\n#endif\n")
+        stderr = self.assert_red("host-test-seam")
+        self.assertIn("not in SEAM_BASELINE", stderr)
+
+    def test_ready_registry_write_is_red(self):
+        self.append("yudi_gmu31_stage5.c",
+                    "\nstatic void forged_registry_write(void)\n{\n"
+                    "    gReadyMask |= YUDI_GMU31_READY_CLOCK;\n}\n")
+        self.assert_red("ready-mask-write")
+
+    def test_fake_owner_report_is_red(self):
+        self.append("yudi_gmu31_stage5.c",
+                    "\nvoid forged_owner_report(void)\n{\n"
+                    "    yudi_gmu31_ready_report(YUDI_GMU31_READY_SMMU);\n}\n")
+        stderr = self.assert_red("ready-mask-write")
+        self.assertIn("no production owner is wired", stderr)
+
+    def test_constant_ready_mask_is_red(self):
+        self.append("yudi_gmu31_stage5.c",
+                    "\nstatic void forged_ready_snapshot(void)\n{\n"
+                    "    ready_mask = YUDI_GMU31_PLATFORM_READY_ALL;\n}\n")
+        self.assert_red("ready-mask-write")
+
+    def test_prepared_one_in_glue_is_red(self):
+        self.append("yudi_gmu31_board_archive.c",
+                    "\nvoid forged_prepare(void)\n{\n"
+                    "    unsigned prepared = 0;\n    prepared = 1;\n}\n")
+        self.assert_red("prepared-forgery")
+
+    def test_prepared_hex_one_in_glue_is_red(self):
+        self.append("yudi_gmu31_board_archive.c",
+                    "\nvoid forged_prepare_hex(void)\n{\n"
+                    "    unsigned prepared = 0;\n    prepared = 0x1;\n}\n")
+        stderr = self.assert_red("prepared-forgery")
+        self.assertIn("prepared = 0x1", stderr)
+
+    def test_zero_prepared_assignment_stays_green(self):
+        # The rule must reject forgeries, not a plain zero initialisation.
+        self.append("yudi_gmu31_board_archive.c",
+                    "\nvoid honest_prepare(void)\n{\n"
+                    "    unsigned prepared = 0;\n    prepared = 0x0;\n}\n")
+        rc, _, stderr = self.run_gate()
+        self.assertEqual(rc, 0, stderr)
+
+    def test_platform_prepared_returning_one_is_red(self):
+        self.append("yudi_gmu31_platform_xnu.cpp",
+                    "\nstatic int platform_prepared(void *)\n{\n"
+                    "    return 1;\n}\n")
+        stderr = self.assert_red("prepared-forgery")
+        self.assertIn("returns the literal 1", stderr)
+
+    def test_default_enabled_boot_arg_is_red(self):
+        self.append("yudi_gmu31_platform_xnu.cpp",
+                    "\nstatic int forged_boot_arg(void *)\n{\n"
+                    "    int value = 0;\n"
+                    '    if (!PE_parse_boot_argn("yudi-gmu31-xnu", &value,\n'
+                    "                            sizeof(value)))\n"
+                    "        return 1;\n"
+                    "    return value == 1 ? 1 : 0;\n}\n")
+        self.assert_red("boot-arg-default")
+
+    def test_literal_default_boot_arg_string_is_red(self):
+        self.append("yudi_gmu31_platform_xnu.cpp",
+                    "\nstatic const char *forged_default = "
+                    '"yudi-gmu31-cm3-release=1";\n')
+        self.assert_red("boot-arg-default")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

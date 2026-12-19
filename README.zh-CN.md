@@ -154,6 +154,7 @@ scripts/dev/build-all.sh
 
 修改移植前先阅读 [AGENTS.md](AGENTS.md)。GPU 工作的当前证据与所有权边界见
 [docs/gpu-acceleration-plan.md](docs/gpu-acceleration-plan.md)、
+[docs/gpu-stage31-honest-path.md](docs/gpu-stage31-honest-path.md)、
 [docs/gpu-stagec-stage40-census.md](docs/gpu-stagec-stage40-census.md)、
 [docs/gpu-stage40-board-registration.md](docs/gpu-stage40-board-registration.md)、
 [docs/gpu-icc-release-source.md](docs/gpu-icc-release-source.md) 与

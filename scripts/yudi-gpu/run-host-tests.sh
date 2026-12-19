@@ -106,6 +106,11 @@ YUDI_GPU_BUILD="$OUT" CC="${CC:-clang}" bash "$HERE/run-stage40-census-tests.sh"
 python3 "$ROOT/scripts/test-yudi-rsc-runtime-build.py"
 python3 "$ROOT/scripts/test-yudi-gpu-power-probe.py"
 python3 "$ROOT/scripts/test-yudi-gpu-power.py"
+# S2 stage31 honest path: no production source may add a test symbol, a
+# host-test seam, a ready registry write, a prepared=1 or a boot argument that
+# is enabled by default. The mutation suite proves every rule can turn red.
+python3 "$HERE/check-stage31-no-forgery.py"
+python3 "$HERE/test-stage31-no-forgery.py"
 # S0 UniXNU-side ADT whitelist gate: the checked devicetree.py belongs to a
 # UniXNU checkout, so 77 (NOT_RUN) is a loud SKIP here, not a pass.  Point
 # UNIXNU at a checkout to actually gate the four STRINGS names and the
