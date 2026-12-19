@@ -4,26 +4,33 @@
  * Resolves the weak provider consumed by yudi_gmu31_board_archive.c and
  * supplies the strict yudi-gmu31-xnu boot-arg callback.
  *
- * The platform sources are read from the UniXNU device tree, never from board
- * constants: the GMU node (compatible "qcom,adreno-gmu" or "qcom,gmu") gives
- * the GMU window from reg[0], its parent (the GPU node) gives the GPU window
- * from reg[0], "interrupts" gives the GMU interrupt and "firmware-name" gives
- * the firmware file name. Windows are translated through the arm-io ranges
- * property, exactly like the stage40 census and ICC release providers. The
- * observed values are handed to yudi_gmu31_platform.c, which validates them
- * against the recorded board evidence and returns one fixed error code per
- * missing or malformed node/value.
+ * Stage5 selects the five GPU platform descriptor nodes by their
+ * "unixnu,adt-name" value ("gpu", "gpu-rscc", "gmu", "gmu-pdc", "gmu-ao"),
+ * never by a board constant and never by a diting-derived reg order. The
+ * values are the ones recorded from this tablet's decoded stock FDT:
  *
- * The readiness of the owning subsystems (ICC release authority, RPMh, clock,
- * power, SMMU, GMU prepare) is reported by nobody yet, so the record carries
- * ready_mask = 0 and platform_prepared() stays 0: the archive keeps failing
- * closed with ERR_NOT_PREPARED before any gate, CM3 write or HFI call.
- * stage31_request()/stage32_inputs() are still unimplemented and fail closed.
+ *   GPU 0x03d00000+0x40000, SPI 300; RSCC 0x03d50000+0x10000;
+ *   GMU 0x03d68000+0x37000, HFI SPI 304, GMU SPI 305, gmu_gen70000.bin;
+ *   GMU PDC 0x0b290000+0x10000; GMU AO 0x03d40000+0x10000;
+ *   seven GMU clocks and the vddcx/vdd rails.
+ *
+ * Windows are translated through the arm-io ranges property, exactly like the
+ * stage40 census and ICC release providers. The observed facts go to
+ * yudi_gmu31_stage5_evaluate(), which validates them and reports one fixed
+ * error code per missing or malformed node/value. A duplicated adt-name is
+ * ambiguous: no node is selected and the provider fails closed.
+ *
+ * Owner readiness comes only from yudi_gmu31_ready_mask(). No owner reports a
+ * bit in this stage, so platform_prepared() stays 0 and the archive keeps
+ * failing closed with ERR_NOT_PREPARED before any gate, CM3 write or HFI call.
+ * stage31_request()/stage32_inputs() remain unimplemented.
  *
  * Compile assumptions to verify against a real XNU build (NOT verified here):
- *   - ADT properties are little-endian cells; exported arm-io children carry
+ *   - ADT properties are little-endian cells and exported arm-io children carry
  *     arm-io-relative reg offsets translated by the arm-io ranges property.
- *   - "interrupts" carries 1..8 32-bit cells and cell[0] is the GIC SPI.
+ *   - "interrupts" uses the parent GIC's 3-cell encoding <type number flags>;
+ *     a 1-cell form is also accepted when there are no interrupt-names. The
+ *     SPI number is cell[1] for 3 cells and cell[0] for 1 cell.
  *   - "firmware-name" is a NUL-terminated file name without path separators.
  *
  * This file performs no MMIO, no CM3/HFI write, no RPMh/DDR/SMMU operation and
@@ -39,12 +46,21 @@
 
 #include "yudi_gmu31_board_archive.h"
 #include "yudi_gmu31_platform.h"
+#include "yudi_gmu31_stage5.h"
 
 namespace {
 
 constexpr unsigned kMaxTreeNodes = 4096u;
 constexpr unsigned kMaxTreeDepth = 12u;
-constexpr unsigned kMaxInterruptCells = 8u;
+
+/* gmu_clk, cxo_clk, axi_clk, memnoc_clk, ahb_clk, hub_clk, apb_pclk. */
+constexpr const char *kClockNames[7] = {
+    "gmu_clk", "cxo_clk", "axi_clk", "memnoc_clk",
+    "ahb_clk", "hub_clk", "apb_pclk",
+};
+
+/* vddcx, vdd. */
+constexpr const char *kPowerNames[2] = { "vddcx", "vdd" };
 
 /* Exported arm-io children carry arm-io-relative reg offsets; the arm-io
  * ranges property gives the physical base used to translate them. */
@@ -55,11 +71,22 @@ struct ArmIoWindow {
     bool relative;
 };
 
+struct NodeSet {
+    IORegistryEntry *gpu;
+    IORegistryEntry *gmu;
+    IORegistryEntry *rscc;
+    IORegistryEntry *pdc;
+    IORegistryEntry *ao;
+    bool ambiguous;
+};
+
 static ArmIoWindow gArmIo;
 
-static YudiGmu31PlatformStatus gStatus;
+static YudiGmu31PlatformStatus gCoreStatus;
+static YudiGmu31Stage5Status gStage5Status;
 static bool gStatusResolved;
-static int gStatusError = YUDI_GMU31_PLATFORM_ERR_INPUT;
+static int gCoreError = YUDI_GMU31_PLATFORM_ERR_INPUT;
+static int gStage5Error = YUDI_GMU31_STAGE5_ERR_INPUT;
 
 static uint32_t read_le32(const uint8_t *p)
 {
@@ -86,13 +113,15 @@ static bool property_bytes(IORegistryEntry *entry, const char *name,
     return true;
 }
 
-static bool property_has_string(IORegistryEntry *entry, const char *want)
+/* Exact match against one NUL-separated string property entry. */
+static bool property_string_is(IORegistryEntry *entry, const char *name,
+                               const char *want)
 {
     const uint8_t *bytes = nullptr;
     size_t length = 0, start = 0, want_len;
 
-    if (!want || !property_bytes(entry, "compatible", &bytes, &length))
-        return false;
+    if (!entry || !name || !want) return false;
+    if (!property_bytes(entry, name, &bytes, &length)) return false;
     want_len = strlen(want);
     for (size_t i = 0; i <= length; ++i) {
         if (i == length || bytes[i] == 0u) {
@@ -103,12 +132,6 @@ static bool property_has_string(IORegistryEntry *entry, const char *want)
         }
     }
     return false;
-}
-
-static bool gmu_compatible(IORegistryEntry *entry)
-{
-    return property_has_string(entry, "qcom,adreno-gmu") ||
-           property_has_string(entry, "qcom,gmu");
 }
 
 static bool read_arm_io_window(IORegistryEntry *root)
@@ -159,17 +182,107 @@ static bool reg_base_size(IORegistryEntry *entry, uint32_t *out_base,
     return true;
 }
 
-static bool read_interrupt(IORegistryEntry *entry, uint32_t *out_irq)
+/* Interrupt cell count for one entry, normalised to the SPI number. */
+static bool interrupt_number(const uint8_t *bytes, size_t length,
+                             size_t index, size_t count, uint32_t *out_irq)
+{
+    if (!bytes || !out_irq || count == 0u) return false;
+    if (length == count * sizeof(uint32_t)) {
+        *out_irq = read_le32(bytes + index * sizeof(uint32_t));
+        return true;
+    }
+    if (length == count * 3u * sizeof(uint32_t)) {
+        /* <type number flags>; type must be 0 (SPI). */
+        const uint8_t *cell = bytes + index * 3u * sizeof(uint32_t);
+        if (read_le32(cell) != 0u) return false;
+        *out_irq = read_le32(cell + sizeof(uint32_t));
+        return true;
+    }
+    return false;
+}
+
+/* Reads the interrupt selected by interrupt-names. When the node carries one
+ * interrupt and no names, that interrupt is used; more than one unnamed
+ * interrupt cannot be attributed and fails. */
+static bool interrupt_by_name(IORegistryEntry *entry, const char *want,
+                              uint32_t *out_irq)
+{
+    const uint8_t *ints = nullptr;
+    const uint8_t *names = nullptr;
+    size_t ints_len = 0, names_len = 0;
+    size_t count = 0;
+    int index = -1;
+    size_t start = 0, word = 0, want_len;
+
+    if (!entry || !want || !out_irq) return false;
+    if (!property_bytes(entry, "interrupts", &ints, &ints_len)) return false;
+    if (ints_len % (3u * sizeof(uint32_t)) == 0u &&
+        ints_len >= 3u * sizeof(uint32_t)) {
+        count = ints_len / (3u * sizeof(uint32_t));
+    } else if (ints_len % sizeof(uint32_t) == 0u) {
+        count = ints_len / sizeof(uint32_t);
+    } else {
+        return false;
+    }
+    if (property_bytes(entry, "interrupt-names", &names, &names_len)) {
+        want_len = strlen(want);
+        word = 0;
+        for (size_t i = 0; i <= names_len; ++i) {
+            if (i == names_len || names[i] == 0u) {
+                if (i > start && i - start == want_len &&
+                    memcmp(names + start, want, want_len) == 0) {
+                    index = (int)word;
+                    break;
+                }
+                ++word;
+                start = i + 1u;
+            }
+        }
+        if (index < 0 || (size_t)index >= count) return false;
+        return interrupt_number(ints, ints_len, (size_t)index, count, out_irq);
+    }
+    if (count != 1u) return false;
+    return interrupt_number(ints, ints_len, 0u, 1u, out_irq);
+}
+
+/* Maps a name list onto a bit mask. observed is false only when the property
+ * is absent; unknown counts names the map does not contain. */
+static bool name_mask(IORegistryEntry *entry, const char *property,
+                      const char *const *names, unsigned name_count,
+                      uint32_t *out_mask, uint32_t *out_unknown)
 {
     const uint8_t *bytes = nullptr;
-    size_t length = 0;
+    size_t length = 0, start = 0;
+    uint32_t mask = 0;
+    uint32_t unknown = 0;
 
-    if (!entry || !out_irq) return false;
-    if (!property_bytes(entry, "interrupts", &bytes, &length)) return false;
-    if (length < sizeof(uint32_t) ||
-        length > kMaxInterruptCells * sizeof(uint32_t))
+    if (!entry || !property || !names || !out_mask || !out_unknown)
         return false;
-    *out_irq = read_le32(bytes);
+    if (!property_bytes(entry, property, &bytes, &length)) return false;
+    for (size_t i = 0; i <= length; ++i) {
+        bool matched = false;
+
+        if (i == length || bytes[i] == 0u) {
+            size_t word_len = i - start;
+            if (word_len == 0u) {
+                start = i + 1u;
+                continue;
+            }
+            for (unsigned n = 0; n < name_count; ++n) {
+                size_t want_len = strlen(names[n]);
+                if (word_len == want_len &&
+                    memcmp(bytes + start, names[n], want_len) == 0) {
+                    mask |= 1u << n;
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) ++unknown;
+            start = i + 1u;
+        }
+    }
+    *out_mask = mask;
+    *out_unknown = unknown;
     return true;
 }
 
@@ -194,57 +307,52 @@ static bool read_firmware_name(IORegistryEntry *entry,
     return true;
 }
 
-/* Collect the first GMU candidate and its parent. A second match, or a tree
- * that exceeds the node/depth bound, is ambiguous: no window is attributed. */
-static void collect_gmu(IORegistryEntry *entry, unsigned depth,
-                        unsigned *visited, IORegistryEntry *parent,
-                        IORegistryEntry **out_gmu, IORegistryEntry **out_parent,
-                        bool *ambiguous)
+static void collect_nodes(IORegistryEntry *entry, unsigned depth,
+                          unsigned *visited, NodeSet *set)
 {
     OSIterator *iterator;
+    const char *adt_names[5] = { "gpu", "gpu-rscc", "gmu", "gmu-pdc", "gmu-ao" };
+    IORegistryEntry **slots[5] = { &set->gpu, &set->rscc, &set->gmu,
+                                   &set->pdc, &set->ao };
 
-    if (!entry || !visited || !out_gmu || !out_parent || !ambiguous) {
-        if (ambiguous) *ambiguous = true;
+    if (!entry || !visited || !set) {
+        if (set) set->ambiguous = true;
         return;
     }
-    if (*ambiguous) return;
+    if (set->ambiguous) return;
     if (depth > kMaxTreeDepth || *visited >= kMaxTreeNodes) {
-        *ambiguous = true;
+        set->ambiguous = true;
         return;
     }
     ++(*visited);
-    if (gmu_compatible(entry)) {
-        if (*out_gmu) {
-            *ambiguous = true;
+    for (unsigned i = 0; i < 5u; ++i) {
+        if (!property_string_is(entry, "unixnu,adt-name", adt_names[i]))
+            continue;
+        if (*slots[i]) {
+            set->ambiguous = true;
             return;
         }
-        *out_gmu = entry;
-        *out_parent = parent;
+        *slots[i] = entry;
     }
     iterator = entry->getChildIterator(gIODTPlane);
     if (!iterator) return;
     IORegistryEntry *child;
     while ((child = OSDynamicCast(IORegistryEntry,
                                   iterator->getNextObject())) != nullptr) {
-        collect_gmu(child, depth + 1u, visited, entry, out_gmu, out_parent,
-                    ambiguous);
-        if (*ambiguous) break;
+        collect_nodes(child, depth + 1u, visited, set);
+        if (set->ambiguous) break;
     }
     iterator->release();
 }
 
-static bool find_gmu_node(IORegistryEntry **out_gmu,
-                          IORegistryEntry **out_parent, bool *ambiguous)
+static bool find_nodes(NodeSet *set)
 {
-    static const char *const kRootPaths[] = {"/arm-io", "/"};
+    static const char *const kRootPaths[] = { "/arm-io", "/" };
 
-    if (!out_gmu || !out_parent || !ambiguous) return false;
-    *out_gmu = nullptr;
-    *out_parent = nullptr;
-    *ambiguous = false;
+    if (!set) return false;
+    memset(set, 0, sizeof(*set));
     for (unsigned i = 0; i < sizeof(kRootPaths) / sizeof(kRootPaths[0]); ++i) {
         unsigned visited = 0;
-        bool tree_ambiguous = false;
         IORegistryEntry *root =
             IORegistryEntry::fromPath(kRootPaths[i], gIODTPlane);
 
@@ -254,73 +362,133 @@ static bool find_gmu_node(IORegistryEntry **out_gmu,
             root->release();
             continue;
         }
-        collect_gmu(root, 0u, &visited, nullptr, out_gmu, out_parent,
-                    &tree_ambiguous);
+        collect_nodes(root, 0u, &visited, set);
         root->release();
-        if (tree_ambiguous) {
-            *ambiguous = true;
-            *out_gmu = nullptr;
-            *out_parent = nullptr;
+        if (set->ambiguous) {
+            memset(set, 0, sizeof(*set));
+            set->ambiguous = true;
             return false;
         }
-        if (*out_gmu) return true;
+        if (set->gpu || set->gmu || set->rscc || set->pdc || set->ao)
+            return true;
     }
     return false;
 }
 
-/* Fill the record from the live device tree. The record is zeroed here, so the
- * caller only has to declare it; absent values stay unobserved so the validator
- * reports the exact missing fact. */
-static void resolve_record(YudiGmu31PlatformRecord *record)
+/* Fill both records from the live device tree. Absent values stay unobserved
+ * so each validator reports its exact missing fact. */
+static void resolve_records(YudiGmu31Stage5Record *stage5)
 {
-    IORegistryEntry *gmu = nullptr;
-    IORegistryEntry *gpu = nullptr;
-    bool ambiguous = false;
+    NodeSet nodes;
     uint32_t base = 0, size = 0, irq = 0;
 
-    if (!record) return;
-    memset(record, 0, sizeof(*record));
-    record->struct_version = YUDI_GMU31_PLATFORM_VERSION;
-    record->struct_size = (uint32_t)sizeof(*record);
-    /* No subsystem reports readiness yet; never implied by this provider. */
-    record->ready_mask = 0u;
-    if (!find_gmu_node(&gmu, &gpu, &ambiguous)) {
-        if (ambiguous) record->ambiguous = 1u;
+    if (!stage5) return;
+    memset(stage5, 0, sizeof(*stage5));
+    stage5->struct_version = YUDI_GMU31_STAGE5_VERSION;
+    stage5->struct_size = (uint32_t)sizeof(*stage5);
+    stage5->core.struct_version = YUDI_GMU31_PLATFORM_VERSION;
+    stage5->core.struct_size = (uint32_t)sizeof(stage5->core);
+
+    if (!find_nodes(&nodes)) {
+        if (nodes.ambiguous) {
+            stage5->ambiguous = 1u;
+            stage5->core.ambiguous = 1u;
+        }
         return;
     }
-    record->observed_mask |= YUDI_GMU31_PLATFORM_OBS_GMU_NODE;
-    if (reg_base_size(gmu, &base, &size)) {
-        record->observed_mask |= YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW;
-        record->gmu_base = base;
-        record->gmu_size = size;
+
+    if (nodes.gmu) {
+        stage5->core.observed_mask |= YUDI_GMU31_PLATFORM_OBS_GMU_NODE;
+        if (reg_base_size(nodes.gmu, &base, &size)) {
+            stage5->core.observed_mask |= YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW;
+            stage5->core.gmu_base = base;
+            stage5->core.gmu_size = size;
+        }
+        if (interrupt_by_name(nodes.gmu, "gmu", &irq)) {
+            stage5->core.observed_mask |= YUDI_GMU31_PLATFORM_OBS_IRQ;
+            stage5->core.irq = irq;
+        }
+        if (read_firmware_name(nodes.gmu, &stage5->core))
+            stage5->core.observed_mask |= YUDI_GMU31_PLATFORM_OBS_FIRMWARE;
+        if (interrupt_by_name(nodes.gmu, "hfi", &irq)) {
+            stage5->observed_mask |= YUDI_GMU31_STAGE5_OBS_HFI_IRQ;
+            stage5->hfi_irq = irq;
+        }
+        {
+            uint32_t mask = 0, unknown = 0;
+
+            if (name_mask(nodes.gmu, "unixnu,clock-names", kClockNames,
+                          sizeof(kClockNames) / sizeof(kClockNames[0]), &mask,
+                          &unknown)) {
+                stage5->observed_mask |= YUDI_GMU31_STAGE5_OBS_CLOCK_NAMES;
+                stage5->clock_name_mask = mask;
+                stage5->clock_unknown = unknown;
+            }
+            mask = 0;
+            unknown = 0;
+            if (name_mask(nodes.gmu, "unixnu,power-domain-names", kPowerNames,
+                          sizeof(kPowerNames) / sizeof(kPowerNames[0]), &mask,
+                          &unknown)) {
+                stage5->observed_mask |= YUDI_GMU31_STAGE5_OBS_POWER_NAMES;
+                stage5->power_name_mask = mask;
+                stage5->power_unknown = unknown;
+            }
+        }
     }
-    if (gpu && reg_base_size(gpu, &base, &size)) {
-        record->observed_mask |= YUDI_GMU31_PLATFORM_OBS_GPU_WINDOW;
-        record->gpu_base = base;
-        record->gpu_size = size;
+
+    if (nodes.gpu) {
+        if (reg_base_size(nodes.gpu, &base, &size)) {
+            stage5->core.observed_mask |= YUDI_GMU31_PLATFORM_OBS_GPU_WINDOW;
+            stage5->core.gpu_base = base;
+            stage5->core.gpu_size = size;
+        }
+        if (interrupt_by_name(nodes.gpu, "kgsl_3d0_irq", &irq)) {
+            stage5->observed_mask |= YUDI_GMU31_STAGE5_OBS_GPU_IRQ;
+            stage5->gpu_irq = irq;
+        }
     }
-    if (read_interrupt(gmu, &irq)) {
-        record->observed_mask |= YUDI_GMU31_PLATFORM_OBS_IRQ;
-        record->irq = irq;
+
+    if (nodes.rscc) {
+        if (reg_base_size(nodes.rscc, &base, &size)) {
+            stage5->observed_mask |= YUDI_GMU31_STAGE5_OBS_RSCC;
+            stage5->rscc_base = base;
+            stage5->rscc_size = size;
+        }
     }
-    if (read_firmware_name(gmu, record))
-        record->observed_mask |= YUDI_GMU31_PLATFORM_OBS_FIRMWARE;
+    if (nodes.pdc) {
+        if (reg_base_size(nodes.pdc, &base, &size)) {
+            stage5->observed_mask |= YUDI_GMU31_STAGE5_OBS_PDC;
+            stage5->pdc_base = base;
+            stage5->pdc_size = size;
+        }
+    }
+    if (nodes.ao) {
+        if (reg_base_size(nodes.ao, &base, &size)) {
+            stage5->observed_mask |= YUDI_GMU31_STAGE5_OBS_AO;
+            stage5->ao_base = base;
+            stage5->ao_size = size;
+        }
+    }
 }
 
 /* Resolve once per boot. The status is stable afterwards: a retained session
  * must not re-probe the tree and must not report a different reason. */
 static int resolve_status(void)
 {
-    YudiGmu31PlatformRecord record;
+    YudiGmu31Stage5Record record;
 
-    if (gStatusResolved) return gStatusError;
-    resolve_record(&record);
-    gStatusError = yudi_gmu31_platform_evaluate(&record, &gStatus);
+    if (gStatusResolved) return gStage5Error;
+    resolve_records(&record);
+    gCoreError = yudi_gmu31_platform_evaluate(&record.core, &gCoreStatus);
+    gStage5Error = yudi_gmu31_stage5_evaluate(&record, &gStage5Status);
     gStatusResolved = true;
-    IOLog("yudi-gmu31: platform %s missing=0x%x prepared=%u\n",
-          yudi_gmu31_platform_error_name(gStatusError),
-          (unsigned)gStatus.missing_mask, (unsigned)gStatus.prepared);
-    return gStatusError;
+    IOLog("yudi-gmu31: platform %s core=%s missing=0x%x ready=0x%x prepared=%u\n",
+          yudi_gmu31_stage5_error_name(gStage5Error),
+          yudi_gmu31_platform_error_name(gStage5Status.core_error),
+          (unsigned)gStage5Status.missing_mask,
+          (unsigned)gStage5Status.ready_mask,
+          (unsigned)gStage5Status.prepared);
+    return gStage5Error;
 }
 
 static int boot_arg_enabled(void *)
@@ -334,9 +502,12 @@ static int boot_arg_enabled(void *)
 
 static int platform_prepared(void *)
 {
-    /* The tree resolution above is real, but no prerequisite owner reports
-     * ready yet, so this stays 0 and the archive fails closed. */
-    return resolve_status() == YUDI_GMU31_PLATFORM_OK ? 1 : 0;
+    /* Stage5 validates the real platform nodes, but no owner reports ready,
+     * so this stays 0 and the archive fails closed. */
+    return resolve_status() == YUDI_GMU31_STAGE5_OK &&
+                   gStage5Status.prepared != 0u
+               ? 1
+               : 0;
 }
 
 /* Gate inputs need the ICC release authority, RPMh transport, clock, power,
@@ -373,13 +544,26 @@ extern "C" int yudi_gmu31_xnu_platform_backend(
     return 0;
 }
 
-/* Read-only status export for the kernel log and diagnostics. Resolving here
- * has the same fail-closed effect as platform_prepared(). */
+/* Read-only v1 status export for the kernel log and diagnostics. */
 extern "C" int yudi_gmu31_xnu_platform_status(
     const YudiGmu31PlatformStatus **out_status)
 {
     int rc = resolve_status();
 
-    if (out_status) *out_status = &gStatus;
-    return rc;
+    (void)rc;
+    if (out_status) *out_status = &gCoreStatus;
+    return gCoreError;
+}
+
+/* Read-only stage5 status export: RSCC/PDC/AO windows, HFI/GPU interrupts,
+ * clock/power name masks and the owner readiness mask. Resolving here has the
+ * same fail-closed effect as platform_prepared(). */
+extern "C" int yudi_gmu31_xnu_platform_stage5_status(
+    const YudiGmu31Stage5Status **out_status)
+{
+    int rc = resolve_status();
+
+    (void)rc;
+    if (out_status) *out_status = &gStage5Status;
+    return gStage5Error;
 }

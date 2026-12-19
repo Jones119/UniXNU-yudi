@@ -114,6 +114,59 @@
     };
 };
 
+// Stage5 GPU/GMU platform nodes. Every value below comes from this tablet's own decoded
+// stock device tree, recorded in scripts/data/yudi-gpu-hardware-profile.json (source
+// runtime.dts sha256 f8a1f2e8..., "stock decoded FDT; not XNU runtime verification"):
+//   GPU        0x03d00000 + 0x40000, SPI 300 (kgsl_3d0_irq)
+//   RSCC       0x03d50000 + 0x10000
+//   GMU        0x03d68000 + 0x37000, HFI SPI 304, GMU SPI 305, gmu_gen70000.bin
+//   GMU PDC    0x0b290000 + 0x10000
+//   GMU AO     0x03d40000 + 0x10000
+// The GPU/RSCC windows are separate ADT children on purpose: sm8475.dtsi only describes the
+// simplified GPU node, so splitting them here keeps the stock geometry without editing the
+// pinned SoC tree. These are descriptor nodes, not bindable drivers: the XNU glue selects
+// them by unixnu,adt-name and only validates the windows. They are candidates until a real
+// XNU build exports them and a device run confirms the values, so no hardware claim is made.
+/ {
+    yudi-gpu@3d00000 {
+        unixnu,adt-name = "gpu";
+        compatible = "qcom,adreno-gpu-gen7-4-0", "qcom,kgsl-3d0";
+        reg = <0x0 0x3d00000 0x0 0x40000>;
+        interrupts = <0x0 300 0x4>;
+        interrupt-names = "kgsl_3d0_irq";
+    };
+
+    yudi-gpu-rscc@3d50000 {
+        unixnu,adt-name = "gpu-rscc";
+        compatible = "qcom,gpu-rscc";
+        reg = <0x0 0x3d50000 0x0 0x10000>;
+    };
+
+    yudi-gmu@3d68000 {
+        unixnu,adt-name = "gmu";
+        compatible = "qcom,gen7-gmu", "qcom,adreno-gmu";
+        reg = <0x0 0x3d68000 0x0 0x37000>;
+        interrupts = <0x0 304 0x4>, <0x0 305 0x4>;
+        interrupt-names = "hfi", "gmu";
+        firmware-name = "gmu_gen70000.bin";
+        unixnu,clock-names = "gmu_clk", "cxo_clk", "axi_clk", "memnoc_clk",
+                              "ahb_clk", "hub_clk", "apb_pclk";
+        unixnu,power-domain-names = "vddcx", "vdd";
+    };
+
+    yudi-gmu-pdc@b290000 {
+        unixnu,adt-name = "gmu-pdc";
+        compatible = "qcom,gmu-pdc";
+        reg = <0x0 0xb290000 0x0 0x10000>;
+    };
+
+    yudi-gmu-ao@3d40000 {
+        unixnu,adt-name = "gmu-ao";
+        compatible = "qcom,gmu-ao";
+        reg = <0x0 0x3d40000 0x0 0x10000>;
+    };
+};
+
 // Board hardware read from the stock trees (dtbo entry 34 and vendor_boot), for the later stages:
 //   panel      "xiaomi m80 42 02 0a video mode dual dsi dphy panel", 1440x1800 per DSI
 //              (dual DSI, so 2880x1800), 120 Hz, video mode, DSC not used on this panel node

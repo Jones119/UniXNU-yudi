@@ -236,3 +236,19 @@ mutation 结果（14/14 被捕获，均在 `/tmp` 副本上做，未入库）：
   boot-arg opt-in、stage31→32 顺序、失败 retained），未加入 `board.toml` 活动
   series；详见 `docs/gpu-stageb-xnu-wiring.md`。
 - 所有验证仍是 host/离线/arm64 对象检查；没有真机构建、刷机、启动或硬件证据。
+
+## 10. 阶段 5 平台前置（2026-12-19，S0；纯离线）
+
+- 新增 GPU/RSCC/GMU/PDC/AO 五个 `unixnu,adt-name` 描述节点，值逐项来自
+  `scripts/data/yudi-gpu-hardware-profile.json`（stock 解码 FDT，非 XNU 运行时测量）；
+  节点是候选，尚未被真机 ADT 导出或运行时 FDT 复核。
+- `yudi_gmu31_platform_xnu.cpp` 改为按 ADT 名选择节点并输出 v1 + stage5 两份只读状态；
+  重复节点即 ambiguous，不归属任何窗口。
+- `yudi_gmu31_ready` 登记 owner 就绪位，生产环境无人上报，故 `platform_prepared`
+  仍恒 0；stage5 的 `YUDI_GMU31_STAGE5_ERR_OWNER_NOT_READY` 是新的失败原因，
+  stage31/32 仍不可达。
+- `yudi_gmu31_hfi_prep` 只做 stage32 队列表准备校验（固件名、IOVA/extent、S2 布局、
+  空队列），不建表、不写队列、不访问 MMIO。
+- 验证：stage5/hfi host 测试、DTS 结构检查、12 个 stage5 mutation 全部 PASS；
+  dtc、真实 XNU 编译、ASan、cross-nm 与真机均 NOT_RUN。详见
+  `docs/gpu-stage5-platform-prep.md`。
