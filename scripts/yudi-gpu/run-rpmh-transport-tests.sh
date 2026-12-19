@@ -47,6 +47,9 @@ else
     echo "UBSan self-check: PASS (ASan NOT_RUN; UBSan used as alternative)"
     SAN_FLAGS=(-fsanitize=undefined -fno-sanitize-recover=all
                -fno-omit-frame-pointer -I "$HERE")
+  else
+    echo "UBSan self-check: NOT_RUN (cannot link/report -fsanitize=undefined)"
+    echo "Alternative evidence: -O2 wall/error builds and contracted tests"
   fi
 fi
 rm -f "$ASAN_PROBE" "$UBSAN_PROBE" "$OUT/asan-probe" "$OUT/ubsan-probe"

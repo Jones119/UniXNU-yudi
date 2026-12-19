@@ -449,8 +449,9 @@ CC=<zigcc> CXX=<zigcxx> scripts/yudi-gpu/run-phasec-icc-offline.sh
 CC=<zigcc> python3 scripts/yudi-gpu/mutate-yudi-icc-commit-rpmh.py   # 15/15 killed
 ```
 
-`run-rpmh-transport-tests.sh` 的 sanitizer 自检改为与其它 runner 相同策略：无 ASan runtime 时
-打印 `ASan self-check: NOT_RUN` 并降级到 UBSan，两者都不能报错才失败（此前该脚本直接 FAIL）。
+`run-rpmh-transport-tests.sh` 的 sanitizer 自检改为与其它 runner 相同策略：有 ASan 时
+ASan+UBSan 且两者必须真正报错；无 ASan runtime 时打印 `ASan self-check: NOT_RUN` 并降级到
+UBSan；两路都不可用时打印 NOT_RUN 并只用 `-O2 -Werror` 构建作为替代证据（此前该脚本直接 FAIL）。
 
 ### 12.6 未闭合
 
