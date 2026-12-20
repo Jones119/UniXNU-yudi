@@ -22,7 +22,11 @@ class PreflightTests(unittest.TestCase):
         args = board['payload']['kernel_args']
         size = check.kernel_args_bytes(args)
         self.assertLess(size, 1000)
-        self.assertGreaterEqual(1000 - size, 50)
+        # 40 B, not 50 B: on 2026-12-20 the maintainer lowered the margin so the
+        # stage31 clock write candidate could add yudi-gmu31-clock-write=0
+        # (932 B -> 957 B, 53 -> 54 switches; the count exception is recorded in
+        # AGENTS.md). The margin itself is still enforced here.
+        self.assertGreaterEqual(1000 - size, 40)
         joined = ' '.join(args)
         self.assertNotIn('yudi-sig-regs=1', joined)
         self.assertNotIn('yudi-ioservice=1', joined)

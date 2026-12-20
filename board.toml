@@ -397,7 +397,16 @@ kernel_args = ["-v", "serial=3", "debug=0x8", "-enable_kprintf_spam",
   # its pre-init snapshot sits at block 4096 (16 MiB in), so 256 data blocks
   # stay well inside the window. Needed because SpringBoard/watchdogd trap late
   # in boot and 128 KiB wrapped away their context.
-  "msgbuf=0x100000"]
+  "msgbuf=0x100000",
+  # Stage31 clock-tree write candidate: S1-S5 (GCC GPLL0 bit16 only, GMU/HUB RCG
+  # ROOT_EN -> CFG -> UPDATE, the four in-bulk CBCR requests, then ROOT_EN clear)
+  # with G1-G8 evaluated read-only first. Default 0 on purpose: with 0 or an
+  # absent argument the module maps nothing and writes nothing, so a default boot
+  # is unchanged; only an explicit 1 runs the sequence. A completed block is a set
+  # of register requests with their readbacks - not a clock rate, not a
+  # clock-ready bit and not a GPU-ready bit - and it never touches prepared,
+  # ready_mask, missing or an eligibility. Failure is retained, never retried.
+  "yudi-gmu31-clock-write=0"]
 # No entry probe: b0149 fixes the fiq_context_init hang that stopped the kernel right after
 # _PE_init_printf (yudi-virtual-timer-only.patch). The kernel is expected to reach the text
 # console on its own, so a probe would only spin at initialize_screen and hide the log.

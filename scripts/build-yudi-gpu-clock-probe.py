@@ -690,7 +690,9 @@ def main() -> int:
             'device_verified': False,
         },
         'clock_write': {
-            'boot_arg': 'yudi-gmu31-clock-write=1',
+            'boot_arg': 'yudi-gmu31-clock-write',
+            'boot_arg_shipped_value': 0,
+            'boot_arg_arming_value': 1,
             'boot_arg_default': False,
             'module': 'yudi_gmu31_clock_write.c + yudi_gmu31_clock_write_xnu.cpp',
             'window': 'the resolved GMU window plus GCC 0x00100000+0x1f4200 for '
