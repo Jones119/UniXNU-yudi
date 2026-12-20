@@ -44,8 +44,10 @@ typedef struct {
 static void gpu_init(FakeGpu *f)
 {
     memset(f, 0, sizeof(*f));
+    /* Fictional placeholder, deliberately not a device reading: this fake only
+     * has to return three equal samples so the case exercises `stable`. */
     for (unsigned i = 0; i < SAMPLES; ++i) {
-        f->gx[i] = 0x0022f001u;
+        f->gx[i] = 0xdeadbeefu;
         f->cx[i] = 0x00005ff2u;
     }
 }
@@ -160,7 +162,7 @@ static void case_nominal(void)
     CHECK(strstr(block, "window=0x03d68000+0x00037000 "
                         "gcc=0x00100000+0x001f4200") != NULL);
     CHECK(strstr(block, "item=1 name=gx-gdscr reg=win+0x0003105c "
-                        "s0=0x0022f001 s1=0x0022f001 s2=0x0022f001 "
+                        "s0=0xdeadbeef s1=0xdeadbeef s2=0xdeadbeef "
                         "state=stable reason=none") != NULL);
     CHECK(strstr(block, "item=2 name=cx-hw-ctrl reg=win+0x0003153c "
                         "s0=0x00005ff2 s1=0x00005ff2 s2=0x00005ff2 "

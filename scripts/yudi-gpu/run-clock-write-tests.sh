@@ -88,12 +88,15 @@ fi
   echo "FAIL: clock-write core host test" >&2
   exit 1
 }
-grep -q '^PASS: 21 GMU31 clock-write core cases' "$OUT/core.log" || {
+grep -q '^PASS: [0-9][0-9]* GMU31 clock-write core cases' "$OUT/core.log" || {
   cat "$OUT/core.log" >&2
   echo "FAIL: clock-write core cases did not reach their sentinel" >&2
   exit 1
 }
-echo "PASS: GMU31 clock-write core host test (18 cases; S1-S5 order, G1-G8 zero-write, already-on conjunction, stop-without-retry, UNREAD; $SAN_STATUS)"
+# The count comes from the sentinel itself, so it cannot drift from the test.
+cases=$(sed -n 's/^PASS: \([0-9][0-9]*\) GMU31 clock-write core cases.*/\1/p' \
+  "$OUT/core.log")
+echo "PASS: GMU31 clock-write core host test ($cases cases; S1-S5 order, G1-G8 zero-write, already-on conjunction, stop-without-retry, keep-cx, UNREAD; $SAN_STATUS)"
 
 # --- glue scenarios ---------------------------------------------------------
 
@@ -130,11 +133,11 @@ fi
 
 CC="$CC_CMD" python3 "$HERE/mutate-yudi-gmu31-clock-write.py" \
   | tee "$OUT/mutations.log"
-grep -q 'mutations killed 17/17' "$OUT/mutations.log" || {
+grep -q 'mutations killed 19/19' "$OUT/mutations.log" || {
   echo "FAIL: clock-write mutation suite did not kill every mutant" >&2
   exit 1
 }
-echo "PASS: clock-write mutation suite (17/17 killed; retry, continue-after-mismatch, default-on, skip-G6, late-G7 and skip-root-poll all caught)"
+echo "PASS: clock-write mutation suite (19/19 killed; retry, continue-after-mismatch, default-on, skip-G6, late-G7, skip-root-poll and the two dedicated stop names all caught)"
 
 # --- anti-forgery gate ------------------------------------------------------
 

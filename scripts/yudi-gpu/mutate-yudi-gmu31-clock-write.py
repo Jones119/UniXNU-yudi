@@ -13,7 +13,10 @@ must fail for every mutant. A surviving mutant means one of these untested:
   * the CLK_DIS prohibition in the branch value,
   * the ROOT_EN clear protocol (clear-force tail, S5 clear),
   * the board window equality check,
-  * the branch order contract.
+  * the branch order contract,
+  * the two dedicated stop names: S5's failed readback (not a refused write)
+    and a judged channel that read CLK_DIS back after its request (not a poll
+    timeout).
 
 No device access, no kernel build, host compiler only.
 
@@ -138,10 +141,14 @@ MUTATIONS = [
         "W11",
         "drop the RCG clear-force tail after a ROOT_OFF timeout",
         "        if (wr(r, plan->window, plan->cmd_offset,\n"
-        "               value & ~(uint32_t)YUDI_GMU31_CLK_WRITE_CMD_ROOT_EN))\n"
-        "            return stop_at(r, plan->step, YUDI_GMU31_CLK_WRITE_STOP_WRITE);\n",
-        "        if (0)\n"
-        "            return stop_at(r, plan->step, YUDI_GMU31_CLK_WRITE_STOP_WRITE);\n",
+        "               value & ~(uint32_t)YUDI_GMU31_CLK_WRITE_CMD_ROOT_EN)) {\n"
+        "            r->out->keep_cx = 1u;\n"
+        "            return stop_at(r, plan->step, YUDI_GMU31_CLK_WRITE_STOP_WRITE);\n"
+        "        }\n",
+        "        if (0) {\n"
+        "            r->out->keep_cx = 1u;\n"
+        "            return stop_at(r, plan->step, YUDI_GMU31_CLK_WRITE_STOP_WRITE);\n"
+        "        }\n",
     ),
     (
         "W12",
@@ -203,6 +210,20 @@ MUTATIONS = [
         "                               YUDI_GMU31_CLK_WRITE_CMD_ROOT_OFF, &value,\n"
         "                               &polls)\n"
         "                  : 1;\n",
+    ),
+    (
+        "W18",
+        "name the S5 readback failure a refused write",
+        "        return stop_at(r, 5u, YUDI_GMU31_CLK_WRITE_STOP_S5_READBACK);\n",
+        "        return stop_at(r, 5u, YUDI_GMU31_CLK_WRITE_STOP_WRITE);\n",
+    ),
+    (
+        "W19",
+        "name a channel that turned off after its request a poll timeout",
+        "            return stop_at(r, 4u,\n"
+        "                           YUDI_GMU31_CLK_WRITE_STOP_BRANCH_CLK_DIS_AFTER);\n",
+        "            return stop_at(r, 4u,\n"
+        "                           YUDI_GMU31_CLK_WRITE_STOP_BRANCH_TIMEOUT);\n",
     ),
 ]
 

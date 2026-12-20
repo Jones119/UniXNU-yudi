@@ -515,6 +515,9 @@ static int run_rcg(Run *r, const RcgPlan *plan)
                          YUDI_GMU31_CLK_WRITE_CMD_ROOT_OFF, &value, &polls);
     *plan->root_polls = polls;
     if (settled < 0) {
+        /* ROOT_EN is held (either just requested or already set) and the force
+         * is unread: the domain must be kept. */
+        r->out->keep_cx = 1u;
         *plan->state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
         return read_stop(r, plan->step);
     }
@@ -531,10 +534,13 @@ static int run_rcg(Run *r, const RcgPlan *plan)
         /* The only write this design allows after a failure: the RCG protocol's
          * own clear-force tail on the same register, because this module set
          * ROOT_EN and must not leave it behind. CFG and the parent are
-         * untouched, and the tail is not repeated. */
+         * untouched, and the tail is not repeated. A refused tail leaves
+         * ROOT_EN set, so the domain is kept. */
         if (wr(r, plan->window, plan->cmd_offset,
-               value & ~(uint32_t)YUDI_GMU31_CLK_WRITE_CMD_ROOT_EN))
+               value & ~(uint32_t)YUDI_GMU31_CLK_WRITE_CMD_ROOT_EN)) {
+            r->out->keep_cx = 1u;
             return stop_at(r, plan->step, YUDI_GMU31_CLK_WRITE_STOP_WRITE);
+        }
         ++(*plan->writes);
         return stop_at(r, plan->step,
                        YUDI_GMU31_CLK_WRITE_STOP_ROOT_OFF_TIMEOUT);
@@ -544,6 +550,8 @@ static int run_rcg(Run *r, const RcgPlan *plan)
         (plan->row & YUDI_GMU31_CLK_WRITE_CFG_FIELD_MASK)) {
         value = yudi_gmu31_clock_write_cfg_value(cfg, plan->row);
         if (wr(r, plan->window, plan->cfg_offset, value)) {
+            /* ROOT_EN was established above and S5 has not run: keep it. */
+            r->out->keep_cx = 1u;
             *plan->state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
             return stop_at(r, plan->step, YUDI_GMU31_CLK_WRITE_STOP_WRITE);
         }
@@ -553,6 +561,7 @@ static int run_rcg(Run *r, const RcgPlan *plan)
 
     value = 0;
     if (rd(r, plan->window, plan->cfg_offset, &value)) {
+        r->out->keep_cx = 1u;
         *plan->state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
         return read_stop(r, plan->step);
     }
@@ -570,6 +579,7 @@ static int run_rcg(Run *r, const RcgPlan *plan)
     if ((cmd & YUDI_GMU31_CLK_WRITE_CMD_UPDATE) == 0u) {
         if (wr(r, plan->window, plan->cmd_offset,
                cmd | YUDI_GMU31_CLK_WRITE_CMD_UPDATE)) {
+            r->out->keep_cx = 1u;
             *plan->state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
             return stop_at(r, plan->step, YUDI_GMU31_CLK_WRITE_STOP_WRITE);
         }
@@ -579,6 +589,7 @@ static int run_rcg(Run *r, const RcgPlan *plan)
                          YUDI_GMU31_CLK_WRITE_CMD_UPDATE, &value, &polls);
     *plan->update_polls = polls;
     if (settled < 0) {
+        r->out->keep_cx = 1u;
         *plan->state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
         return read_stop(r, plan->step);
     }
@@ -591,6 +602,7 @@ static int run_rcg(Run *r, const RcgPlan *plan)
     }
 
     if (rd(r, plan->window, plan->cmd_offset, &value)) {
+        r->out->keep_cx = 1u;
         *plan->state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
         return read_stop(r, plan->step);
     }
@@ -1121,10 +1133,14 @@ int yudi_gmu31_clock_write_format(const YudiGmu31ClockWriteResult *result,
 
     /* A G7 refusal happens before S1, so no step line follows. The four words
      * it sampled are the whole evidence for the zero-write stop; an unread
-     * channel prints UNREAD. */
-    if (result->outcome == YUDI_GMU31_CLK_WRITE_OUTCOME_GATE_STOP &&
-        result->gate == YUDI_GMU31_CLK_WRITE_GATE_G7_BRANCH_CLK_DIS &&
-        result->branch_gate_mask != 0u) {
+     * channel prints UNREAD. A read failure part-way through G7 keeps the same
+     * line for the words already read, because `read-fail step=0` alone would
+     * discard the gate conclusions that were already sampled. */
+    if (result->branch_gate_mask != 0u &&
+        ((result->outcome == YUDI_GMU31_CLK_WRITE_OUTCOME_GATE_STOP &&
+          result->gate == YUDI_GMU31_CLK_WRITE_GATE_G7_BRANCH_CLK_DIS) ||
+         (result->outcome == YUDI_GMU31_CLK_WRITE_OUTCOME_READ_FAIL &&
+          result->stop_step == 0u))) {
         put_char(&w, '\n');
         put_text(&w, "yudi-gmu31: clock-write: g7");
         for (unsigned i = 0; i < YUDI_GMU31_CLK_WRITE_BRANCH_COUNT; ++i) {

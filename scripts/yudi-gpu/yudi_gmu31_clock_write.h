@@ -29,8 +29,12 @@
  * CFG/parent. The single exception is the RCG protocol's own clear-force tail: a
  * ROOT_OFF poll timeout clears the ROOT_EN this module just set (one write, same
  * register), because that is the documented clk_rcg2 cleanup, not a rollback.
- * An UPDATE poll timeout, a CFG readback mismatch and a S5 write failure keep
- * ROOT_EN set and mark the record `keep-cx` so a caller can retain the domain.
+ * Every stop that leaves ROOT_EN set marks the record `keep-cx` so a caller can
+ * retain the domain: a failed read in the ROOT_OFF/CFG/UPDATE/CMD polls, a
+ * refused CFG/UPDATE store, a refused clear-force tail, a CFG readback mismatch,
+ * an UPDATE poll timeout and every S4/S5 failure. The one stop that is not
+ * `keep-cx` is the ROOT_OFF timeout whose clear-force tail succeeded, because
+ * that tail removed the ROOT_EN this module set.
  *
  * already-on (decision §4.3): the sequence is skipped only when the GX GDSCR
  * (window +0x3105c = GPUCC 0x905c) bit31 AND the CX HW_CTRL

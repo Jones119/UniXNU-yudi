@@ -516,10 +516,15 @@ static int masks_consistent(const YudiGmu31ClockReadyResult *result,
 
 /* Diagnostic only: bit15 of the same gcc+0x62000 word is clear, so the main
  * GPU GPLL0 branch is not requested. It never decides condition 2, no mask and
- * no report bit depends on it. UNREAD makes no claim, so a missing read cannot
- * fabricate the note. */
+ * no report bit depends on it. The note carries a verdict, so it is appended
+ * only when condition 2 actually reached TRUE or FALSE; an UNKNOWN condition 2
+ * (no window, window refused, or a read failure after the branch word was read)
+ * keeps its sampled word as evidence but makes no claim. */
 static int main_branch_not_requested(const YudiGmu31ClockReadyResult *result)
 {
+    if (result->state[1] != YUDI_GMU31_CLK_READY_TRUE &&
+        result->state[1] != YUDI_GMU31_CLK_READY_FALSE)
+        return 0;
     if (result->read_len[1] == 0u) return 0;
     return (result->read_value[result->first_read[1]] &
             YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH) == 0u;
