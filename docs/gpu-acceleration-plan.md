@@ -252,7 +252,7 @@ cmp build/yudi-gpu-diag/baseline/config "$T/.config"
 
 PSCI 基线：ArmDTPlatform 主仓记录为 `e8bd8d5`，其工作树已应用设备仓 `patches/armdt-platform/0001-yudi-psci-halt-restart.patch`（补丁 SHA-256 `e309cd8e…`），源码 blob `ae0f084…` 与 `5bc75bf` 完全一致。该 tracked modification 会让 `feeds.update_submodules()` 跳过重置；仅 checkout 到 `5bc75bf` 而无 dirty diff 仍会被构建系统恢复为 `e8bd8d5`，不能作为复现方法。
 
-直接从 FAT 提取的 `EFI/UniXNU/Payloads/kernel.macho` 与上述内核逐字节一致；该次 `unixnu.toml` 的命令行是 964 B，含一个 `yudi-gmu=1`，无自动 `data-reset`。这是因为一次性构建树当时还保留默认 `yudi-iocount-trace=1`；board 默认参数后来移除了该项，当前为 932 B，不能拿旧 964 B 当作新候选的实测长度。默认 board 未加入 `yudi-gmu`，也未修改 DTS、defconfig、A/B 槽或分区。`read-yudi-log.py` 的关键节点过滤已包含 `yudi-gmu:`，完整 kmsg 始终保留全部行。
+直接从 FAT 提取的 `EFI/UniXNU/Payloads/kernel.macho` 与上述内核逐字节一致；该次 `unixnu.toml` 的命令行是 964 B，含一个 `yudi-gmu=1`，无自动 `data-reset`。这是因为一次性构建树当时还保留默认 `yudi-iocount-trace=1`；board 默认参数后来移除了该项，当前为 957/1000 B（43 B free、54 switches；2026-12-21 复核，撰写时为 932 B），不能拿旧 964 B 当作新候选的实测长度。默认 board 未加入 `yudi-gmu`，也未修改 DTS、defconfig、A/B 槽或分区。`read-yudi-log.py` 的关键节点过滤已包含 `yudi-gmu:`，完整 kmsg 始终保留全部行。
 
 ### 4.7 首次真机 GPUCC 只读结果（2026-12-08）
 

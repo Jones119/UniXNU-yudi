@@ -37,7 +37,7 @@ stock DTB 已声明的第二个只读窗口）、没有新 boot-arg；本模块�
 | # | 名称 | 来源寄存器 | 判定式 | FALSE | UNKNOWN 原因 |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `gpll0-lock` | GCC `0x00100000` 窗口的 `+0x0`（GPLL0 MODE） | bit31 LOCK 置位 | `mismatch`（MODE 读到但 bit31=0） | `no-gcc-window` / `non-board-window` / `read-failed` |
-| 2 | `gcc-gpll0-div` | GCC `+0x62000`（GPU GPLL0 分支），另只读记录 `+0x81004`、`+0x81010` | **只判 bit16 置位**（`gpll0_out_main_div` 请求在）；bit15（`gpll0_out_main` 请求）仍采样并打印，**只在条件 2 已判 TRUE/FALSE 时**于行末追加 `note=main-branch-not-requested`（`UNKNOWN`/`read-failed` 不追加），**不参与判定** | `mismatch` | 同 #1，另 `read-failed` |
+| 2 | `gcc-gpll0-div` | GCC `+0x62000`（GPU GPLL0 分支），另只读记录 `+0x81004`、`+0x81010` | **只判 bit16 置位**（`gpll0_out_main_div` 请求在）；bit15（`gpll0_out_main` 请求）仍采样并打印，**只在条件 2 已判 TRUE/FALSE 且 bit15 为 0 时**于行末追加 `note=main-branch-not-requested`（`UNKNOWN`/`read-failed` 不追加），**不参与判定** | `mismatch` | 同 #1，另 `read-failed` |
 | 3 | `gmu-rcg` | `win+0x31318` CMD、`+0x3131c` CFG | `CMD.UPDATE==0`、`CMD.ROOT_OFF==0`、`CFG[0x10371f]==0x100602`（src_sel 6、pre_div_raw 2、HW_CLK_CTRL） | `mismatch` | `read-failed` / `not-run` |
 | 4 | `hub-rcg` | `win+0x313ec`、`+0x313f0`、`+0x31430` | 同 #3 且 `CFG[0x10371f]==0x100603`（pre_div_raw 3），并且只读 divider `0x31430 != 0` | `mismatch` | `read-failed` / `not-run` |
 | 5 | `branches` | `win+0x3111c`、`+0x3113c`、`+0x31144`、`+0x31148`（GPUCC `0x911c/0x913c/0x9144/0x9148`） | 四个 in-bulk CBCR 的 `CLK_OFF`(bit31) 全部清零 | `mismatch` | `read-failed` / `not-run` |
@@ -131,7 +131,7 @@ yudi-gmu31: clk-ready: ready=0 report=0 true=0x03 false=0x04 unknown=0x38
 | 核心用例（25 个：六个条件、条件 2 的 bit16 单条件与 bit15 诊断、GCC 窗口 tuple 与四个偏移字面值、GCC 三态与读失败、切片边界） | `CC="python3 -m ziglang cc" bash scripts/yudi-gpu/run-clock-ready-tests.sh` | **rc=0**，`UBSan` |
 | glue 场景（13 个：门禁关闭、无窗口、null ctx、reject、GCC 映射被拒、一次性、不上报、双只读映射） | 同上脚本内（`test_yudi_gmu31_clock_ready_boot_host.cpp`） | **rc=0** |
 | mutation | 同上脚本内 | **rc=0**，`mutations killed 20/20` |
-| 反伪造门（新增 `clock-ready-write`，并把 `ready-mask-write` 改成"只有登记 owner 能报自己的位"） | `python3 scripts/yudi-gpu/check-stage31-no-forgery.py`、`test-stage31-no-forgery.py` | **rc=0**，13 规则 / 178 文件；43 用例 OK |
+| 反伪造门（新增 `clock-ready-write`，并把 `ready-mask-write` 改成"只有登记 owner 能报自己的位"） | `python3 scripts/yudi-gpu/check-stage31-no-forgery.py`、`test-stage31-no-forgery.py` | **rc=0**，13 规则 / 178 文件；43 用例 OK（2026-12-21 复核计数） |
 | arm64 | 同上脚本内 | **PASS**（arm64 Mach-O、无可写段、9 个只读导出、0 个 import） |
 | stage31 wiring + 最小链接 | `CC=... CXX=... bash scripts/yudi-gpu/run-stage31-wiring-tests.sh` | **rc=0**，archive 已列新模块与头哈希 |
 | board archive | `bash scripts/yudi-gpu/run-board-archive-tests.sh` | **rc=0** |
