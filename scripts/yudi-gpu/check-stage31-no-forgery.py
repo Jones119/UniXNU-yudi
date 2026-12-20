@@ -35,15 +35,26 @@ Rules (a red line names one rule id):
                      path must stay read32-only; the behavioural test also
                      asserts a zero write count, but a static rule keeps the
                      shape out of the kernel link in the first place.
+  cx-enable-write    the CX enable path (yudi_gmu31_cx_enable*.c/.h/.cpp) is
+                     allowed exactly one store shape: the body of the glue's
+                     write32_mapped() callback. A store anywhere else, a
+                     memcpy/memset/IOWrite/writel token, or a kIOMapReadOnly
+                     mapping in that glue is red. The read-only rule above is
+                     unchanged, so the read path cannot inherit this exemption.
+  cx-enable-order    the enable core must textually test HW_CONTROL before it
+                     issues the GDSCR write, so a mutant cannot write a domain
+                     hardware already owns.
 
 The scanner is textual: it reads comment-stripped source, ignores the body of a
 HOST_TEST conditional (production never compiles it) and never executes code.
 It cannot prove the absence of every forgery: a store reached through an alias
 (`uint32_t *p = words; p[0] = ...`) or through a macro wrapper is not visible to
-a text rule. Zero writes are established by three things together - the core's
-read32-only entry points, the host test's fake-MMIO write counter staying 0, and
-the kIOMapReadOnly mapping - not by this rule alone. It fails a merge on the
-shapes this stage would otherwise be tempted to write.
+a text rule. Zero writes in the read-only path are established by three things
+together - the core's read32-only entry points, the host test's fake-MMIO write
+counter staying 0, and the kIOMapReadOnly mapping - not by this rule alone.
+The enable path's single write is established by its host test's exact
+count/offset/value assertions plus this rule. It fails a merge on the shapes
+these stages would otherwise be tempted to write.
 
 Usage: check-stage31-no-forgery.py [--root DIR] [--list-sources] [--quiet]
 Exit codes: 0 clean, 1 violations, 2 usage error.
@@ -133,6 +144,20 @@ CX_READ_MMIO_PREFIX = re.compile(r"(?:\+\+|--)\s*words\s*\[")
 # A whole-pointer store, but not the `volatile uint32_t *words = ...` binding.
 CX_READ_POINTER_STORE = re.compile(r"(?<!uint32_t )\*\s*words\s*=(?!=)")
 CX_READ_MAP_CALL = re.compile(r"(?:->|\.)\s*map\s*\(")
+
+# The CX enable path is allowed exactly one store: the body of the glue's
+# write32_mapped() callback. Everything else that could reach the window is red.
+CX_ENABLE_PREFIX = "yudi_gmu31_cx_enable"
+CX_ENABLE_CORE = "yudi_gmu31_cx_enable.c"
+CX_ENABLE_GLUE = "yudi_gmu31_cx_enable_xnu.cpp"
+CX_ENABLE_STORE_FUNCTION = "write32_mapped"
+CX_ENABLE_FORBIDDEN_TOKEN = re.compile(
+    r"\b(?:write64|IOWrite32|IOWrite64|writel|iowrite32|memcpy_toio|store32|"
+    r"mmio_write|__builtin_memcpy|__builtin_memset|__builtin_memmove|"
+    r"memcpy|memset|memmove)\b")
+CX_ENABLE_BUSY_GATE = "YUDI_GMU31_CX_EN_HW_CONTROL"
+# The call, not the null-check mention of the callback field.
+CX_ENABLE_WRITE_CALL = re.compile(r"ops->write32\s*\(")
 
 DIRECTIVE = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif|define|undef)\b(.*)$")
 
@@ -302,6 +327,27 @@ def line_at_offset(offsets, offset):
     return offsets[low][1]
 
 
+def function_body_lines(text, offsets, name):
+    """Line numbers covered by the body of `name(...) { ... }`, or an empty set
+    when the function is absent. Used to whitelist exactly one callback."""
+    match = re.search(rf"\b{re.escape(name)}\s*\([^;{{]*\)\s*\{{", text)
+    if not match:
+        return set()
+    start = match.end() - 1
+    depth = 0
+    end = len(text)
+    for position in range(start, len(text)):
+        if text[position] == "{":
+            depth += 1
+        elif text[position] == "}":
+            depth -= 1
+            if depth == 0:
+                end = position
+                break
+    return set(range(line_at_offset(offsets, start),
+                     line_at_offset(offsets, end) + 1))
+
+
 def find_violations(sources):
     violations = []
     ready_baseline_used = {}
@@ -447,6 +493,63 @@ def find_violations(sources):
                         (name, line_number, "cx-read-write",
                          "the CX snapshot mapping is not kIOMapReadOnly")
                     )
+
+        if name.startswith(CX_ENABLE_PREFIX):
+            allowed = set()
+            if name == CX_ENABLE_GLUE:
+                allowed = function_body_lines(text, offsets,
+                                              CX_ENABLE_STORE_FUNCTION)
+                # The writable map is the point of this module, so the check
+                # follows the whole statement, not one line: a read-only flag on
+                # a wrapped call is still red.
+                for match in CX_READ_MAP_CALL.finditer(text):
+                    end = text.find(";", match.end())
+                    statement = text[match.start():
+                                     end if end >= 0 else len(text)]
+                    if "kIOMapReadOnly" in statement:
+                        violations.append(
+                            (name, line_at_offset(offsets, match.start()),
+                             "cx-enable-write",
+                             "the CX enable mapping is kIOMapReadOnly, so its "
+                             "one store can never be issued")
+                        )
+            for line_number, line in source.production_lines():
+                for match in CX_ENABLE_FORBIDDEN_TOKEN.finditer(line):
+                    violations.append(
+                        (name, line_number, "cx-enable-write",
+                         "the CX enable path names a bulk write call: "
+                         f"{match.group(0)}")
+                    )
+                if line_number not in allowed:
+                    for _ in CX_READ_MMIO_STORE.finditer(line):
+                        violations.append(
+                            (name, line_number, "cx-enable-write",
+                             "the CX enable path stores through the mapped "
+                             "window outside write32_mapped()")
+                        )
+                    for _ in CX_READ_MMIO_PREFIX.finditer(line):
+                        violations.append(
+                            (name, line_number, "cx-enable-write",
+                             "the CX enable path increments the mapped window "
+                             "outside write32_mapped()")
+                        )
+                    for _ in CX_READ_POINTER_STORE.finditer(line):
+                        violations.append(
+                            (name, line_number, "cx-enable-write",
+                             "the CX enable path overwrites the mapped window "
+                             "pointer outside write32_mapped()")
+                        )
+
+            if name == CX_ENABLE_CORE:
+                gate = text.find(CX_ENABLE_BUSY_GATE)
+                call = CX_ENABLE_WRITE_CALL.search(text)
+                if call and (gate < 0 or call.start() < gate):
+                    violations.append(
+                        (name, line_at_offset(offsets, call.start()),
+                         "cx-enable-order",
+                         "the GDSCR write is not preceded by the HW_CONTROL "
+                         "busy gate")
+                    )
     return violations
 
 
@@ -493,7 +596,7 @@ def main(argv=None) -> int:
               f"in {len(sources)} production files", file=sys.stderr)
         return 1
     if not args.quiet:
-        print(f"PASS: stage31 no-forgery gate (6 rules, {len(sources)} "
+        print(f"PASS: stage31 no-forgery gate (8 rules, {len(sources)} "
               "production files)")
     return 0
 

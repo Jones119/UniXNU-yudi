@@ -384,6 +384,12 @@ bool PE_parse_boot_argn(const char *, void *, int)
     return false;
 }
 
+/* The CX enable glue links into this binary as part of the same archive. Its
+ * boot argument is absent here, so the delay is never requested. */
+extern "C" void IODelay(unsigned)
+{
+}
+
 /* The CX read-only glue links into this binary as part of the same archive. It
  * is default-off here (no boot argument) so it never asks for memory; the stub
  * returns none, which the glue treats as a silent no-op. */
