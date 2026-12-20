@@ -141,6 +141,16 @@ YUDI_GPU_BUILD="$OUT" CC="${CC:-clang}" \
   if [ "$rc" -ne 77 ]; then exit "$rc"; fi
   printf 'NOT_RUN: stage31 clk-read-ext C host tests (no C compiler)\n'
 }
+# Stage31 clock-tree write candidate (S1-S5 request order, G1-G8 zero-write
+# gates, the already-on conjunction, stop-and-never-retry and the UNREAD form)
+# behind its own default-off boot argument. Self-contained; 77 (NOT_RUN) when no
+# C compiler is present. Host-only: it proves no clock rate and no device state.
+YUDI_GPU_BUILD="$OUT" CC="${CC:-clang}" CXX="${CXX:-clang++}" \
+  bash "$HERE/run-clock-write-tests.sh" || {
+  rc=$?
+  if [ "$rc" -ne 77 ]; then exit "$rc"; fi
+  printf 'NOT_RUN: stage31 clock-write C host tests (no C compiler)\n'
+}
 # S0 UniXNU-side ADT whitelist gate: the checked devicetree.py belongs to a
 # UniXNU checkout, so 77 (NOT_RUN) is a loud SKIP here, not a pass.  Point
 # UNIXNU at a checkout to actually gate the four STRINGS names and the

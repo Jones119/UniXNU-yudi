@@ -102,6 +102,15 @@ extern "C" void yudi_gmu31_clk_read_ext_boot(uint32_t window_base,
                                              uint32_t window_size,
                                              unsigned window_valid);
 
+/* Stage31 clock-tree write candidate (yudi_gmu31_clock_write_xnu.cpp). Same
+ * window and same one-shot rule, but its own default-off boot argument, because
+ * this sequence is not a CX operation. It touches neither prepared nor
+ * ready_mask nor missing, and a completed sequence is a set of register requests
+ * with their readbacks, not a clock rate. */
+extern "C" void yudi_gmu31_clock_write_boot(uint32_t window_base,
+                                            uint32_t window_size,
+                                            unsigned window_valid);
+
 namespace {
 
 constexpr unsigned kMaxTreeNodes = 4096u;
@@ -619,6 +628,13 @@ static int resolve_status(void)
     yudi_gmu31_cx_enable_boot(record.core.gmu_base, record.core.gmu_size,
                               (record.core.observed_mask &
                                YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
+    /* Stage31 clock-tree write candidate: same window, own default-off boot
+     * argument (`yudi-gmu31-clock-write=1`), one attempt per boot, no effect on
+     * prepared, ready_mask, missing or any eligibility. It only runs when that
+     * argument is present with the exact value 1. */
+    yudi_gmu31_clock_write_boot(record.core.gmu_base, record.core.gmu_size,
+                                (record.core.observed_mask &
+                                 YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
     return gStage5Error;
 }
 

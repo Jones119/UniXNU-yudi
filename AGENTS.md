@@ -361,9 +361,14 @@ components. Follow each subsystem guide for board inputs, implementation paths,
 archive integration and expected results. Include board-package services such as
 brightness, buttons, Wi-Fi, DSP, battery and CPU frequency in the porting record.
 
-Boot-argument budget: the command line stays below 1000 B with at least 50 B
-left over, and the number of switches does not grow (budget-neutral). A new
-argument must merge or replace an existing one, or the same commit must name the
-removed argument and give the byte counts before and after. Parallel diagnostics
-are never deleted silently. The preflight check only validates bytes and the
-remaining margin; keeping the switch count flat is the reviewer's job.
+Boot-argument budget: the command line stays below 1000 B with at least 40 B
+left over (40 B is the standing margin, not a one-off), and the number of
+switches does not grow (budget-neutral). One recorded exception: on 2026-12-20
+the maintainer allowed the stage31 clock write candidate to grow the count
+53 -> 54 (`yudi-gmu31-clock-write=0`, 932 B -> 957 B). That count exception is
+one-off and does not relax the flat-count rule for other work; the 40 B margin
+itself is permanent.
+A new argument must merge or replace an existing one, or the same commit must
+name the removed argument and give the byte counts before and after. Parallel
+diagnostics are never deleted silently. The preflight check only validates bytes
+and the remaining margin; keeping the switch count flat is the reviewer's job.

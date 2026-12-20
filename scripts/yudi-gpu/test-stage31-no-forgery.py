@@ -23,7 +23,9 @@ CHECKER = HERE / "check-stage31-no-forgery.py"
 RULE_PATTERN = re.compile(r": (test-symbol|host-test-seam|ready-mask-write|"
                           r"prepared-forgery|boot-arg-default|cx-read-write|"
                           r"cx-enable-write|cx-enable-order|"
-                          r"clock-ready-write): ")
+                          r"clock-ready-write|clock-write-store|"
+                          r"clock-write-map|clock-write-g6|"
+                          r"clock-write-lazy): ")
 
 
 class ForgeGateTest(unittest.TestCase):
@@ -306,6 +308,81 @@ class ForgeGateTest(unittest.TestCase):
                       "    (void)0;")
         stderr = self.assert_red("cx-enable-order")
         self.assertIn("busy gate", stderr)
+
+    def test_clock_write_store_outside_the_callback_is_red(self):
+        # The write candidate may store only in write32_mapped(); a second store
+        # path would be a write the core never authorised.
+        self.append("yudi_gmu31_clock_write_xnu.cpp",
+                    "\nstatic void leak(volatile uint32_t *words)\n"
+                    "{\n    words[1] = 2u;\n}\n")
+        stderr = self.assert_red("clock-write-store")
+        self.assertIn("outside write32_mapped()", stderr)
+
+    def test_clock_write_memcpy_is_red(self):
+        self.append("yudi_gmu31_clock_write.c",
+                    "\nvoid yudi_leak(void *destination, const void *source)\n"
+                    "{\n    memcpy(destination, source, 4u);\n}\n")
+        stderr = self.assert_red("clock-write-store")
+        self.assertIn("names a bulk write call", stderr)
+
+    def test_clock_write_read_view_without_read_only_flag_is_red(self):
+        self._replace("yudi_gmu31_clock_write_xnu.cpp",
+                      "    windows.gmu_read = map_window(window_base, window_size,\n"
+                      "                                  kIOMapAnywhere | kIOMapInhibitCache |\n"
+                      "                                      kIOMapReadOnly);",
+                      "    windows.gmu_read = map_window(window_base, window_size,\n"
+                      "                                  kIOMapAnywhere | kIOMapInhibitCache);")
+        stderr = self.assert_red("clock-write-map")
+        self.assertIn("read view is not", stderr)
+
+    def test_clock_write_writable_view_with_read_only_flag_is_red(self):
+        self._replace("yudi_gmu31_clock_write_xnu.cpp",
+                      "        windows->gmu_write = map_window(windows->gmu_base, windows->gmu_size,\n"
+                      "                                        kIOMapAnywhere | kIOMapInhibitCache);",
+                      "        windows->gmu_write = map_window(windows->gmu_base, windows->gmu_size,\n"
+                      "                                        kIOMapAnywhere | kIOMapInhibitCache |\n"
+                      "                                            kIOMapReadOnly);")
+        stderr = self.assert_red("clock-write-map")
+        self.assertIn("writable view is", stderr)
+
+    def test_clock_write_eager_writable_view_is_red(self):
+        # Creating the writable view in the boot entry, before the core can stop
+        # early, would ask for write permission even when a gate refuses the run.
+        # The view count stays at two, so only the lazy rule may fire.
+        self._replace("yudi_gmu31_clock_write_xnu.cpp",
+                      "    windows.gcc_write = nullptr;",
+                      "    windows.gcc_write = map_window(\n"
+                      "        YUDI_GMU31_CLK_WRITE_GCC_BASE, YUDI_GMU31_CLK_WRITE_GCC_SIZE,\n"
+                      "        kIOMapAnywhere | kIOMapInhibitCache);")
+        self._replace("yudi_gmu31_clock_write_xnu.cpp",
+                      "            windows->gcc_write = map_window(YUDI_GMU31_CLK_WRITE_GCC_BASE,\n"
+                      "                                            YUDI_GMU31_CLK_WRITE_GCC_SIZE,\n"
+                      "                                            kIOMapAnywhere | kIOMapInhibitCache);",
+                      "            windows->gcc_write = windows->gmu_write;")
+        stderr = self.assert_red("clock-write-lazy")
+        self.assertIn("writable_for", stderr)
+
+    def test_clock_write_missing_g6_gate_is_red(self):
+        # Deleting the CX HW_CTRL permission gate would let the sequence write
+        # while 0x953c bit31 reads 0.
+        self._replace("yudi_gmu31_clock_write.c",
+                      "    if (!cx_read || (cx_hw_ctrl & YUDI_GMU31_CLK_WRITE_PWR_ON) == 0u)\n"
+                      "        return (int)YUDI_GMU31_CLK_WRITE_GATE_G6_CX_NOT_ON;",
+                      "    (void)cx_read;\n    (void)cx_hw_ctrl;")
+        stderr = self.assert_red("clock-write-g6")
+        self.assertIn("G6", stderr)
+
+    def test_default_clock_write_boot_arg_is_red(self):
+        self.append("yudi_gmu31_diag.c",
+                    '\nstatic const char kDefault[] = "yudi-gmu31-clock-write=1";\n')
+        stderr = self.assert_red("boot-arg-default")
+        self.assertIn("yudi-gmu31-clock-write=1", stderr)
+
+    def test_explicit_zero_clock_write_boot_arg_is_green(self):
+        self.append("yudi_gmu31_diag.c",
+                    '\nstatic const char kDefault[] = "yudi-gmu31-clock-write=0";\n')
+        rc, _, stderr = self.run_gate()
+        self.assertEqual(rc, 0, stderr)
 
     def test_cx_enable_removed_store_callback_is_green(self):
         # The order rule must not fire merely because the gate moved; only a
