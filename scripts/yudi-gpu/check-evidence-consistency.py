@@ -11,10 +11,11 @@ Validated:
   * a committed artifact reference exists and its bytes match the recorded hash;
   * device evidence references are unique;
   * the three stage31 eligibilities and release_ready() are never assigned or
-    written non-zero anywhere in the record.
+    written any non-zero spelling (1, 1u, 2, 0x1, 1.0, true, yes).
 
 It never edits porting.toml and never promotes a status. Usage:
     python3 scripts/yudi-gpu/check-evidence-consistency.py [--porting PATH]
+    python3 scripts/yudi-gpu/test-check-evidence-consistency.py  # negatives
 
 Exit codes: 0 = consistent, 1 = violation, 2 = unreadable record.
 """
@@ -163,16 +164,31 @@ def main():
             errors.append("duplicate evidence reference %r in areas %s" %
                           (reference, ", ".join(areas)))
 
-    # Eligibility / release_ready must not be written non-zero. A textual
-    # "remain 0" statement is fine; an assignment of 1/true/yes is not.
+    # Eligibility / release_ready must not be written non-zero. Any numeric
+    # literal other than zero (1, 1u, 2, 0x1, 1.0, true, yes) is a violation;
+    # only 0, 0u, 0x0, 0.0, false and no/off are accepted.
     with open(path, "r", encoding="utf-8") as handle:
         raw = handle.read()
-    for token in ZERO_TOKENS:
-        pattern = re.compile(
-            r"\b%s\s*(?:\(\s*\))?\s*(?:=|:)\s*(?:1|true|yes)\b" % token,
-            re.IGNORECASE)
-        match = pattern.search(raw)
-        if match:
+    assignment = re.compile(
+        r"\b(%s)\b\s*(?:\(\s*\))?\s*(?:=|:)\s*[\"']?([0-9A-Za-z_.+-]+)"
+        % "|".join(ZERO_TOKENS))
+    for match in assignment.finditer(raw):
+        token, value = match.group(1), match.group(2)
+        low = value.strip().lower()
+        if low in ("true", "yes", "on"):
+            nonzero = True
+        elif low in ("false", "no", "off"):
+            nonzero = False
+        else:
+            core = low.rstrip("ulf")
+            try:
+                nonzero = int(core, 0) != 0
+            except ValueError:
+                try:
+                    nonzero = float(core) != 0.0
+                except ValueError:
+                    continue
+        if nonzero:
             line = raw.count("\n", 0, match.start()) + 1
             errors.append("%s is written non-zero at line %d: %r" %
                           (token, line, match.group(0)))

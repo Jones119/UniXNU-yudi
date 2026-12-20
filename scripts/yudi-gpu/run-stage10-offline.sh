@@ -135,13 +135,14 @@ for suite in stage31 stage32; do
       >&2
     exit 1
   }
-  printf 'stage10: %s wiring suite PASS (single-attempt/retained imported)\n' \
+  printf 'stage10: %s wiring suite PASS (scenario assertions inside the suite)\n' \
     "$suite"
 done
-# stage31's once-fail/retained and stage32's once-retained (rc=-4 after a
-# failed stage31) scenarios are asserted inside those suites before the PASS
-# sentinel; this runner only requires that sentinel.
-printf 'stage10: stage32 -4-after-stage31 and stage31 single-retained are asserted by the imported wiring suites\n'
+# The wiring suites take stage32 rc=-4 as a scenario input and assert that no
+# stage31 call happened; they do not prove the stage31-failure -> stage32 -4
+# causality. That causal assertion lives in the board-archive suite, which this
+# entry point does not run.
+printf 'NOT_RUN: stage32 -4-after-stage31 causality (board-archive suite not executed here; wiring suites take -4 as input)\n'
 
 # Mutation proof: every matrix guard must be able to turn red.
 set +e
@@ -155,8 +156,10 @@ case "$MUT_RC" in
 esac
 
 # Evidence record consistency: format/semantics/uniqueness only. This does not
-# change a conclusion and is not a hardware test.
+# change a conclusion and is not a hardware test. The negative test proves the
+# eligibility guard catches 1, 1u, 2, 0x1 and true, not only "= 1".
 python3 "$HERE/check-evidence-consistency.py" --porting "$ROOT/porting.toml"
+python3 "$HERE/test-check-evidence-consistency.py"
 
 printf 'PASS: stage10 offline wrap-up (sanitizer=%s, repeats=%d, rpmh_iterations=4096)\n' \
   "$SAN_STATE" "$REPEATS"

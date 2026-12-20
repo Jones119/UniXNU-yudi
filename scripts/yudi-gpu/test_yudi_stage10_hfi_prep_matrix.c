@@ -76,6 +76,12 @@ int main(void)
     CHECK(status.queue_bytes == YUDI_HFI_QUEUE_SIZE);
     printf("PASS: stage10 hfi-prep baseline prepared=1 (host input)\n");
 
+    /* Null caller input is the seventh fixed error, refused before any table
+     * or firmware value is read. */
+    base_input(&input, &table);
+    input.table = NULL;
+    expect_blocked(&input, YUDI_GMU31_HFI_PREP_ERR_INPUT, "input-null-table");
+
     /* Stage31 never prepares a stage32 queue set. */
     base_input(&input, &table);
     input.stage = YUDI_HFI_CONTRACT_STAGE31;

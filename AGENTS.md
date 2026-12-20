@@ -126,7 +126,9 @@ R/W/E tier with session, rc, decisive line, hashes and `image_pending` state,
 and `python3 scripts/yudi-gpu/check-evidence-consistency.py` validates the
 artifact/image field format, the `pending`/`UNKNOWN` semantics, device-reference
 uniqueness, and that the three eligibilities and `release_ready()` are never
-written non-zero. Neither promotes a status or an eligibility.
+written non-zero (any spelling: `1`, `1u`, `2`, `0x1`, ...). The injected
+negative cases live in `scripts/yudi-gpu/test-check-evidence-consistency.py`.
+Neither helper promotes a status or an eligibility.
 
 Never commit raw kmsg or dumps: the conclusion belongs in `docs/` or in the
 `porting.toml` text. Attachments keep only a summary and the SHA-256.
