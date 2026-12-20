@@ -488,8 +488,8 @@ G1/G2 与 `parent_rate_not_nominal` 判定，不因删掉 bit15 而取消（§2.
 （[yudi_gmu31_clock_ready.c:232-256](../scripts/yudi-gpu/yudi_gmu31_clock_ready.c) 只对
 `YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH` 取与，bit15 仍采样、由格式器在条件 2 已判 TRUE/FALSE
 且 bit15 为 0 时追加 `note=main-branch-not-requested`（`UNKNOWN`/`read-failed` 不追加）；`bit15`/
-`bit16` 的宏定义见 [yudi_gmu31_clock_ready.h:122-123](../scripts/yudi-gpu/yudi_gmu31_clock_ready.h)，
-条件 2 的注释块见 [同文件:33-41](../scripts/yudi-gpu/yudi_gmu31_clock_ready.h)）。落码不改变
+`bit16` 的宏定义见 [yudi_gmu31_clock_ready.h:125-126](../scripts/yudi-gpu/yudi_gmu31_clock_ready.h)，
+条件 2 的注释块见 [同文件:33-45](../scripts/yudi-gpu/yudi_gmu31_clock_ready.h)）。落码不改变
 `ready`：条件 6 仍恒为 `UNKNOWN`，本板 `ready` 仍为 0。
 
 **证据边界**：只到 `O`/E1（矩阵、原厂 `.ko` 交叉核对）+ `Y`/E2（A1 写-回读、A532DE72 只读）。

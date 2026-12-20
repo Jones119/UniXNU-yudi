@@ -179,13 +179,13 @@ yudi-gmu31: cx-enable: cx_gdscr=0xf8228000
 | mutation（只读，回归） | 同上 | **rc=0**，8/8 KILLED |
 | mutation（使能） | 同上 | **rc=0**，20/20 KILLED |
 | 反伪造门 | `check-stage31-no-forgery.py` | **rc=0**，13 规则 / 178 文件 PASS（2026-12-21 复核计数；撰写时为 9 规则 / 172 文件）；`cx-read-write` 仍只覆盖只读模块，`cx-enable-write`（唯一允许的 store 在 `write32_mapped()` 内）与 `cx-enable-order`（HW_CONTROL 判定必须在写之前）继续成立 |
-| 反伪造门 mutation | `test-stage31-no-forgery.py` | **rc=0**，33 用例 OK |
+| 反伪造门 mutation | `test-stage31-no-forgery.py` | **rc=0**，43 用例 OK（2026-12-21 复核计数；撰写时为 33 用例） |
 | stage31 link 用例 | `test-stage31-diag-link.py` | **rc=0**，含/不含 `yudi_gmu31_diag.o` 两向都成立 |
 | stage31 wiring | `run-stage31-wiring-tests.sh` | **rc=0**（UBSan；ASan NOT_RUN） |
 | board archive | `run-board-archive-tests.sh` | **rc=0**（UBSan；ASan NOT_RUN；arm64 PASS） |
 | 证据一致性 | `check-evidence-consistency.py` | **rc=0** |
 | arm64 门 | `run-cx-read-tests.sh` 内 | **PASS**：两个核心各自 arm64 Mach-O、无可写数据段；只读 7 个导出、使能 4 个导出，使能核心的未定义符号只有只读表 4 个 |
-| 预算 | `check-yudi.py` 的算法 | 仓库默认 **932/68/53**（未改 `board.toml`）；本地方案 B **920/80/53**（取值 1 与 2 字节数相同） |
+| 预算 | `check-yudi.py` 的算法 | 仓库默认当前 **957/43/54**（2026-12-21 复核）；撰写时为 **932/68/53**（未改 `board.toml`），本地方案 B 撰写时 **920/80/53**（取值 1 与 2 字节数相同，按当前默认须重算） |
 | 真机执行（写入 + 回读） | 维护者本地 `python3 scripts/read-yudi-log.py --serial 5329c7f4 --partition unixnu --output logs` | **已执行一次**：session `50663525-2FD9-42C8-A1BC-6A428DCA002A`（2026-12-20），写 `0x9108`（窗口 `+0x31108`），回读 GDSCR=`0xf8228000`（bit0 1→0，这是 W 的支柱）；写后 `+0x3153c` bit31=1 且 `polls=1`，但写前值未打印、未证明跃迁；结果 `enabled`。该次证据与全部哈希只记在 `porting.toml` gpu 区的 W 档 device 条目和 `docs/evidence-index.md` 的 W 行，本文不复制哈希表 |
 | 真实内核链接 / `-force_load` | — | **NOT_RUN**：沙箱无 `xcrun`、UniXNU 检出与 XNU 树 |
 
