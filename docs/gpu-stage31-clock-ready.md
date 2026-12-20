@@ -6,7 +6,8 @@
 复核 minor）；本文档的 A532DE72 观测小节由 `s0/stage31-docs-refresh` 补齐，只改
 文档，不改模块代码与证据结论。
 本文件说明设备侧只会新增一组只读日志行：**没有时钟使能、没有新 MMIO 窗口（GCC 窗口是
-stock DTB 已声明的第二个只读窗口）、没有新 boot-arg、没有刷写、没有上机**。
+stock DTB 已声明的第二个只读窗口）、没有新 boot-arg；本轮不新增写路径、不刷写；§8
+收录的是已入档的 A532DE72 真机观测**。
 
 ## 1. 边界
 
@@ -175,13 +176,15 @@ ROOT_OFF），另有读失败、重复尝试、非板级窗口、越界、上报
 
 ### 8.1 逐字日志
 
-`kmsg-early.txt` 行 492 是窗口行，493–499 是七条条件/汇总行。正文按
-`porting.toml` 的 A532DE72 条目逐字抄录；该条目保留了 493–499 的正文以及
-500/502/513 的时间戳，未保留 492–499 行首的原始时间戳前缀，所以这里只给行号，
-不补造时间。这次快照的读取时刻是 **84.677489 s**。
+`kmsg-early.txt` 行 492 是窗口行，493–499 是七条条件/汇总行。493–499 的正文按
+`porting.toml` 的 A532DE72 条目逐字抄录，500/502/513 保留了时间戳。**492 行为模块
+固定格式串，窗口值取自板级常量 0x03d68000+0x37000；条目仅记录行号，未逐字收录该
+行**——下面的代码块对 492 只保留行号占位，读到这里不应把它当成同源逐字。492–499
+行首的原始时间戳前缀同样未在条目中保存，因此不补造时间。这次快照的读取时刻是
+**84.677489 s**。
 
 ```text
-492  yudi-gmu31: clk-ready: window=0x03d68000+0x00037000
+492  （条目仅记录行号；窗口行正文未逐字收录）
 493  yudi-gmu31: clk-ready: cond=1 name=gpll0-lock state=true reason=none reg=gcc+0x00000000 value=0xe0000005
 494  yudi-gmu31: clk-ready: cond=2 name=gcc-gpll0-div state=false reason=mismatch reg=gcc+0x00062000/0x00081004/0x00081010 value=0x00e0257f,0x00000001,0x00000001
 495  yudi-gmu31: clk-ready: cond=3 name=gmu-rcg state=false reason=mismatch reg=win+0x00031318/0x0003131c value=0x80000000,0x00000000

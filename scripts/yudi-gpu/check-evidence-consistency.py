@@ -9,7 +9,8 @@ Validated:
   * pending/UNKNOWN semantics: artifact_pending=true requires UNKNOWN, a
     settled artifact requires a hash; any UNKNOWN image_sha256,
     image_kernel_sha256 or image_boot_sha256 requires image_pending=true, and
-    image_pending=false forbids UNKNOWN in all three image fields;
+    image_pending=false forbids UNKNOWN in all three image fields (a missing
+    or empty image_kernel_sha256/image_boot_sha256 counts as UNKNOWN);
   * a committed artifact reference exists and its bytes match the recorded hash;
   * device evidence references are unique;
   * the three stage31 eligibilities and release_ready() are never assigned or
@@ -64,7 +65,7 @@ def image_field(text, key):
     instead of being mistaken for a missing optional field.
     """
     matches = re.findall(
-        r'\b%s\s*=\s*"?([^";]+)"?\s*(?=[;,.()]|\s|$)' % re.escape(key), text)
+        r'\b%s\s*=\s*"?([^";]*)"?\s*(?=[;,.()]|\s|$)' % re.escape(key), text)
     return matches[-1].strip() if matches else None
 
 
@@ -155,7 +156,19 @@ def main():
             unknown_images = []
             for key in IMAGE_KEYS:
                 value = image_hashes[key]
-                if value is None:
+                if key in ("image_kernel_sha256", "image_boot_sha256"):
+                    # A missing or empty optional image field is not settled
+                    # evidence: keep it UNKNOWN so image_pending must stay true.
+                    if value is None or value == "":
+                        unknown_images.append(key)
+                        continue
+                elif value is None:
+                    errors.append("%s: missing image_sha256" % where)
+                    continue
+                elif value == "":
+                    errors.append(
+                        "%s: image_sha256 is not 64 lowercase hex or UNKNOWN: %r"
+                        % (where, value))
                     continue
                 if value == "UNKNOWN":
                     unknown_images.append(key)
@@ -163,8 +176,6 @@ def main():
                     errors.append(
                         "%s: %s is not 64 lowercase hex or UNKNOWN: %r" %
                         (where, key, value))
-            if image_hashes["image_sha256"] is None:
-                errors.append("%s: missing image_sha256" % where)
             if image_pending_raw is not None and not image_pending and \
                     unknown_images:
                 errors.append(

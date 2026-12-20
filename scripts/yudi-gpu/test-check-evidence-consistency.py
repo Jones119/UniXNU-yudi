@@ -7,8 +7,9 @@ Each case rewrites one real `stage31_eligible=0;` occurrence in a temporary
 copy of porting.toml and asserts the checker exits 1; the zero spellings must
 stay green. The image guard must reject any UNKNOWN image_sha256,
 image_kernel_sha256 or image_boot_sha256 while image_pending=false, and accept
-a settled set of hashes with image_pending=false. The real record is never
-modified.
+a settled set of hashes with image_pending=false. A missing or empty
+image_kernel_sha256/image_boot_sha256 counts as UNKNOWN, and an empty
+image_sha256 is a format error. The real record is never modified.
 
 Usage:
     python3 scripts/yudi-gpu/test-check-evidence-consistency.py
@@ -35,13 +36,6 @@ BOOT_PENDING = ('image_boot_sha256 = \\"dce319bc642a8d28f0f62f5b61827b0a59'
                 '38acca1d3e92e8fa2c9b7d55959b2a\\" (boot as declared by the '
                 'maintainer); image_kernel_sha256 = \\"UNKNOWN\\"; '
                 'image_pending = true.')
-KERNEL_HASH_PENDING = ('image_kernel_sha256 = \\"39edd696db8e603793b1fa81'
-                       '20b9b860116b7853766319fbd4e3b8753efa7e44\\" (kernel '
-                       'as declared by the maintainer); image_pending = true.')
-IMAGE_ONLY_PENDING = ('image_sha256 = \\"05762e6a68cee0bb97b3346e621f3262'
-                      '8981fcb11632fe34049634269d10cbd1\\" (vendor_boot_b as '
-                      'declared by the package manifest, not re-hashed here); '
-                      'image_pending = true.')
 UNKNOWN_IMAGE_PENDING = ('image_sha256 = \\"UNKNOWN\\"; '
                          'image_pending = true.')
 
@@ -118,6 +112,28 @@ def main():
                 "image_sha256",
             ),
             (
+                "kernel missing + pending=false",
+                original.replace(KERNEL_PENDING, 'image_pending = false.', 1),
+                True,
+                "image_kernel_sha256",
+            ),
+            (
+                "kernel empty + pending=false",
+                original.replace(
+                    KERNEL_PENDING,
+                    'image_kernel_sha256 = \\"\\"; image_pending = false.', 1),
+                True,
+                "image_kernel_sha256",
+            ),
+            (
+                "image empty",
+                original.replace(
+                    UNKNOWN_IMAGE_PENDING,
+                    'image_sha256 = \\"\\"; image_pending = true.', 1),
+                True,
+                "image_sha256",
+            ),
+            (
                 "kernel hash + pending=true",
                 original.replace(
                     KERNEL_PENDING,
@@ -129,18 +145,15 @@ def main():
             (
                 "all image hashes + pending=false",
                 original.replace(
-                    KERNEL_HASH_PENDING,
-                    KERNEL_HASH_PENDING.replace("image_pending = true.",
-                                                "image_pending = false."), 1),
+                    KERNEL_PENDING,
+                    'image_kernel_sha256 = \\"%s\\"; image_pending = false.' %
+                    hex64, 1),
                 False,
                 "",
             ),
             (
-                "image hash only + pending=false",
-                original.replace(
-                    IMAGE_ONLY_PENDING,
-                    IMAGE_ONLY_PENDING.replace("image_pending = true.",
-                                               "image_pending = false."), 1),
+                "kernel missing + pending=true",
+                original.replace(KERNEL_PENDING, 'image_pending = true.', 1),
                 False,
                 "",
             ),
@@ -168,7 +181,8 @@ def main():
     if failures:
         return 1
     print("PASS: eligibility guard catches %d non-zero spellings and accepts "
-          "%d zero spellings" % (len(NONZERO), len(ZERO)))
+          "%d zero spellings; image guard cases pass" %
+          (len(NONZERO), len(ZERO)))
     return 0
 
 
