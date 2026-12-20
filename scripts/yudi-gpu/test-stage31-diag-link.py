@@ -40,7 +40,9 @@ REQUIRED_SOURCES = ("'scripts/yudi-gpu/yudi_gmu31_diag.c'",
                     "'scripts/yudi-gpu/yudi_gmu31_clock_ready.c'",
                     "'scripts/yudi-gpu/yudi_gmu31_clock_ready_xnu.cpp'",
                     "'scripts/yudi-gpu/yudi_gmu31_clk_read_ext.c'",
-                    "'scripts/yudi-gpu/yudi_gmu31_clk_read_ext_xnu.cpp'")
+                    "'scripts/yudi-gpu/yudi_gmu31_clk_read_ext_xnu.cpp'",
+                    "'scripts/yudi-gpu/yudi_gmu31_clock_write.c'",
+                    "'scripts/yudi-gpu/yudi_gmu31_clock_write_xnu.cpp'")
 REQUIRED_SYMBOLS = (
     "'_yudi_gmu31_xnu_platform_diag'",
     "'_yudi_gmu31_diag_build'",
@@ -58,19 +60,24 @@ REQUIRED_SYMBOLS = (
     "'_yudi_gmu31_clk_read_ext_probe_once'",
     "'_yudi_gmu31_clk_read_ext_format'",
     "'_yudi_gmu31_clk_read_ext_boot'",
+    "'_yudi_gmu31_clock_write_once'",
+    "'_yudi_gmu31_clock_write_format'",
+    "'_yudi_gmu31_clock_write_boot'",
 )
 REQUIRED_HEADER = ("'yudi_gmu31_diag.h': sha256(",
                    "'yudi_gmu31_clock_ready.h': sha256(",
-                   "'yudi_gmu31_clk_read_ext.h': sha256(")
+                   "'yudi_gmu31_clk_read_ext.h': sha256(",
+                   "'yudi_gmu31_clock_write.h': sha256(")
 
 C_SOURCES = ("yudi_gmu31_diag", "yudi_gmu31_platform", "yudi_gmu31_stage5",
              "yudi_gmu31_ready", "yudi_gmu_platform", "yudi_gmu31_cx_read",
              "yudi_gmu31_cx_enable", "yudi_gmu31_clock_ready",
-             "yudi_gmu31_clk_read_ext")
+             "yudi_gmu31_clk_read_ext", "yudi_gmu31_clock_write")
 GLUE_SOURCES = ("yudi_gmu31_platform_xnu.cpp", "yudi_gmu31_cx_read_xnu.cpp",
                 "yudi_gmu31_cx_enable_xnu.cpp",
                 "yudi_gmu31_clock_ready_xnu.cpp",
-                "yudi_gmu31_clk_read_ext_xnu.cpp")
+                "yudi_gmu31_clk_read_ext_xnu.cpp",
+                "yudi_gmu31_clock_write_xnu.cpp")
 LINK_SOURCE = "test_yudi_gmu31_diag_link.cpp"
 DIAG_OBJECT = "yudi_gmu31_diag.o"
 
@@ -101,7 +108,8 @@ def check_build_script():
     print("PASS: clock archive build lists yudi_gmu31_diag.c, "
           "yudi_gmu31_cx_read.c/-xnu.cpp, yudi_gmu31_cx_enable.c/-xnu.cpp, "
           "yudi_gmu31_clock_ready.c/-xnu.cpp, "
-          "yudi_gmu31_clk_read_ext.c/-xnu.cpp, their header hashes and exports")
+          "yudi_gmu31_clk_read_ext.c/-xnu.cpp, "
+          "yudi_gmu31_clock_write.c/-xnu.cpp, their header hashes and exports")
     return 0
 
 
@@ -144,6 +152,7 @@ def run_link_cases(cc, cxx, work):
                    work / "yudi_gmu31_cx_enable_xnu.o",
                    work / "yudi_gmu31_clock_ready_xnu.o",
                    work / "yudi_gmu31_clk_read_ext_xnu.o",
+                   work / "yudi_gmu31_clock_write_xnu.o",
                    *(objects[name] for name in C_SOURCES)]
 
     with_diag = link(cxx, link_inputs, work / "diag-link")

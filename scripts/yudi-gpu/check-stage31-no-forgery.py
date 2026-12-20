@@ -54,6 +54,22 @@ Rules (a red line names one rule id):
   cx-enable-order    the enable core must textually test HW_CONTROL before it
                      issues the GDSCR write, so a mutant cannot write a domain
                      hardware already owns.
+  clock-write-store  the stage31 clock write candidate
+                     (yudi_gmu31_clock_write*.c/.h/.cpp) may store only inside
+                     the glue's write32_mapped() callback: a store through the
+                     mapped window elsewhere, a whole-pointer store, or any
+                     memcpy/memset/IOWrite/writel shape is red. The core keeps
+                     its only writes behind the caller's callback.
+  clock-write-map    in that glue every `windows.*_read = map_window(...)`
+                     statement must carry kIOMapReadOnly and every
+                     `windows.*_write = map_window(...)` statement must not, with
+                     exactly two of each. Reads therefore cannot store and the
+                     writable view exists only for the two board windows the
+                     sequence must write.
+  clock-write-g6     the core must still contain the exact CX HW_CTRL
+                     permission gate (0x953c bit31) that returns G6_CX_NOT_ON, so
+                     the one gate that permits any write at all cannot be
+                     deleted while the rest of the sequence stays.
 
 The scanner is textual: it reads comment-stripped source, ignores the body of a
 HOST_TEST conditional (production never compiles it) and never executes code.
@@ -144,7 +160,7 @@ PREPARED_ASSIGN = re.compile(
 PLATFORM_PREPARED = re.compile(r"\bplatform_prepared\s*\([^;{]*\)\s*\{")
 RETURN_ONE = re.compile(r"\breturn\s+([1-9][0-9]*)\s*;")
 DEFAULT_BOOT_ARG = re.compile(
-    r"yudi-gmu31-(?:xnu|cm3-release|cx-read)\s*=\s*[1-9][0-9]*")
+    r"yudi-gmu31-(?:xnu|cm3-release|cx-read|clock-write)\s*=\s*[1-9][0-9]*")
 PARSE_BOOT_ARG = re.compile(r"!\s*PE_parse_boot_argn\s*\(")
 
 # The CX snapshot path is read32-only. These files may not grow a write call,
@@ -188,6 +204,22 @@ CLK_READ_EXT_GLUE = "yudi_gmu31_clk_read_ext_xnu.cpp"
 CLOCK_READ_ONLY_GLUES = (CLOCK_READY_GLUE, CLK_READ_EXT_GLUE)
 CLOCK_READY_DELAY_TOKEN = re.compile(
     r"\b(?:IODelay|delay_us|udelay|mdelay|wait_us|spin_us)\b")
+
+# The clock write candidate is allowed exactly one store: the body of the glue's
+# write32_mapped() callback. Its reads go through kIOMapReadOnly views, and its
+# writable views exist only for the two board windows it must write.
+CLOCK_WRITE_PREFIX = "yudi_gmu31_clock_write"
+CLOCK_WRITE_CORE = "yudi_gmu31_clock_write.c"
+CLOCK_WRITE_GLUE = "yudi_gmu31_clock_write_xnu.cpp"
+CLOCK_WRITE_STORE_FUNCTION = "write32_mapped"
+CLOCK_WRITE_MAP_FUNCTION = "map_window"
+CLOCK_WRITE_READ_VIEWS = 2
+CLOCK_WRITE_WRITE_VIEWS = 2
+CLOCK_WRITE_MAP_CALL = re.compile(r"\b" + CLOCK_WRITE_MAP_FUNCTION + r"\s*\(")
+CLOCK_WRITE_G6_GATE = re.compile(
+    r"if\s*\(\s*!cx_read\s*\|\|\s*\(cx_hw_ctrl\s*&\s*"
+    r"YUDI_GMU31_CLK_WRITE_PWR_ON\s*\)\s*==\s*0u\s*\)\s*"
+    r"return\s+\(int\)YUDI_GMU31_CLK_WRITE_GATE_G6_CX_NOT_ON\s*;")
 
 DIRECTIVE = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif|define|undef)\b(.*)$")
 
@@ -583,6 +615,97 @@ def find_violations(sources):
                          "busy gate")
                     )
 
+        if name.startswith(CLOCK_WRITE_PREFIX):
+            allowed = set()
+            if name == CLOCK_WRITE_GLUE:
+                allowed = function_body_lines(text, offsets,
+                                              CLOCK_WRITE_STORE_FUNCTION)
+            for line_number, line in source.production_lines():
+                for match in CX_ENABLE_FORBIDDEN_TOKEN.finditer(line):
+                    violations.append(
+                        (name, line_number, "clock-write-store",
+                         "the clock-write path names a bulk write call: "
+                         f"{match.group(0)}")
+                    )
+                if line_number not in allowed:
+                    for _ in CX_READ_MMIO_STORE.finditer(line):
+                        violations.append(
+                            (name, line_number, "clock-write-store",
+                             "the clock-write path stores through the mapped "
+                             "window outside write32_mapped()")
+                        )
+                    for _ in CX_READ_MMIO_PREFIX.finditer(line):
+                        violations.append(
+                            (name, line_number, "clock-write-store",
+                             "the clock-write path increments the mapped window "
+                             "outside write32_mapped()")
+                        )
+                    for _ in CX_READ_POINTER_STORE.finditer(line):
+                        violations.append(
+                            (name, line_number, "clock-write-store",
+                             "the clock-write path overwrites the mapped window "
+                             "pointer outside write32_mapped()")
+                        )
+
+            if name == CLOCK_WRITE_GLUE:
+                read_views = 0
+                write_views = 0
+                for match in CLOCK_WRITE_MAP_CALL.finditer(text):
+                    end = text.find(";", match.end())
+                    statement = text[match.start():
+                                     end if end >= 0 else len(text)]
+                    # The left-hand side of this statement, not a fixed window:
+                    # a wrapped call must not inherit the previous line's name.
+                    stmt_start = max(text.rfind(";", 0, match.start()),
+                                     text.rfind("{", 0, match.start()),
+                                     text.rfind("}", 0, match.start()))
+                    before = text[stmt_start + 1:match.start()]
+                    if "static" in before:
+                        continue  # the helper's own definition
+                    if "_read" in before:
+                        read_views += 1
+                        if "kIOMapReadOnly" not in statement:
+                            violations.append(
+                                (name, line_at_offset(offsets, match.start()),
+                                 "clock-write-map",
+                                 "the clock-write read view is not "
+                                 "kIOMapReadOnly")
+                            )
+                    elif "_write" in before:
+                        write_views += 1
+                        if "kIOMapReadOnly" in statement:
+                            violations.append(
+                                (name, line_at_offset(offsets, match.start()),
+                                 "clock-write-map",
+                                 "the clock-write writable view is "
+                                 "kIOMapReadOnly, so its store can never be "
+                                 "issued")
+                            )
+                    else:
+                        violations.append(
+                            (name, line_at_offset(offsets, match.start()),
+                             "clock-write-map",
+                             "a clock-write mapping is neither a read nor a "
+                             "writable view")
+                        )
+                if read_views != CLOCK_WRITE_READ_VIEWS or \
+                        write_views != CLOCK_WRITE_WRITE_VIEWS:
+                    violations.append(
+                        (name, 1, "clock-write-map",
+                         "the clock-write glue must create "
+                         f"{CLOCK_WRITE_READ_VIEWS} read-only and "
+                         f"{CLOCK_WRITE_WRITE_VIEWS} writable views, found "
+                         f"{read_views} and {write_views}")
+                    )
+
+            if name == CLOCK_WRITE_CORE and \
+                    CLOCK_WRITE_G6_GATE.search(text) is None:
+                violations.append(
+                    (name, 1, "clock-write-g6",
+                     "the CX HW_CTRL permission gate (G6) is missing, so the "
+                     "sequence could write without 0x953c bit31")
+                )
+
         if name.startswith(CLOCK_READY_PREFIX) or \
                 name.startswith(CLK_READ_EXT_PREFIX):
             for line_number, line in source.production_lines():
@@ -669,7 +792,7 @@ def main(argv=None) -> int:
               f"in {len(sources)} production files", file=sys.stderr)
         return 1
     if not args.quiet:
-        print(f"PASS: stage31 no-forgery gate (9 rules, {len(sources)} "
+        print(f"PASS: stage31 no-forgery gate (12 rules, {len(sources)} "
               "production files)")
     return 0
 

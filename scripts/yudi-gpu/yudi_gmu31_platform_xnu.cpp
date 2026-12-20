@@ -98,6 +98,14 @@ extern "C" void yudi_gmu31_clock_ready_boot(uint32_t window_base,
  * HW_CTRL (+0x3153c) and GCC +0x62000 three times each and prints one line per
  * item plus a summary; it has no report path and cannot change ready_mask,
  * prepared, missing, an eligibility or release_ready(). */
+/* Stage31 clock-tree write candidate: S1-S5 on the same GMU window plus the
+ * board GCC window, behind its own default-off boot argument. It never touches
+ * prepared/ready_mask/missing, and a completed sequence is a set of register
+ * requests with their readbacks, not a clock rate. */
+extern "C" void yudi_gmu31_clock_write_boot(uint32_t window_base,
+                                            uint32_t window_size,
+                                            unsigned window_valid);
+
 extern "C" void yudi_gmu31_clk_read_ext_boot(uint32_t window_base,
                                              uint32_t window_size,
                                              unsigned window_valid);
@@ -619,6 +627,13 @@ static int resolve_status(void)
     yudi_gmu31_cx_enable_boot(record.core.gmu_base, record.core.gmu_size,
                               (record.core.observed_mask &
                                YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
+    /* Stage31 clock-tree write candidate: same window, own default-off boot
+     * argument (`yudi-gmu31-clock-write=1`), one attempt per boot, no effect on
+     * prepared, ready_mask, missing or any eligibility. It only runs when that
+     * argument is present with the exact value 1. */
+    yudi_gmu31_clock_write_boot(record.core.gmu_base, record.core.gmu_size,
+                                (record.core.observed_mask &
+                                 YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
     return gStage5Error;
 }
 

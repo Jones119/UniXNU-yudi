@@ -1,0 +1,220 @@
+/* SPDX-License-Identifier: BSD-2-Clause-Patent */
+/* GMU31 stage31 clock-tree write candidate XNU glue.
+ *
+ * Scope: one write-capable pass over the already-resolved GMU window and the
+ * board GCC window, and only when the dedicated `yudi-gmu31-clock-write` boot
+ * argument is present with the exact value 1. Absent, 0, 2, negative and
+ * non-numeric all return before the first allocation, so a default boot maps
+ * nothing, reads nothing and writes nothing.
+ *
+ * Mapping discipline: every read goes through a kIOMapReadOnly mapping of its
+ * window, so the eight gates and every readback cannot store even by accident.
+ * A writable mapping is created only for the two windows this sequence must
+ * write (GMU and GCC) and only after the boot argument was accepted; the single
+ * store that can reach it is write32_mapped(), called by the core at an offset
+ * it already validated. Both window pairs are the board tuples the existing
+ * resolver and the read-only CLOCK producer already use, so this file adds no
+ * board address and no second device-tree walk.
+ *
+ * What it does not do: no CX enable or collapse, no `0x9534`, no GPUCC PLL0/PLL1
+ * or `0x7000`, no XO RCG rewrite, no GCC parent vote, no GX/GBIF write, no ICC
+ * or DDR vote, no firmware load, no CM3 release, no HFI, no SMMU, no owner
+ * report, and no change to `prepared`, `ready_mask`, `missing`, the three
+ * eligibilities or release_ready(). A completed block is a set of register
+ * requests with their readbacks; it is not a clock rate and not a ready bit.
+ *
+ * Failure policy: a missing/invalid window, a failed allocation or mapping and a
+ * failed read before the first write are silent and change no return code. A
+ * resolved window that is not a board tuple prints one `rejected` line with zero
+ * mappings. Every stop after the first write prints its line, because a store
+ * may already be in flight and silence would hide it. The attempt happens once
+ * per boot and a retained failure is never retried. */
+#include <IOKit/IODeviceMemory.h>
+#include <IOKit/IOLib.h>
+#include <pexpert/pexpert.h>
+#include <stdint.h>
+
+#include "yudi_gmu31_clock_write.h"
+
+namespace {
+
+/* The formatted block, the record and the one-shot word live here because the
+ * line must survive until the log consumer copies it; the core owns no writable
+ * state. */
+static char gBlock[YUDI_GMU31_CLK_WRITE_MIN_BYTES];
+static YudiGmu31ClockWriteResult gResult;
+static YudiGmu31ClockWriteState gState = {
+    YUDI_GMU31_CLK_WRITE_VERSION,
+    (uint32_t)sizeof(YudiGmu31ClockWriteState),
+    0u,
+};
+
+/* One pair of windows: a read-only view for every read and a writable view used
+ * only by write32_mapped(). */
+struct Windows {
+    volatile uint32_t *gmu_read;
+    volatile uint32_t *gcc_read;
+    volatile uint32_t *gmu_write;
+    volatile uint32_t *gcc_write;
+};
+
+static volatile uint32_t *pick_read(const Windows *windows, unsigned window)
+{
+    if (!windows) return nullptr;
+    return window == YUDI_GMU31_CLK_WRITE_WINDOW_GCC ? windows->gcc_read
+                                                     : windows->gmu_read;
+}
+
+static volatile uint32_t *pick_write(const Windows *windows, unsigned window)
+{
+    if (!windows) return nullptr;
+    return window == YUDI_GMU31_CLK_WRITE_WINDOW_GCC ? windows->gcc_write
+                                                     : windows->gmu_write;
+}
+
+/* Reads through the read-only mapping. The core only ever passes a validated
+ * window-relative offset; a NULL word pointer means the read-only map failed,
+ * which is a failed read and never a zero. */
+static int read32_mapped(void *ctx, unsigned window, uint32_t offset,
+                         uint32_t *value)
+{
+    const Windows *windows = static_cast<const Windows *>(ctx);
+    volatile uint32_t *words = pick_read(windows, window);
+
+    if (!words || !value) return -1;
+    if ((offset & 3u) != 0u) return -1;
+    *value = words[offset >> 2u];
+    return 0;
+}
+
+/* The only store in this file, and the only shape the static gate allows: one
+ * aligned 32-bit store at an offset the core already validated, never a
+ * whole-window copy and never a memcpy/memset. */
+static int write32_mapped(void *ctx, unsigned window, uint32_t offset,
+                          uint32_t value)
+{
+    const Windows *windows = static_cast<const Windows *>(ctx);
+    volatile uint32_t *words = pick_write(windows, window);
+
+    if (!words) return -1;
+    if ((offset & 3u) != 0u) return -1;
+    words[offset >> 2u] = value;
+    return 0;
+}
+
+static void delay_us_mapped(void *ctx, uint32_t microseconds)
+{
+    (void)ctx;
+    IODelay(microseconds);
+}
+
+static volatile uint32_t *map_window(uint32_t base, uint32_t size, unsigned flags)
+{
+    IODeviceMemory *memory = IODeviceMemory::withRange(base, size);
+    IOMemoryMap *map;
+    volatile uint32_t *words;
+
+    if (!memory) return nullptr;
+    map = memory->map(flags);
+    memory->release();
+    if (!map) return nullptr;
+    words = reinterpret_cast<volatile uint32_t *>(map->getVirtualAddress());
+    if (!words) {
+        map->release();
+        return nullptr;
+    }
+    /* The mapping stays alive for the rest of the boot: the block is emitted
+     * from the same call and no later stage reuses these pointers. */
+    return words;
+}
+
+static void log_block(const char *block)
+{
+    IOLog("%s\n", block);
+}
+
+} // namespace
+
+/* Called once from the existing platform resolution with the resolved GMU
+ * window. window_valid is the resolver's own observation bit. The GCC window is
+ * the board tuple above, the same one the read-only CLOCK producer reads. */
+extern "C" void yudi_gmu31_clock_write_boot(uint32_t window_base,
+                                            uint32_t window_size,
+                                            unsigned window_valid)
+{
+    YudiGmu31ClockWriteOps ops;
+    Windows windows;
+    size_t length = 0;
+    int value = 0;
+    int present;
+    int rc;
+
+    present = PE_parse_boot_argn(YUDI_GMU31_CLK_WRITE_BOOT_ARG, &value,
+                                 sizeof(value))
+                  ? 1
+                  : 0;
+    /* Default off: only the exact value 1 reaches this path, and nothing is
+     * allocated or mapped before this decision. */
+    if (yudi_gmu31_clock_write_mode(present, value) !=
+        YUDI_GMU31_CLK_WRITE_MODE_WRITE)
+        return;
+    if (!window_valid || window_size == 0u ||
+        (uint64_t)window_base + (uint64_t)window_size > 0x100000000ull)
+        return;
+    if (gState.attempts != 0u) return;
+
+    /* A GMU window that is not the board window is refused with one named line
+     * and no mapping at all. The core repeats the check, so the decision is
+     * host-tested rather than glue-only; the null context below is never
+     * dereferenced on that path. */
+    if (!yudi_gmu31_clock_write_window_matches_board(window_base, window_size)) {
+        ops.read32 = read32_mapped;
+        ops.write32 = write32_mapped;
+        ops.delay_us = delay_us_mapped;
+        ops.ctx = nullptr;
+        rc = yudi_gmu31_clock_write_once(
+            window_base, window_size, YUDI_GMU31_CLK_WRITE_GCC_BASE,
+            YUDI_GMU31_CLK_WRITE_GCC_SIZE, &gState, &ops, &gResult);
+        if (rc == YUDI_GMU31_CLK_WRITE_OK &&
+            yudi_gmu31_clock_write_format(&gResult, gBlock, sizeof(gBlock),
+                                          &length) == YUDI_GMU31_CLK_WRITE_OK)
+            log_block(gBlock);
+        return;
+    }
+
+    /* Reads stay read-only; the writable pair exists only because S1-S5 must
+     * store, and it is created after the boot argument was accepted. */
+    windows.gmu_read = map_window(window_base, window_size,
+                                  kIOMapAnywhere | kIOMapInhibitCache |
+                                      kIOMapReadOnly);
+    windows.gcc_read = map_window(YUDI_GMU31_CLK_WRITE_GCC_BASE,
+                                  YUDI_GMU31_CLK_WRITE_GCC_SIZE,
+                                  kIOMapAnywhere | kIOMapInhibitCache |
+                                      kIOMapReadOnly);
+    if (!windows.gmu_read || !windows.gcc_read) return;
+
+    windows.gmu_write = map_window(window_base, window_size,
+                                   kIOMapAnywhere | kIOMapInhibitCache);
+    windows.gcc_write = map_window(YUDI_GMU31_CLK_WRITE_GCC_BASE,
+                                   YUDI_GMU31_CLK_WRITE_GCC_SIZE,
+                                   kIOMapAnywhere | kIOMapInhibitCache);
+    if (!windows.gmu_write || !windows.gcc_write) return;
+
+    ops.read32 = read32_mapped;
+    ops.write32 = write32_mapped;
+    ops.delay_us = delay_us_mapped;
+    ops.ctx = &windows;
+
+    rc = yudi_gmu31_clock_write_once(window_base, window_size,
+                                     YUDI_GMU31_CLK_WRITE_GCC_BASE,
+                                     YUDI_GMU31_CLK_WRITE_GCC_SIZE, &gState,
+                                     &ops, &gResult);
+    if (rc != YUDI_GMU31_CLK_WRITE_OK &&
+        gResult.outcome == YUDI_GMU31_CLK_WRITE_OUTCOME_NONE)
+        return;
+    if (yudi_gmu31_clock_write_format(&gResult, gBlock, sizeof(gBlock),
+                                      &length) != YUDI_GMU31_CLK_WRITE_OK)
+        return;
+    (void)length;
+    log_block(gBlock);
+}

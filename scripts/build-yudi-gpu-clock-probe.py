@@ -115,6 +115,26 @@ CLK_READ_EXT_PUBLIC_SYMBOLS = frozenset((
     '_yudi_gmu31_clk_read_ext_format',
     '_yudi_gmu31_clk_read_ext_boot',
 ))
+# The stage31 clock write candidate: fourteen core entries plus the one glue
+# entry. It owns no other export, so no ready/report/prepare helper can enter the
+# archive under this prefix. Its stores go through the caller's write32 callback.
+CLOCK_WRITE_PUBLIC_SYMBOLS = frozenset((
+    '_yudi_gmu31_clock_write_already_on',
+    '_yudi_gmu31_clock_write_branch_name',
+    '_yudi_gmu31_clock_write_branch_offset',
+    '_yudi_gmu31_clock_write_branch_value',
+    '_yudi_gmu31_clock_write_cfg_value',
+    '_yudi_gmu31_clock_write_format',
+    '_yudi_gmu31_clock_write_gate_name',
+    '_yudi_gmu31_clock_write_gcc_branch_value',
+    '_yudi_gmu31_clock_write_gcc_matches_board',
+    '_yudi_gmu31_clock_write_mode',
+    '_yudi_gmu31_clock_write_once',
+    '_yudi_gmu31_clock_write_step_name',
+    '_yudi_gmu31_clock_write_stop_name',
+    '_yudi_gmu31_clock_write_window_matches_board',
+    '_yudi_gmu31_clock_write_boot',
+))
 
 
 def find_unixnu() -> Path:
@@ -246,6 +266,12 @@ def main() -> int:
                # here because the archive is force-loaded as a whole.
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_clk_read_ext.c',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_clk_read_ext_xnu.cpp',
+               # Stage31 clock write candidate: S1-S5 request order, G1-G8
+               # zero-write gates, own default-off boot argument, one attempt per
+               # boot, no ready/prepare effect. Linked here because the archive
+               # is force-loaded as a whole.
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_clock_write.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_clock_write_xnu.cpp',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_hfi_prep.c',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_board_archive.c',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_platform_xnu.cpp',
@@ -378,6 +404,7 @@ def main() -> int:
                      '_yudi_gmu31_cx_enable_boot',
                      '_yudi_gmu31_clock_ready_boot',
                      '_yudi_gmu31_clk_read_ext_boot',
+                     '_yudi_gmu31_clock_write_boot',
                      '_yudi_gmu31_ready_report',
                      '_yudi_gmu31_ready_mask',
                      '_yudi_gmu31_ready_required',
@@ -450,6 +477,17 @@ def main() -> int:
         raise SystemExit(
             'clock build: clk-read-ext export mismatch: missing=%s '
             'unexpected=%s' % (missing, unexpected))
+    clock_write_exported = set(re.findall(
+        r'_yudi_gmu31_clock_write[A-Za-z0-9_]*',
+        archive_nm.stdout))
+    if clock_write_exported != set(CLOCK_WRITE_PUBLIC_SYMBOLS):
+        missing = sorted(set(CLOCK_WRITE_PUBLIC_SYMBOLS) -
+                         clock_write_exported)
+        unexpected = sorted(clock_write_exported -
+                            set(CLOCK_WRITE_PUBLIC_SYMBOLS))
+        raise SystemExit(
+            'clock build: clock-write export mismatch: missing=%s '
+            'unexpected=%s' % (missing, unexpected))
     # The clock entry must call the shared external CX vote helper.  Its full
     # undefined report is checked by the strict archive-wide gate below.
     entry_object = OUT / 'YudiGpuClockProbe.o'
@@ -512,6 +550,7 @@ def main() -> int:
             'yudi_gmu31_cx_enable.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_cx_enable.h'),
             'yudi_gmu31_clock_ready.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_clock_ready.h'),
             'yudi_gmu31_clk_read_ext.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_clk_read_ext.h'),
+            'yudi_gmu31_clock_write.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_clock_write.h'),
             'yudi_gmu31_hfi_prep.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_hfi_prep.h'),
             'yudi_gmu31_board_archive.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_board_archive.h'),
             'yudi_rpmh_transport.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_rpmh_transport.h'),
@@ -648,6 +687,42 @@ def main() -> int:
             'attempts_per_boot': 1,
             'eligibility_effect': 0,
             'platform_prepared_effect': 0,
+            'device_verified': False,
+        },
+        'clock_write': {
+            'boot_arg': 'yudi-gmu31-clock-write=1',
+            'boot_arg_default': False,
+            'module': 'yudi_gmu31_clock_write.c + yudi_gmu31_clock_write_xnu.cpp',
+            'window': 'the resolved GMU window plus GCC 0x00100000+0x1f4200 for '
+                      'both; reads use kIOMapReadOnly views, stores only the two '
+                      'writable views of those windows',
+            'order': ['S1 gcc+0x062000 bit16 only (bit15 untouched)',
+                      'S2 gmu rcg 0x31318/0x3131c: ROOT_EN -> CFG 0x00100602 -> '
+                      'UPDATE',
+                      'S3 hub rcg 0x313ec/0x313f0: ROOT_EN -> CFG 0x00100603 -> '
+                      'UPDATE',
+                      'S4 cbcr 0x3113c -> 0x31144 -> 0x31148 -> 0x3111c',
+                      'S5 clear ROOT_EN on both RCGs'],
+            'gates': ['G1 parent lock', 'G2 recorded L/ALPHA pair',
+                      'G3 FSM vote', 'G4 RCG UPDATE clear',
+                      'G5 divider baseline record', 'G6 CX HW_CTRL bit31',
+                      'G7 branch CLK_DIS clear', 'G8 baseline sampled'],
+            'g2_postdiv_read': False,
+            'g5_is_rate_claim': False,
+            'already_on': 'GX GDSCR bit31 AND CX HW_CTRL bit31; any bit not on '
+                          '(or unreadable) means do not skip',
+            'per_boot_attempts': 1,
+            'retry_on_failure': False,
+            'rollback_on_failure': False,
+            'root_en_clear_tail': 'single clear-force write on the same CMD after '
+                                  'a ROOT_OFF poll timeout',
+            'poll_budget': '500 x 1 us (clk_rcg2 budget)',
+            'branch_settle_us': 10,
+            'branch_settle_calibrated': False,
+            'write_callbacks': 1,
+            'ready_mask_effect': 0,
+            'prepared_effect': 0,
+            'eligibility_effect': 0,
             'device_verified': False,
         },
         'stage40_board_s0_adapter': 'yudi_stage40_census_adapter.c (S0 frozen core linked; read32-only; host-only validated)',
