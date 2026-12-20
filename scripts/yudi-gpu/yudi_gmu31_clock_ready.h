@@ -2,10 +2,10 @@
 /* GMU31 CLOCK owner readiness producer (freestanding, host-testable).
  *
  * One question: can the CLOCK owner prove, from read-only observations inside
- * the already-resolved GMU window, that the GPUCC roots and branches work at
- * the platform-declared rates? The answer decides whether this module may call
- * yudi_gmu31_ready_report(YUDI_GMU31_READY_CLOCK). It never enables a clock,
- * votes a parent, programs an RCG or writes a single bit.
+ * the already-resolved GMU window and the board GCC window, that the GPUCC
+ * roots and branches work at the platform-declared rates? The answer decides
+ * whether this module may call yudi_gmu31_ready_report(YUDI_GMU31_READY_CLOCK).
+ * It never enables a clock, votes a parent, programs an RCG or writes a bit.
  *
  * Read-only shape (the contract the anti-forgery rule `clock-ready-write`
  * enforces):
@@ -14,21 +14,27 @@
  *     and no delay callback, so a sequence that must wait cannot be expressed;
  *   - no global or static writable state: the one-shot word and the result
  *     live in caller storage;
- *   - every read offset is validated against the resolved window before the
- *     first read; a window that cannot contain them is refused with no read;
- *   - the window must be the board GMU window (no new MMIO window is added);
+ *   - every read offset is validated against its window before the first read;
+ *     a window that cannot contain them is refused with no read;
+ *   - exactly two windows exist, both board constants: the resolved GMU window
+ *     and GCC 0x00100000+0x1f4200 from the stock DTB clock-controller@100000
+ *     node. Any other GCC tuple is UNKNOWN(non-board-window) with zero reads;
  *   - one attempt per boot: a failure is retained, never retried.
  *
  * The six conditions are the ones recorded in
  * docs/gpu-stage31-clk-branch-gap.md §6. Each one is TRUE, FALSE or UNKNOWN,
  * and UNKNOWN is never folded into FALSE or into 0:
  *
- *   1 gpll0-parent    GCC GPLL0 MODE locked, L/ALPHA non-zero, vote bit0 set
- *                     and the decoded parent rate on the 600 MHz chain.
- *                     Outside the GMU window -> UNKNOWN(no-gcc-window).
- *   2 gcc-gpll0-div   GCC 0x62000 bit16 (GPLL0_OUT_MAIN_DIV request) set and
- *                     bit15/AXI/MEMNOC/SNOC requests preserved.
- *                     Outside the GMU window -> UNKNOWN(no-gcc-window).
+ *   1 gpll0-parent    GCC +0x0 bit31: GPLL0 MODE locked. L/ALPHA and the vote
+ *                     register are outside the read list, so a lock is not a
+ *                     rate. No GCC window -> UNKNOWN(no-gcc-window).
+ *   2 gcc-gpll0-div   GCC +0x62000 bits 15 and 16 both set: the two GPU GPLL0
+ *                     branches (out_main, out_main_div) are requested. That is
+ *                     a request, not a running clock (BRANCH_HALT_DELAY has no
+ *                     readiness bit). +0x81004 and +0x81010 are printed as
+ *                     observations only; their on/off bit is not proven on
+ *                     yudi, so they never decide the verdict.
+ *                     No GCC window -> UNKNOWN(no-gcc-window).
  *   3 gmu-rcg         GMU RCG CMD/CFG settled on the 200 MHz row
  *                     (src_sel 6, pre_div_raw 2, HW_CLK_CTRL, UPDATE clear,
  *                     ROOT_OFF clear).
@@ -40,11 +46,12 @@
  *   6 measured-tap    An actual rate measurement through the debug mux.
  *                     That is a write -> UNKNOWN(write-required).
  *
- * A successful decode is still not a running clock: conditions 1, 2 and 6
- * cannot be observed read-only, so on this board the expected verdict is
- * ready=0. Nothing here changes `prepared`, `missing`, an eligibility or
- * release_ready(); the only side effect the glue may perform is one owner
- * report, and only when all six conditions are TRUE.
+ * A successful decode is still not a running clock: condition 6 needs a
+ * measurement write, and conditions 1/2 only prove lock and request, so on
+ * this board the expected verdict is still ready=0. Nothing here changes
+ * `prepared`, `missing`, an eligibility or release_ready(); the only side
+ * effect the glue may perform is one owner report, and only when all six
+ * conditions are TRUE.
  */
 #ifndef YUDI_GMU31_CLOCK_READY_H
 #define YUDI_GMU31_CLOCK_READY_H
@@ -65,10 +72,10 @@ extern "C" {
 #define YUDI_GMU31_CLK_READY_WINDOW_SIZE YUDI_GMU_PLATFORM_GMU_SIZE
 
 #define YUDI_GMU31_CLK_READY_COUNT 6u
-/* At most nine reads: 2 (GMU RCG) + 3 (HUB RCG plus divider) + 4 (branches).
- * The array keeps three spare slots so a future condition cannot overflow the
- * log by construction. */
-#define YUDI_GMU31_CLK_READY_MAX_READS 12u
+/* At most thirteen reads: 4 GCC (MODE, branches, two CBCR observations) plus
+ * 9 GPUCC (2 GMU RCG, 3 HUB RCG, 4 branches). The array keeps three spare slots
+ * so a future condition cannot overflow the log by construction. */
+#define YUDI_GMU31_CLK_READY_MAX_READS 16u
 
 /* Window-relative offsets. GPUCC byte offset + 0x28000. */
 #define YUDI_GMU31_CLK_READY_GMU_RCG_CMD 0x31318u  /* GPUCC 0x9318 */
@@ -79,6 +86,35 @@ extern "C" {
 #define YUDI_GMU31_CLK_READY_BRANCH_CX_GMU 0x3113cu   /* GPUCC 0x913c */
 #define YUDI_GMU31_CLK_READY_BRANCH_CXO 0x31144u      /* GPUCC 0x9144 */
 #define YUDI_GMU31_CLK_READY_BRANCH_HUB 0x31148u      /* GPUCC 0x9148 */
+
+/* GCC read-only window. Provenance (user-measured stock single.dtb):
+ *   clock-controller@100000, compatible "qcom,cape-gcc","syscon",
+ *   reg = <0x100000 0x1f4200>, #clock-cells = 1, i.e. 0x00100000-0x002f41ff.
+ * The GPU clock controller is clock-controller@3d90000 with reg
+ * <0x3d90000 0xa000>, so the GMU window above is not reused for GCC.
+ * Only these four offsets are read, all inside the window:
+ *   +0x00000000 GPLL0 MODE   bit31 = LOCK (stock clk-alpha-pll trion lock bit;
+ *                            yudi matrix gpll0_parent.lock_bit=31)
+ *   +0x00062000 GPU GPLL0 branches bit15 = gpll0_out_main, bit16 =
+ *                            gpll0_out_main_div (yudi matrix
+ *                            gpll0_parent.gpu_main_branch/gpu_div_branch; same
+ *                            two bits diting requests in one RMW)
+ *   +0x00081004 gcc_gpu_cfg_ahb CBCR (yudi matrix offset 528388). Read for the
+ *                            log only: which bit is "on" is not proven on yudi,
+ *                            so it never decides a verdict.
+ *   +0x00081010 gcc_gpu_memnoc_gfx CBCR (offset 528400). Read for the log only,
+ *                            same reason.
+ * L/ALPHA of GPLL0 are at +0x10/+0x14 and are deliberately not read: the rate
+ * and the vote register 0x62018 stay UNKNOWN in this window. */
+#define YUDI_GMU31_CLK_READY_GCC_BASE 0x00100000u
+#define YUDI_GMU31_CLK_READY_GCC_SIZE 0x1f4200u
+#define YUDI_GMU31_CLK_READY_GCC_GPLL0_MODE 0x00000000u
+#define YUDI_GMU31_CLK_READY_GCC_GPLL0_BRANCH 0x00062000u
+#define YUDI_GMU31_CLK_READY_GCC_CFG_AHB 0x00081004u
+#define YUDI_GMU31_CLK_READY_GCC_MEMNOC 0x00081010u
+#define YUDI_GMU31_CLK_READY_GCC_LOCK (1u << 31)
+#define YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH (1u << 15)
+#define YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH (1u << 16)
 #define YUDI_GMU31_CLK_READY_BRANCH_AHB 0x3111cu      /* GPUCC 0x911c */
 
 /* Field contract shared with yudi_gpu_rcg.h: CMD bit0 UPDATE, CMD bit31
@@ -96,7 +132,7 @@ extern "C" {
 
 /* 6 condition lines (~120 B each) + window line + summary line fits in ~900;
  * 1024 keeps the block intact with headroom and no dynamic memory. */
-#define YUDI_GMU31_CLK_READY_MIN_BYTES 1024u
+#define YUDI_GMU31_CLK_READY_MIN_BYTES 1280u
 
 /* Inherited experimental gate. This producer runs only inside the existing
  * yudi-gmu31-cx-read experiment: value 1 is the read-only CX snapshot, value 2
@@ -131,7 +167,10 @@ enum {
     /* An earlier condition stopped the walk; this one was never evaluated. */
     YUDI_GMU31_CLK_READY_REASON_NOT_RUN = 5u,
     /* The resolved window is not the board GMU window: nothing was read. */
-    YUDI_GMU31_CLK_READY_REASON_WINDOW_REJECTED = 6u
+    YUDI_GMU31_CLK_READY_REASON_WINDOW_REJECTED = 6u,
+    /* The GCC window is missing, or its base/size is not the board tuple:
+     * conditions 1 and 2 were not read at all. Never rendered as 0. */
+    YUDI_GMU31_CLK_READY_REASON_NON_BOARD_WINDOW = 7u
 };
 
 enum {
@@ -223,6 +262,26 @@ int yudi_gmu31_clock_ready_probe_once(uint32_t window_base,
                                       YudiGmu31ClockReadyRead32 read32,
                                       void *ctx,
                                       YudiGmu31ClockReadyResult *out);
+
+/* Same contract plus the read-only GCC window that conditions 1 and 2 need.
+ * gcc_read may be NULL, or gcc_base/gcc_size may be anything: both conditions
+ * then stay UNKNOWN (NO_GCC_WINDOW / NON_BOARD_WINDOW) with zero GCC reads,
+ * while the GPUCC conditions are still evaluated. A GCC read failure marks only
+ * the affected condition UNKNOWN(READ_FAILED) and the walk continues, because
+ * the two windows are independent.
+ *
+ * Condition 1 is TRUE iff gcc+0x0 bit31 (GPLL0 lock) is set. Condition 2 is
+ * TRUE iff gcc+0x62000 has both bit15 and bit16 set (the two GPU GPLL0
+ * branches are requested); that is a request, not a running clock, because
+ * BRANCH_HALT_DELAY has no readiness bit. gcc+0x81004 and gcc+0x81010 are read
+ * and printed for condition 2 but never decide it: their on/off bit is not
+ * proven on yudi. */
+int yudi_gmu31_clock_ready_probe_once_gcc(
+    uint32_t window_base, uint32_t window_size, uint32_t gcc_base,
+    uint32_t gcc_size, YudiGmu31ClockReadyState *state,
+    YudiGmu31ClockReadyRead32 read32, void *ctx,
+    YudiGmu31ClockReadyRead32 gcc_read, void *gcc_ctx,
+    YudiGmu31ClockReadyResult *out);
 
 /* 1 only when the record is complete and all six conditions are TRUE. */
 int yudi_gmu31_clock_ready_should_report(

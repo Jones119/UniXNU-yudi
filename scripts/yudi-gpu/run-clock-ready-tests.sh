@@ -84,13 +84,13 @@ fi
   echo "FAIL: clock-ready core host test" >&2
   exit 1
 }
-grep -qx 'PASS: 19 GMU31 clock-ready core cases (six conditions, UNKNOWN never true, one-shot, zero writes)' \
+grep -qx 'PASS: 24 GMU31 clock-ready core cases (six conditions, GCC window, UNKNOWN never true, one-shot, zero writes)' \
   "$OUT/core.log" || {
   cat "$OUT/core.log" >&2
   echo "FAIL: clock-ready core cases did not reach their sentinel" >&2
   exit 1
 }
-echo "PASS: GMU31 clock-ready core host test (19 cases, six conditions; $SAN_STATUS)"
+echo "PASS: GMU31 clock-ready core host test (24 cases, six conditions; $SAN_STATUS)"
 
 # --- glue scenarios ---------------------------------------------------------
 
@@ -111,7 +111,7 @@ if [ -n "$CXX_CMD" ]; then
     exit 1
   }
   for scenario in absent zero three negative no-window bad-size alloc-fail \
-                  map-fail virtual-fail reject nominal twice; do
+                  map-fail virtual-fail reject gcc-lost nominal twice; do
     output=$("$OUT/test-clock-ready-boot" "$scenario") || {
       printf 'FAIL: clock-ready glue scenario %s\n%s\n' "$scenario" "$output" >&2
       exit 1
@@ -122,7 +122,7 @@ if [ -n "$CXX_CMD" ]; then
       exit 1
     }
   done
-  echo "PASS: GMU31 clock-ready glue host scenarios (12; inherited cx-read gate, no-window, null ctx, reject, one shot, no report)"
+  echo "PASS: GMU31 clock-ready glue host scenarios (13; inherited cx-read gate, no-window, null ctx, reject, GCC refused, one shot, no report)"
 else
   echo "NOT_RUN: clock-ready glue host scenarios (no C++ compiler)" >&2
 fi
@@ -130,11 +130,11 @@ fi
 # --- mutation suite ---------------------------------------------------------
 
 CC="$CC_CMD" python3 "$HERE/mutate-yudi-clock-ready.py" | tee "$OUT/mutations.log"
-grep -q 'mutations killed 15/15' "$OUT/mutations.log" || {
+grep -q 'mutations killed 18/18' "$OUT/mutations.log" || {
   echo "FAIL: clock-ready mutation suite did not kill every mutant" >&2
   exit 1
 }
-echo "PASS: clock-ready mutation suite (15/15 killed)"
+echo "PASS: clock-ready mutation suite (18/18 killed)"
 
 # --- anti-forgery gate ------------------------------------------------------
 
@@ -232,6 +232,7 @@ allowed_defined = {
     "_yudi_gmu31_clock_ready_window_matches_board",
     "_yudi_gmu31_clock_ready_wanted",
     "_yudi_gmu31_clock_ready_probe_once",
+    "_yudi_gmu31_clock_ready_probe_once_gcc",
     "_yudi_gmu31_clock_ready_should_report",
     "_yudi_gmu31_clock_ready_format",
 }
@@ -244,7 +245,7 @@ if defined != allowed_defined:
 if undefined:
     raise SystemExit(f"arm64 gate: unexpected imports: {sorted(undefined)}")
 
-print("arm64 gate: PASS (arm64 Mach-O, no writable data, eight read-only "
+print("arm64 gate: PASS (arm64 Mach-O, no writable data, nine read-only "
       "producer exports, no imports)")
 PY
     then

@@ -8,12 +8,11 @@ typedef struct {
     const char *reg;
 } CondMeta;
 
-/* Contract order. Conditions 1 and 2 name registers in GCC: the label is the
- * register the condition would need, not an offset this module may read. */
+/* Contract order. Conditions 1 and 2 read GCC when the caller supplies that
+ * window; the label lists only the offsets this module actually reads. */
 static const CondMeta kConds[YUDI_GMU31_CLK_READY_COUNT] = {
-    { "gpll0-parent",
-      "gcc+0x00000000/0x00000010/0x00000014/0x00062018/0x00062000" },
-    { "gcc-gpll0-div", "gcc+0x00062000" },
+    { "gpll0-parent", "gcc+0x00000000" },
+    { "gcc-gpll0-div", "gcc+0x00062000/0x00081004/0x00081010" },
     { "gmu-rcg", "win+0x00031318/0x0003131c" },
     { "hub-rcg", "win+0x000313ec/0x000313f0/0x00031430" },
     { "branches", "win+0x0003111c/0x0003113c/0x00031144/0x00031148" },
@@ -24,7 +23,7 @@ static const char *const kStateNames[4] = {
     "none", "true", "false", "unknown",
 };
 
-static const char *const kReasonNames[7] = {
+static const char *const kReasonNames[8] = {
     "none",
     "no-gcc-window",
     "write-required",
@@ -32,6 +31,7 @@ static const char *const kReasonNames[7] = {
     "read-failed",
     "not-run",
     "window-rejected",
+    "non-board-window",
 };
 
 static void zero_bytes(void *destination, size_t bytes)
@@ -166,16 +166,105 @@ static uint32_t rcg_verdict(uint32_t cmd, uint32_t cfg, uint32_t row)
     return 1;
 }
 
-int yudi_gmu31_clock_ready_probe_once(uint32_t window_base,
-                                      uint32_t window_size,
-                                      YudiGmu31ClockReadyState *state,
-                                      YudiGmu31ClockReadyRead32 read32,
-                                      void *ctx,
-                                      YudiGmu31ClockReadyResult *out)
+/* Every GCC offset the walk may read, in contract order. */
+static const uint32_t kGccOffsets[] = {
+    YUDI_GMU31_CLK_READY_GCC_GPLL0_MODE,
+    YUDI_GMU31_CLK_READY_GCC_GPLL0_BRANCH,
+    YUDI_GMU31_CLK_READY_GCC_CFG_AHB,
+    YUDI_GMU31_CLK_READY_GCC_MEMNOC,
+};
+
+/* The GCC base/size tuple must be the board one: a syscon node is not a
+ * generic window, so any other tuple is refused before a read. */
+static int gcc_window_ok(uint32_t gcc_base, uint32_t gcc_size)
 {
-    YudiGmu31ClockReadyResult result;
+    if (gcc_base != YUDI_GMU31_CLK_READY_GCC_BASE ||
+        gcc_size != YUDI_GMU31_CLK_READY_GCC_SIZE)
+        return 0;
+    for (size_t i = 0; i < sizeof(kGccOffsets) / sizeof(kGccOffsets[0]); ++i) {
+        if ((kGccOffsets[i] & 3u) != 0u) return 0;
+        if ((uint64_t)kGccOffsets[i] + 4u > (uint64_t)gcc_size) return 0;
+    }
+    return 1;
+}
+
+/* Conditions 1 and 2. Returns 1 when a read failed; the GPUCC walk still runs
+ * because the two windows are independent. A missing or non-board GCC window
+ * leaves both UNKNOWN and reads nothing at all. */
+static int evaluate_gcc(uint32_t gcc_base, uint32_t gcc_size,
+                        YudiGmu31ClockReadyRead32 gcc_read, void *gcc_ctx,
+                        YudiGmu31ClockReadyResult *out)
+{
+    uint32_t mode, branches, cfg_ahb, memnoc;
+    int ok;
+
+    if (!gcc_read) {
+        mark(out, 0u, YUDI_GMU31_CLK_READY_UNKNOWN,
+             YUDI_GMU31_CLK_READY_REASON_NO_GCC_WINDOW);
+        mark(out, 1u, YUDI_GMU31_CLK_READY_UNKNOWN,
+             YUDI_GMU31_CLK_READY_REASON_NO_GCC_WINDOW);
+        return 0;
+    }
+    if (!gcc_window_ok(gcc_base, gcc_size)) {
+        mark(out, 0u, YUDI_GMU31_CLK_READY_UNKNOWN,
+             YUDI_GMU31_CLK_READY_REASON_NON_BOARD_WINDOW);
+        mark(out, 1u, YUDI_GMU31_CLK_READY_UNKNOWN,
+             YUDI_GMU31_CLK_READY_REASON_NON_BOARD_WINDOW);
+        return 0;
+    }
+
+    /* Condition 1: GPLL0 lock. L/ALPHA and the vote register are outside the
+     * four read targets, so "locked" is not a rate and not "enabled". */
+    out->first_read[0] = out->read_count;
+    if (read_word(gcc_read, gcc_ctx, out, 0u,
+                  YUDI_GMU31_CLK_READY_GCC_GPLL0_MODE, &mode) != 0) {
+        mark(out, 0u, YUDI_GMU31_CLK_READY_UNKNOWN,
+             YUDI_GMU31_CLK_READY_REASON_READ_FAILED);
+        mark(out, 1u, YUDI_GMU31_CLK_READY_UNKNOWN,
+             YUDI_GMU31_CLK_READY_REASON_NOT_RUN);
+        return 1;
+    }
+    ok = (mode & YUDI_GMU31_CLK_READY_GCC_LOCK) != 0u;
+    mark(out, 0u, ok ? YUDI_GMU31_CLK_READY_TRUE : YUDI_GMU31_CLK_READY_FALSE,
+         ok ? YUDI_GMU31_CLK_READY_REASON_NONE
+            : YUDI_GMU31_CLK_READY_REASON_MISMATCH);
+
+    /* Condition 2: both GPU GPLL0 branches requested. 0x81004 and 0x81010 are
+     * read and printed as observations; their on/off bit is not proven on yudi,
+     * so they never decide the verdict. */
+    out->first_read[1] = out->read_count;
+    if (read_word(gcc_read, gcc_ctx, out, 1u,
+                  YUDI_GMU31_CLK_READY_GCC_GPLL0_BRANCH, &branches) != 0 ||
+        read_word(gcc_read, gcc_ctx, out, 1u,
+                  YUDI_GMU31_CLK_READY_GCC_CFG_AHB, &cfg_ahb) != 0 ||
+        read_word(gcc_read, gcc_ctx, out, 1u,
+                  YUDI_GMU31_CLK_READY_GCC_MEMNOC, &memnoc) != 0) {
+        mark(out, 1u, YUDI_GMU31_CLK_READY_UNKNOWN,
+             YUDI_GMU31_CLK_READY_REASON_READ_FAILED);
+        return 1;
+    }
+    (void)cfg_ahb;
+    (void)memnoc;
+    ok = (branches & (YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH |
+                      YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH)) ==
+         (YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH |
+          YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH);
+    mark(out, 1u, ok ? YUDI_GMU31_CLK_READY_TRUE : YUDI_GMU31_CLK_READY_FALSE,
+         ok ? YUDI_GMU31_CLK_READY_REASON_NONE
+            : YUDI_GMU31_CLK_READY_REASON_MISMATCH);
+    return 0;
+}
+
+static int probe_impl(uint32_t window_base, uint32_t window_size,
+                      uint32_t gcc_base, uint32_t gcc_size,
+                      YudiGmu31ClockReadyState *state,
+                      YudiGmu31ClockReadyRead32 read32, void *ctx,
+                      YudiGmu31ClockReadyRead32 gcc_read, void *gcc_ctx,
+                      YudiGmu31ClockReadyResult *out)
+{
     uint32_t gmu_cmd, gmu_cfg, hub_cmd, hub_cfg, div;
     uint32_t cbc[4];
+    int gcc_read_failed;
     int ok;
 
     if (!state || !read32 || !out) return YUDI_GMU31_CLK_READY_ERR_INPUT;
@@ -183,12 +272,13 @@ int yudi_gmu31_clock_ready_probe_once(uint32_t window_base,
         state->struct_size != (uint32_t)sizeof(*state))
         return YUDI_GMU31_CLK_READY_ERR_INPUT;
 
-    zero_bytes(&result, sizeof(result));
+    /* Written in place: a local copy of this struct turns into a memcpy import
+     * in the freestanding arm64 object, which the arm64 gate forbids. */
     zero_bytes(out, sizeof(*out));
-    result.struct_version = YUDI_GMU31_CLK_READY_VERSION;
-    result.struct_size = (uint32_t)sizeof(result);
-    result.window_base = window_base;
-    result.window_size = window_size;
+    out->struct_version = YUDI_GMU31_CLK_READY_VERSION;
+    out->struct_size = (uint32_t)sizeof(*out);
+    out->window_base = window_base;
+    out->window_size = window_size;
 
     if (!window_covers_offsets(window_base, window_size)) {
         zero_bytes(out, sizeof(*out));
@@ -205,79 +295,73 @@ int yudi_gmu31_clock_ready_probe_once(uint32_t window_base,
      * not an UNKNOWN per condition. */
     if (!yudi_gmu31_clock_ready_window_matches_board(window_base,
                                                      window_size)) {
-        result.outcome = YUDI_GMU31_CLK_READY_OUTCOME_WINDOW_REJECTED;
-        mark_rest_unknown(&result, 0u,
+        out->outcome = YUDI_GMU31_CLK_READY_OUTCOME_WINDOW_REJECTED;
+        mark_rest_unknown(out, 0u,
                           YUDI_GMU31_CLK_READY_REASON_WINDOW_REJECTED);
-        finalize(&result);
-        *out = result;
+        finalize(out);
         return YUDI_GMU31_CLK_READY_OK;
     }
 
-    /* Conditions 1 and 2: GPLL0 and its GPU branches live in GCC. This path
-     * maps one window, so they are UNKNOWN, never "0 means off". */
-    mark(&result, 0u, YUDI_GMU31_CLK_READY_UNKNOWN,
-         YUDI_GMU31_CLK_READY_REASON_NO_GCC_WINDOW);
-    mark(&result, 1u, YUDI_GMU31_CLK_READY_UNKNOWN,
-         YUDI_GMU31_CLK_READY_REASON_NO_GCC_WINDOW);
+    /* Conditions 1 and 2 first: they live in GCC and are the parents of every
+     * GPUCC row below. Without that window they stay UNKNOWN, never "0 = off". */
+    gcc_read_failed = evaluate_gcc(gcc_base, gcc_size, gcc_read, gcc_ctx,
+                                   out);
 
     /* Condition 3: GMU RCG. */
-    result.first_read[2] = result.read_count;
-    if (read_word(read32, ctx, &result, 2u, YUDI_GMU31_CLK_READY_GMU_RCG_CMD,
+    out->first_read[2] = out->read_count;
+    if (read_word(read32, ctx, out, 2u, YUDI_GMU31_CLK_READY_GMU_RCG_CMD,
                   &gmu_cmd) != 0 ||
-        read_word(read32, ctx, &result, 2u, YUDI_GMU31_CLK_READY_GMU_RCG_CFG,
+        read_word(read32, ctx, out, 2u, YUDI_GMU31_CLK_READY_GMU_RCG_CFG,
                   &gmu_cfg) != 0) {
-        mark(&result, 2u, YUDI_GMU31_CLK_READY_UNKNOWN,
+        mark(out, 2u, YUDI_GMU31_CLK_READY_UNKNOWN,
              YUDI_GMU31_CLK_READY_REASON_READ_FAILED);
-        mark_rest_unknown(&result, 3u, YUDI_GMU31_CLK_READY_REASON_NOT_RUN);
-        result.outcome = YUDI_GMU31_CLK_READY_OUTCOME_READ_FAIL;
-        finalize(&result);
-        *out = result;
+        mark_rest_unknown(out, 3u, YUDI_GMU31_CLK_READY_REASON_NOT_RUN);
+        out->outcome = YUDI_GMU31_CLK_READY_OUTCOME_READ_FAIL;
+        finalize(out);
         return YUDI_GMU31_CLK_READY_ERR_READ;
     }
     ok = rcg_verdict(gmu_cmd, gmu_cfg, YUDI_GMU31_CLK_READY_GMU_ROW);
-    mark(&result, 2u, ok ? YUDI_GMU31_CLK_READY_TRUE
-                         : YUDI_GMU31_CLK_READY_FALSE,
+    mark(out, 2u, ok ? YUDI_GMU31_CLK_READY_TRUE
+                     : YUDI_GMU31_CLK_READY_FALSE,
          ok ? YUDI_GMU31_CLK_READY_REASON_NONE
             : YUDI_GMU31_CLK_READY_REASON_MISMATCH);
 
     /* Condition 4: HUB RCG plus the read-only divider. A zero divider is the
      * state stage12 saw while the ahb tap was still parked at CXO, so it is a
      * necessary (not sufficient) part of "the 150 MHz row took effect". */
-    result.first_read[3] = result.read_count;
-    if (read_word(read32, ctx, &result, 3u, YUDI_GMU31_CLK_READY_HUB_RCG_CMD,
+    out->first_read[3] = out->read_count;
+    if (read_word(read32, ctx, out, 3u, YUDI_GMU31_CLK_READY_HUB_RCG_CMD,
                   &hub_cmd) != 0 ||
-        read_word(read32, ctx, &result, 3u, YUDI_GMU31_CLK_READY_HUB_RCG_CFG,
+        read_word(read32, ctx, out, 3u, YUDI_GMU31_CLK_READY_HUB_RCG_CFG,
                   &hub_cfg) != 0 ||
-        read_word(read32, ctx, &result, 3u, YUDI_GMU31_CLK_READY_HUB_AHB_DIV,
+        read_word(read32, ctx, out, 3u, YUDI_GMU31_CLK_READY_HUB_AHB_DIV,
                   &div) != 0) {
-        mark(&result, 3u, YUDI_GMU31_CLK_READY_UNKNOWN,
+        mark(out, 3u, YUDI_GMU31_CLK_READY_UNKNOWN,
              YUDI_GMU31_CLK_READY_REASON_READ_FAILED);
-        mark_rest_unknown(&result, 4u, YUDI_GMU31_CLK_READY_REASON_NOT_RUN);
-        result.outcome = YUDI_GMU31_CLK_READY_OUTCOME_READ_FAIL;
-        finalize(&result);
-        *out = result;
+        mark_rest_unknown(out, 4u, YUDI_GMU31_CLK_READY_REASON_NOT_RUN);
+        out->outcome = YUDI_GMU31_CLK_READY_OUTCOME_READ_FAIL;
+        finalize(out);
         return YUDI_GMU31_CLK_READY_ERR_READ;
     }
     ok = rcg_verdict(hub_cmd, hub_cfg, YUDI_GMU31_CLK_READY_HUB_ROW) &&
          div != 0u;
-    mark(&result, 3u, ok ? YUDI_GMU31_CLK_READY_TRUE
-                         : YUDI_GMU31_CLK_READY_FALSE,
+    mark(out, 3u, ok ? YUDI_GMU31_CLK_READY_TRUE
+                     : YUDI_GMU31_CLK_READY_FALSE,
          ok ? YUDI_GMU31_CLK_READY_REASON_NONE
             : YUDI_GMU31_CLK_READY_REASON_MISMATCH);
 
     /* Condition 5: the four in-bulk branch CBCRs. CLK_OFF is a live status;
      * bit0 is not used because this board does not keep it set. */
-    result.first_read[4] = result.read_count;
+    out->first_read[4] = out->read_count;
     for (unsigned i = 0; i < 4u; ++i) {
-        if (read_word(read32, ctx, &result, 4u, kReadOffsets[5u + i],
+        if (read_word(read32, ctx, out, 4u, kReadOffsets[5u + i],
                       &cbc[i]) != 0) {
-            mark(&result, 4u, YUDI_GMU31_CLK_READY_UNKNOWN,
+            mark(out, 4u, YUDI_GMU31_CLK_READY_UNKNOWN,
                  YUDI_GMU31_CLK_READY_REASON_READ_FAILED);
-            mark_rest_unknown(&result, 5u,
+            mark_rest_unknown(out, 5u,
                               YUDI_GMU31_CLK_READY_REASON_NOT_RUN);
-            result.outcome = YUDI_GMU31_CLK_READY_OUTCOME_READ_FAIL;
-            finalize(&result);
-            *out = result;
+            out->outcome = YUDI_GMU31_CLK_READY_OUTCOME_READ_FAIL;
+            finalize(out);
             return YUDI_GMU31_CLK_READY_ERR_READ;
         }
     }
@@ -285,20 +369,44 @@ int yudi_gmu31_clock_ready_probe_once(uint32_t window_base,
     for (unsigned i = 0; i < 4u; ++i) {
         if ((cbc[i] & YUDI_GMU31_CLK_READY_CBCR_CLK_OFF) != 0u) ok = 0;
     }
-    mark(&result, 4u, ok ? YUDI_GMU31_CLK_READY_TRUE
-                         : YUDI_GMU31_CLK_READY_FALSE,
+    mark(out, 4u, ok ? YUDI_GMU31_CLK_READY_TRUE
+                     : YUDI_GMU31_CLK_READY_FALSE,
          ok ? YUDI_GMU31_CLK_READY_REASON_NONE
             : YUDI_GMU31_CLK_READY_REASON_MISMATCH);
 
     /* Condition 6: a real rate needs a debug-mux measurement, which is a
      * write. Read-only cannot close it. */
-    mark(&result, 5u, YUDI_GMU31_CLK_READY_UNKNOWN,
+    mark(out, 5u, YUDI_GMU31_CLK_READY_UNKNOWN,
          YUDI_GMU31_CLK_READY_REASON_WRITE_REQUIRED);
 
-    result.outcome = YUDI_GMU31_CLK_READY_OUTCOME_PROBED;
-    finalize(&result);
-    *out = result;
-    return YUDI_GMU31_CLK_READY_OK;
+    out->outcome = gcc_read_failed
+                         ? YUDI_GMU31_CLK_READY_OUTCOME_READ_FAIL
+                         : YUDI_GMU31_CLK_READY_OUTCOME_PROBED;
+    finalize(out);
+    return gcc_read_failed ? YUDI_GMU31_CLK_READY_ERR_READ
+                           : YUDI_GMU31_CLK_READY_OK;
+}
+
+int yudi_gmu31_clock_ready_probe_once(uint32_t window_base,
+                                      uint32_t window_size,
+                                      YudiGmu31ClockReadyState *state,
+                                      YudiGmu31ClockReadyRead32 read32,
+                                      void *ctx,
+                                      YudiGmu31ClockReadyResult *out)
+{
+    return probe_impl(window_base, window_size, 0u, 0u, state, read32, ctx,
+                      NULL, NULL, out);
+}
+
+int yudi_gmu31_clock_ready_probe_once_gcc(
+    uint32_t window_base, uint32_t window_size, uint32_t gcc_base,
+    uint32_t gcc_size, YudiGmu31ClockReadyState *state,
+    YudiGmu31ClockReadyRead32 read32, void *ctx,
+    YudiGmu31ClockReadyRead32 gcc_read, void *gcc_ctx,
+    YudiGmu31ClockReadyResult *out)
+{
+    return probe_impl(window_base, window_size, gcc_base, gcc_size, state,
+                      read32, ctx, gcc_read, gcc_ctx, out);
 }
 
 int yudi_gmu31_clock_ready_should_report(
@@ -377,7 +485,7 @@ static int masks_consistent(const YudiGmu31ClockReadyResult *result,
         default:
             return 0;
         }
-        if (result->reason[i] > YUDI_GMU31_CLK_READY_REASON_WINDOW_REJECTED)
+        if (result->reason[i] > YUDI_GMU31_CLK_READY_REASON_NON_BOARD_WINDOW)
             return 0;
         /* Bounds first, then the sum: first_read + read_len must not be able
          * to wrap around a 32-bit counter before it is compared. */

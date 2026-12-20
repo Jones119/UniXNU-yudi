@@ -2,16 +2,18 @@
 /* Host test for the GMU31 CLOCK readiness XNU glue.
  *
  * The real yudi_gmu31_clock_ready_xnu.cpp is compiled against the xnu stubs;
- * this file supplies them: a fake GMU window behind a fake read-only mapping, a
- * controllable PE_parse_boot_argn(), an IOLog capture, and the real owner
- * registry so "no report" is checked against ready_mask(). Every scenario runs
- * in its own process because the glue keeps a per-boot one-shot word.
+ * this file supplies them: two fake windows (GMU and GCC) behind fake
+ * read-only mappings, a controllable PE_parse_boot_argn(), an IOLog capture,
+ * and the real owner registry so "no report" is checked against ready_mask().
+ * Every scenario runs in its own process because the glue keeps a per-boot
+ * one-shot word.
  *
  * Asserted per scenario: the inherited yudi-gmu31-cx-read gate (absent/0/3/
  * negative map nothing), the no-window line, null-ctx silence, the reject line
- * with zero mappings, one attempt per boot, the exact read-only mapping flags,
- * an eight-line verdict block ending in ready=0 report=0, ready_mask() still 0,
- * and the fake window byte-for-byte unchanged (no store reached the mapping).
+ * with zero mappings, one attempt per boot, both mappings read-only and at the
+ * board ranges, an eight-line verdict block ending in ready=0 report=0, a
+ * refused GCC mapping degrading to no-gcc-window instead of a failed probe,
+ * ready_mask() still 0, and both fake windows byte-for-byte unchanged.
  *
  * Host-only: no device, no kernel, no real MMIO. */
 #include <IOKit/IODeviceMemory.h>
@@ -34,31 +36,38 @@ namespace {
 constexpr uint32_t kBase = 0x03d68000u;
 constexpr uint32_t kSize = 0x37000u;
 constexpr uint32_t kWords = kSize / 4u;
+constexpr uint32_t kGccBase = YUDI_GMU31_CLK_READY_GCC_BASE;
+constexpr uint32_t kGccSize = YUDI_GMU31_CLK_READY_GCC_SIZE;
+constexpr uint32_t kGccWords = kGccSize / 4u;
 
 uint32_t gWindow[kWords];
 uint32_t gSnapshot[kWords];
+uint32_t gGcc[kGccWords];
+uint32_t gGccSnapshot[kGccWords];
 
 bool gPresent = false;
 int gValue = 0;
 bool gFailRange = false;
 bool gFailMap = false;
 bool gFailVirtual = false;
-uint32_t gRequestedBase = 0;
-uint32_t gRequestedSize = 0;
+bool gFailGccRange = false;
+uint32_t gRequestedBase[4];
+uint32_t gRequestedSize[4];
+uint32_t *gNextWindow = nullptr;
 unsigned gAllocations = 0;
 unsigned gMaps = 0;
-unsigned gMapFlags = 0;
+unsigned gMapFlags[4];
 unsigned gReleases = 0;
 
 char gLog[8192];
 size_t gLogLength = 0;
 
-IODeviceMemory gMemory;
-IOMemoryMap gMapping;
+IODeviceMemory gMemory[4];
+IOMemoryMap gMapping[4];
 
 constexpr unsigned kNominalLines = 8u;
 
-void reset_window(void)
+void reset_windows(void)
 {
     for (uint32_t i = 0; i < kWords; ++i) gWindow[i] = 0xa5a5a5a5u;
     gWindow[YUDI_GMU31_CLK_READY_GMU_RCG_CMD >> 2u] = 0u;
@@ -73,6 +82,16 @@ void reset_window(void)
     gWindow[YUDI_GMU31_CLK_READY_BRANCH_HUB >> 2u] = 0u;
     gWindow[YUDI_GMU31_CLK_READY_BRANCH_AHB >> 2u] = 0u;
     memcpy(gSnapshot, gWindow, sizeof(gWindow));
+
+    for (uint32_t i = 0; i < kGccWords; ++i) gGcc[i] = 0xa5a5a5a5u;
+    gGcc[YUDI_GMU31_CLK_READY_GCC_GPLL0_MODE >> 2u] =
+        YUDI_GMU31_CLK_READY_GCC_LOCK;
+    gGcc[YUDI_GMU31_CLK_READY_GCC_GPLL0_BRANCH >> 2u] =
+        YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH |
+        YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH;
+    gGcc[YUDI_GMU31_CLK_READY_GCC_CFG_AHB >> 2u] = 1u;
+    gGcc[YUDI_GMU31_CLK_READY_GCC_MEMNOC >> 2u] = 0x00004220u;
+    memcpy(gGccSnapshot, gGcc, sizeof(gGcc));
 }
 
 unsigned line_count(void)
@@ -111,6 +130,7 @@ int scenario(const char *name)
 {
     bool twice = strcmp(name, "twice") == 0;
     bool reject = strcmp(name, "reject") == 0;
+    bool gcc_lost = strcmp(name, "gcc-lost") == 0;
     unsigned window_valid = strcmp(name, "no-window") == 0 ? 0u : 1u;
     uint32_t size = strcmp(name, "bad-size") == 0 ? 0u : kSize;
     uint32_t base = reject ? 0x03d70000u : kBase;
@@ -123,14 +143,16 @@ int scenario(const char *name)
     gFailRange = strcmp(name, "alloc-fail") == 0;
     gFailMap = strcmp(name, "map-fail") == 0;
     gFailVirtual = strcmp(name, "virtual-fail") == 0;
+    gFailGccRange = gcc_lost;
 
-    reset_window();
+    reset_windows();
     yudi_gmu31_clock_ready_boot(base, size, window_valid);
     if (twice) yudi_gmu31_clock_ready_boot(base, size, window_valid);
 
     /* A store could write the same bytes back; this is a regression check. */
     CHECK(memcmp(gSnapshot, gWindow, sizeof(gWindow)) == 0);
-    /* The producer never reports on this board: conditions 1, 2 and 6 unknown. */
+    CHECK(memcmp(gGccSnapshot, gGcc, sizeof(gGcc)) == 0);
+    /* The producer never reports on this board: condition 6 is write-required. */
     CHECK(yudi_gmu31_ready_mask() == 0u);
 
     if (gate_closed(name)) {
@@ -143,7 +165,6 @@ int scenario(const char *name)
     if (strcmp(name, "no-window") == 0 || strcmp(name, "bad-size") == 0) {
         CHECK(gAllocations == 0u);
         CHECK(gMaps == 0u);
-        CHECK(gLogLength == strlen("yudi-gmu31: clk-ready: skipped no-window\n"));
         CHECK(strcmp(gLog,
                      "yudi-gmu31: clk-ready: skipped no-window\n") == 0);
         printf("PASS: %s (one skip line, no map)\n", name);
@@ -170,18 +191,40 @@ int scenario(const char *name)
         return 0;
     }
 
-    CHECK(gAllocations == 1u);
-    CHECK(gMaps == 1u);
-    CHECK(gReleases == 1u);
-    CHECK(gRequestedBase == kBase);
-    CHECK(gRequestedSize == kSize);
-    CHECK(gMapFlags == (kIOMapAnywhere | kIOMapInhibitCache | kIOMapReadOnly));
+    CHECK(gRequestedBase[0] == kBase);
+    CHECK(gRequestedSize[0] == kSize);
+    CHECK(gMapFlags[0] == (kIOMapAnywhere | kIOMapInhibitCache | kIOMapReadOnly));
+    if (gcc_lost) {
+        /* A refused GCC mapping is not a failed probe: conditions 1 and 2 fall
+         * back to no-gcc-window and the GPUCC walk still runs. */
+        CHECK(gMaps == 1u);
+        CHECK(gAllocations == 2u);
+        CHECK(gReleases == 1u);
+        CHECK(line_count() == kNominalLines);
+        CHECK(strstr(gLog, "cond=1 name=gpll0-parent state=unknown "
+                           "reason=no-gcc-window") != nullptr);
+        CHECK(strstr(gLog, "ready=0 report=0 true=0x1c false=0x00 "
+                           "unknown=0x23") != nullptr);
+        printf("PASS: %s (GCC refused, no-gcc-window, GPUCC still read)\n",
+               name);
+        return 0;
+    }
+
+    CHECK(gAllocations == 2u);
+    CHECK(gMaps == 2u);
+    CHECK(gReleases == 2u);
+    CHECK(gRequestedBase[1] == kGccBase);
+    CHECK(gRequestedSize[1] == kGccSize);
+    CHECK(gMapFlags[1] == (kIOMapAnywhere | kIOMapInhibitCache | kIOMapReadOnly));
     CHECK(line_count() == kNominalLines);
     CHECK(strncmp(gLog,
                   "yudi-gmu31: clk-ready: window=0x03d68000+0x00037000\n",
                   strlen("yudi-gmu31: clk-ready: window=0x03d68000+0x00037000\n")) == 0);
-    CHECK(strstr(gLog, "cond=1 name=gpll0-parent state=unknown "
-                       "reason=no-gcc-window") != nullptr);
+    CHECK(strstr(gLog, "cond=1 name=gpll0-parent state=true reason=none "
+                       "reg=gcc+0x00000000 value=0x80000000") != nullptr);
+    CHECK(strstr(gLog, "cond=2 name=gcc-gpll0-div state=true reason=none "
+                       "reg=gcc+0x00062000/0x00081004/0x00081010 "
+                       "value=0x00018000,0x00000001,0x00004220") != nullptr);
     CHECK(strstr(gLog, "cond=3 name=gmu-rcg state=true reason=none "
                        "reg=win+0x00031318/0x0003131c") != nullptr);
     CHECK(strstr(gLog, "cond=5 name=branches state=true reason=none "
@@ -189,9 +232,9 @@ int scenario(const char *name)
           nullptr);
     CHECK(strstr(gLog, "cond=6 name=measured-tap state=unknown "
                        "reason=write-required reg=none value=UNREAD") != nullptr);
-    CHECK(strstr(gLog, "ready=0 report=0 true=0x1c false=0x00 unknown=0x23") !=
+    CHECK(strstr(gLog, "ready=0 report=0 true=0x1f false=0x00 unknown=0x20") !=
           nullptr);
-    printf("PASS: %s (%u lines, one read-only map, no report)\n", name,
+    printf("PASS: %s (%u lines, two read-only maps, no report)\n", name,
            kNominalLines);
     return 0;
 }
@@ -202,20 +245,33 @@ int scenario(const char *name)
 
 IODeviceMemory *IODeviceMemory::withRange(uint32_t base, uint32_t size)
 {
+    unsigned index = gAllocations < 4u ? gAllocations : 3u;
+
+    gRequestedBase[index] = base;
+    gRequestedSize[index] = size;
     ++gAllocations;
-    gRequestedBase = base;
-    gRequestedSize = size;
-    if (gFailRange) return nullptr;
-    return &gMemory;
+    if (base == kGccBase) {
+        gNextWindow = gGcc;
+        if (gFailGccRange) return nullptr;
+    } else {
+        gNextWindow = gWindow;
+        if (gFailRange) return nullptr;
+    }
+    return &gMemory[index];
 }
 
 IOMemoryMap *IODeviceMemory::map(unsigned flags)
 {
+    unsigned index = gMaps < 4u ? gMaps : 3u;
+    IOMemoryMap *mapping = &gMapping[index];
+
+    gMapFlags[index] = flags;
     ++gMaps;
-    gMapFlags = flags;
-    if (gFailMap) return nullptr;
-    gMapping.address = gFailVirtual ? nullptr : static_cast<void *>(gWindow);
-    return &gMapping;
+    if (gNextWindow == gGcc ? false : gFailMap) return nullptr;
+    mapping->address = (gNextWindow == gGcc ? false : gFailVirtual)
+                           ? nullptr
+                           : static_cast<void *>(gNextWindow);
+    return mapping;
 }
 
 void IODeviceMemory::release()

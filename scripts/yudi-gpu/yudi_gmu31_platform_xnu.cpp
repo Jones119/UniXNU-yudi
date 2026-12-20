@@ -81,8 +81,9 @@ extern "C" void yudi_gmu31_cx_enable_boot(uint32_t window_base,
  * called once at the resolution point, and gated by the existing experimental
  * yudi-gmu31-cx-read argument (value 1 or 2) so a default boot performs none of
  * its reads. It reports YUDI_GMU31_READY_CLOCK only when every read-only
- * condition is proven; the two GCC conditions stay UNKNOWN because this path
- * maps no GCC window. */
+ * condition is proven; conditions 1/2 read the board GCC window read-only and
+ * condition 6 still needs a measurement write, so the expected verdict is
+ * ready=0. */
 extern "C" void yudi_gmu31_clock_ready_boot(uint32_t window_base,
                                             uint32_t window_size,
                                             unsigned window_valid);
@@ -570,8 +571,8 @@ static int resolve_status(void)
     /* CLOCK owner: read-only, one attempt, gated by the existing
      * yudi-gmu31-cx-read experiment (1|2), called at the resolution point and
      * before the stage5 status that consumes ready_mask(). It reports 1<<2 only
-     * when all six read-only conditions are proven; the two GCC conditions are
-     * UNKNOWN without a GCC window, so the expected verdict is ready=0. */
+     * when all six read-only conditions are proven; condition 6 needs a
+     * measurement write, so the expected verdict is ready=0. */
     yudi_gmu31_clock_ready_boot(record.core.gmu_base, record.core.gmu_size,
                                 (record.core.observed_mask &
                                  YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);

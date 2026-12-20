@@ -140,6 +140,36 @@ MUTATIONS = [
         "        if (0)\n"
         "            return 0;\n",
     ),
+    (
+        "M16",
+        "count a missing GCC window as proven",
+        "        mark(out, 0u, YUDI_GMU31_CLK_READY_UNKNOWN,\n"
+        "             YUDI_GMU31_CLK_READY_REASON_NO_GCC_WINDOW);\n"
+        "        mark(out, 1u, YUDI_GMU31_CLK_READY_UNKNOWN,\n"
+        "             YUDI_GMU31_CLK_READY_REASON_NO_GCC_WINDOW);\n",
+        "        mark(out, 0u, YUDI_GMU31_CLK_READY_TRUE,\n"
+        "             YUDI_GMU31_CLK_READY_REASON_NONE);\n"
+        "        mark(out, 1u, YUDI_GMU31_CLK_READY_TRUE,\n"
+        "             YUDI_GMU31_CLK_READY_REASON_NONE);\n",
+    ),
+    (
+        "M17",
+        "accept a GCC window that is not the board tuple",
+        "    if (gcc_base != YUDI_GMU31_CLK_READY_GCC_BASE ||\n"
+        "        gcc_size != YUDI_GMU31_CLK_READY_GCC_SIZE)\n"
+        "        return 0;\n",
+        "    if (0 && (gcc_base | gcc_size) != 0u)\n"
+        "        return 0;\n",
+    ),
+    (
+        "M18",
+        "accept one GPU GPLL0 branch request instead of both",
+        "    ok = (branches & (YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH |\n"
+        "                      YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH)) ==\n"
+        "         (YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH |\n"
+        "          YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH);\n",
+        "    ok = (branches & YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH) != 0u;\n",
+    ),
 ]
 
 

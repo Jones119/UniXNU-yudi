@@ -2,16 +2,16 @@
 
 基线：`main @ 29f5d3d8afbd955f574bad867ab4292b5c086110`（tree
 `1fcae1fbc4a866603d51e7c4e2808dd04889bca5`）。工作分支 `s2/stage31-clock-ready`。
-本文件说明设备侧只会新增一组只读日志行：**没有时钟使能、没有新 MMIO 窗口、没有新
-boot-arg、没有刷写、没有上机**。
+本文件说明设备侧只会新增一组只读日志行：**没有时钟使能、没有新 MMIO 窗口（GCC 窗口是
+stock DTB 已声明的第二个只读窗口）、没有新 boot-arg、没有刷写、没有上机**。
 
 ## 1. 边界
 
 | 项 | 本模块 |
 | --- | --- |
 | 接口 | 只有 window 相对的 `read32` 回调；没有 write 也没有 delay 回调，所以"需要等待"的序列无法表达 |
-| 窗口 | 只有已解析的板级 GMU 窗口 `0x03d68000+0x37000`；不新增 GCC 或其他窗口 |
-| 映射 | glue 用 `kIOMapReadOnly`；核心无可写全局状态 |
+| 窗口 | 两个且都是板级常量：已解析的 GMU 窗口 `0x03d68000+0x37000`，以及 GCC `0x00100000+0x1f4200`；不打开第三个窗口 |
+| 映射 | 两个映射都用 `kIOMapReadOnly`；核心无可写全局状态 |
 | 门禁 | 继承 `yudi-gmu31-xnu=1`，并且只有现有实验开关 `yudi-gmu31-cx-read` 取值 1 或 2 时才运行；默认 boot 不做这 9 次读 |
 | 次数 | 每 boot 一次；失败保留，不重试；窗口被拒也算用过这一次（`ERR_REPEAT`） |
 | 副作用 | 唯一副作用是 `yudi_gmu31_ready_report(YUDI_GMU31_READY_CLOCK)`，且只在六条全部为真时调用 |
@@ -28,15 +28,28 @@ boot-arg、没有刷写、没有上机**。
 
 | # | 名称 | 来源寄存器 | 判定式 | FALSE | UNKNOWN 原因 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `gpll0-parent` | GCC `0x0` MODE、`0x10` L、`0x14` ALPHA、`0x62018` vote、`0x62000` bit15 | MODE bit31 locked、L/ALPHA 非零、vote bit0 置位、解码父频点属 600 MHz 名义链 | — | `no-gcc-window` |
-| 2 | `gcc-gpll0-div` | GCC `0x62000` | bit16（GPLL0_OUT_MAIN_DIV 请求）置位，且 bit15 与 AXI/MEMNOC/SNOC 请求未被破坏 | — | `no-gcc-window` |
+| 1 | `gpll0-parent` | GCC `0x00100000` 窗口的 `+0x0`（GPLL0 MODE） | bit31 LOCK 置位 | `mismatch`（MODE 读到但 bit31=0） | `no-gcc-window` / `non-board-window` / `read-failed` |
+| 2 | `gcc-gpll0-div` | GCC `+0x62000`（GPU GPLL0 分支），另只读记录 `+0x81004`、`+0x81010` | bit15 与 bit16 同时置位（`gpll0_out_main` 与 `gpll0_out_main_div` 两个请求都在） | `mismatch` | 同 #1，另 `read-failed` |
 | 3 | `gmu-rcg` | `win+0x31318` CMD、`+0x3131c` CFG | `CMD.UPDATE==0`、`CMD.ROOT_OFF==0`、`CFG[0x10371f]==0x100602`（src_sel 6、pre_div_raw 2、HW_CLK_CTRL） | `mismatch` | `read-failed` / `not-run` |
 | 4 | `hub-rcg` | `win+0x313ec`、`+0x313f0`、`+0x31430` | 同 #3 且 `CFG[0x10371f]==0x100603`（pre_div_raw 3），并且只读 divider `0x31430 != 0` | `mismatch` | `read-failed` / `not-run` |
 | 5 | `branches` | `win+0x3111c`、`+0x3113c`、`+0x31144`、`+0x31148`（GPUCC `0x911c/0x913c/0x9144/0x9148`） | 四个 in-bulk CBCR 的 `CLK_OFF`(bit31) 全部清零 | `mismatch` | `read-failed` / `not-run` |
 | 6 | `measured-tap` | 无（需要写 debug mux/计数器） | 实测频点等于目标 | — | `write-required` |
 
-条件 1、2、6 在本板上**结构性不可判定**：1、2 的寄存器在 GCC，本模块只有一个窗口；
-6 的观测手段本身是写。因此它们恒为 `UNKNOWN`，且日志里带原因，不会用 `0` 冒充。
+条件 6 在本板上**结构性不可判定**：观测手段本身是写，所以恒为 `UNKNOWN(write-required)`，
+不会用 `0` 冒充。条件 1、2 只在调用方提供 GCC 窗口时才读；窗口缺失或不是板级二元组时
+保持 `UNKNOWN`，日志逐条带原因（`no-gcc-window` / `non-board-window`），此时 GCC 侧零读。
+
+### 2.1 GCC 窗口与位含义的证据等级
+
+| 事实 | 值 | 来源 | 等级 |
+| --- | --- | --- | --- |
+| GCC 窗口基址/大小 | `0x00100000` + `0x1f4200`（到 `0x002f4200`） | 用户本地 stock `single.dtb` 节点 `clock-controller@100000`，`compatible="qcom,cape-gcc","syscon"`，`reg=<0x100000 0x1f4200>`，`#clock-cells=1` | E2 设备 FDT 实测 |
+| GPUCC 独立节点 | `0x3d90000` + `0xa000`，`compatible="qcom,cape-gpucc"` | 同上，节点 `clock-controller@3d90000`；说明 GMU 窗口不能顶替 GCC | E2 |
+| `+0x0` bit31 = LOCK | GPLL0 MODE 锁定位 | 时钟矩阵 `gpll0_parent.lock_bit=31`（源自 pinned stock `clk-alpha-pll.c` 的锁定轮询） | E1 源码派生+真机读数 |
+| `+0x62000` bit15 = `gpll0_out_main` 请求、bit16 = `gpll0_out_main_div` 请求 | 两个 GPU 父源分支 | 时钟矩阵 `gpll0_parent.gpu_main_branch{offset 0x62000, bit 15}`、`gpu_div_branch{bit 16}`；diting 在 `DitingAdrenoClocks.c` 用一次 RMW 同时置两位（行为参考，非 yudi 证据） | E1 + diting 参考 |
+| 置位后"一定在跑" | **不成立** | 矩阵 `branch_semantics`：`BRANCH_HALT_DELAY` 没有 ready 位，置位只是"请求" | 结论：条件 2 只证明请求 |
+| `+0x81004` / `+0x81010` 的"开/关"位 | 未定 | 本板没有证实哪一位表示运行；diting 的 bit0/bit31 语义不能搬过来 | E0：**只记录数值，不参与判定** |
+| GPLL0 实际频点 | 未知 | L=`+0x10`、ALPHA=`+0x14`、vote=`0x62018` 都不在四个只读目标内 | 未读：条件 1 只证明"锁定"，不证明速率 |
 
 为什么 #5 不用 bit0：本仓真机证据表明 `0x911c`/`0x9150` 的软件 EN 位不粘滞
 （`787BCB13` 七点采样全 0，同时该时钟被测到在跑；见
@@ -50,9 +63,10 @@ boot-arg、没有刷写、没有上机**。
 - `report` 位 = 六条全 `TRUE`；`should_report()` 还会重算三张掩码、要求 `outcome` 是
   `PROBED`、`report==1` 且六个 verdict 全真，任何一项不符都返回 0。
 - glue 只在 `should_report()==1` 时调一次 `yudi_gmu31_ready_report(YUDI_GMU31_READY_CLOCK)`。
-- **当前预期：`ready=0`。** 条件 1、2、6 恒为 `UNKNOWN`，所以本板不会上报；生产者存在的
-  意义是把"缺什么"写进日志，并把上报门做成可测试的代码而不是口头约定。
-- 若将来 GCC 窗口与测量都闭合、六条全真，注册表会多一位。stage5 的 `ready_missing` 与
+- **当前预期：`ready=0`。** 条件 6 恒为 `UNKNOWN`；条件 1、2 即使读到真值也只证明"GPLL0
+  锁定"和"两个父源分支被请求"，不证明速率，所以本板不会上报。生产者存在的意义是把
+  "缺什么"写进日志，并把上报门做成可测试的代码而不是口头约定。
+- 若将来测量也闭合、六条全真，注册表会多一位。stage5 的 `ready_missing` 与
   `missing` 是从注册表派生的，会随之少一位（这是注册表的设计行为，本模块不写这两个字段）；
   `prepared` 仍为 0，因为还差其余五位 owner。三个 eligibility 与 `release_ready()` 不受影响。
 
@@ -67,31 +81,37 @@ boot-arg、没有刷写、没有上机**。
 `PE_parse_boot_argn("yudi-gmu31-cx-read")` 存在且取值 `1` 或 `2` 时才会往下走，其余
 （缺失、`0`、`3`、负数）直接返回，不映射、不读、不打日志。所以它是"继承
 `yudi-gmu31-xnu=1`，且需 cx-read 实验开关"的路径：默认 boot 的读次数不变，也没有新增
-boot-arg，预算不变。窗口沿用解析结果，不做第二次树遍历。
+boot-arg，预算不变。GPUCC 窗口沿用解析结果，不做第二次树遍历；GCC 窗口用板级常量
+（§2.1）单独映射一次 `kIOMapReadOnly`，映射被拒时条件 1/2 落成 `no-gcc-window`，不影响
+GPUCC 九项。
 
 ## 5. 日志格式
 
 ```text
 yudi-gmu31: clk-ready: window=0x03d68000+0x00037000
-yudi-gmu31: clk-ready: cond=1 name=gpll0-parent state=unknown reason=no-gcc-window reg=gcc+... value=UNREAD
+yudi-gmu31: clk-ready: cond=1 name=gpll0-parent state=true reason=none reg=gcc+0x00000000 value=0x80000000
+yudi-gmu31: clk-ready: cond=2 name=gcc-gpll0-div state=true reason=none reg=gcc+0x00062000/0x00081004/0x00081010 value=0x00018000,0x00000001,0x00004220
 yudi-gmu31: clk-ready: cond=3 name=gmu-rcg state=false reason=mismatch reg=win+0x00031318/0x0003131c value=0x00000000,0x00000000
 ...
 yudi-gmu31: clk-ready: cond=6 name=measured-tap state=unknown reason=write-required reg=none value=UNREAD
-yudi-gmu31: clk-ready: ready=0 report=0 true=0x00 false=0x04 unknown=0x3b
+yudi-gmu31: clk-ready: ready=0 report=0 true=0x03 false=0x04 unknown=0x38
 ```
 
+条件 1/2 的 `reg=` 前缀是 `gcc+`（GCC 窗口相对），条件 3–6 是 `win+`（GMU 窗口相对）；
+两者都不会被交叉喂给对方的回调。GCC 窗口没拿到时，条件 1/2 变成
+`state=unknown reason=no-gcc-window value=UNREAD`，GCC 侧零读，GPUCC 九项照常。
 未读到的值恒为 `UNREAD`。窗口不是板级 GMU 窗口时只打一行
-`window=... rejected expected=0x03d68000+0x00037000` 再加汇总行，零读、零映射。
+`window=... rejected expected=0x03d68000+0x00037000` 再加汇总行，零读、零映射（GCC 也不映射）。
 
 ## 6. 验证（host/离线）
 
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
-| 核心用例（19 个，含九个偏移用字面值钉死与 `0x28000+0x913c==0x3113c` 换算断言） | `CC="python3 -m ziglang cc" bash scripts/yudi-gpu/run-clock-ready-tests.sh` | **rc=0**，`UBSan` |
-| glue 场景（12 个：门禁关闭、无窗口、null ctx、reject、一次性、不上报） | 同上脚本内（`test_yudi_gmu31_clock_ready_boot_host.cpp`） | **rc=0** |
-| mutation | 同上脚本内 | **rc=0**，`mutations killed 15/15` |
+| 核心用例（24 个：六个条件、GCC 窗口 tuple 与四个偏移字面值、GCC 三态与读失败、切片边界） | `CC="python3 -m ziglang cc" bash scripts/yudi-gpu/run-clock-ready-tests.sh` | **rc=0**，`UBSan` |
+| glue 场景（13 个：门禁关闭、无窗口、null ctx、reject、GCC 映射被拒、一次性、不上报、双只读映射） | 同上脚本内（`test_yudi_gmu31_clock_ready_boot_host.cpp`） | **rc=0** |
+| mutation | 同上脚本内 | **rc=0**，`mutations killed 18/18` |
 | 反伪造门（新增 `clock-ready-write`，并把 `ready-mask-write` 改成"只有登记 owner 能报自己的位"） | `python3 scripts/yudi-gpu/check-stage31-no-forgery.py`、`test-stage31-no-forgery.py` | **rc=0**，9 规则 / 172 文件；33 用例 OK |
-| arm64 | 同上脚本内 | **PASS**（arm64 Mach-O、无可写段、8 个只读导出、0 个 import） |
+| arm64 | 同上脚本内 | **PASS**（arm64 Mach-O、无可写段、9 个只读导出、0 个 import） |
 | stage31 wiring + 最小链接 | `CC=... CXX=... bash scripts/yudi-gpu/run-stage31-wiring-tests.sh` | **rc=0**，archive 已列新模块与头哈希 |
 | board archive | `bash scripts/yudi-gpu/run-board-archive-tests.sh` | **rc=0** |
 | CX 只读/使能套件 | `bash scripts/yudi-gpu/run-cx-read-tests.sh` | **rc=0**（回归） |
@@ -102,20 +122,27 @@ yudi-gmu31: clk-ready: ready=0 report=0 true=0x00 false=0x04 unknown=0x3b
 mutation 覆盖任务要求的三类：`M01`（只要有一条真就上报）、`M04`（HUB 少判 divider）、
 `M02`（UNKNOWN 当 TRUE）、`M03`/`M05`/`M06`（掩码丢 bit20、用 bit0 代替 bit31、忽略
 ROOT_OFF），另有读失败、重复尝试、非板级窗口、越界、上报门本身、reject 未消耗尝试、
-开关取值过宽、切片不做边界检查，共 15 条。
+开关取值过宽、切片不做边界检查，以及本轮新增的 `M16`（GCC 窗口缺失当已证实）、
+`M17`（接受非板级 GCC 窗口）、`M18`（只要求一个 GPLL0 分支请求），共 18 条。
 
 ## 7. 未闭合风险
 
-1. **本板不会上报**：条件 1、2、6 结构性 `UNKNOWN`。要闭合需要 GCC 窗口（1、2）与一次
-   经授权的测量写（6）；两者都不在本任务范围。
-2. 本模块只在 `yudi-gmu31-cx-read=1|2` 的实验路径里读 GMU 窗口，因此不改变默认 boot 的
-   MMIO 行为；但在这条实验路径上，"CX 关闭时 GPUCC 是否可读"仍未证实：读失败会落成
+1. **本板仍不会上报**：条件 6 结构性 `UNKNOWN`（需要一次经授权的测量写）。条件 1、2 现在
+   有真实读数，但它们分别只证明"GPLL0 已锁定"和"两个 GPU 父源分支被请求"，不证明速率；
+   `BRANCH_HALT_DELAY` 没有 ready 位，所以"请求置位"不等于"时钟在跑"。
+2. 本模块只在 `yudi-gmu31-cx-read=1|2` 的实验路径里读这两个窗口，因此不改变默认 boot 的
+   MMIO 行为；但在这条实验路径上，"CX 关闭时 GPUCC/GCC 是否可读"仍未证实：读失败会落成
    `UNKNOWN/read-failed` 且不上报，总线级挂死无法在本层处理。日志里看到 `read-failed`
    应视为"可读性未确认"，不是"时钟不工作"。
-3. `CLK_OFF==0` 只证明"该时钟没被关掉"，不代表频率正确；实现里没有任何一处把解码值当成
+3. GCC 窗口来自用户本地 stock DTB，本仓没有该 dtb 的哈希或节点转储附件；若后续换机型或换
+   固件，基址/大小必须重新取证。窗口二元组不符时本模块记 `non-board-window` 并零读，不会
+   去猜另一个基址。
+4. `0x81004` / `0x81010` 的"开/关"位含义在 yudi 上未证实，只打印数值；不要从这两个值反推
+   AHB/MEMNOC 分支状态。
+5. `CLK_OFF==0` 只证明"该时钟没被关掉"，不代表频率正确；实现里没有任何一处把解码值当成
    实测频点。
-4. `0x31430` 只读 divider 非零是"有效"的必要条件，不是充分条件（stage12 曾看到 150 MHz
+6. `0x31430` 只读 divider 非零是"有效"的必要条件，不是充分条件（stage12 曾看到 150 MHz
    行已编程而 tap 仍在 CXO）。
-5. 被拒的窗口会消耗每 boot 唯一一次尝试（用例已断言），所以一次错误的窗口解析不会在同一次
+7. 被拒的窗口会消耗每 boot 唯一一次尝试（用例已断言），所以一次错误的窗口解析不会在同一次
    启动里被后续调用"重试修正"。
-6. 本文件不改 `porting.toml`：没有新的真机证据、没有状态/完成度变化。
+8. 本文件不改 `porting.toml`：没有新的真机证据、没有状态/完成度变化。

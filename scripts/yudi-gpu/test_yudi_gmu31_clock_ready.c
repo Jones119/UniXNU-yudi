@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /* Host cases for the GMU31 CLOCK owner readiness producer.
  *
- * The fake window is a recording read32: it counts calls, refuses to be used
- * by any other entry point, and answers only the nine offsets the core may
- * read. Every case asserts the exact read order, so a shifted or extra read is
- * a failure rather than a silent success. No device, no kernel image. */
+ * The fake windows are recording read32s: they count calls, refuse offsets the
+ * core may not read, and answer only the nine GPUCC plus four GCC offsets.
+ * Every case asserts the exact read order, so a shifted or extra read is a
+ * failure rather than a silent success. No device, no kernel image. */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -66,6 +66,52 @@ static int fake_read(void *ctx, uint32_t offset, uint32_t *value)
     case YUDI_GMU31_CLK_READY_BRANCH_CX_GMU: word = f->cbc[1]; break;
     case YUDI_GMU31_CLK_READY_BRANCH_CXO: word = f->cbc[2]; break;
     case YUDI_GMU31_CLK_READY_BRANCH_HUB: word = f->cbc[3]; break;
+    default:
+        return -1;
+    }
+    *value = word;
+    return 0;
+}
+
+/* Second recording read32: GCC. It answers only the four fixed offsets and
+ * refuses anything else, so a GCC-relative offset cannot silently be served by
+ * the GPUCC fake. */
+typedef struct {
+    uint32_t mode;
+    uint32_t branches;
+    uint32_t cfg_ahb;
+    uint32_t memnoc;
+    unsigned reads;
+    unsigned fail_on_read;
+    unsigned seen_count;
+    uint32_t seen[8];
+} FakeGcc;
+
+static void gcc_init(FakeGcc *g)
+{
+    memset(g, 0, sizeof(*g));
+    g->mode = YUDI_GMU31_CLK_READY_GCC_LOCK;
+    g->branches = YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH |
+                  YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH;
+    g->cfg_ahb = 1u;
+    g->memnoc = 0x00004220u;
+}
+
+static int gcc_fake_read(void *ctx, uint32_t offset, uint32_t *value)
+{
+    FakeGcc *g = (FakeGcc *)ctx;
+    uint32_t word;
+
+    if (!g || !value) return -1;
+    if (g->seen_count < 8u) g->seen[g->seen_count] = offset;
+    ++g->seen_count;
+    ++g->reads;
+    if (g->fail_on_read != 0u && g->reads == g->fail_on_read) return -1;
+    switch (offset) {
+    case YUDI_GMU31_CLK_READY_GCC_GPLL0_MODE: word = g->mode; break;
+    case YUDI_GMU31_CLK_READY_GCC_GPLL0_BRANCH: word = g->branches; break;
+    case YUDI_GMU31_CLK_READY_GCC_CFG_AHB: word = g->cfg_ahb; break;
+    case YUDI_GMU31_CLK_READY_GCC_MEMNOC: word = g->memnoc; break;
     default:
         return -1;
     }
@@ -555,6 +601,191 @@ static void case_reject_consumes_attempt(void)
     CHECK(fake.reads == 0u);
 }
 
+/* 20: the GCC window tuple and its four read targets, pinned to literals. */
+static void case_gcc_offsets_literal(void)
+{
+    CHECK(YUDI_GMU31_CLK_READY_GCC_BASE == 0x00100000u);
+    CHECK(YUDI_GMU31_CLK_READY_GCC_SIZE == 0x1f4200u);
+    CHECK(YUDI_GMU31_CLK_READY_GCC_GPLL0_MODE == 0x00000000u);
+    CHECK(YUDI_GMU31_CLK_READY_GCC_GPLL0_BRANCH == 0x00062000u);
+    CHECK(YUDI_GMU31_CLK_READY_GCC_CFG_AHB == 0x00081004u);
+    CHECK(YUDI_GMU31_CLK_READY_GCC_MEMNOC == 0x00081010u);
+    CHECK(YUDI_GMU31_CLK_READY_GCC_LOCK == 0x80000000u);
+    CHECK(YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH == 0x00008000u);
+    CHECK(YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH == 0x00010000u);
+    CHECK(YUDI_GMU31_CLK_READY_GCC_GPLL0_MODE + 4u <=
+          YUDI_GMU31_CLK_READY_GCC_SIZE);
+    CHECK(YUDI_GMU31_CLK_READY_GCC_GPLL0_BRANCH + 4u <=
+          YUDI_GMU31_CLK_READY_GCC_SIZE);
+    CHECK(YUDI_GMU31_CLK_READY_GCC_CFG_AHB + 4u <=
+          YUDI_GMU31_CLK_READY_GCC_SIZE);
+    CHECK(YUDI_GMU31_CLK_READY_GCC_MEMNOC + 4u <=
+          YUDI_GMU31_CLK_READY_GCC_SIZE);
+    CHECK(YUDI_GMU31_CLK_READY_GCC_BASE != WINDOW_BASE);
+    CHECK(YUDI_GMU31_CLK_READY_GCC_BASE + YUDI_GMU31_CLK_READY_GCC_SIZE ==
+          0x002f4200u);
+}
+
+/* 21: both windows nominal. Conditions 1-5 hold, condition 6 cannot, so the
+ * verdict is still ready=0 and no report. */
+static void case_gcc_nominal_ready_still_zero(void)
+{
+    FakeWindow fake;
+    FakeGcc gcc;
+    YudiGmu31ClockReadyState state = fresh_state();
+    YudiGmu31ClockReadyResult result;
+
+    fake_init(&fake);
+    gcc_init(&gcc);
+    CHECK(yudi_gmu31_clock_ready_probe_once_gcc(
+              WINDOW_BASE, WINDOW_SIZE, YUDI_GMU31_CLK_READY_GCC_BASE,
+              YUDI_GMU31_CLK_READY_GCC_SIZE, &state, fake_read, &fake,
+              gcc_fake_read, &gcc, &result) == YUDI_GMU31_CLK_READY_OK);
+    CHECK(result.outcome == YUDI_GMU31_CLK_READY_OUTCOME_PROBED);
+    CHECK(result.read_count == 13u);
+    CHECK(gcc.reads == 4u);
+    CHECK(fake.reads == 9u);
+    /* GCC is read first, in contract order, then the nine GPUCC offsets. */
+    CHECK(gcc.seen[0] == YUDI_GMU31_CLK_READY_GCC_GPLL0_MODE);
+    CHECK(gcc.seen[1] == YUDI_GMU31_CLK_READY_GCC_GPLL0_BRANCH);
+    CHECK(gcc.seen[2] == YUDI_GMU31_CLK_READY_GCC_CFG_AHB);
+    CHECK(gcc.seen[3] == YUDI_GMU31_CLK_READY_GCC_MEMNOC);
+    CHECK(fake.seen[0] == YUDI_GMU31_CLK_READY_GMU_RCG_CMD);
+    for (unsigned i = 0; i < 5u; ++i)
+        CHECK(result.state[i] == YUDI_GMU31_CLK_READY_TRUE);
+    CHECK(result.state[5] == YUDI_GMU31_CLK_READY_UNKNOWN);
+    CHECK(result.reason[5] == YUDI_GMU31_CLK_READY_REASON_WRITE_REQUIRED);
+    CHECK(result.true_mask == 0x1fu);
+    CHECK(result.false_mask == 0x00u);
+    CHECK(result.unknown_mask == 0x20u);
+    CHECK(result.report == 0u);
+    CHECK(yudi_gmu31_clock_ready_should_report(&result) == 0);
+}
+
+/* 22: GCC present but both predicates fail. */
+static void case_gcc_false(void)
+{
+    FakeWindow fake;
+    FakeGcc gcc;
+    YudiGmu31ClockReadyState state = fresh_state();
+    YudiGmu31ClockReadyResult result;
+    char block[YUDI_GMU31_CLK_READY_MIN_BYTES];
+    size_t length = 0;
+
+    fake_init(&fake);
+    gcc_init(&gcc);
+    gcc.mode = 0u;
+    gcc.branches = YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH;
+    CHECK(yudi_gmu31_clock_ready_probe_once_gcc(
+              WINDOW_BASE, WINDOW_SIZE, YUDI_GMU31_CLK_READY_GCC_BASE,
+              YUDI_GMU31_CLK_READY_GCC_SIZE, &state, fake_read, &fake,
+              gcc_fake_read, &gcc, &result) == YUDI_GMU31_CLK_READY_OK);
+    CHECK(result.state[0] == YUDI_GMU31_CLK_READY_FALSE);
+    CHECK(result.reason[0] == YUDI_GMU31_CLK_READY_REASON_MISMATCH);
+    CHECK(result.state[1] == YUDI_GMU31_CLK_READY_FALSE);
+    CHECK(result.reason[1] == YUDI_GMU31_CLK_READY_REASON_MISMATCH);
+    CHECK(result.false_mask == 0x03u);
+    CHECK(result.report == 0u);
+    CHECK(gcc.reads == 4u);
+    CHECK(yudi_gmu31_clock_ready_format(&result, block, sizeof(block),
+                                        &length) == YUDI_GMU31_CLK_READY_OK);
+    CHECK(strstr(block, "cond=1 name=gpll0-parent state=false reason=mismatch "
+                        "reg=gcc+0x00000000 value=0x00000000") != NULL);
+    CHECK(strstr(block, "cond=2 name=gcc-gpll0-div state=false reason=mismatch "
+                        "reg=gcc+0x00062000/0x00081004/0x00081010 "
+                        "value=0x00008000,0x00000001,0x00004220") != NULL);
+}
+
+/* 23: no GCC callback, then a wrong base and a wrong size: both UNKNOWN and
+ * zero GCC reads in every case. */
+static void case_gcc_unknown_and_reject(void)
+{
+    FakeWindow fake;
+    FakeGcc gcc;
+    YudiGmu31ClockReadyState state = fresh_state();
+    YudiGmu31ClockReadyResult result;
+    char block[YUDI_GMU31_CLK_READY_MIN_BYTES];
+    size_t length = 0;
+
+    fake_init(&fake);
+    gcc_init(&gcc);
+    CHECK(yudi_gmu31_clock_ready_probe_once_gcc(
+              WINDOW_BASE, WINDOW_SIZE, YUDI_GMU31_CLK_READY_GCC_BASE,
+              YUDI_GMU31_CLK_READY_GCC_SIZE, &state, fake_read, &fake, NULL,
+              NULL, &result) == YUDI_GMU31_CLK_READY_OK);
+    CHECK(gcc.reads == 0u);
+    CHECK(result.state[0] == YUDI_GMU31_CLK_READY_UNKNOWN);
+    CHECK(result.reason[0] == YUDI_GMU31_CLK_READY_REASON_NO_GCC_WINDOW);
+    CHECK(result.state[1] == YUDI_GMU31_CLK_READY_UNKNOWN);
+    CHECK(result.read_len[0] == 0u && result.read_len[1] == 0u);
+    CHECK(fake.reads == 9u);
+
+    state = fresh_state();
+    CHECK(yudi_gmu31_clock_ready_probe_once_gcc(
+              WINDOW_BASE, WINDOW_SIZE, YUDI_GMU31_CLK_READY_GCC_BASE + 0x1000u,
+              YUDI_GMU31_CLK_READY_GCC_SIZE, &state, fake_read, &fake,
+              gcc_fake_read, &gcc, &result) == YUDI_GMU31_CLK_READY_OK);
+    CHECK(gcc.reads == 0u);
+    CHECK(result.state[0] == YUDI_GMU31_CLK_READY_UNKNOWN);
+    CHECK(result.reason[0] == YUDI_GMU31_CLK_READY_REASON_NON_BOARD_WINDOW);
+    CHECK(result.state[1] == YUDI_GMU31_CLK_READY_UNKNOWN);
+    CHECK(result.report == 0u);
+    CHECK(yudi_gmu31_clock_ready_format(&result, block, sizeof(block),
+                                        &length) == YUDI_GMU31_CLK_READY_OK);
+    CHECK(strstr(block, "cond=1 name=gpll0-parent state=unknown "
+                        "reason=non-board-window reg=gcc+0x00000000 "
+                        "value=UNREAD") != NULL);
+
+    state = fresh_state();
+    CHECK(yudi_gmu31_clock_ready_probe_once_gcc(
+              WINDOW_BASE, WINDOW_SIZE, YUDI_GMU31_CLK_READY_GCC_BASE,
+              YUDI_GMU31_CLK_READY_GCC_SIZE - 4u, &state, fake_read, &fake,
+              gcc_fake_read, &gcc, &result) == YUDI_GMU31_CLK_READY_OK);
+    CHECK(gcc.reads == 0u);
+    CHECK(result.reason[0] == YUDI_GMU31_CLK_READY_REASON_NON_BOARD_WINDOW);
+    CHECK(result.reason[1] == YUDI_GMU31_CLK_READY_REASON_NON_BOARD_WINDOW);
+}
+
+/* 24: a GCC read failure marks only that condition and still walks GPUCC. */
+static void case_gcc_read_fail(void)
+{
+    FakeWindow fake;
+    FakeGcc gcc;
+    YudiGmu31ClockReadyState state = fresh_state();
+    YudiGmu31ClockReadyResult result;
+
+    fake_init(&fake);
+    gcc_init(&gcc);
+    gcc.fail_on_read = 1u;
+    CHECK(yudi_gmu31_clock_ready_probe_once_gcc(
+              WINDOW_BASE, WINDOW_SIZE, YUDI_GMU31_CLK_READY_GCC_BASE,
+              YUDI_GMU31_CLK_READY_GCC_SIZE, &state, fake_read, &fake,
+              gcc_fake_read, &gcc,
+              &result) == YUDI_GMU31_CLK_READY_ERR_READ);
+    CHECK(result.outcome == YUDI_GMU31_CLK_READY_OUTCOME_READ_FAIL);
+    CHECK(result.state[0] == YUDI_GMU31_CLK_READY_UNKNOWN);
+    CHECK(result.reason[0] == YUDI_GMU31_CLK_READY_REASON_READ_FAILED);
+    CHECK(result.state[1] == YUDI_GMU31_CLK_READY_UNKNOWN);
+    CHECK(result.reason[1] == YUDI_GMU31_CLK_READY_REASON_NOT_RUN);
+    CHECK(gcc.reads == 1u);
+    CHECK(fake.reads == 9u);
+    CHECK(result.report == 0u);
+    CHECK(yudi_gmu31_clock_ready_should_report(&result) == 0);
+
+    state = fresh_state();
+    gcc.fail_on_read = 3u;
+    gcc.reads = 0u;
+    CHECK(yudi_gmu31_clock_ready_probe_once_gcc(
+              WINDOW_BASE, WINDOW_SIZE, YUDI_GMU31_CLK_READY_GCC_BASE,
+              YUDI_GMU31_CLK_READY_GCC_SIZE, &state, fake_read, &fake,
+              gcc_fake_read, &gcc,
+              &result) == YUDI_GMU31_CLK_READY_ERR_READ);
+    CHECK(result.state[0] == YUDI_GMU31_CLK_READY_TRUE);
+    CHECK(result.state[1] == YUDI_GMU31_CLK_READY_UNKNOWN);
+    CHECK(result.reason[1] == YUDI_GMU31_CLK_READY_REASON_READ_FAILED);
+    CHECK(result.read_len[1] == 1u);
+}
+
 int main(void)
 {
     case_nominal_mixed();
@@ -576,12 +807,17 @@ int main(void)
     case_slice_overflow();
     case_boot_gate();
     case_reject_consumes_attempt();
+    case_gcc_offsets_literal();
+    case_gcc_nominal_ready_still_zero();
+    case_gcc_false();
+    case_gcc_unknown_and_reject();
+    case_gcc_read_fail();
 
     if (gFailures != 0u) {
         printf("FAIL: %u GMU31 clock-ready checks failed\n", gFailures);
         return 1;
     }
-    printf("PASS: 19 GMU31 clock-ready core cases (six conditions, UNKNOWN "
-           "never true, one-shot, zero writes)\n");
+    printf("PASS: 24 GMU31 clock-ready core cases (six conditions, GCC window, "
+           "UNKNOWN never true, one-shot, zero writes)\n");
     return 0;
 }
