@@ -157,7 +157,9 @@ esac
 
 # Evidence record consistency: format/semantics/uniqueness only. This does not
 # change a conclusion and is not a hardware test. The negative test proves the
-# eligibility guard catches 1, 1u, 2, 0x1 and true, not only "= 1".
+# eligibility guard catches 1, 1u, 2, 0x1 and true, not only "= 1". A missing
+# `stage31_eligible=0;` anchor is record drift, so that negative test exits 1
+# here instead of 77: it can never be reported as "no C compiler".
 python3 "$HERE/check-evidence-consistency.py" --porting "$ROOT/porting.toml"
 python3 "$HERE/test-check-evidence-consistency.py"
 

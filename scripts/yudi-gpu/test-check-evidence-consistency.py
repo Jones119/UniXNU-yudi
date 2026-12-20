@@ -35,9 +35,13 @@ def main():
     with open(PORTING, "r", encoding="utf-8") as handle:
         original = handle.read()
     if original.count(ANCHOR) < 1:
-        print("NOT_RUN: no %r anchor in porting.toml" % ANCHOR,
-              file=sys.stderr)
-        return 77
+        # A missing anchor is record/source drift, not a missing host facility:
+        # the checker can no longer be proven to reject the non-zero spellings,
+        # so this is a real failure (1) and never a 77 "not run" that a caller
+        # could report as a missing C compiler.
+        print("FAIL: no %r anchor in porting.toml; the negative cases were "
+              "not verified (anchor missing)" % ANCHOR, file=sys.stderr)
+        return 1
 
     temp_root = tempfile.mkdtemp(prefix="yudi-s10-evidence-")
     failures = []
