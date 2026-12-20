@@ -2004,7 +2004,7 @@ yudi-log=<0..3>:<hex mask>      # 仅 mask 选中模块使用该级别，其余�
 - 保存当前可启动 `boot.img`、`vendor_boot.img`、kernel.macho、ADT、payload 清单及 SHA-256；不得覆盖唯一已知良好产物。
 - 确认当前 A/B 槽和 Android/UniXNU 启动方式；不假设 A 一定是 stock、B 一定是候选。
 - 解决启动参数预算：优先复用一个 `gpu=...` 总开关和阶段子参数，避免新增多个长参数。
-- 主机验证：`test-firmware-inventory.py`、`test-yudi-gpu-fdt.py`、`test-yudi-gpu-firmware.py`、`test-yudi-preflight.py`；当前 preflight 已通过（932 B，68 B 余量）。
+- 主机验证：`test-firmware-inventory.py`、`test-yudi-gpu-fdt.py`、`test-yudi-gpu-firmware.py`、`test-yudi-preflight.py`；当前 preflight 已通过（957/1000 B，43 B free，54 switches；余量门槛为常设 ≥40 B）。
 
 **停止/回退**：工作树版本无法追踪、当前良好镜像哈希不明、Data/分区布局不明时，不进入构建接入。回退仅恢复候选配置/镜像，不触碰 GPT、userdata 或 unixnu 根分区。
 

@@ -112,7 +112,7 @@ boot-arg。GPUCC 窗口沿用解析结果，不做第二次树遍历；GCC 窗�
 | 新套件（15 core + 14 glue + mutation + 反伪造门 + arm64） | `CC="python3 -m ziglang cc" bash scripts/yudi-gpu/run-clk-read-ext-tests.sh` | **rc=0**，`UBSan`，`mutations killed 18/18`，arm64 **PASS**（无可写段、7 个只读导出、0 import） |
 | core 用例 | 同上（`test_yudi_gmu31_clk_read_ext.c`） | 稳定 / 稳定 0 / 变化 / 首样本失败 / 后样本失败 / GCC 缺失 / GCC 非板级 / GCC 读失败 / 窗口拒绝 / 偏移越界 / 一次性 / 拒绝消耗尝试 / 格式化器守护 / 门禁 / 元数据与 9 个偏移字面值，共 **15** 个 |
 | mutation | 同上（`mutate-yudi-clk-read-ext.py`） | **18/18 killed**，含任务要求的三类："变化当稳定"（M01）、"读失败当 0"（M02）、"越界仍读"（M03），以及窗口接受、重复尝试、门禁过宽、GCC 缺失当稳定、采样数不足、读计数、`UNREAD` 当 0、格式化器一致性等 |
-| 反伪造门 | `python3 scripts/yudi-gpu/check-stage31-no-forgery.py`、`test-stage31-no-forgery.py` | **rc=0**，9 规则 / 175 文件；35 用例 OK（新增 2 例：扩展内 write 调用、扩展映射非 `kIOMapReadOnly`） |
+| 反伪造门 | `python3 scripts/yudi-gpu/check-stage31-no-forgery.py`、`test-stage31-no-forgery.py` | **rc=0**，13 规则 / 178 文件；43 用例 OK（当时新增 2 例：扩展内 write 调用、扩展映射非 `kIOMapReadOnly`；2026-12-21 复核计数） |
 | 时钟就绪回归 | `CC=... bash scripts/yudi-gpu/run-clock-ready-tests.sh` | **rc=0**（25 core / 13 glue / 20 mutations / arm64；2026-12-21 复核） |
 | stage31 wiring + 最小链接 | `CC=... CXX=... bash scripts/yudi-gpu/run-stage31-wiring-tests.sh` | **rc=0**，diag/link 清单已含新模块 |
 | board archive | `CC=... CXX=... bash scripts/yudi-gpu/run-board-archive-tests.sh` | **rc=0**（irq host 链接清单含新模块） |
