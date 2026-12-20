@@ -27,7 +27,7 @@ a write path was executed on the device **and read back**; E means end to end
 
 | Tier | Meaning | Count |
 | --- | --- | --- |
-| R | Read-only observation. A separate candidate flash/restore may have happened, but no readback verification is recorded; the row says so explicitly and is not promoted to W | 8 |
+| R | Read-only observation. A separate candidate flash/restore may have happened, but no readback verification is recorded; the row says so explicitly and is not promoted to W | 9 |
 | W | Write path executed and read back. Only `C6DB899E` records a hash-verified restore and a slot readback; `50663525` is a single register write with its own readback | 2 |
 | E | Eligibility proof: a successful stage31/stage32 path. None exists | 0 |
 
@@ -48,15 +48,29 @@ clickable evidence link. The artifact SHA-256 values are copied verbatim from
 | `6D0B910D-BA66-4062-8184-560AE6FFC6A5` | 2026-12-18 | 0 | `yudi-stage40: census rc=0 read_only=1 stage31_eligible=0`; `commit_eligible=0 send_allowed=0 real_ddr_commit=0` | not applicable (read-only census) | `edabfcc8e6ae81c814d56bb89a3a1a0db90f13753a535708246d2dd069b328b6` | `UNKNOWN` | true |
 | `3C99CBED-3626-474B-BAC6-3EECA8E17578` | 2026-12-19 | -3 | `yudi-gmu31: platform core core=gmu-node-missing missing=0x0 ready=0x0 prepared=0`; `yudi-gmu31: stage31 rc=-3 retained=1 stage32=unwired` | not applicable (read-only log) | `d21d19e6408b5918b85310bc3e973594ebbf201833ed7ca461ddf45947ae64ed` | `UNKNOWN` | true |
 | `73EB5288-F241-4D7C-887D-A8E3E2A72E28` | 2026-12-20 | -3 | `yudi-gmu31: platform owner-not-ready core=ok missing=0x3f00 ready=0x0 prepared=0`; `stage31 rc=-3 retained=1 stage32=unwired` | not applicable (read-only log) | `b6316d1665fed1272f3f4099ad4ff3e20332315bb8e2305a90be12afc5261ac6` | `05762e6a68cee0bb97b3346e621f32628981fcb11632fe34049634269d10cbd1` | true |
+| `A532DE72-05D0-4A5E-A172-4DC630777F28` | 2026-12-20 | -3 | `yudi-gmu31: clk-ready: ready=0 report=0 true=0x01 false=0x1e unknown=0x20`; `13 offsets read, no stall, 0.650677 s before the same boot's cx-enable store`; `stage31 rc=-3 retained=1 stage32=unwired` | not applicable (read-only snapshot) | `0cb3b0f5843ee1fbf50965502814965ad8cc1e559b4fe7fdb29c084da5aeff72` | `18f92cd30de800a9fcd0b4f6e9c62a7c4ef9aeee4e98b6855ebb7e499031f4fa` | true |
 
 `6D0B910D` is the read-only census, `3C99CBED` is the fail-closed
-`gmu-node-missing` session, and `73EB5288` is the fail-closed
-`owner-not-ready` session. `C98C1744`, `2EA920E3` and `55EC11C7` record a
+`gmu-node-missing` session, `73EB5288` is the fail-closed
+`owner-not-ready` session, and `A532DE72` is the read-only stage31 clock-ready
+snapshot. `C98C1744`, `2EA920E3` and `55EC11C7` record a
 candidate flash or restore, but not a readback that verifies the written path;
 they stay R with the explicit note above.
 
-The last row's image hash is the `vendor_boot_b` value declared by the package
-manifest, not a hash recomputed here; that is why `image_pending` stays true.
+`A532DE72` reports `ready=0 report=0` with six condition bits
+(`true=0x01 false=0x1e unknown=0x20`), so the producer's all-six-true report was
+never called. Its snapshot ran 0.650677 s before the same boot's `cx-enable`
+store and prints no collapse or power bit itself: the framing that CX was in
+collapse comes from that later pre-write `gdscr_before=0x0022f001` (bit0
+`SW_COLLAPSE`=1), not from a same-line field. The row makes no readback claim, so
+it stays R even though the same session also logged the write that the W table
+covers, and it proves readability and the register values only - no clock rate, no
+clock-ready bit, no CM3 release and no HFI.
+
+The last two rows' image hashes are the `vendor_boot` values declared by the
+maintainer or by the package manifest, not hashes recomputed here; `A532DE72`
+records no kernel hash at all (its package carries none), so that entry keeps
+`image_kernel_sha256 = "UNKNOWN"`. That is why `image_pending` stays true in both.
 None of the R rows proves GMU/HFI/ZAP/CP/fence/Metal.
 
 ## W — write path executed and read back
