@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Negative tests for check-evidence-consistency.py's eligibility guard.
+"""Negative tests for check-evidence-consistency.py's structural guards.
 
-The guard must reject every non-zero spelling, not just `= 1`. Each case
-rewrites one real `stage31_eligible=0;` occurrence in a temporary copy of
-porting.toml and asserts the checker exits 1; the zero spellings must stay
-green. The real record is never modified.
+The eligibility guard must reject every non-zero spelling, not just `= 1`.
+Each case rewrites one real `stage31_eligible=0;` occurrence in a temporary
+copy of porting.toml and asserts the checker exits 1; the zero spellings must
+stay green. The image guard must reject any UNKNOWN image_sha256,
+image_kernel_sha256 or image_boot_sha256 while image_pending=false, and accept
+a settled set of hashes with image_pending=false. The real record is never
+modified.
 
 Usage:
     python3 scripts/yudi-gpu/test-check-evidence-consistency.py
@@ -24,6 +27,23 @@ ANCHOR = "stage31_eligible=0;"
 
 NONZERO = ["1", "1u", "2", "0x1", "1U", "true"]
 ZERO = ["0", "0u", "0x0", "0.0", "false"]
+
+# Raw (TOML-escaped) fragments from the real record. Each anchor is used once.
+KERNEL_PENDING = ('image_kernel_sha256 = \\"UNKNOWN\\"; '
+                  'image_pending = true.')
+BOOT_PENDING = ('image_boot_sha256 = \\"dce319bc642a8d28f0f62f5b61827b0a59'
+                '38acca1d3e92e8fa2c9b7d55959b2a\\" (boot as declared by the '
+                'maintainer); image_kernel_sha256 = \\"UNKNOWN\\"; '
+                'image_pending = true.')
+KERNEL_HASH_PENDING = ('image_kernel_sha256 = \\"39edd696db8e603793b1fa81'
+                       '20b9b860116b7853766319fbd4e3b8753efa7e44\\" (kernel '
+                       'as declared by the maintainer); image_pending = true.')
+IMAGE_ONLY_PENDING = ('image_sha256 = \\"05762e6a68cee0bb97b3346e621f3262'
+                      '8981fcb11632fe34049634269d10cbd1\\" (vendor_boot_b as '
+                      'declared by the package manifest, not re-hashed here); '
+                      'image_pending = true.')
+UNKNOWN_IMAGE_PENDING = ('image_sha256 = \\"UNKNOWN\\"; '
+                         'image_pending = true.')
 
 
 def check(path):
@@ -67,6 +87,79 @@ def main():
             if not ok:
                 failures.append("stage31_eligible=%s rc=%d" %
                                 (value, result.returncode))
+
+        hex64 = "a" * 64
+        image_cases = [
+            (
+                "kernel UNKNOWN + pending=false",
+                original.replace(
+                    KERNEL_PENDING,
+                    'image_kernel_sha256 = \\"UNKNOWN\\"; '
+                    'image_pending = false.', 1),
+                True,
+                "image_kernel_sha256",
+            ),
+            (
+                "boot UNKNOWN + pending=false",
+                original.replace(
+                    BOOT_PENDING,
+                    'image_boot_sha256 = \\"UNKNOWN\\" (boot as declared by '
+                    'the maintainer); image_kernel_sha256 = \\"UNKNOWN\\"; '
+                    'image_pending = false.', 1),
+                True,
+                "image_boot_sha256",
+            ),
+            (
+                "image UNKNOWN + pending=false",
+                original.replace(
+                    UNKNOWN_IMAGE_PENDING,
+                    'image_sha256 = \\"UNKNOWN\\"; image_pending = false.', 1),
+                True,
+                "image_sha256",
+            ),
+            (
+                "kernel hash + pending=true",
+                original.replace(
+                    KERNEL_PENDING,
+                    'image_kernel_sha256 = \\"%s\\"; image_pending = true.' %
+                    hex64, 1),
+                False,
+                "",
+            ),
+            (
+                "all image hashes + pending=false",
+                original.replace(
+                    KERNEL_HASH_PENDING,
+                    KERNEL_HASH_PENDING.replace("image_pending = true.",
+                                                "image_pending = false."), 1),
+                False,
+                "",
+            ),
+            (
+                "image hash only + pending=false",
+                original.replace(
+                    IMAGE_ONLY_PENDING,
+                    IMAGE_ONLY_PENDING.replace("image_pending = true.",
+                                               "image_pending = false."), 1),
+                False,
+                "",
+            ),
+        ]
+        for label, text, want_red, needle in image_cases:
+            path = os.path.join(temp_root, "porting.toml")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text)
+            result = check(path)
+            if want_red:
+                ok = result.returncode == 1 and needle in result.stderr
+            else:
+                ok = result.returncode == 0
+            ok = ok and text != original
+            print("%s image guard: %-32s rc=%d" %
+                  ("PASS" if ok else "FAIL", label, result.returncode))
+            if not ok:
+                failures.append("image guard: %s rc=%d" %
+                                (label, result.returncode))
     finally:
         shutil.rmtree(temp_root, ignore_errors=True)
 

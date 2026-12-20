@@ -51,9 +51,11 @@ internal probe numbers are not a total order over these rows. The table still
 needs maintainer confirmation, and where it disagrees with code or a document,
 that source wins.
 
-Status reflects what is present in this repository at this revision. Host and
-offline PASS results, kernel link checks and symbol gates are not device
-results.
+Status reflects what is present in this repository at this revision. Baseline:
+`main @ 8437fa2e29d1a98e496f57f27a597742ae9ef791` (tree
+`6d04a6742b9284f9f8be78225595af42d62175eb`); device evidence tiers are R = 9,
+W = 2 and E = 0. Host and offline PASS results, kernel link checks and symbol
+gates are not device results.
 
 | Stage | Scope | Status | Current evidence |
 | --- | --- | --- | --- |
@@ -63,7 +65,7 @@ results.
 | 3 | ICC authority | Host/offline only; production blocked | Release-source handles, seals, lease and TCS quarantine have host negative tests. Production `yudi_il_runtime_acquire()` still rejects the ICC purpose (`-147`); there is no real RPMh transport and no authorization path. Eligibility remains 0. |
 | 4 | RPMh/DDR | Offline implementation only | RPMh transport/adapter, the real command plan built from `YudiVmModel`, and the ADT-bound XNU backend exist in the archive. Binding performs no register access. No real write/commit, no DDR commit; `release_ready = 0`. |
 | 5 | GMU/HFI prerequisites | Offline only | GMU windows, firmware loading, HFI queue contracts and evidence binding are host-tested and fail-closed. CM3 release and HFI INIT have not run. |
-| 6 | stage31 | Executed once on device; fail-closed | The production entry ran once on 2026-12-19, in session `3C99CBED-…`, under `yudi-gmu31-xnu=1`, and returned `rc=-3` (`ERR_NOT_PREPARED`) because `platform_prepared() != 1` with `core=gmu-node-missing`. It never reached the archive gate, never released CM3 and never read `FW_INIT`. Without the opt-in the entry returns `ERR_DISABLED`; `stage31_release_eligible = 0`. |
+| 6 | stage31 | Executed on device; fail-closed | The CX enable and the clock-ready read-only producer are in the kernel archive. On 2026-12-20 session `A532DE72-…` the clock-ready snapshot ran read-only at 84.677489 s, `stage31` returned `rc=-3` (`ERR_NOT_PREPARED`) and printed `ready=0 report=0`; the clock tree was unconfigured (both RCG `cfg` registers 0, three branch CBCRs bit31=1), and the CX collapse framing comes from the later pre-write `gdscr_before=0x0022f001`, not from a same-line read. This is not clock-ready, and no eligibility changes. |
 | 7 | stage32 | NOT_RUN | The HFI INIT + matching ACK contract exists only as host-tested code; it has not run against GMU hardware. |
 | 8 | SMMU/CP/ZAP | Offline only | BO/fence/ring/`a730_cp`/adapter/bring-up/GX/ZAP objects are compiled into the archive with a symbol gate. The real `a730_zap.mdt` layout was parsed read-only (required span `0x2000`); SCM authentication has not run. `s2_runtime_installed = false`. |
 | 9 | Metal/presentation | Host ABI baseline only | 21H461 IOGPU/Metal ABI reports, a fake transport and an arm64 header compile exist in `metal/`. IOGPU provider/user-client start, Metal submission and presentation have not been executed; GOP/CPU presentation remains the default. |
@@ -86,14 +88,15 @@ results.
   — the 2026-12-18 stage40 census, session `6D0B910D-…`, `rc=0`, 145 records,
   `read_errors=0`. W: a write path was executed on the device and read back.
   E: end to end (commit, CM3 release, HFI INIT/ACK). R does not imply W, and W
-  does not imply E. R exists, and so does W on the clock/power paths: the stage12
+  does not imply E. At this baseline there are 9 R entries, 2 W entries and 0 E
+  entries. R exists, and so does W on the clock/power paths: the stage12
   and stage14 reruns programmed the HUB RCG row and the AHB tap moved from
   19,200,144 Hz to 150,000,460 Hz with the restore verified. `A74D8623` recorded
   `CX vote/enable/collapse rc=0`. The GPU data path (CM3 release, HFI INIT/ACK,
   DDR commit, GPU-side S2 stream attach) is still NOT_RUN, and E does not
-  exist; the 2026-12-19 stage31 run executed but was rejected fail-closed. The
-  only SMMU attach on record is stage21's masked SID5 route on bank2
-  (2026-12-11, `rc=0`, readback observed), and it counts as evidence preparation
+  exist; the 2026-12-19 and 2026-12-20 stage31 runs executed but were rejected
+  fail-closed. The only SMMU attach on record is stage21's masked SID5 route on
+  bank2 (2026-12-11, `rc=0`, readback observed), and it counts as evidence preparation
   only: it proves register write/readback and route state, not a runtime
   S2 stream attach, page-table walks or DMA. The census proves only a
   read-only register snapshot.

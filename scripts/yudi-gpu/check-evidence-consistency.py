@@ -7,7 +7,9 @@ Validated:
     artifact_sha256, image_pending and image_sha256 as greppable key = value;
   * SHA-256 fields are 64 lowercase hex digits or UNKNOWN;
   * pending/UNKNOWN semantics: artifact_pending=true requires UNKNOWN, a
-    settled artifact requires a hash; an UNKNOWN image requires image_pending;
+    settled artifact requires a hash; any UNKNOWN image_sha256,
+    image_kernel_sha256 or image_boot_sha256 requires image_pending=true, and
+    image_pending=false forbids UNKNOWN in all three image fields;
   * a committed artifact reference exists and its bytes match the recorded hash;
   * device evidence references are unique;
   * the three stage31 eligibilities and release_ready() are never assigned or
@@ -37,6 +39,7 @@ DEFAULT = os.path.join(os.path.dirname(os.path.dirname(
 ROOT = os.path.dirname(DEFAULT)
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 FIELD = r'\b%s\s*=\s*"?(%s)"?\s*(?=[;,.()]|\s|$)'
+IMAGE_KEYS = ("image_sha256", "image_kernel_sha256", "image_boot_sha256")
 ZERO_TOKENS = (
     "release_ready",
     "stage31_release_eligible",
@@ -49,8 +52,20 @@ ZERO_TOKENS = (
 
 
 def field(text, key, value_pattern):
-    match = re.search(FIELD % (re.escape(key), value_pattern), text)
-    return match.group(1) if match else None
+    """Return the last match: the structured key = value block ends a result."""
+    matches = re.findall(FIELD % (re.escape(key), value_pattern), text)
+    return matches[-1] if matches else None
+
+
+def image_field(text, key):
+    """Return the last raw value of an image hash field, or None when absent.
+
+    The value pattern is deliberately loose so a malformed hash is reported
+    instead of being mistaken for a missing optional field.
+    """
+    matches = re.findall(
+        r'\b%s\s*=\s*"?([^";]+)"?\s*(?=[;,.()]|\s|$)' % re.escape(key), text)
+    return matches[-1].strip() if matches else None
 
 
 def check_hash(errors, where, key, value, pending):
@@ -107,8 +122,8 @@ def main():
                                       r"(?:true|false)")
             artifact_sha = field(text, "artifact_sha256",
                                  r"(?:UNKNOWN|[0-9a-f]{64})")
-            image_sha = field(text, "image_sha256",
-                              r"(?:UNKNOWN|[0-9a-f]{64})")
+            image_hashes = {key: image_field(text, key)
+                            for key in IMAGE_KEYS}
 
             for key, value in (
                 ("artifact_committed", committed_raw),
@@ -137,15 +152,26 @@ def main():
                     and artifact_sha == "UNKNOWN":
                 errors.append("%s: artifact_pending=false requires a hash" %
                               where)
+            unknown_images = []
+            for key in IMAGE_KEYS:
+                value = image_hashes[key]
+                if value is None:
+                    continue
+                if value == "UNKNOWN":
+                    unknown_images.append(key)
+                elif not HEX64.match(value):
+                    errors.append(
+                        "%s: %s is not 64 lowercase hex or UNKNOWN: %r" %
+                        (where, key, value))
+            if image_hashes["image_sha256"] is None:
+                errors.append("%s: missing image_sha256" % where)
             if image_pending_raw is not None and not image_pending and \
-                    image_sha == "UNKNOWN":
-                errors.append("%s: image_pending=false requires a hash" % where)
-            if image_sha == "UNKNOWN" and image_pending_raw is not None and \
-                    not image_pending:
-                errors.append("%s: UNKNOWN image requires image_pending" % where)
+                    unknown_images:
+                errors.append(
+                    "%s: image_pending=false but %s is UNKNOWN" %
+                    (where, ", ".join(unknown_images)))
             check_hash(errors, where, "artifact_sha256", artifact_sha,
                        True if artifact_pending else is_committed)
-            check_hash(errors, where, "image_sha256", image_sha, image_pending)
 
             if is_committed:
                 artifact_path = os.path.join(ROOT, reference)

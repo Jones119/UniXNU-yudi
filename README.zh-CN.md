@@ -43,8 +43,10 @@ framebuffer 与 IOMobileFramebuffer 呈现可用；原生 DPU/双 DSI 驱动和�
 只有仓库按名称或明确章节记录了对应项时才填格，内部探针编号不是这些行的全序。
 本表仍需维护者确认，凡与代码或文档冲突处，以代码或文档为准。
 
-下表只反映当前 revision 中仓库已有的事实。host/离线 PASS、内核链接检查与符号
-门都不是真机结果。
+下表只反映当前 revision 中仓库已有的事实。当前基线：
+`main @ 8437fa2e29d1a98e496f57f27a597742ae9ef791`（tree
+`6d04a6742b9284f9f8be78225595af42d62175eb`）；真机证据档位 R = 9、W = 2、
+E = 0。host/离线 PASS、内核链接检查与符号门都不是真机结果。
 
 | 阶段 | 范围 | 现状 | 当前证据 |
 | --- | --- | --- | --- |
@@ -54,7 +56,7 @@ framebuffer 与 IOMobileFramebuffer 呈现可用；原生 DPU/双 DSI 驱动和�
 | 3 | ICC 权威 | 仅 host/离线；生产路径阻塞 | release source 的 handle、seal、lease 与 TCS quarantine 已有 host 负例。生产 `yudi_il_runtime_acquire()` 仍拒绝 ICC purpose（`-147`）；没有真实 RPMh transport，也没有授权路径。eligibility 保持 0。 |
 | 4 | RPMh/DDR | 仅离线实现 | RPMh transport/adapter、由 `YudiVmModel` 生成的真实命令计划、ADT 绑定的 XNU 后端已编入 archive。绑定本身不读写寄存器。没有真实写/commit，没有 DDR commit；`release_ready = 0`。 |
 | 5 | GMU/HFI 前置 | 仅离线 | GMU 窗口、固件加载、HFI 队列合同与证据绑定已通过 host 测试，并保持 fail-closed。CM3 release 与 HFI INIT 尚未运行。 |
-| 6 | stage31 | 已真机执行一次、fail-closed | 生产入口在 2026-12-19 的 session `3C99CBED-…` 中于 `yudi-gmu31-xnu=1` 下被调用一次，返回 `rc=-3`（`ERR_NOT_PREPARED`），原因是 `platform_prepared() != 1`、`core=gmu-node-missing`；未到 archive gate、未释放 CM3、未读 `FW_INIT`。未启用 opt-in 时返回 `ERR_DISABLED`；`stage31_release_eligible = 0`。 |
+| 6 | stage31 | 已真机执行、fail-closed | CX 使能与 clock-ready 只读生产者已入核；A532DE72 记录时钟树未配置、ready=0、stage31 rc=-3（`ERR_NOT_PREPARED`）：clock-ready 快照在 84.677489 s 只读执行，两条 RCG `cfg` 均为 0、三条分支 CBCR bit31=1，CX collapse 由随后写前 `gdscr_before=0x0022f001` 推得而非同行直读。这不构成时钟就绪，也未改变任何 eligibility。 |
 | 7 | stage32 | NOT_RUN | HFI INIT + 匹配 ACK 合同只有 host 测试代码，尚未对 GMU 硬件运行。 |
 | 8 | SMMU/CP/ZAP | 仅离线 | BO/fence/ring/`a730_cp`/adapter/bring-up/GX/ZAP 对象已编入 archive 并带符号门。真实 `a730_zap.mdt` 只做了只读布局解析（required span `0x2000`）；SCM 认证尚未运行，`s2_runtime_installed = false`。 |
 | 9 | Metal/呈现 | 仅 host ABI 基线 | `metal/` 中有 21H461 IOGPU/Metal ABI 报告、fake transport 与 arm64 头文件编译。IOGPU provider/user-client start、Metal 提交与呈现均未执行；默认仍是 GOP/CPU 呈现。 |
@@ -73,11 +75,13 @@ framebuffer 与 IOMobileFramebuffer 呈现可用；原生 DPU/双 DSI 驱动和�
 - 真机证据分 R/W/E 三档。R：只读路径在真机执行——2026-12-18 stage40 census，
   session `6D0B910D-…`，`rc=0`、145 条记录、`read_errors=0`。W：写路径在真机
   执行并回读。E：端到端（commit、CM3 释放、HFI INIT/ACK）。R 不蕴含 W，W 不
-  蕴含 E。R 已有；时钟/电源路径的 W 也已有：stage12/14 重编程 HUB RCG 行后
+  蕴含 E。当前基线有 9 条 R、2 条 W、0 条 E。R 已有；时钟/电源路径的 W 也已有：
+  stage12/14 重编程 HUB RCG 行后
   AHB tap 从 19,200,144 Hz 移到 150,000,460 Hz，且恢复已校验；`A74D8623` 记录
   `CX vote/enable/collapse rc=0`。GPU 数据路径（CM3 释放、HFI INIT/ACK、DDR
-  commit、GPU 侧 S2 stream attach）仍 NOT_RUN，E 不存在；2026-12-19 stage31 是
-  “已执行但被 fail-closed 拒绝”。已记录的 SMMU attach 只有 stage21 在 bank2 上的
+  commit、GPU 侧 S2 stream attach）仍 NOT_RUN，E 不存在；2026-12-19 与
+  2026-12-20 的 stage31 都是“已执行但被 fail-closed 拒绝”。已记录的 SMMU
+  attach 只有 stage21 在 bank2 上的
   SID5 masked 路由（2026-12-11，`rc=0`、已 observe），且只属证据准备：它证明寄存器
   写入/回读与路由状态，不证明运行期 S2 stream attach、页表 walk 或 DMA。census 只
   证明一次只读寄存器快照。
