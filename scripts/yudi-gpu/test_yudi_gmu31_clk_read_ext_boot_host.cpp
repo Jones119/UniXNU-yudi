@@ -8,7 +8,8 @@
  * per-boot one-shot word.
  *
  * Asserted per scenario: the inherited yudi-gmu31-cx-read gate (absent/0/3/
- * negative map nothing), the no-window line, silent alloc/map/virtual failures,
+ * negative map nothing, while both accepted values 1 and 2 open the read-only
+ * path), the no-window line, silent alloc/map/virtual failures,
  * the reject line with zero mappings, one attempt per boot, both mappings
  * read-only and at the board ranges, a five-line observation block, a refused
  * GCC mapping degrading to unread instead of a failed sample, and both fake
@@ -123,6 +124,7 @@ int scenario(const char *name)
     if (strcmp(name, "zero") == 0) gValue = 0;
     if (strcmp(name, "three") == 0) gValue = 3;
     if (strcmp(name, "negative") == 0) gValue = -1;
+    if (strcmp(name, "two") == 0) gValue = 2;
     gFailRange = strcmp(name, "alloc-fail") == 0;
     gFailMap = strcmp(name, "map-fail") == 0;
     gFailVirtual = strcmp(name, "virtual-fail") == 0;
@@ -222,6 +224,15 @@ int scenario(const char *name)
          * and logs nothing. */
         CHECK(gAllocations == 2u);
         CHECK(gMaps == 2u);
+    }
+    if (strcmp(name, "two") == 0) {
+        /* cx-read=2 is the second accepted gate value: the core unit test only
+         * proves wanted(1, 2), so the glue itself must map both windows and
+         * print the same five lines as value 1. */
+        CHECK(gValue == 2);
+        printf("PASS: two (cx-read=2 reads both windows, %u lines, "
+               "one attempt)\n", kNominalLines);
+        return 0;
     }
     printf("PASS: %s (%u lines, two read-only maps, one attempt)\n", name,
            kNominalLines);

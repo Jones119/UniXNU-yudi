@@ -479,7 +479,7 @@ static void case_reject_consumes_attempt(void)
     CHECK(gpu.seen_count == 0u);
 }
 
-/* 13-16: the formatter refuses a short buffer, a NONE record, a doctored mask
+/* 13: the formatter refuses a short buffer, a NONE record, a doctored mask
  * and every verdict/sample disagreement instead of printing a plausible block. */
 static void case_format_guards(void)
 {
@@ -554,7 +554,7 @@ static void case_format_guards(void)
     CHECK(block[0] == '\0');
 }
 
-/* 17: the inherited experiment gate. Only cx-read=1|2 turns this on. */
+/* 14: the inherited experiment gate. Only cx-read=1|2 turns this on. */
 static void case_boot_gate(void)
 {
     CHECK(yudi_gmu31_clk_read_ext_wanted(1, 1) == 1);
@@ -567,7 +567,7 @@ static void case_boot_gate(void)
     CHECK(yudi_gmu31_clk_read_ext_wanted(1, 0x7fffffff) == 0);
 }
 
-/* 18: metadata, window tuple and the nine offset literals. */
+/* 15: metadata, window tuple and the nine offset literals. */
 static void case_metadata_and_offsets(void)
 {
     CHECK(yudi_gmu31_clk_read_ext_count() == 3u);
