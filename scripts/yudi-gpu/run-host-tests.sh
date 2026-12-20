@@ -114,7 +114,14 @@ python3 "$HERE/test-stage31-no-forgery.py"
 # Stage31 read-only owner observation core: a pure-C classifier over already
 # observed read-only facts. Self-contained (no UniXNU checkout, firmware or
 # device) and it lints the module for the write-callback freedom it claims.
-YUDI_GPU_BUILD="$OUT" CC="${CC:-clang}" bash "$HERE/run-owner-probe-tests.sh"
+# It runs its two lints first and then exits 77 (NOT_RUN) when no C compiler is
+# present, so 77 is reported here and the remaining gates still run.
+YUDI_GPU_BUILD="$OUT" CC="${CC:-clang}" \
+  bash "$HERE/run-owner-probe-tests.sh" || {
+  rc=$?
+  if [ "$rc" -ne 77 ]; then exit "$rc"; fi
+  printf 'NOT_RUN: stage31 owner probe C host tests (no C compiler)\n'
+}
 # S0 UniXNU-side ADT whitelist gate: the checked devicetree.py belongs to a
 # UniXNU checkout, so 77 (NOT_RUN) is a loud SKIP here, not a pass.  Point
 # UNIXNU at a checkout to actually gate the four STRINGS names and the
@@ -236,7 +243,9 @@ CC="${CC:-}" python3 "$HERE/mutate-yudi-stage9-contract.py" || {
 # Stage 10 offline wrap-up: RPMh/ICC/authority/SMMU/CP/ZAP/stage9/HFI fault
 # matrices under a probed sanitizer, bounded deterministic repetition and the
 # mutation proof. Own script; 77 means no compiler and is reported, never a
-# silent pass. It does not promote any status, eligibility or boot argument.
+# silent pass. A missing evidence anchor is record drift and leaves that script
+# as a real failure (rc=1), so it is never relabelled as "no C compiler" here.
+# It does not promote any status, eligibility or boot argument.
 YUDI_GPU_BUILD="$OUT" CC="${CC:-clang}" \
   bash "$HERE/run-stage10-offline.sh" || {
   rc=$?
