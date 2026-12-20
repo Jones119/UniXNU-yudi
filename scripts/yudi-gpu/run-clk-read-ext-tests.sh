@@ -110,7 +110,7 @@ if [ -n "$CXX_CMD" ]; then
     echo "FAIL: clk-read-ext glue host test did not build" >&2
     exit 1
   }
-  for scenario in absent zero three negative no-window bad-size alloc-fail \
+  for scenario in absent zero three negative two no-window bad-size alloc-fail \
                   map-fail virtual-fail reject gcc-lost nominal twice; do
     output=$("$OUT/test-clk-read-ext-boot" "$scenario") || {
       printf 'FAIL: clk-read-ext glue scenario %s\n%s\n' "$scenario" "$output" >&2
@@ -122,7 +122,7 @@ if [ -n "$CXX_CMD" ]; then
       exit 1
     }
   done
-  echo "PASS: GMU31 clk-read-ext glue host scenarios (13; inherited cx-read gate, no-window, null ctx, reject, GCC refused, one shot)"
+  echo "PASS: GMU31 clk-read-ext glue host scenarios (14; inherited cx-read gate 1|2, no-window, null ctx, reject, GCC refused, one shot)"
 else
   echo "NOT_RUN: clk-read-ext glue host scenarios (no C++ compiler)" >&2
 fi

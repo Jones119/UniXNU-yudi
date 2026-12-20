@@ -8,8 +8,9 @@ copy of porting.toml and asserts the checker exits 1; the zero spellings must
 stay green. The image guard must reject any UNKNOWN image_sha256,
 image_kernel_sha256 or image_boot_sha256 while image_pending=false, and accept
 a settled set of hashes with image_pending=false. A missing or empty
-image_kernel_sha256/image_boot_sha256 counts as UNKNOWN, and an empty
-image_sha256 is a format error. The real record is never modified.
+image_kernel_sha256/image_boot_sha256 counts as UNKNOWN and stays legal while
+image_pending=true, while an empty image_sha256 is a format error (reported as
+such, never as a missing field). The real record is never modified.
 
 Usage:
     python3 scripts/yudi-gpu/test-check-evidence-consistency.py
@@ -83,6 +84,10 @@ def main():
                                 (value, result.returncode))
 
         hex64 = "a" * 64
+        # (label, record text, want_red, required stderr needles, forbidden
+        # stderr needles). The forbidden list is what separates a format error
+        # from a missing field: both messages name the same key, so matching the
+        # bare field name would accept either one.
         image_cases = [
             (
                 "kernel UNKNOWN + pending=false",
@@ -91,7 +96,8 @@ def main():
                     'image_kernel_sha256 = \\"UNKNOWN\\"; '
                     'image_pending = false.', 1),
                 True,
-                "image_kernel_sha256",
+                ("image_kernel_sha256",),
+                (),
             ),
             (
                 "boot UNKNOWN + pending=false",
@@ -101,7 +107,8 @@ def main():
                     'the maintainer); image_kernel_sha256 = \\"UNKNOWN\\"; '
                     'image_pending = false.', 1),
                 True,
-                "image_boot_sha256",
+                ("image_boot_sha256",),
+                (),
             ),
             (
                 "image UNKNOWN + pending=false",
@@ -109,13 +116,15 @@ def main():
                     UNKNOWN_IMAGE_PENDING,
                     'image_sha256 = \\"UNKNOWN\\"; image_pending = false.', 1),
                 True,
-                "image_sha256",
+                ("image_sha256",),
+                (),
             ),
             (
                 "kernel missing + pending=false",
                 original.replace(KERNEL_PENDING, 'image_pending = false.', 1),
                 True,
-                "image_kernel_sha256",
+                ("image_kernel_sha256",),
+                (),
             ),
             (
                 "kernel empty + pending=false",
@@ -123,15 +132,21 @@ def main():
                     KERNEL_PENDING,
                     'image_kernel_sha256 = \\"\\"; image_pending = false.', 1),
                 True,
-                "image_kernel_sha256",
+                ("image_kernel_sha256",),
+                (),
             ),
             (
-                "image empty",
+                # An empty image_sha256 must be reported as a format error. If
+                # image_field() fell back to "no match", the same case would be
+                # reported as a missing field instead, hence the forbidden
+                # needle below.
+                "image empty (format, not missing)",
                 original.replace(
                     UNKNOWN_IMAGE_PENDING,
                     'image_sha256 = \\"\\"; image_pending = true.', 1),
                 True,
-                "image_sha256",
+                ("image_sha256 is not 64 lowercase hex or UNKNOWN: ''",),
+                ("missing image_sha256",),
             ),
             (
                 "kernel hash + pending=true",
@@ -140,7 +155,8 @@ def main():
                     'image_kernel_sha256 = \\"%s\\"; image_pending = true.' %
                     hex64, 1),
                 False,
-                "",
+                (),
+                (),
             ),
             (
                 "all image hashes + pending=false",
@@ -149,25 +165,50 @@ def main():
                     'image_kernel_sha256 = \\"%s\\"; image_pending = false.' %
                     hex64, 1),
                 False,
-                "",
+                (),
+                (),
             ),
             (
                 "kernel missing + pending=true",
                 original.replace(KERNEL_PENDING, 'image_pending = true.', 1),
                 False,
-                "",
+                (),
+                (),
+            ),
+            (
+                # The loose image_field() capture returns "" for an empty
+                # optional field, so image_pending=true still settles it.
+                "kernel empty + pending=true",
+                original.replace(
+                    KERNEL_PENDING,
+                    'image_kernel_sha256 = \\"\\"; image_pending = true.', 1),
+                False,
+                (),
+                (),
+            ),
+            (
+                "boot empty + pending=true",
+                original.replace(
+                    BOOT_PENDING,
+                    'image_boot_sha256 = \\"\\"; image_kernel_sha256 = '
+                    '\\"UNKNOWN\\"; image_pending = true.', 1),
+                False,
+                (),
+                (),
             ),
         ]
-        for label, text, want_red, needle in image_cases:
+        for label, text, want_red, needles, forbidden in image_cases:
             path = os.path.join(temp_root, "porting.toml")
             with open(path, "w", encoding="utf-8") as handle:
                 handle.write(text)
             result = check(path)
             if want_red:
-                ok = result.returncode == 1 and needle in result.stderr
+                ok = result.returncode == 1 and \
+                    all(needle in result.stderr for needle in needles)
             else:
                 ok = result.returncode == 0
             ok = ok and text != original
+            ok = ok and not any(bad in result.stderr for bad in forbidden)
             print("%s image guard: %-32s rc=%d" %
                   ("PASS" if ok else "FAIL", label, result.returncode))
             if not ok:

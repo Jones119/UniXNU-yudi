@@ -61,13 +61,15 @@ CX 已使能或频率正确，`gcc-gpll0-branch` 的数值不证明 GPLL0 正在
 
 ```text
 yudi-gmu31: clk-read-ext: window=0x03d68000+0x00037000 gcc=0x00100000+0x001f4200
-yudi-gmu31: clk-read-ext: item=1 name=gx-gdscr reg=win+0x0003105c s0=0x0022f001 s1=0x0022f001 s2=0x0022f001 state=stable reason=none
-yudi-gmu31: clk-read-ext: item=2 name=cx-hw-ctrl reg=win+0x0003153c s0=0x00005ff2 s1=0x00005ff2 s2=0x00005ff2 state=stable reason=none
-yudi-gmu31: clk-read-ext: item=3 name=gcc-gpll0-branch reg=gcc+0x00062000 s0=0x00e0257f s1=0x00e0257f s2=0x00e0257f state=stable reason=none
+yudi-gmu31: clk-read-ext: item=1 name=gx-gdscr reg=win+0x0003105c s0=0xdead0001 s1=0xdead0001 s2=0xdead0001 state=stable reason=none
+yudi-gmu31: clk-read-ext: item=2 name=cx-hw-ctrl reg=win+0x0003153c s0=0xc0de0002 s1=0xc0de0002 s2=0xc0de0002 state=stable reason=none
+yudi-gmu31: clk-read-ext: item=3 name=gcc-gpll0-branch reg=gcc+0x00062000 s0=0xf00d0003 s1=0xf00d0003 s2=0xf00d0003 state=stable reason=none
 yudi-gmu31: clk-read-ext: items=3 reads=9 stable=0x7 changing=0x0 read-failed=0x0 unread=0x0
 ```
 
-上面是**按格式拼出的示意行，不是任何一次真机输出**。`reads=9` 是
+上面是**按格式拼出的示意行，不是任何一次真机输出**；三个采样值
+`0xdead0001`/`0xc0de0002`/`0xf00d0003` 是刻意虚构的占位值，不对应任何真机读数，
+也不复用本板已归档的真机值（例如 `0x0022f001`、`0x00005ff2`、`0x00e0257f`）。`reads=9` 是
 3 项 × 3 次；GCC 映射被拒时为 `reads=6`、`gcc=none`、第 3 项 `state=unread`。
 窗口被拒时只有两行：
 
@@ -76,11 +78,21 @@ yudi-gmu31: clk-read-ext: window=0x03d70000+0x00037000 rejected expected=0x03d68
 yudi-gmu31: clk-read-ext: items=3 reads=0 stable=0x0 changing=0x0 read-failed=0x0 unread=0x7
 ```
 
-格式化器在打印前会按样本重新推导每个标记：`stable` 必须恰好三次采样且三值相等，
-`changing` 必须三次采样且不全相等，`read-failed` 必须少于三次采样，
-`unread` 必须零次采样，汇总的 `reads=` 必须等于各项 `read_len` 之和。任何不一致
-（例如被改写成"变化当稳定"或"读失败当 0"的记录）都返回 `ERR_INPUT` 并把目标缓冲清零，
+格式化器在打印前会按样本重新推导每个标记，并核对记录是否自洽（先逐项、再汇总）：
+`stable` 必须恰好三次采样且三值相等，`changing` 必须三次采样且不全相等，
+`read-failed` 必须少于三次采样、原因必须是 `read-failed`，`unread` 必须零次采样、
+原因必须是三种"没读到"之一；任一项 `read_len` 不得超过 3；汇总的 `reads=` 必须等于
+各项 `read_len` 之和；`outcome` 必须与掩码一致（`sampled` 不允许出现读失败，
+`read-fail` 至少有一项读失败，`window-rejected` 要求零读且三项原因都是
+`window-rejected`）；第 3 项 `unread` 时原因必须与 `gcc_present` 匹配。违反这些检查
+（例如被改写成"变化当稳定"或"读失败当 0"的记录）会返回 `ERR_INPUT` 并把目标缓冲清零，
 不会打出一份看起来合理的日志。
+
+检查范围**仅限上述各项**：`reason` 除这些情形外不按项限定（它只被限定在已知取值内，
+例如一个 `stable` 项带着 `no-gcc-window` 仍会原样打印），也没有"第 3 项被采样则
+`gcc_present` 必为 1"这类跨项交叉约束。这类跨项组合在生产路径不会出现——
+`probe_once` 总是用同一份采样结果同时写 `state`、`reason`、`read_len` 和 `gcc_present`——
+所以格式化器不额外保证它们；本文按实现的现有范围描述，不为对齐文档去扩大校验。
 
 ## 5. 接线
 
@@ -96,7 +108,7 @@ boot-arg。GPUCC 窗口沿用解析结果，不做第二次树遍历；GCC 窗�
 
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
-| 新套件（15 core + 13 glue + mutation + 反伪造门 + arm64） | `CC="python3 -m ziglang cc" bash scripts/yudi-gpu/run-clk-read-ext-tests.sh` | **rc=0**，`UBSan`，`mutations killed 18/18`，arm64 **PASS**（无可写段、7 个只读导出、0 import） |
+| 新套件（15 core + 14 glue + mutation + 反伪造门 + arm64） | `CC="python3 -m ziglang cc" bash scripts/yudi-gpu/run-clk-read-ext-tests.sh` | **rc=0**，`UBSan`，`mutations killed 18/18`，arm64 **PASS**（无可写段、7 个只读导出、0 import） |
 | core 用例 | 同上（`test_yudi_gmu31_clk_read_ext.c`） | 稳定 / 稳定 0 / 变化 / 首样本失败 / 后样本失败 / GCC 缺失 / GCC 非板级 / GCC 读失败 / 窗口拒绝 / 偏移越界 / 一次性 / 拒绝消耗尝试 / 格式化器守护 / 门禁 / 元数据与 9 个偏移字面值，共 **15** 个 |
 | mutation | 同上（`mutate-yudi-clk-read-ext.py`） | **18/18 killed**，含任务要求的三类："变化当稳定"（M01）、"读失败当 0"（M02）、"越界仍读"（M03），以及窗口接受、重复尝试、门禁过宽、GCC 缺失当稳定、采样数不足、读计数、`UNREAD` 当 0、格式化器一致性等 |
 | 反伪造门 | `python3 scripts/yudi-gpu/check-stage31-no-forgery.py`、`test-stage31-no-forgery.py` | **rc=0**，9 规则 / 175 文件；35 用例 OK（新增 2 例：扩展内 write 调用、扩展映射非 `kIOMapReadOnly`） |
