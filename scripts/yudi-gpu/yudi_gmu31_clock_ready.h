@@ -65,7 +65,9 @@ extern "C" {
 #define YUDI_GMU31_CLK_READY_WINDOW_SIZE YUDI_GMU_PLATFORM_GMU_SIZE
 
 #define YUDI_GMU31_CLK_READY_COUNT 6u
-/* Nine reads at most: 2 (GMU RCG) + 3 (HUB RCG plus divider) + 4 (branches). */
+/* At most nine reads: 2 (GMU RCG) + 3 (HUB RCG plus divider) + 4 (branches).
+ * The array keeps three spare slots so a future condition cannot overflow the
+ * log by construction. */
 #define YUDI_GMU31_CLK_READY_MAX_READS 12u
 
 /* Window-relative offsets. GPUCC byte offset + 0x28000. */
@@ -74,9 +76,9 @@ extern "C" {
 #define YUDI_GMU31_CLK_READY_HUB_RCG_CMD 0x313ecu  /* GPUCC 0x93ec */
 #define YUDI_GMU31_CLK_READY_HUB_RCG_CFG 0x313f0u  /* GPUCC 0x93f0 */
 #define YUDI_GMU31_CLK_READY_HUB_AHB_DIV 0x31430u  /* GPUCC 0x9430, read-only */
-#define YUDI_GMU31_CLK_READY_BRANCH_CX_GMU 0x3133cu   /* GPUCC 0x913c */
-#define YUDI_GMU31_CLK_READY_BRANCH_CXO 0x31344u      /* GPUCC 0x9144 */
-#define YUDI_GMU31_CLK_READY_BRANCH_HUB 0x31348u      /* GPUCC 0x9148 */
+#define YUDI_GMU31_CLK_READY_BRANCH_CX_GMU 0x3113cu   /* GPUCC 0x913c */
+#define YUDI_GMU31_CLK_READY_BRANCH_CXO 0x31144u      /* GPUCC 0x9144 */
+#define YUDI_GMU31_CLK_READY_BRANCH_HUB 0x31148u      /* GPUCC 0x9148 */
 #define YUDI_GMU31_CLK_READY_BRANCH_AHB 0x3111cu      /* GPUCC 0x911c */
 
 /* Field contract shared with yudi_gpu_rcg.h: CMD bit0 UPDATE, CMD bit31
@@ -95,6 +97,14 @@ extern "C" {
 /* 6 condition lines (~120 B each) + window line + summary line fits in ~900;
  * 1024 keeps the block intact with headroom and no dynamic memory. */
 #define YUDI_GMU31_CLK_READY_MIN_BYTES 1024u
+
+/* Inherited experimental gate. This producer runs only inside the existing
+ * yudi-gmu31-cx-read experiment: value 1 is the read-only CX snapshot, value 2
+ * is the CX enable path. A default yudi-gmu31-xnu=1 boot therefore performs
+ * none of these nine reads. Absent, 0, 3, negative or non-numeric all stay off,
+ * so no new boot argument and no budget change is needed. */
+#define YUDI_GMU31_CLK_READY_MIN_MODE 1
+#define YUDI_GMU31_CLK_READY_MAX_MODE 2
 
 /* Per-condition verdict. TRUE and FALSE come from completed reads; UNKNOWN
  * means the predicate could not be evaluated at all and is never a failure
@@ -189,6 +199,10 @@ const char *yudi_gmu31_clock_ready_register(unsigned index);
 
 int yudi_gmu31_clock_ready_window_matches_board(uint32_t window_base,
                                                 uint32_t window_size);
+
+/* 1 only for present==1 and a value inside [MIN_MODE, MAX_MODE]. The glue
+ * passes what PE_parse_boot_argn() returned for yudi-gmu31-cx-read. */
+int yudi_gmu31_clock_ready_wanted(int present, int value);
 
 /* Evaluates the six conditions once:
  *

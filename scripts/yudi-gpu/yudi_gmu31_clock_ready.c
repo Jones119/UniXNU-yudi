@@ -14,9 +14,9 @@ static const CondMeta kConds[YUDI_GMU31_CLK_READY_COUNT] = {
     { "gpll0-parent",
       "gcc+0x00000000/0x00000010/0x00000014/0x00062018/0x00062000" },
     { "gcc-gpll0-div", "gcc+0x00062000" },
-    { "gmu-rcg", "gpucc+0x00031318/0x0003131c" },
-    { "hub-rcg", "gpucc+0x000313ec/0x000313f0/0x00031430" },
-    { "branches", "gpucc+0x0003111c/0x0003133c/0x00031344/0x00031348" },
+    { "gmu-rcg", "win+0x00031318/0x0003131c" },
+    { "hub-rcg", "win+0x000313ec/0x000313f0/0x00031430" },
+    { "branches", "win+0x0003111c/0x0003113c/0x00031144/0x00031148" },
     { "measured-tap", "none" },
 };
 
@@ -54,6 +54,14 @@ const char *yudi_gmu31_clock_ready_name(unsigned index)
 const char *yudi_gmu31_clock_ready_register(unsigned index)
 {
     return index < YUDI_GMU31_CLK_READY_COUNT ? kConds[index].reg : NULL;
+}
+
+int yudi_gmu31_clock_ready_wanted(int present, int value)
+{
+    return present == 1 && value >= YUDI_GMU31_CLK_READY_MIN_MODE &&
+                   value <= YUDI_GMU31_CLK_READY_MAX_MODE
+               ? 1
+               : 0;
 }
 
 int yudi_gmu31_clock_ready_window_matches_board(uint32_t window_base,
@@ -370,6 +378,11 @@ static int masks_consistent(const YudiGmu31ClockReadyResult *result,
             return 0;
         }
         if (result->reason[i] > YUDI_GMU31_CLK_READY_REASON_WINDOW_REJECTED)
+            return 0;
+        /* Bounds first, then the sum: first_read + read_len must not be able
+         * to wrap around a 32-bit counter before it is compared. */
+        if (result->first_read[i] > result->read_count ||
+            result->read_len[i] > result->read_count)
             return 0;
         if (result->first_read[i] + result->read_len[i] >
             result->read_count)

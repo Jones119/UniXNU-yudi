@@ -3,8 +3,12 @@
  *
  * Scope: one read-only pass over the already-resolved GMU window, at the same
  * resolution point the platform provider already uses, then one owner report
- * iff every condition was proven. It adds no boot argument, no board address,
- * no second tree walk, no write callback and no delay callback.
+ * iff every condition was proven. It adds no board address, no second tree
+ * walk, no write callback and no delay callback.
+ *
+ * Gate: it runs only inside the existing experimental yudi-gmu31-cx-read
+ * argument (value 1 or 2), so a default yudi-gmu31-xnu=1 boot performs none of
+ * these reads and the command-line budget is unchanged. No new switch exists.
  *
  * The mapping is kIOMapReadOnly and the core has no store path, so this file
  * cannot enable a clock. A successful report is still only "the read-only
@@ -21,6 +25,7 @@
  * the resolved window is not the board window. Neither reports anything. */
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOLib.h>
+#include <pexpert/pexpert.h>
 #include <stdint.h>
 
 #include "yudi_gmu31_clock_ready.h"
@@ -68,9 +73,18 @@ extern "C" void yudi_gmu31_clock_ready_boot(uint32_t window_base,
     IOMemoryMap *map;
     void *words;
     size_t length = 0;
+    int mode = 0;
+    int present;
     int rc;
 
     if (gState.attempts != 0u) return;
+    /* Inherited experiment gate: only inside yudi-gmu31-cx-read=1|2. A default
+     * yudi-gmu31-xnu=1 boot returns here and does not touch the window. */
+    present = PE_parse_boot_argn("yudi-gmu31-cx-read", &mode,
+                                 (int)sizeof(mode)) != 0
+                  ? 1
+                  : 0;
+    if (!yudi_gmu31_clock_ready_wanted(present, mode)) return;
     if (!window_valid || window_size == 0u ||
         (uint64_t)window_base + (uint64_t)window_size > 0x100000000ull) {
         IOLog("yudi-gmu31: clk-ready: skipped no-window\n");

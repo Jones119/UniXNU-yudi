@@ -116,6 +116,30 @@ MUTATIONS = [
         "return 0;\n",
         "    if (0) return 0;\n",
     ),
+    (
+        "M13",
+        "a rejected window does not consume the attempt",
+        "    state->attempts = 1u;\n",
+        "    state->attempts = 0u;\n",
+    ),
+    (
+        "M14",
+        "run the producer for any cx-read value",
+        "    return present == 1 && value >= YUDI_GMU31_CLK_READY_MIN_MODE &&\n"
+        "                   value <= YUDI_GMU31_CLK_READY_MAX_MODE\n"
+        "               ? 1\n"
+        "               : 0;\n",
+        "    return present == 1 && value != 0 ? 1 : 0;\n",
+    ),
+    (
+        "M15",
+        "trust a sliced read range without bounds checks",
+        "        if (result->first_read[i] > result->read_count ||\n"
+        "            result->read_len[i] > result->read_count)\n"
+        "            return 0;\n",
+        "        if (0)\n"
+        "            return 0;\n",
+    ),
 ]
 
 

@@ -137,7 +137,7 @@ static void case_nominal_mixed(void)
     CHECK(strstr(block, "cond=1 name=gpll0-parent state=unknown "
                         "reason=no-gcc-window") != NULL);
     CHECK(strstr(block, "cond=3 name=gmu-rcg state=true reason=none "
-                        "reg=gpucc+0x00031318/0x0003131c "
+                        "reg=win+0x00031318/0x0003131c "
                         "value=0x00000000,0x00100602") != NULL);
     CHECK(strstr(block, "cond=6 name=measured-tap state=unknown "
                         "reason=write-required reg=none value=UNREAD") != NULL);
@@ -278,10 +278,10 @@ static void case_read_failure(void)
                                         &length) ==
           YUDI_GMU31_CLK_READY_OK);
     CHECK(strstr(block, "cond=3 name=gmu-rcg state=unknown reason=read-failed "
-                        "reg=gpucc+0x00031318/0x0003131c value=0x00000000") !=
+                        "reg=win+0x00031318/0x0003131c value=0x00000000") !=
           NULL);
     CHECK(strstr(block, "cond=4 name=hub-rcg state=unknown reason=not-run "
-                        "reg=gpucc+0x000313ec/0x000313f0/0x00031430 "
+                        "reg=win+0x000313ec/0x000313f0/0x00031430 "
                         "value=UNREAD") != NULL);
 }
 
@@ -460,6 +460,101 @@ static void case_metadata_and_contract(void)
     CHECK(YUDI_GMU31_CLK_READY_WINDOW_SIZE == YUDI_GMU_PLATFORM_GMU_SIZE);
 }
 
+/* 16: nine window-relative offsets pinned to literals. The conversion from the
+ * GPUCC byte offset is recomputed here, so a 0x2000-style misplacement cannot
+ * pass silently again. */
+static void case_offsets_literal(void)
+{
+    CHECK(YUDI_GMU31_CLK_READY_GMU_RCG_CMD == 0x31318u);
+    CHECK(YUDI_GMU31_CLK_READY_GMU_RCG_CFG == 0x3131cu);
+    CHECK(YUDI_GMU31_CLK_READY_HUB_RCG_CMD == 0x313ecu);
+    CHECK(YUDI_GMU31_CLK_READY_HUB_RCG_CFG == 0x313f0u);
+    CHECK(YUDI_GMU31_CLK_READY_HUB_AHB_DIV == 0x31430u);
+    CHECK(YUDI_GMU31_CLK_READY_BRANCH_AHB == 0x3111cu);
+    CHECK(YUDI_GMU31_CLK_READY_BRANCH_CX_GMU == 0x3113cu);
+    CHECK(YUDI_GMU31_CLK_READY_BRANCH_CXO == 0x31144u);
+    CHECK(YUDI_GMU31_CLK_READY_BRANCH_HUB == 0x31148u);
+    CHECK(0x28000u + 0x9318u == YUDI_GMU31_CLK_READY_GMU_RCG_CMD);
+    CHECK(0x28000u + 0x931cu == YUDI_GMU31_CLK_READY_GMU_RCG_CFG);
+    CHECK(0x28000u + 0x93ecu == YUDI_GMU31_CLK_READY_HUB_RCG_CMD);
+    CHECK(0x28000u + 0x93f0u == YUDI_GMU31_CLK_READY_HUB_RCG_CFG);
+    CHECK(0x28000u + 0x9430u == YUDI_GMU31_CLK_READY_HUB_AHB_DIV);
+    CHECK(0x28000u + 0x911cu == YUDI_GMU31_CLK_READY_BRANCH_AHB);
+    CHECK(0x28000u + 0x913cu == YUDI_GMU31_CLK_READY_BRANCH_CX_GMU);
+    CHECK(0x28000u + 0x9144u == YUDI_GMU31_CLK_READY_BRANCH_CXO);
+    CHECK(0x28000u + 0x9148u == YUDI_GMU31_CLK_READY_BRANCH_HUB);
+    for (unsigned i = 0; i < 9u; ++i) CHECK(kExpectedOrder[i] < WINDOW_SIZE);
+}
+
+/* 17: a doctored slice must be refused before the sum can wrap. */
+static void case_slice_overflow(void)
+{
+    FakeWindow fake;
+    YudiGmu31ClockReadyState state = fresh_state();
+    YudiGmu31ClockReadyResult result;
+    YudiGmu31ClockReadyResult copy;
+    char block[YUDI_GMU31_CLK_READY_MIN_BYTES];
+    size_t length = 0;
+
+    fake_init(&fake);
+    CHECK(yudi_gmu31_clock_ready_probe_once(WINDOW_BASE, WINDOW_SIZE, &state,
+                                            fake_read, &fake, &result) ==
+          YUDI_GMU31_CLK_READY_OK);
+    copy = result;
+    copy.first_read[2] = 0xffffffffu;
+    copy.read_len[2] = 2u;
+    CHECK(yudi_gmu31_clock_ready_format(&copy, block, sizeof(block),
+                                        &length) ==
+          YUDI_GMU31_CLK_READY_ERR_INPUT);
+    CHECK(block[0] == '\0');
+    copy = result;
+    copy.first_read[3] = result.read_count;
+    copy.read_len[3] = 0xfffffff0u;
+    CHECK(yudi_gmu31_clock_ready_format(&copy, block, sizeof(block),
+                                        &length) ==
+          YUDI_GMU31_CLK_READY_ERR_INPUT);
+    CHECK(block[0] == '\0');
+    copy = result;
+    copy.first_read[4] = result.read_count + 1u;
+    copy.read_len[4] = 0u;
+    CHECK(yudi_gmu31_clock_ready_format(&copy, block, sizeof(block),
+                                        &length) ==
+          YUDI_GMU31_CLK_READY_ERR_INPUT);
+}
+
+/* 18: the inherited experiment gate. Only cx-read=1|2 turns the producer on. */
+static void case_boot_gate(void)
+{
+    CHECK(yudi_gmu31_clock_ready_wanted(1, 1) == 1);
+    CHECK(yudi_gmu31_clock_ready_wanted(1, 2) == 1);
+    CHECK(yudi_gmu31_clock_ready_wanted(0, 1) == 0);
+    CHECK(yudi_gmu31_clock_ready_wanted(0, 2) == 0);
+    CHECK(yudi_gmu31_clock_ready_wanted(1, 0) == 0);
+    CHECK(yudi_gmu31_clock_ready_wanted(1, 3) == 0);
+    CHECK(yudi_gmu31_clock_ready_wanted(1, -1) == 0);
+    CHECK(yudi_gmu31_clock_ready_wanted(1, 0x7fffffff) == 0);
+}
+
+/* 19: a rejected window still consumes the single attempt. */
+static void case_reject_consumes_attempt(void)
+{
+    FakeWindow fake;
+    YudiGmu31ClockReadyState state = fresh_state();
+    YudiGmu31ClockReadyResult result;
+
+    fake_init(&fake);
+    CHECK(yudi_gmu31_clock_ready_probe_once(0x03d70000u, WINDOW_SIZE, &state,
+                                            fake_read, &fake, &result) ==
+          YUDI_GMU31_CLK_READY_OK);
+    CHECK(result.outcome == YUDI_GMU31_CLK_READY_OUTCOME_WINDOW_REJECTED);
+    CHECK(state.attempts == 1u);
+    CHECK(fake.reads == 0u);
+    CHECK(yudi_gmu31_clock_ready_probe_once(WINDOW_BASE, WINDOW_SIZE, &state,
+                                            fake_read, &fake, &result) ==
+          YUDI_GMU31_CLK_READY_ERR_REPEAT);
+    CHECK(fake.reads == 0u);
+}
+
 int main(void)
 {
     case_nominal_mixed();
@@ -477,12 +572,16 @@ int main(void)
     case_format_guards();
     case_report_gate();
     case_metadata_and_contract();
+    case_offsets_literal();
+    case_slice_overflow();
+    case_boot_gate();
+    case_reject_consumes_attempt();
 
     if (gFailures != 0u) {
         printf("FAIL: %u GMU31 clock-ready checks failed\n", gFailures);
         return 1;
     }
-    printf("PASS: 15 GMU31 clock-ready core cases (six conditions, UNKNOWN "
+    printf("PASS: 19 GMU31 clock-ready core cases (six conditions, UNKNOWN "
            "never true, one-shot, zero writes)\n");
     return 0;
 }
