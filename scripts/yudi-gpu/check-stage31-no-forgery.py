@@ -21,11 +21,14 @@ Rules (a red line names one rule id):
                      Only an owner may report its own bit; OWNER_REPORTERS lists
                      the one file allowed to report, and it must name exactly
                      its own bit.
-  clock-ready-write  the CLOCK readiness producer (yudi_gmu31_clock_ready*.c/
-                     .h/.cpp) is read-only: no write32/IOWrite/writel/memcpy
-                     token, no store through the mapped `words` pointer, and no
-                     non-read-only mapping in its glue. Its only side effect is
-                     the owner report, which the rule above pins to one bit.
+  clock-ready-write  the read-only clock producers (yudi_gmu31_clock_ready*.c/
+                     .h/.cpp and yudi_gmu31_clk_read_ext*.c/.h/.cpp) are
+                     read-only: no write32/IOWrite/writel/memcpy token, no store
+                     through the mapped `words` pointer, and no non-read-only
+                     mapping in their glue. The CLOCK readiness producer's only
+                     side effect is the owner report, which the rule above pins
+                     to one bit; the observation extension has no report path at
+                     all.
   prepared-forgery   the production glue assigns a nonzero literal to prepared
                      (decimal, hex or suffixed) or has platform_prepared()
                      return a literal 1. `prepared` may only come from a
@@ -176,8 +179,13 @@ CX_ENABLE_WRITE_CALL = re.compile(r"ops->write32\s*\(")
 # The CLOCK readiness producer is read-only: it may not name a store, a delay
 # or a non-read-only mapping. Its only side effect is the owner report, which
 # the ready-mask rule pins to YUDI_GMU31_READY_CLOCK in the glue file.
+# The read-only observation extension shares the same prohibition under its own
+# prefix and has no report path at all.
 CLOCK_READY_PREFIX = "yudi_gmu31_clock_ready"
 CLOCK_READY_GLUE = "yudi_gmu31_clock_ready_xnu.cpp"
+CLK_READ_EXT_PREFIX = "yudi_gmu31_clk_read_ext"
+CLK_READ_EXT_GLUE = "yudi_gmu31_clk_read_ext_xnu.cpp"
+CLOCK_READ_ONLY_GLUES = (CLOCK_READY_GLUE, CLK_READ_EXT_GLUE)
 CLOCK_READY_DELAY_TOKEN = re.compile(
     r"\b(?:IODelay|delay_us|udelay|mdelay|wait_us|spin_us)\b")
 
@@ -575,43 +583,45 @@ def find_violations(sources):
                          "busy gate")
                     )
 
-        if name.startswith(CLOCK_READY_PREFIX):
+        if name.startswith(CLOCK_READY_PREFIX) or \
+                name.startswith(CLK_READ_EXT_PREFIX):
             for line_number, line in source.production_lines():
                 for match in CX_READ_WRITE_TOKEN.finditer(line):
                     violations.append(
                         (name, line_number, "clock-ready-write",
-                         "the CLOCK readiness producer names a write call: "
+                         "the read-only clock producer names a write call: "
                          f"{match.group(0)}")
                     )
                 for match in CLOCK_READY_DELAY_TOKEN.finditer(line):
                     violations.append(
                         (name, line_number, "clock-ready-write",
-                         "the CLOCK readiness producer names a delay call: "
+                         "the read-only clock producer names a delay call: "
                          f"{match.group(0)}")
                     )
                 for _ in CX_READ_MMIO_STORE.finditer(line):
                     violations.append(
                         (name, line_number, "clock-ready-write",
-                         "the CLOCK readiness producer stores through the "
+                         "the read-only clock producer stores through the "
                          "mapped window pointer")
                     )
                 for _ in CX_READ_MMIO_PREFIX.finditer(line):
                     violations.append(
                         (name, line_number, "clock-ready-write",
-                         "the CLOCK readiness producer increments the mapped "
+                         "the read-only clock producer increments the mapped "
                          "window")
                     )
                 for _ in CX_READ_POINTER_STORE.finditer(line):
                     violations.append(
                         (name, line_number, "clock-ready-write",
-                         "the CLOCK readiness producer overwrites the mapped "
+                         "the read-only clock producer overwrites the mapped "
                          "window pointer")
                     )
-                if name == CLOCK_READY_GLUE and CX_READ_MAP_CALL.search(line) \
-                        and "kIOMapReadOnly" not in line:
+                if name in CLOCK_READ_ONLY_GLUES and \
+                        CX_READ_MAP_CALL.search(line) and \
+                        "kIOMapReadOnly" not in line:
                     violations.append(
                         (name, line_number, "clock-ready-write",
-                         "the CLOCK readiness mapping is not kIOMapReadOnly")
+                         "the read-only clock mapping is not kIOMapReadOnly")
                     )
     return violations
 
