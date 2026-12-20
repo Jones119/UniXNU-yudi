@@ -16,7 +16,7 @@ host/离线验证，真机尚未执行（见第 8 节 NOT_RUN）。
 | 读/写 | 仅 `read32`；无写回调、无写调用、无 store |
 | 映射 | `kIOMapAnywhere \| kIOMapInhibitCache \| kIOMapReadOnly` |
 | 次数 | 每 boot 至多一次；失败/成功都消费掉这一次，不重试 |
-| 开关 | boot-arg `yudi-gmu31-cx-read=1`，严格等于 1，**默认关闭** |
+| 开关 | boot-arg `yudi-gmu31-cx-read=1`，严格等于 1，**默认关闭**；取值 `2` 属于独立的可写使能候选 [gpu-stage31-cx-enable.md](gpu-stage31-cx-enable.md)，本文件只描述取值 `1` 的只读路径 |
 | 窗口 | 只使用平台解析得到的 GMU 窗口，并要求它等于 `yudi_gmu_platform.h` 的板级窗口 `0x03d68000 + 0x37000`；不新增板级常量 |
 | 不改 | `prepared`、`ready_mask`、三个 eligibility、`release_ready`、`platform_prepared()` |
 | 不做 | CX vote、GDSCR 写、时钟使能、CM3 释放、HFI、SMMU、RSC/TCS、DDR、AOP |
@@ -29,6 +29,8 @@ host/离线验证，真机尚未执行（见第 8 节 NOT_RUN）。
 - XNU glue：[yudi_gmu31_cx_read_xnu.cpp](../scripts/yudi-gpu/yudi_gmu31_cx_read_xnu.cpp)
 - 调用点：`yudi_gmu31_platform_xnu.cpp` 的 `resolve_status()`（既有平台解析点，
   与 `diag` 行同一处；不新增入口、不改 `platform_prepared()`）
+- 可写使能候选（boot-arg 取值 `2`，另一个模块，本文件的只读红线不变）：
+  [gpu-stage31-cx-enable.md](gpu-stage31-cx-enable.md)
 
 ## 2. 必须先说明的偏移差异（0x9108 vs 0x31108）
 

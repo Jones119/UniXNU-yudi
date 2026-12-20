@@ -78,6 +78,16 @@ CX_READ_PUBLIC_SYMBOLS = frozenset((
     '_yudi_gmu31_cx_read_format',
     '_yudi_gmu31_cx_read_boot',
 ))
+# The CX enable candidate (boot-arg value 2) exports exactly these entry points
+# under its own prefix; the read-only set above must not absorb them, so a new
+# write-shaped helper cannot enter the archive silently.
+CX_ENABLE_PUBLIC_SYMBOLS = frozenset((
+    '_yudi_gmu31_cx_enable_mode',
+    '_yudi_gmu31_cx_enable_write_value',
+    '_yudi_gmu31_cx_enable_once',
+    '_yudi_gmu31_cx_enable_format',
+    '_yudi_gmu31_cx_enable_boot',
+))
 
 
 def find_unixnu() -> Path:
@@ -193,6 +203,11 @@ def main() -> int:
                # the archive is force-loaded as a whole.
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_cx_read.c',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_cx_read_xnu.cpp',
+               # CX enable candidate: same boot argument with the value 2, one
+               # attempt per boot, one store at GDSCR. Linked here because the
+               # archive is force-loaded as a whole.
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_cx_enable.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_cx_enable_xnu.cpp',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_hfi_prep.c',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_board_archive.c',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_platform_xnu.cpp',
@@ -283,6 +298,7 @@ def main() -> int:
         raise SystemExit('clock build: empty/failed archive nm report')
     for forbidden in ('yudi_irs_test_', 'yudi_gmu31_test_',
                       'yudi_gmu31_cx_read_test_', 'yudi_cx_read_test_',
+                      'yudi_gmu31_cx_enable_test_', 'yudi_cx_enable_test_',
                       'yudi_rpmh_adapter_test_', 'yudi_iccr_test_',
                       'yudi_gmu31_archive_test_',
                       'yudi_stage40_board_test_'):
@@ -319,6 +335,9 @@ def main() -> int:
                      '_yudi_gmu31_cx_read_once',
                      '_yudi_gmu31_cx_read_format',
                      '_yudi_gmu31_cx_read_boot',
+                     '_yudi_gmu31_cx_enable_once',
+                     '_yudi_gmu31_cx_enable_format',
+                     '_yudi_gmu31_cx_enable_boot',
                      '_yudi_gmu31_ready_report',
                      '_yudi_gmu31_ready_mask',
                      '_yudi_gmu31_ready_required',
@@ -359,6 +378,15 @@ def main() -> int:
         unexpected = sorted(cx_read_exported - set(CX_READ_PUBLIC_SYMBOLS))
         raise SystemExit(
             'clock build: cx-read export mismatch: missing=%s unexpected=%s'
+            % (missing, unexpected))
+    cx_enable_exported = set(re.findall(
+        r'_yudi_gmu31_cx_enable[A-Za-z0-9_]*',
+        archive_nm.stdout))
+    if cx_enable_exported != set(CX_ENABLE_PUBLIC_SYMBOLS):
+        missing = sorted(set(CX_ENABLE_PUBLIC_SYMBOLS) - cx_enable_exported)
+        unexpected = sorted(cx_enable_exported - set(CX_ENABLE_PUBLIC_SYMBOLS))
+        raise SystemExit(
+            'clock build: cx-enable export mismatch: missing=%s unexpected=%s'
             % (missing, unexpected))
     # The clock entry must call the shared external CX vote helper.  Its full
     # undefined report is checked by the strict archive-wide gate below.
@@ -419,6 +447,7 @@ def main() -> int:
             'yudi_gmu31_stage5.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_stage5.h'),
             'yudi_gmu31_diag.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_diag.h'),
             'yudi_gmu31_cx_read.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_cx_read.h'),
+            'yudi_gmu31_cx_enable.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_cx_enable.h'),
             'yudi_gmu31_hfi_prep.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_hfi_prep.h'),
             'yudi_gmu31_board_archive.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_board_archive.h'),
             'yudi_rpmh_transport.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_rpmh_transport.h'),
@@ -511,6 +540,27 @@ def main() -> int:
             'read_only': True,
             'write_callbacks': 0,
             'attempts_per_boot': 1,
+            'eligibility_effect': 0,
+            'platform_prepared_effect': 0,
+            'device_verified': False,
+        },
+        'cx_enable': {
+            'boot_arg': 'yudi-gmu31-cx-read=2',
+            'boot_arg_default': False,
+            'module': 'yudi_gmu31_cx_enable.c + yudi_gmu31_cx_enable_xnu.cpp',
+            'window': 'the resolved GMU window from yudi_gmu31_platform_xnu.cpp '
+                      '(no board constant, no second tree walk)',
+            'gdscr_offset': 0x31108,
+            'hw_ctrl_offset': 0x3153c,
+            'write_mask': ['bit0 SW_COLLAPSE 1->0', '[15:12] CLK_DIS_WAIT F->8'],
+            'clk_dis_wait_value_assumption': True,
+            'busy_gate': 'GDSCR bit1 HW_CONTROL set -> busy, zero writes',
+            'ack_poll': '0x3153c bit31, <=1000 polls at 1 us (1 us settle first)',
+            'timeout_policy': 'poisoned, retained, no rollback write',
+            'write_callbacks': 1,
+            'attempts_per_boot': 1,
+            'post_readback': True,
+            'gcc_81004_write': False,
             'eligibility_effect': 0,
             'platform_prepared_effect': 0,
             'device_verified': False,

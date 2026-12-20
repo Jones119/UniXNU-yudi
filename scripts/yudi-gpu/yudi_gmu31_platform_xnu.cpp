@@ -67,6 +67,14 @@ extern "C" void yudi_gmu31_cx_read_boot(uint32_t window_base,
                                         uint32_t window_size,
                                         unsigned window_valid);
 
+/* Write-capable CX enable glue (yudi_gmu31_cx_enable_xnu.cpp). Same call site
+ * and same boot argument, but it acts only on the exact value 2 and is off for
+ * every other value, so the read-only path above keeps value 1. No new switch,
+ * no effect on `prepared`. */
+extern "C" void yudi_gmu31_cx_enable_boot(uint32_t window_base,
+                                          uint32_t window_size,
+                                          unsigned window_valid);
+
 namespace {
 
 constexpr unsigned kMaxTreeNodes = 4096u;
@@ -563,6 +571,12 @@ static int resolve_status(void)
     yudi_gmu31_cx_read_boot(record.core.gmu_base, record.core.gmu_size,
                             (record.core.observed_mask &
                              YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
+    /* Write-capable CX enable: same window, same one-shot rule, default off and
+     * reachable only with the boot argument value 2. The read-only call above
+     * is a no-op for that value, so exactly one of the two paths can run. */
+    yudi_gmu31_cx_enable_boot(record.core.gmu_base, record.core.gmu_size,
+                              (record.core.observed_mask &
+                               YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
     return gStage5Error;
 }
 

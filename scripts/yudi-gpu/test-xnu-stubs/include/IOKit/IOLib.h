@@ -4,4 +4,7 @@
 #define YUDI_STAGE40_STUB_IOLIB_H
 
 extern "C" void IOLog(const char *format, ...);
+/* Microsecond busy delay used by the CX enable glue. The host tests supply a
+ * counting no-op so the requested delay sequence can be asserted. */
+extern "C" void IODelay(unsigned microseconds);
 #endif

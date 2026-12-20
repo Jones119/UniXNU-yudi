@@ -27,6 +27,12 @@ extern "C" void IOLog(const char *, ...)
 {
 }
 
+/* Resolved by the CX enable glue, which is default-off in this case (no boot
+ * argument), so the delay is never requested here. */
+extern "C" void IODelay(unsigned)
+{
+}
+
 bool PE_parse_boot_argn(const char *, void *, int)
 {
     return false;

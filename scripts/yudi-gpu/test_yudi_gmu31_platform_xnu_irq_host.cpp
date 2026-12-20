@@ -214,6 +214,13 @@ extern "C" void IOLog(const char *, ...)
 {
 }
 
+/* The CX enable glue links into this binary through the platform glue. The
+ * enable path is default-off here (no boot argument), so this delay is never
+ * requested; it only has to resolve. */
+extern "C" void IODelay(unsigned)
+{
+}
+
 bool PE_parse_boot_argn(const char *, void *, int)
 {
     return false;

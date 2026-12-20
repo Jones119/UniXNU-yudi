@@ -21,7 +21,8 @@ HERE = Path(__file__).resolve().parent
 CHECKER = HERE / "check-stage31-no-forgery.py"
 
 RULE_PATTERN = re.compile(r": (test-symbol|host-test-seam|ready-mask-write|"
-                          r"prepared-forgery|boot-arg-default|cx-read-write): ")
+                          r"prepared-forgery|boot-arg-default|cx-read-write|"
+                          r"cx-enable-write|cx-enable-order): ")
 
 
 class ForgeGateTest(unittest.TestCase):
@@ -49,6 +50,9 @@ class ForgeGateTest(unittest.TestCase):
         text = path.read_text(encoding="utf-8")
         self.assertIn(old, text, f"{name} no longer contains the anchor")
         path.write_text(text.replace(old, new, count), encoding="utf-8")
+
+    def _replace(self, name, old, new, count=1):
+        self.mutate(name, old, new, count)
 
     def append(self, name, extra):
         path = self.tree / name
@@ -216,6 +220,58 @@ class ForgeGateTest(unittest.TestCase):
                     "{\n    __builtin_memcpy(words, src, 4);\n}\n")
         stderr = self.assert_red("cx-read-write")
         self.assertIn("names a write call", stderr)
+
+    def test_cx_enable_store_outside_the_callback_is_red(self):
+        # The enable path may only store inside write32_mapped(). A second store
+        # shape elsewhere must not inherit that exemption.
+        self.append("yudi_gmu31_cx_enable_xnu.cpp",
+                    "\nstatic void forged_second_store(uint32_t *words)\n{\n"
+                    "    words[0x31108u >> 2u] = 0u;\n}\n")
+        stderr = self.assert_red("cx-enable-write")
+        self.assertIn("outside write32_mapped()", stderr)
+
+    def test_cx_enable_memcpy_is_red(self):
+        self.append("yudi_gmu31_cx_enable_xnu.cpp",
+                    "\nstatic void forged_copy(uint32_t *words, const void *src)\n"
+                    "{\n    memcpy(words, src, 4);\n}\n")
+        stderr = self.assert_red("cx-enable-write")
+        self.assertIn("names a bulk write call", stderr)
+
+    def test_cx_enable_iowrite_is_red(self):
+        self.append("yudi_gmu31_cx_enable.c",
+                    "\nstatic void forged_io(const void *base)\n{\n"
+                    "    IOWrite32(base, 0x31108u, 0u);\n}\n")
+        stderr = self.assert_red("cx-enable-write")
+        self.assertIn("names a bulk write call", stderr)
+
+    def test_cx_enable_read_only_mapping_is_red(self):
+        # The enable path needs a writable map; a read-only map would make its
+        # single store impossible and is red here (the inverse of the read rule).
+        self._replace("yudi_gmu31_cx_enable_xnu.cpp",
+                      "map = memory->map(kIOMapAnywhere | kIOMapInhibitCache);",
+                      "map = memory->map(kIOMapAnywhere | kIOMapInhibitCache |\n"
+                      "                        kIOMapReadOnly);")
+        stderr = self.assert_red("cx-enable-write")
+        self.assertIn("kIOMapReadOnly", stderr)
+
+    def test_cx_enable_write_before_busy_gate_is_red(self):
+        # Moving the store above the HW_CONTROL test would write a domain the
+        # hardware owns; the order rule must catch it.
+        self._replace("yudi_gmu31_cx_enable.c",
+                      "    if ((gdscr_before & YUDI_GMU31_CX_EN_HW_CONTROL) != 0u) {",
+                      "    (void)0;")
+        stderr = self.assert_red("cx-enable-order")
+        self.assertIn("busy gate", stderr)
+
+    def test_cx_enable_removed_store_callback_is_green(self):
+        # The order rule must not fire merely because the gate moved; only a
+        # write that precedes it is red. A tree without the write call at all
+        # stays green here (the behavioural test covers that shape).
+        self._replace("yudi_gmu31_cx_enable.c",
+                      "    rc = ops->write32(ops->ctx, YUDI_GMU31_CX_EN_GDSCR_OFFSET, write_value);",
+                      "    rc = 0;")
+        rc, _, stderr = self.run_gate()
+        self.assertEqual(rc, 0, stderr)
 
 
 if __name__ == "__main__":
