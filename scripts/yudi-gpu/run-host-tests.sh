@@ -233,6 +233,16 @@ CC="${CC:-}" python3 "$HERE/mutate-yudi-stage9-contract.py" || {
   if [ "$rc" -ne 77 ]; then exit "$rc"; fi
   printf 'NOT_RUN: stage9 mutations (no C compiler)\n'
 }
+# Stage 10 offline wrap-up: RPMh/ICC/authority/SMMU/CP/ZAP/stage9/HFI fault
+# matrices under a probed sanitizer, bounded deterministic repetition and the
+# mutation proof. Own script; 77 means no compiler and is reported, never a
+# silent pass. It does not promote any status, eligibility or boot argument.
+YUDI_GPU_BUILD="$OUT" CC="${CC:-clang}" \
+  bash "$HERE/run-stage10-offline.sh" || {
+  rc=$?
+  if [ "$rc" -ne 77 ]; then exit "$rc"; fi
+  printf 'NOT_RUN: stage10 offline matrices (no C compiler)\n'
+}
 # S3 Metal/IOGPU: the suite needs the nested components/AdrenoMetal checkout,
 # which is a separate repository and not present in every worktree.  Skip it
 # loudly instead of failing the whole suite; the ABI reports are still checked
