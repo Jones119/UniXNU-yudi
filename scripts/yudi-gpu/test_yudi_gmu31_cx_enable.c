@@ -7,7 +7,8 @@
  * arrives on a chosen poll. The test asserts behaviour only: the exact write
  * count/offset/value, the preserved bits outside the mask, the read order, the
  * 1 us settle plus 1 us poll cadence, the timeout cap, the poison rule, the
- * busy zero-write rule, the boot-arg selector and the formatted block.
+ * busy/already-on/already-out zero-work gates, the read_fail UNREAD form, the
+ * boot-arg selector and the formatted block.
  *
  * Host-only: no device, no kernel, no real MMIO. */
 #include <stdio.h>
@@ -372,6 +373,91 @@ static int test_busy_is_zero_write(void)
     return 0;
 }
 
+/* bit31 PWR_ON and "SW_COLLAPSE already clear" are settled states: nothing may
+ * be written, polled or delayed, and the single GDSCR read is the whole access.
+ * The pairs match the existing yudi_cx_gdsc_enable() codes -3 (powered) and -4
+ * (already out of collapse), including its -3-before--4 order, so 0xf822f000
+ * must read as already-on and not as already-out. */
+static int test_already_settled_gates(void)
+{
+    static const struct {
+        uint32_t gdscr;
+        uint32_t outcome;
+        const char *line;
+    } kCases[] = {
+        { 0xf822f000u, YUDI_GMU31_CX_EN_OUTCOME_ALREADY_ON,
+          "yudi-gmu31: cx-enable: window=0x03d68000 gdscr=0xf822f000 "
+          "already-on pwr_on=1 writes=0" },
+        { 0xf822f001u, YUDI_GMU31_CX_EN_OUTCOME_ALREADY_ON,
+          "yudi-gmu31: cx-enable: window=0x03d68000 gdscr=0xf822f001 "
+          "already-on pwr_on=1 writes=0" },
+        /* Powered with the wait field already at 8: still already-on. */
+        { 0xf8228000u, YUDI_GMU31_CX_EN_OUTCOME_ALREADY_ON,
+          "yudi-gmu31: cx-enable: window=0x03d68000 gdscr=0xf8228000 "
+          "already-on pwr_on=1 writes=0" },
+        /* Not powered, collapse already cleared: the -4 state. */
+        { 0x0022f000u, YUDI_GMU31_CX_EN_OUTCOME_ALREADY_OUT,
+          "yudi-gmu31: cx-enable: window=0x03d68000 gdscr=0x0022f000 "
+          "already-out sw_collapse=0 writes=0" },
+        { 0x00228000u, YUDI_GMU31_CX_EN_OUTCOME_ALREADY_OUT,
+          "yudi-gmu31: cx-enable: window=0x03d68000 gdscr=0x00228000 "
+          "already-out sw_collapse=0 writes=0" },
+        { 0x00000000u, YUDI_GMU31_CX_EN_OUTCOME_ALREADY_OUT,
+          "yudi-gmu31: cx-enable: window=0x03d68000 gdscr=0x00000000 "
+          "already-out sw_collapse=0 writes=0" },
+    };
+
+    for (unsigned i = 0; i < sizeof(kCases) / sizeof(kCases[0]); ++i) {
+        Fake fake;
+        YudiGmu31CxEnableState state = fresh_state();
+        YudiGmu31CxEnableResult result;
+        YudiGmu31CxEnableOps ops;
+        char block[YUDI_GMU31_CX_EN_MIN_BYTES];
+        size_t length = 0;
+        int rc;
+
+        fake_init(&fake, kCases[i].gdscr, 0x38u);
+        ops = ops_for(&fake);
+        rc = yudi_gmu31_cx_enable_once(WINDOW_BASE, WINDOW_SIZE, &state, &ops,
+                                       &result);
+        CHECK(rc == YUDI_GMU31_CX_EN_OK);
+        CHECK(result.outcome == kCases[i].outcome);
+        CHECK(result.gdscr_before == kCases[i].gdscr);
+        CHECK(result.gdscr_write == 0u);
+        CHECK(result.gdscr_after == 0u);
+        CHECK(result.hw_ctrl_before == 0u);
+        CHECK(result.hw_ctrl_final == 0u);
+        CHECK(result.writes == 0u);
+        CHECK(result.polls == 0u);
+        CHECK(result.delays_us == 0u);
+        CHECK(result.read_mask == 0u);
+        /* Zero callbacks except the one GDSCR read: no status read, no entry
+         * read, no write, no delay. */
+        CHECK(fake.reads == 1u);
+        CHECK(fake.read_log[0] == YUDI_GMU31_CX_EN_GDSCR_OFFSET);
+        CHECK(fake.writes == 0u);
+        CHECK(fake.delays == 0u);
+        CHECK(check_offsets(&fake) == 0);
+
+        rc = yudi_gmu31_cx_enable_format(&result, block, sizeof(block), &length);
+        CHECK(rc == YUDI_GMU31_CX_EN_OK);
+        CHECK(strcmp(block, kCases[i].line) == 0);
+        CHECK(length == strlen(block));
+        CHECK(block[length] == '\0');
+
+        /* The settled state consumes the one attempt: a second call reports
+         * ERR_REPEAT and issues no callback at all. */
+        CHECK(state.attempts == 1u);
+        rc = yudi_gmu31_cx_enable_once(WINDOW_BASE, WINDOW_SIZE, &state, &ops,
+                                       &result);
+        CHECK(rc == YUDI_GMU31_CX_EN_ERR_REPEAT);
+        CHECK(fake.reads == 1u);
+        CHECK(fake.writes == 0u);
+        CHECK(fake.delays == 0u);
+    }
+    return 0;
+}
+
 static int test_enable_sequence(void)
 {
     /* Element 0 is the pre-write status observation; the poll then consumes
@@ -479,8 +565,12 @@ static int test_timeout_is_final(void)
     CHECK(result.gdscr_write == 0x00228000u);
     CHECK(result.gdscr_after == 0u); /* not read: no fabricated readback */
     CHECK(result.hw_ctrl_final == 0x00005ff4u);
-    /* 1 us settle plus one 1 us delay per failed poll. */
-    CHECK(result.delays_us == 1u + YUDI_GMU31_CX_EN_POLL_LIMIT);
+    /* 1 us settle plus 999 one-us intervals: there is no delay after the final
+     * failed poll, so the delay budget equals the poll cap and never exceeds
+     * it. */
+    CHECK(result.delays_us == YUDI_GMU31_CX_EN_POLL_LIMIT);
+    CHECK(result.delays_us == 1000u);
+    CHECK(result.delays_us <= YUDI_GMU31_CX_EN_POLL_LIMIT);
     CHECK(fake.writes == 1u);
     /* Only the poll reads followed the write: no readback, no entry read. */
     CHECK(fake.reads == 2u + YUDI_GMU31_CX_EN_POLL_LIMIT);
@@ -503,7 +593,84 @@ static int test_timeout_is_final(void)
     CHECK(rc == YUDI_GMU31_CX_EN_ERR_REPEAT);
     CHECK(fake.reads == 2u + YUDI_GMU31_CX_EN_POLL_LIMIT);
     CHECK(fake.writes == 1u);
-    CHECK(fake.delays == 1u + YUDI_GMU31_CX_EN_POLL_LIMIT);
+    CHECK(fake.delays == YUDI_GMU31_CX_EN_POLL_LIMIT);
+    return 0;
+}
+
+/* A poll read that fails leaves no status value at all, so the line must say
+ * hw_ctrl_final=UNREAD instead of 0x00000000; a readback failure after a real
+ * ack still carries that ack value. */
+static int test_read_fail_status_form(void)
+{
+    Fake fake;
+    YudiGmu31CxEnableState state;
+    YudiGmu31CxEnableResult result;
+    YudiGmu31CxEnableOps ops;
+    char block[YUDI_GMU31_CX_EN_MIN_BYTES];
+    size_t length = 0;
+    int rc;
+
+    /* gate read, status read, then the first poll read fails. */
+    state = fresh_state();
+    fake_init(&fake, 0x0022f001u, 0xa0u);
+    fake.fail_read_at = 3u;
+    ops = ops_for(&fake);
+    rc = yudi_gmu31_cx_enable_once(WINDOW_BASE, WINDOW_SIZE, &state, &ops,
+                                   &result);
+    CHECK(rc == YUDI_GMU31_CX_EN_ERR_READ);
+    CHECK(result.outcome == YUDI_GMU31_CX_EN_OUTCOME_READ_FAIL);
+    CHECK(result.writes == 1u);
+    CHECK(result.gdscr_write == 0x00228000u);
+    CHECK(result.gdscr_after == 0u);
+    CHECK(result.polls == 0u);
+    CHECK(result.hw_ctrl_final == 0u);
+    CHECK(result.read_mask == 0u);
+    CHECK(result.delays_us == YUDI_GMU31_CX_EN_ENABLE_DELAY_US);
+    CHECK(fake.reads == 3u);
+    CHECK(fake.writes == 1u);
+    CHECK(fake.delays == 1u); /* settle only: a failed poll is not delayed */
+    CHECK(state.attempts == 1u);
+
+    rc = yudi_gmu31_cx_enable_format(&result, block, sizeof(block), &length);
+    CHECK(rc == YUDI_GMU31_CX_EN_OK);
+    CHECK(strcmp(block,
+                 "yudi-gmu31: cx-enable: window=0x03d68000 "
+                 "gdscr_before=0x0022f001 write=0x00228000 "
+                 "hw_ctrl_final=UNREAD polls=0 read_fail poisoned") == 0);
+    CHECK(length == strlen(block));
+    /* No fabricated zero anywhere on this line. */
+    CHECK(strstr(block, "0x00000000") == NULL);
+
+    rc = yudi_gmu31_cx_enable_once(WINDOW_BASE, WINDOW_SIZE, &state, &ops,
+                                   &result);
+    CHECK(rc == YUDI_GMU31_CX_EN_ERR_REPEAT);
+    CHECK(fake.reads == 3u);
+    CHECK(fake.writes == 1u);
+
+    /* Post-ack GDSCR readback fails: the ack was really read, so that value is
+     * printed and UNREAD must not appear. */
+    state = fresh_state();
+    fake_init(&fake, 0x0022f001u, 0xa1u);
+    {
+        static const uint32_t kAck[] = { 0x80001fe0u };
+
+        fake_ack(&fake, kAck, 1u);
+    }
+    fake.fail_read_at = 4u; /* gate, status, poll(ack), readback */
+    ops = ops_for(&fake);
+    rc = yudi_gmu31_cx_enable_once(WINDOW_BASE, WINDOW_SIZE, &state, &ops,
+                                   &result);
+    CHECK(rc == YUDI_GMU31_CX_EN_ERR_READ);
+    CHECK(result.outcome == YUDI_GMU31_CX_EN_OUTCOME_READ_FAIL);
+    CHECK(result.polls == 1u);
+    CHECK(result.hw_ctrl_final == 0x80001fe0u);
+    CHECK(result.gdscr_after == 0u);
+    rc = yudi_gmu31_cx_enable_format(&result, block, sizeof(block), &length);
+    CHECK(rc == YUDI_GMU31_CX_EN_OK);
+    CHECK(strstr(block, "hw_ctrl_final=0x80001fe0 polls=1 read_fail poisoned") !=
+          NULL);
+    CHECK(strstr(block, "UNREAD") == NULL);
+    CHECK(strstr(block, "gmu_rcg_cmd") == NULL);
     return 0;
 }
 
@@ -700,6 +867,92 @@ static int test_format_refuses_inconsistent(void)
     result.outcome = YUDI_GMU31_CX_EN_OUTCOME_NONE;
     CHECK(yudi_gmu31_cx_enable_format(&result, block, sizeof(block), &length) ==
           YUDI_GMU31_CX_EN_ERR_INPUT);
+
+    /* A timeout that polled fewer times than the cap understates what was
+     * tried and is refused. */
+    memset(&result, 0, sizeof(result));
+    result.struct_version = YUDI_GMU31_CX_EN_VERSION;
+    result.struct_size = (uint32_t)sizeof(result);
+    result.window_base = WINDOW_BASE;
+    result.window_size = WINDOW_SIZE;
+    result.gdscr_before = 0x0022f001u;
+    result.gdscr_write = yudi_gmu31_cx_enable_write_value(0x0022f001u);
+    result.outcome = YUDI_GMU31_CX_EN_OUTCOME_TIMEOUT;
+    result.writes = 1u;
+    result.polls = YUDI_GMU31_CX_EN_POLL_LIMIT - 1u;
+    CHECK(yudi_gmu31_cx_enable_format(&result, block, sizeof(block), &length) ==
+          YUDI_GMU31_CX_EN_ERR_INPUT);
+    result.polls = YUDI_GMU31_CX_EN_POLL_LIMIT;
+    CHECK(yudi_gmu31_cx_enable_format(&result, block, sizeof(block), &length) ==
+          YUDI_GMU31_CX_EN_OK);
+    /* No record may claim more delay than the poll cap allows. */
+    result.delays_us = YUDI_GMU31_CX_EN_POLL_LIMIT + 1u;
+    CHECK(yudi_gmu31_cx_enable_format(&result, block, sizeof(block), &length) ==
+          YUDI_GMU31_CX_EN_ERR_INPUT);
+    result.delays_us = YUDI_GMU31_CX_EN_POLL_LIMIT;
+
+    /* Settled states that still claim work are refused field by field. */
+    memset(&result, 0, sizeof(result));
+    result.struct_version = YUDI_GMU31_CX_EN_VERSION;
+    result.struct_size = (uint32_t)sizeof(result);
+    result.window_base = WINDOW_BASE;
+    result.window_size = WINDOW_SIZE;
+    result.outcome = YUDI_GMU31_CX_EN_OUTCOME_ALREADY_ON;
+    result.gdscr_before = 0xf822f000u;
+    CHECK(yudi_gmu31_cx_enable_format(&result, block, sizeof(block), &length) ==
+          YUDI_GMU31_CX_EN_OK);
+    result.writes = 1u;
+    CHECK(yudi_gmu31_cx_enable_format(&result, block, sizeof(block), &length) ==
+          YUDI_GMU31_CX_EN_ERR_INPUT);
+    result.writes = 0u;
+    result.delays_us = 1u;
+    CHECK(yudi_gmu31_cx_enable_format(&result, block, sizeof(block), &length) ==
+          YUDI_GMU31_CX_EN_ERR_INPUT);
+    result.delays_us = 0u;
+    result.polls = 1u;
+    CHECK(yudi_gmu31_cx_enable_format(&result, block, sizeof(block), &length) ==
+          YUDI_GMU31_CX_EN_ERR_INPUT);
+    result.polls = 0u;
+    result.gdscr_before = 0x0022f000u; /* bit31 clear: not powered */
+    CHECK(yudi_gmu31_cx_enable_format(&result, block, sizeof(block), &length) ==
+          YUDI_GMU31_CX_EN_ERR_INPUT);
+
+    memset(&result, 0, sizeof(result));
+    result.struct_version = YUDI_GMU31_CX_EN_VERSION;
+    result.struct_size = (uint32_t)sizeof(result);
+    result.window_base = WINDOW_BASE;
+    result.window_size = WINDOW_SIZE;
+    result.outcome = YUDI_GMU31_CX_EN_OUTCOME_ALREADY_OUT;
+    result.gdscr_before = 0x0022f000u;
+    CHECK(yudi_gmu31_cx_enable_format(&result, block, sizeof(block), &length) ==
+          YUDI_GMU31_CX_EN_OK);
+    result.polls = 1u;
+    CHECK(yudi_gmu31_cx_enable_format(&result, block, sizeof(block), &length) ==
+          YUDI_GMU31_CX_EN_ERR_INPUT);
+    result.polls = 0u;
+    result.gdscr_before = 0x0022f001u; /* still collapsed: not already-out */
+    CHECK(yudi_gmu31_cx_enable_format(&result, block, sizeof(block), &length) ==
+          YUDI_GMU31_CX_EN_ERR_INPUT);
+    result.gdscr_before = 0xf822f000u; /* powered: that would be already-on */
+    CHECK(yudi_gmu31_cx_enable_format(&result, block, sizeof(block), &length) ==
+          YUDI_GMU31_CX_EN_ERR_INPUT);
+
+    /* read_fail with no successful status read may not carry a status value. */
+    memset(&result, 0, sizeof(result));
+    result.struct_version = YUDI_GMU31_CX_EN_VERSION;
+    result.struct_size = (uint32_t)sizeof(result);
+    result.window_base = WINDOW_BASE;
+    result.window_size = WINDOW_SIZE;
+    result.outcome = YUDI_GMU31_CX_EN_OUTCOME_READ_FAIL;
+    result.gdscr_before = 0x0022f001u;
+    result.gdscr_write = yudi_gmu31_cx_enable_write_value(0x0022f001u);
+    result.writes = 1u;
+    CHECK(yudi_gmu31_cx_enable_format(&result, block, sizeof(block), &length) ==
+          YUDI_GMU31_CX_EN_OK);
+    CHECK(strstr(block, "hw_ctrl_final=UNREAD") != NULL);
+    result.hw_ctrl_final = 0x00005ff4u;
+    CHECK(yudi_gmu31_cx_enable_format(&result, block, sizeof(block), &length) ==
+          YUDI_GMU31_CX_EN_ERR_INPUT);
     return 0;
 }
 
@@ -725,13 +978,16 @@ int main(void)
     if (test_window_rejections()) return 1;
     if (test_null_inputs()) return 1;
     if (test_busy_is_zero_write()) return 1;
+    if (test_already_settled_gates()) return 1;
     if (test_enable_sequence()) return 1;
     if (test_timeout_is_final()) return 1;
+    if (test_read_fail_status_form()) return 1;
     if (test_read_failure_paths()) return 1;
     if (test_board_window_gate()) return 1;
     if (test_format_refuses_inconsistent()) return 1;
     if (test_entry_contract_matches_read_core()) return 1;
-    printf("PASS: 11 GMU31 cx-enable core cases (one write, busy zero-write, "
-           "1000 us cap, poisoned)\n");
+    printf("PASS: 13 GMU31 cx-enable core cases (one write, busy/already-on/"
+           "already-out zero-write, 1000 us delay cap, UNREAD read_fail, "
+           "poisoned)\n");
     return 0;
 }

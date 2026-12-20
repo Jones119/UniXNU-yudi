@@ -115,6 +115,24 @@ int yudi_gmu31_cx_enable_once(uint32_t window_base, uint32_t window_size,
         return YUDI_GMU31_CX_EN_OK;
     }
 
+    /* Two settled-state gates, same order and same meaning as the existing
+     * yudi_cx_gdsc_enable() (-3 powered, -4 already out of collapse). Both
+     * consume the single attempt and do nothing else: the GDSCR read above is
+     * the only read on this path, and there is no write, poll or delay. PWR_ON
+     * comes first because a powered domain that also reads bit0=0 (e.g.
+     * 0xf822f000) satisfies both tests, exactly like that core returning -3
+     * before -4. */
+    if ((gdscr_before & YUDI_GMU31_CX_EN_PWR_ON) != 0u) {
+        out->outcome = YUDI_GMU31_CX_EN_OUTCOME_ALREADY_ON;
+        stamp_result(out);
+        return YUDI_GMU31_CX_EN_OK;
+    }
+    if ((gdscr_before & YUDI_GMU31_CX_EN_SW_COLLAPSE) == 0u) {
+        out->outcome = YUDI_GMU31_CX_EN_OUTCOME_ALREADY_OUT;
+        stamp_result(out);
+        return YUDI_GMU31_CX_EN_OK;
+    }
+
     /* Pre-write observation of the authoritative status register. */
     rc = ops->read32(ops->ctx, YUDI_GMU31_CX_EN_HW_CTRL_OFFSET, &hw_ctrl);
     if (rc) {
@@ -145,8 +163,13 @@ int yudi_gmu31_cx_enable_once(uint32_t window_base, uint32_t window_size,
         out->hw_ctrl_final = hw_ctrl;
         out->polls = poll + 1u;
         if ((hw_ctrl & YUDI_GMU31_CX_EN_PWR_ON) != 0u) break;
-        ops->delay_us(ops->ctx, YUDI_GMU31_CX_EN_POLL_INTERVAL_US);
-        out->delays_us += YUDI_GMU31_CX_EN_POLL_INTERVAL_US;
+        /* No delay after the final failed poll: the poll cap is also the delay
+         * cap, so a timed-out attempt spends 1 us settle plus 999 intervals and
+         * delays_us can never exceed YUDI_GMU31_CX_EN_POLL_LIMIT. */
+        if (poll + 1u < YUDI_GMU31_CX_EN_POLL_LIMIT) {
+            ops->delay_us(ops->ctx, YUDI_GMU31_CX_EN_POLL_INTERVAL_US);
+            out->delays_us += YUDI_GMU31_CX_EN_POLL_INTERVAL_US;
+        }
     }
 
     if (rc || (hw_ctrl & YUDI_GMU31_CX_EN_PWR_ON) == 0u) {
@@ -260,15 +283,36 @@ int yudi_gmu31_cx_enable_format(const YudiGmu31CxEnableResult *result,
             (result->gdscr_before & YUDI_GMU31_CX_EN_HW_CONTROL) == 0u)
             return fail_clear(buffer, capacity, YUDI_GMU31_CX_EN_ERR_INPUT);
         break;
+    case YUDI_GMU31_CX_EN_OUTCOME_ALREADY_ON:
+        /* Powered already: the same zero-work contract as busy, and the record
+         * must carry the PWR_ON bit it claims. */
+        if (result->writes != 0u || result->polls != 0u ||
+            result->read_mask != 0u || result->delays_us != 0u ||
+            (result->gdscr_before & YUDI_GMU31_CX_EN_PWR_ON) == 0u)
+            return fail_clear(buffer, capacity, YUDI_GMU31_CX_EN_ERR_INPUT);
+        break;
+    case YUDI_GMU31_CX_EN_OUTCOME_ALREADY_OUT:
+        /* Collapse already clear: zero work, SW_COLLAPSE really clear and not
+         * powered, or this record would have been already-on. */
+        if (result->writes != 0u || result->polls != 0u ||
+            result->read_mask != 0u || result->delays_us != 0u ||
+            (result->gdscr_before & YUDI_GMU31_CX_EN_SW_COLLAPSE) != 0u ||
+            (result->gdscr_before & YUDI_GMU31_CX_EN_PWR_ON) != 0u)
+            return fail_clear(buffer, capacity, YUDI_GMU31_CX_EN_ERR_INPUT);
+        break;
     case YUDI_GMU31_CX_EN_OUTCOME_ENABLED:
         if (result->writes != 1u || result->read_mask != all_entries ||
+            result->polls == 0u ||
             (result->hw_ctrl_final & YUDI_GMU31_CX_EN_PWR_ON) == 0u ||
             result->gdscr_write !=
                 yudi_gmu31_cx_enable_write_value(result->gdscr_before))
             return fail_clear(buffer, capacity, YUDI_GMU31_CX_EN_ERR_INPUT);
         break;
     case YUDI_GMU31_CX_EN_OUTCOME_TIMEOUT:
+        /* A timeout that polled fewer times than the cap is an understated
+         * observation: the cap is what the line claims. */
         if (result->writes != 1u || result->read_mask != 0u ||
+            result->polls != YUDI_GMU31_CX_EN_POLL_LIMIT ||
             (result->hw_ctrl_final & YUDI_GMU31_CX_EN_PWR_ON) != 0u)
             return fail_clear(buffer, capacity, YUDI_GMU31_CX_EN_ERR_INPUT);
         break;
@@ -276,8 +320,12 @@ int yudi_gmu31_cx_enable_format(const YudiGmu31CxEnableResult *result,
         /* A read failed after the write: the line carries no readback and no
          * entry value, so a partial read can never be printed as a value. The
          * partial read_mask stays in the record as an honest observation, but a
-         * complete mask with this outcome is self-contradictory. */
+         * complete mask with this outcome is self-contradictory. polls==0 means
+         * no status read ever succeeded, so nothing may be carried in
+         * hw_ctrl_final either. */
         if (result->writes != 1u || result->read_mask == all_entries)
+            return fail_clear(buffer, capacity, YUDI_GMU31_CX_EN_ERR_INPUT);
+        if (result->polls == 0u && result->hw_ctrl_final != 0u)
             return fail_clear(buffer, capacity, YUDI_GMU31_CX_EN_ERR_INPUT);
         break;
     default:
@@ -286,6 +334,10 @@ int yudi_gmu31_cx_enable_format(const YudiGmu31CxEnableResult *result,
     if (result->outcome != YUDI_GMU31_CX_EN_OUTCOME_WINDOW_REJECTED &&
         !yudi_gmu31_cx_read_window_matches_board(result->window_base,
                                                  result->window_size))
+        return fail_clear(buffer, capacity, YUDI_GMU31_CX_EN_ERR_INPUT);
+    /* The poll cap is also the delay cap: no record may claim more waiting than
+     * the sequence can ever spend. */
+    if (result->delays_us > YUDI_GMU31_CX_EN_POLL_LIMIT)
         return fail_clear(buffer, capacity, YUDI_GMU31_CX_EN_ERR_INPUT);
 
     w.buffer = buffer;
@@ -309,6 +361,16 @@ int yudi_gmu31_cx_enable_format(const YudiGmu31CxEnableResult *result,
         put_hex32(&w, result->gdscr_before);
         put_text(&w, " busy hw_control=1 writes=0");
         break;
+    case YUDI_GMU31_CX_EN_OUTCOME_ALREADY_ON:
+        put_text(&w, " gdscr=");
+        put_hex32(&w, result->gdscr_before);
+        put_text(&w, " already-on pwr_on=1 writes=0");
+        break;
+    case YUDI_GMU31_CX_EN_OUTCOME_ALREADY_OUT:
+        put_text(&w, " gdscr=");
+        put_hex32(&w, result->gdscr_before);
+        put_text(&w, " already-out sw_collapse=0 writes=0");
+        break;
     default:
         put_text(&w, " gdscr_before=");
         put_hex32(&w, result->gdscr_before);
@@ -319,7 +381,12 @@ int yudi_gmu31_cx_enable_format(const YudiGmu31CxEnableResult *result,
             put_hex32(&w, result->gdscr_after);
         }
         put_text(&w, " hw_ctrl_final=");
-        put_hex32(&w, result->hw_ctrl_final);
+        /* polls==0 means no status read ever succeeded (only reachable on the
+         * read_fail line), so print UNREAD rather than a fabricated 0. */
+        if (result->polls == 0u)
+            put_text(&w, "UNREAD");
+        else
+            put_hex32(&w, result->hw_ctrl_final);
         put_text(&w, " polls=");
         put_decimal(&w, result->polls);
         if (result->outcome == YUDI_GMU31_CX_EN_OUTCOME_ENABLED)

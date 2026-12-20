@@ -113,13 +113,13 @@ fi
   echo "FAIL: cx-enable core host test" >&2
   exit 1
 }
-grep -qx 'PASS: 11 GMU31 cx-enable core cases (one write, busy zero-write, 1000 us cap, poisoned)' \
+grep -qx 'PASS: 13 GMU31 cx-enable core cases (one write, busy/already-on/already-out zero-write, 1000 us delay cap, UNREAD read_fail, poisoned)' \
   "$OUT/enable-core.log" || {
   cat "$OUT/enable-core.log" >&2
   echo "FAIL: cx-enable core cases did not reach their sentinel" >&2
   exit 1
 }
-echo "PASS: GMU31 cx-enable core host test (11 cases; one write, busy zero-write, poisoned; $SAN_STATUS)"
+echo "PASS: GMU31 cx-enable core host test (13 cases; one write, busy/already-on/already-out zero-write, delay cap, UNREAD, poisoned; $SAN_STATUS)"
 
 # --- glue scenarios ---------------------------------------------------------
 
@@ -161,7 +161,8 @@ if [ -n "$CXX_CMD" ]; then
     exit 1
   }
   for scenario in absent zero one three negative no-window bad-size alloc-fail \
-                  map-fail virtual-fail reject busy timeout on twice; do
+                  map-fail virtual-fail reject busy already-on already-out \
+                  timeout on twice; do
     output=$("$OUT/test-cx-enable-boot" "$scenario") || {
       printf 'FAIL: cx-enable glue scenario %s\n%s\n' "$scenario" "$output" >&2
       exit 1
@@ -172,7 +173,7 @@ if [ -n "$CXX_CMD" ]; then
       exit 1
     }
   done
-  echo "PASS: GMU31 cx-enable glue host scenarios (15; value 1 stays read-only, busy zero-write, poisoned timeout, one shot)"
+  echo "PASS: GMU31 cx-enable glue host scenarios (17; value 1 stays read-only, busy/already-on/already-out zero-write, poisoned timeout, one shot)"
 else
   echo "NOT_RUN: cx-read glue host scenarios (no C++ compiler)" >&2
 fi
@@ -187,11 +188,11 @@ grep -q 'mutations killed 8/8' "$OUT/mutations.log" || {
 echo "PASS: cx-read mutation suite (8/8 killed)"
 
 CC="$CC_CMD" python3 "$HERE/mutate-yudi-cx-enable.py" | tee "$OUT/enable-mutations.log"
-grep -q 'mutations killed 13/13' "$OUT/enable-mutations.log" || {
+grep -q 'mutations killed 20/20' "$OUT/enable-mutations.log" || {
   echo "FAIL: cx-enable mutation suite did not kill every mutant" >&2
   exit 1
 }
-echo "PASS: cx-enable mutation suite (13/13 killed)"
+echo "PASS: cx-enable mutation suite (20/20 killed)"
 
 # --- anti-forgery gate ------------------------------------------------------
 

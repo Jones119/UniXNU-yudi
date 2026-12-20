@@ -3,10 +3,10 @@
 """Mutation check for the GMU31 CX diting-style enable core.
 
 Each mutation is a single textual edit to yudi_gmu31_cx_enable.c. The host test
-must fail for every mutant; a surviving mutant means the busy zero-write rule,
-the read-modify-write mask, the timeout cap, the poison rule, the boot-arg
-selector or the formatter consistency checks are untested. No device access and
-no kernel build.
+must fail for every mutant; a surviving mutant means the busy/already-on/
+already-out zero-write gates, the read-modify-write mask, the timeout and delay
+caps, the poison rule, the UNREAD status form, the boot-arg selector or the
+formatter consistency checks are untested. No device access and no kernel build.
 
 Equivalent mutants are excluded on purpose: the per-offset bound checks and the
 32-bit wrap check are all subsumed by the largest offset (0x3153c) and by the
@@ -110,8 +110,53 @@ MUTATIONS = [
     (
         "N13",
         "format a busy record that still claims a delay",
-        "            result->read_mask != 0u || result->delays_us != 0u ||\n",
-        "            result->read_mask != 0u || 0u != 0u ||\n",
+        "            result->read_mask != 0u || result->delays_us != 0u ||\n"
+        "            (result->gdscr_before & YUDI_GMU31_CX_EN_HW_CONTROL) == 0u)\n",
+        "            result->read_mask != 0u || 0u != 0u ||\n"
+        "            (result->gdscr_before & YUDI_GMU31_CX_EN_HW_CONTROL) == 0u)\n",
+    ),
+    (
+        "N14",
+        "delay once more after the final failed poll",
+        "        if (poll + 1u < YUDI_GMU31_CX_EN_POLL_LIMIT) {\n",
+        "        if (poll + 1u <= YUDI_GMU31_CX_EN_POLL_LIMIT) {\n",
+    ),
+    (
+        "N15",
+        "write even though PWR_ON already reads powered",
+        "    if ((gdscr_before & YUDI_GMU31_CX_EN_PWR_ON) != 0u) {\n",
+        "    if ((gdscr_before & 0u) != 0u) {\n",
+    ),
+    (
+        "N16",
+        "write even though SW_COLLAPSE is already clear",
+        "    if ((gdscr_before & YUDI_GMU31_CX_EN_SW_COLLAPSE) == 0u) {\n",
+        "    if ((gdscr_before & YUDI_GMU31_CX_EN_SW_COLLAPSE) != 0u) {\n",
+    ),
+    (
+        "N17",
+        "read the powered gate from the collapse bit",
+        "    if ((gdscr_before & YUDI_GMU31_CX_EN_PWR_ON) != 0u) {\n",
+        "    if ((gdscr_before & YUDI_GMU31_CX_EN_SW_COLLAPSE) != 0u) {\n",
+    ),
+    (
+        "N18",
+        "print a fabricated zero instead of UNREAD when no status read landed",
+        "        if (result->polls == 0u)\n            put_text(&w, \"UNREAD\");\n"
+        "        else\n            put_hex32(&w, result->hw_ctrl_final);\n",
+        "        put_hex32(&w, result->hw_ctrl_final);\n",
+    ),
+    (
+        "N19",
+        "format an already-on record whose GDSCR does not read powered",
+        "            (result->gdscr_before & YUDI_GMU31_CX_EN_PWR_ON) == 0u)\n",
+        "            0u != 0u)\n",
+    ),
+    (
+        "N20",
+        "format an already-out record whose GDSCR is still collapsed",
+        "            (result->gdscr_before & YUDI_GMU31_CX_EN_SW_COLLAPSE) != 0u ||\n",
+        "            0u != 0u ||\n",
     ),
 ]
 

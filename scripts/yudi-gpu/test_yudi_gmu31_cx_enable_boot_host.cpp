@@ -11,8 +11,8 @@
  * Asserted per scenario: the boot-arg selector (values other than 2 do not even
  * map), the exact mapping flags (writable, not kIOMapReadOnly), the emitted
  * lines, the stored GDSCR value, silence on the pre-write failure paths, one
- * attempt per boot, the zero-write busy path (window bytes unchanged) and the
- * poisoned timeout path.
+ * attempt per boot, the zero-write busy / already-on / already-out paths (window
+ * bytes unchanged in every one of them) and the poisoned timeout path.
  *
  * Host-only: no device, no kernel, no real MMIO. */
 #include <IOKit/IODeviceMemory.h>
@@ -41,6 +41,10 @@ constexpr uint32_t kHwCtrlIndex = 0x3153cu >> 2u;
  * changes both fields in one write, i.e. 0022f001 -> 00228000. */
 constexpr uint32_t kGdscrCollapsed = 0x0022f001u;
 constexpr uint32_t kGdscrWritten = 0x00228000u;
+/* Settled states: powered (bit31, the value session 0805B1C1 read back after the
+ * enable) and already out of collapse without power (bit0 clear). */
+constexpr uint32_t kGdscrPowered = 0xf822f000u;
+constexpr uint32_t kGdscrAlreadyOut = 0x0022f000u;
 constexpr uint32_t kHwCtrlBefore = 0x00005ff4u;
 constexpr uint32_t kHwCtrlAfter = 0x80001fe0u;
 
@@ -120,11 +124,20 @@ int scenario(const char *name)
 {
     bool twice = strcmp(name, "twice") == 0;
     bool busy = strcmp(name, "busy") == 0;
+    bool already_on = strcmp(name, "already-on") == 0;
+    bool already_out = strcmp(name, "already-out") == 0;
     bool timeout = strcmp(name, "timeout") == 0;
     bool reject = strcmp(name, "reject") == 0;
     unsigned window_valid = strcmp(name, "no-window") == 0 ? 0u : 1u;
     uint32_t size = strcmp(name, "bad-size") == 0 ? 0u : kSize;
     uint32_t base = reject ? 0x03d70000u : kBase;
+    uint32_t gdscr = kGdscrCollapsed;
+
+    /* Settled-state inputs: HW_CONTROL owned, already powered, already out of
+     * collapse. */
+    if (busy) gdscr = 0x0022f003u;
+    if (already_on) gdscr = kGdscrPowered;
+    if (already_out) gdscr = kGdscrAlreadyOut;
 
     gPresent = !is_disabled(name);
     gValue = 2;
@@ -136,10 +149,11 @@ int scenario(const char *name)
     gFailMap = strcmp(name, "map-fail") == 0;
     gFailVirtual = strcmp(name, "virtual-fail") == 0;
     /* The ack arrives only when a delay callback runs, so a glue that dropped
-     * the settle would time out instead of passing. */
-    gAckOnDelay = !timeout && !busy;
+     * the settle would time out instead of passing. The settled-state paths
+     * never reach a delay at all. */
+    gAckOnDelay = !timeout && !busy && !already_on && !already_out;
 
-    reset_window(busy ? 0x0022f003u : kGdscrCollapsed, kHwCtrlBefore);
+    reset_window(gdscr, kHwCtrlBefore);
     yudi_gmu31_cx_enable_boot(base, size, window_valid);
     if (twice) yudi_gmu31_cx_enable_boot(base, size, window_valid);
 
@@ -192,9 +206,33 @@ int scenario(const char *name)
         printf("PASS: %s (one busy line, zero write)\n", name);
         return 0;
     }
+    if (already_on) {
+        CHECK(line_count() == 1u);
+        CHECK(strcmp(gLog,
+                     "yudi-gmu31: cx-enable: window=0x03d68000 "
+                     "gdscr=0xf822f000 already-on pwr_on=1 writes=0\n") == 0);
+        CHECK(gDelays == 0u);
+        /* The domain already reads powered: not one byte of the window moved. */
+        CHECK(memcmp(gSnapshot, gWindow, sizeof(gWindow)) == 0);
+        printf("PASS: %s (one already-on line, zero write)\n", name);
+        return 0;
+    }
+    if (already_out) {
+        CHECK(line_count() == 1u);
+        CHECK(strcmp(gLog,
+                     "yudi-gmu31: cx-enable: window=0x03d68000 "
+                     "gdscr=0x0022f000 already-out sw_collapse=0 writes=0\n") == 0);
+        CHECK(gDelays == 0u);
+        /* Collapse already clear: no store and no status poll. */
+        CHECK(memcmp(gSnapshot, gWindow, sizeof(gWindow)) == 0);
+        printf("PASS: %s (one already-out line, zero write)\n", name);
+        return 0;
+    }
     if (timeout) {
-        CHECK(gDelays == 1u + YUDI_GMU31_CX_EN_POLL_LIMIT);
-        CHECK(gDelayTotal == 1u + YUDI_GMU31_CX_EN_POLL_LIMIT);
+        /* 1 us settle plus 999 one-us intervals: the last failed poll is never
+         * followed by a delay, so the delay budget equals the poll cap. */
+        CHECK(gDelays == YUDI_GMU31_CX_EN_POLL_LIMIT);
+        CHECK(gDelayTotal == YUDI_GMU31_CX_EN_POLL_LIMIT);
         CHECK(line_count() == 1u);
         CHECK(strcmp(gLog,
                      "yudi-gmu31: cx-enable: window=0x03d68000 "

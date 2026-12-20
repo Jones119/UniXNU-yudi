@@ -13,17 +13,32 @@
  *
  *   0. refuse any resolved window that is not the board GMU window, one line,
  *      no callback;
- *   1. read GDSCR (+0x31108). If bit1 HW_CONTROL is set the domain is owned by
- *      hardware: report `busy` and issue ZERO writes;
+ *   1. read GDSCR (+0x31108) once and apply three settled-state gates in the
+ *      same order and with the same meaning as the existing
+ *      yudi_cx_gdsc_enable(), each consuming the attempt with ZERO writes, ZERO
+ *      polls, ZERO delays and no further read:
+ *        bit1  HW_CONTROL set    -> `busy`        (that core returns -2)
+ *        bit31 PWR_ON set        -> `already-on`  (that core returns -3)
+ *        bit0  SW_COLLAPSE clear -> `already-out` (that core returns -4)
+ *      The -3 comparison is not the same register: that core tests bit31 of the
+ *      hw-ctrl status +0x3153c, this module tests bit31 of GDSCR itself, which
+ *      is the field session 0805B1C1 saw hardware set to 1 after the enable.
+ *      PWR_ON is checked first because 0xf822f000 satisfies both gates and the
+ *      existing core likewise returns -3 before -4;
  *   2. read the authoritative hw-ctrl status (+0x3153c) once, before writing,
  *      so the log carries a pre-write observation;
  *   3. read-modify-write GDSCR: clear bit0 SW_COLLAPSE, set CLK_DIS_WAIT
  *      [15:12] = 8, leave every other bit exactly as read;
  *   4. wait 1 us, then poll +0x3153c bit31 PWR_ON at most 1000 times with a
- *      1 us interval (<= 1000 us). Timeout is final: the attempt is poisoned,
- *      no collapse write, no readback, no entry read, no second try;
+ *      1 us interval. No delay follows the final failed poll, so delays_us is
+ *      at most 1000 (1 settle + 999 intervals) and the delay budget can never
+ *      outrun the poll budget. Timeout is final: the attempt is poisoned, no
+ *      collapse write, no readback, no entry read, no second try;
  *   5. on ack, read GDSCR once as the write readback, then read the ten fixed
  *      offsets in the read core's contract order and print them.
+ *
+ * A poll read that fails leaves no final status value, so the read_fail line
+ * prints hw_ctrl_final=UNREAD instead of a fabricated 0x00000000.
  *
  * Evidence level of every bit this module may change (see the doc for the
  * device session behind each row):
@@ -66,7 +81,10 @@
 extern "C" {
 #endif
 
-#define YUDI_GMU31_CX_EN_VERSION 1u
+/* Record contract version. Version 2 adds the already-on and already-out
+ * outcomes, the hw_ctrl_final=UNREAD form and the delay cap that can never
+ * exceed the poll budget; version 1 records are refused. */
+#define YUDI_GMU31_CX_EN_VERSION 2u
 /* Same board GMU window as the read-only core: no new board constant. */
 #define YUDI_GMU31_CX_EN_WINDOW_BASE YUDI_GMU31_CX_READ_WINDOW_BASE
 #define YUDI_GMU31_CX_EN_WINDOW_SIZE YUDI_GMU31_CX_READ_WINDOW_SIZE
@@ -98,7 +116,9 @@ extern "C" {
  * passes (gdsc-regulator.c hw_ctrl double poll) and device session 0805B1C1
  * completed inside it, but the true hardware latency is UNKNOWN and this is
  * not a calibrated value. The poll interval 1 us matches that existing core;
- * diting's interval is UNKNOWN. */
+ * diting's interval is UNKNOWN. The cap doubles as the delay cap: the loop never
+ * delays after its final failed poll, so a timed-out attempt spends exactly
+ * 1000 us of delay (1 settle + 999 intervals) and never more. */
 #define YUDI_GMU31_CX_EN_ENABLE_DELAY_US 1u
 #define YUDI_GMU31_CX_EN_POLL_INTERVAL_US 1u
 #define YUDI_GMU31_CX_EN_POLL_LIMIT 1000u
@@ -145,7 +165,15 @@ enum {
     YUDI_GMU31_CX_EN_OUTCOME_WINDOW_REJECTED = 4u,
     /* A read failed after the write was issued: one line, no fabricated
      * readback and no entry values. */
-    YUDI_GMU31_CX_EN_OUTCOME_READ_FAIL = 5u
+    YUDI_GMU31_CX_EN_OUTCOME_READ_FAIL = 5u,
+    /* GDSCR bit31 PWR_ON was already 1: the domain reads powered, so there is
+     * nothing to enable. Zero writes, zero polls, zero delays, one GDSCR read.
+     * Same settled state the existing yudi_cx_gdsc_enable() reports as -3. */
+    YUDI_GMU31_CX_EN_OUTCOME_ALREADY_ON = 6u,
+    /* GDSCR bit31 clear but bit0 SW_COLLAPSE already 0: the domain already left
+     * collapse without this module. Zero writes, zero polls, zero delays, one
+     * GDSCR read. Same settled state that core reports as -4. */
+    YUDI_GMU31_CX_EN_OUTCOME_ALREADY_OUT = 7u
 };
 
 /* Callbacks. The core only ever passes a window-relative byte offset that it
@@ -216,14 +244,20 @@ int yudi_gmu31_cx_enable_once(uint32_t window_base, uint32_t window_size,
  *
  *   yudi-gmu31: cx-enable: window=0x<8>+0x<8> rejected expected=0x<8>+0x<8>
  *   yudi-gmu31: cx-enable: window=0x<8> gdscr_before=0x<8> busy hw_control=1 writes=0
+ *   yudi-gmu31: cx-enable: window=0x<8> gdscr=0x<8> already-on pwr_on=1 writes=0
+ *   yudi-gmu31: cx-enable: window=0x<8> gdscr=0x<8> already-out sw_collapse=0 writes=0
  *   yudi-gmu31: cx-enable: window=0x<8> gdscr_before=0x<8> write=0x<8> readback=0x<8> hw_ctrl_final=0x<8> polls=<n> enabled
  *   yudi-gmu31: cx-enable: <name>=0x<8>   (ten lines, contract order)
  *   yudi-gmu31: cx-enable: window=0x<8> gdscr_before=0x<8> write=0x<8> hw_ctrl_final=0x<8> polls=<n> timeout poisoned
- *   yudi-gmu31: cx-enable: window=0x<8> gdscr_before=0x<8> write=0x<8> hw_ctrl_final=0x<8> polls=<n> read_fail poisoned
+ *   yudi-gmu31: cx-enable: window=0x<8> gdscr_before=0x<8> write=0x<8> hw_ctrl_final=UNREAD polls=<n> read_fail poisoned
  *
- * All or nothing: an inconsistent record (busy with a write, enabled with a
- * partial read mask, timeout/read_fail with entries, a non-board window) is
- * refused and the destination is zeroed. */
+ * hw_ctrl_final is UNREAD exactly when no poll read succeeded, so a failed
+ * status read is never printed as the value 0x00000000.
+ *
+ * All or nothing: an inconsistent record (busy/already-on/already-out with a
+ * write or a poll, enabled with a partial read mask, timeout/read_fail with
+ * entries, a timeout that polled fewer times than the cap, a delay beyond the
+ * poll cap, a non-board window) is refused and the destination is zeroed. */
 int yudi_gmu31_cx_enable_format(const YudiGmu31CxEnableResult *result,
                                 char *buffer, size_t capacity,
                                 size_t *out_len);
