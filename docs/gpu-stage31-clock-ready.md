@@ -132,7 +132,7 @@ yudi-gmu31: clk-ready: ready=0 report=0 true=0x03 false=0x04 unknown=0x38
 | CX 只读/使能套件 | `bash scripts/yudi-gpu/run-cx-read-tests.sh` | **rc=0**（回归） |
 | 证据一致性 | `python3 scripts/yudi-gpu/check-evidence-consistency.py` | **rc=0** |
 | boot-arg 预算 | `python3 scripts/check-yudi.py` | 932/1000 B，余 68 B，53 项（未增） |
-| 真实内核构建 / 刷写 / 上机 | — | **本分支 NOT_RUN**：本文件所在分支未构建镜像、未刷写、未上机；本板真机观测见 §8 的 session A532DE72，那是已入档的独立会话，不由本分支产出 |
+| 真实内核构建 / 刷写 / 上机 | — | **本分支 NOT_RUN**：本文件所在分支未构建镜像、未刷写、未上机；本板真机观测见 §8 的 session A532DE72，该会话已记入 `porting.toml` 的 A532DE72 条目，不由本分支产出 |
 
 mutation 覆盖任务要求的三类：`M01`（只要有一条真就上报）、`M04`（HUB 少判 divider）、
 `M02`（UNKNOWN 当 TRUE）、`M03`/`M05`/`M06`（掩码丢 bit20、用 bit0 代替 bit31、忽略
