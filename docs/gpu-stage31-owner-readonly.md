@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | ADT 五节点 / 五类属性 | 全部命中 | 真机会话 `73EB5288`（2026-12-20）`node_missing=0x0 attr_missing=0x0`，见 [gpu-stage31-honest-path.md](gpu-stage31-honest-path.md) §7.1 |
 | `ready_mask` | `0x0` | 同一会话 `ready_mask=0 ready_required=0x3f` |
-| `ready_required` | `0x3f`（六位） | [yudi_gmu31_ready.h](scripts/yudi-gpu/yudi_gmu31_ready.h#L26-L34) |
+| `ready_required` | `0x3f`（六位） | [yudi_gmu31_ready.h](../scripts/yudi-gpu/yudi_gmu31_ready.h#L26-L34) |
 | `prepared` / stage31 | `0` / `rc=-3` | 同一会话；`stage31_request()`/`stage32_inputs()` 仍返回 -1 |
 | 本轮真机操作 | **无** | 未刷机、未读日志、未碰设备 |
 | 本轮代码面 | 新增只读观测核心 + 宿主测试 + 本文件 | 未改 ready 注册表、stage5、平台 glue、boot-arg、DTS、pin |
@@ -149,8 +149,8 @@ ADT 解析、stage17 的 26 项只读 preflight、stage23 的非 BCL 序列（�
 
 ## 5. 只读观测层（本任务可离线实现的部分）
 
-新增 [yudi_gmu31_owner_probe.h](scripts/yudi-gpu/yudi_gmu31_owner_probe.h)
-与 [yudi_gmu31_owner_probe.c](scripts/yudi-gpu/yudi_gmu31_owner_probe.c)：
+新增 [yudi_gmu31_owner_probe.h](../scripts/yudi-gpu/yudi_gmu31_owner_probe.h)
+与 [yudi_gmu31_owner_probe.c](../scripts/yudi-gpu/yudi_gmu31_owner_probe.c)：
 一个纯 C、无 libc、无 IOKit、无 MMIO、无原子操作、**无任何可写全局状态**的分类器。
 
 ### 5.1 输入不是 ready
@@ -217,7 +217,7 @@ int yudi_gmu31_owner_probe_read(YudiGmu31OwnerObservation *out);
 
 ### 5.4 宿主测试覆盖
 
-[test_yudi_gmu31_owner_probe.c](scripts/yudi-gpu/test_yudi_gmu31_owner_probe.c)
+[test_yudi_gmu31_owner_probe.c](../scripts/yudi-gpu/test_yudi_gmu31_owner_probe.c)
 共 12 个用例：全 unknown 不产生 ready；NULL/版本/长度/越界 owner 位；读失败只记原因；两个通配符；
 0 Hz；频率不符；错 kind；唯一 `observed` 用例；五个非闭包 owner 逐个拒绝；混合输入与重复观测
 字节级幂等；seam 默认 `NOT_RUN`；名称表。每个用例结束都断言 `yudi_gmu31_ready_mask()==0`。

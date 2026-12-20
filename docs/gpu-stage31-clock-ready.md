@@ -1,13 +1,17 @@
 # stage31 CLOCK owner ready 生产者（只读上报，不打开时钟）
 
-基线：`main @ 8437fa2e29d1a98e496f57f27a597742ae9ef791`（tree
-`6d04a6742b9284f9f8be78225595af42d62175eb`）。模块实现分支为
+基线：`main @ 2c613c5a4a24890f03c8a643e6af5964da2c5b82`（tree
+`da535e2a97f2d2a8cbf4220538625745252f5a21`）。模块实现历史上来自
 `s2/stage31-clock-ready-minors`（在 `s2/stage31-clock-ready` 的成果之上只做 S5
-复核 minor）；本文档的 A532DE72 观测小节由 `s0/stage31-docs-refresh` 补齐，只改
-文档，不改模块代码与证据结论。
+复核 minor，均已合入 `main`）；本文档的 A532DE72 观测小节由 `s0/stage31-docs-refresh` 补齐，
+只改文档，不改模块代码与证据结论；条件 2 收窄到 bit16 单条件后，本文档在
+`docs/stage31-clock-sync-20261221` 上按该代码状态同步。
 本文件说明设备侧只会新增一组只读日志行：**没有时钟使能、没有新 MMIO 窗口（GCC 窗口是
-stock DTB 已声明的第二个只读窗口）、没有新 boot-arg；本轮不新增写路径、不刷写；§8
-收录的是已入档的 A532DE72 真机观测**。
+stock DTB 已声明的第二个只读窗口）、没有新 boot-arg；本模块不新增写路径、不刷写；§8
+收录的是 A532DE72 的真机观测：该 session 条目已记入 `porting.toml`，但条目的 artifact
+仍是维护者本地、未入库（`artifact_committed = false`、`artifact_pending = true`、
+`artifact_sha256 = "UNKNOWN"`，原始 `logs/` 被 gitignore），引用时按此口径，不把它当作
+仓内可逐字复核的附件**。
 
 ## 1. 边界
 
@@ -33,7 +37,7 @@ stock DTB 已声明的第二个只读窗口）、没有新 boot-arg；本轮不�
 | # | 名称 | 来源寄存器 | 判定式 | FALSE | UNKNOWN 原因 |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `gpll0-lock` | GCC `0x00100000` 窗口的 `+0x0`（GPLL0 MODE） | bit31 LOCK 置位 | `mismatch`（MODE 读到但 bit31=0） | `no-gcc-window` / `non-board-window` / `read-failed` |
-| 2 | `gcc-gpll0-div` | GCC `+0x62000`（GPU GPLL0 分支），另只读记录 `+0x81004`、`+0x81010` | bit15 与 bit16 同时置位（`gpll0_out_main` 与 `gpll0_out_main_div` 两个请求都在） | `mismatch` | 同 #1，另 `read-failed` |
+| 2 | `gcc-gpll0-div` | GCC `+0x62000`（GPU GPLL0 分支），另只读记录 `+0x81004`、`+0x81010` | **只判 bit16 置位**（`gpll0_out_main_div` 请求在）；bit15（`gpll0_out_main` 请求）仍采样并打印，为 0 时行末追加 `note=main-branch-not-requested`，**不参与判定** | `mismatch` | 同 #1，另 `read-failed` |
 | 3 | `gmu-rcg` | `win+0x31318` CMD、`+0x3131c` CFG | `CMD.UPDATE==0`、`CMD.ROOT_OFF==0`、`CFG[0x10371f]==0x100602`（src_sel 6、pre_div_raw 2、HW_CLK_CTRL） | `mismatch` | `read-failed` / `not-run` |
 | 4 | `hub-rcg` | `win+0x313ec`、`+0x313f0`、`+0x31430` | 同 #3 且 `CFG[0x10371f]==0x100603`（pre_div_raw 3），并且只读 divider `0x31430 != 0` | `mismatch` | `read-failed` / `not-run` |
 | 5 | `branches` | `win+0x3111c`、`+0x3113c`、`+0x31144`、`+0x31148`（GPUCC `0x911c/0x913c/0x9144/0x9148`） | 四个 in-bulk CBCR 的 `CLK_OFF`(bit31) 全部清零 | `mismatch` | `read-failed` / `not-run` |
@@ -55,7 +59,7 @@ stock DTB 已声明的第二个只读窗口）、没有新 boot-arg；本轮不�
 | GPUCC 独立节点 | `0x3d90000` + `0xa000`，`compatible="qcom,cape-gpucc"` | 同上，节点 `clock-controller@3d90000`；说明 GMU 窗口不能顶替 GCC | E2 |
 | `+0x0` bit31 = LOCK | GPLL0 MODE 锁定位 | 时钟矩阵 `gpll0_parent.lock_bit=31`（源自 pinned stock `clk-alpha-pll.c` 的锁定轮询） | E1 源码派生+真机读数 |
 | `+0x62000` bit15 = `gpll0_out_main` 请求、bit16 = `gpll0_out_main_div` 请求 | 两个 GPU 父源分支 | 时钟矩阵 `gpll0_parent.gpu_main_branch{offset 0x62000, bit 15}`、`gpu_div_branch{bit 16}`；diting 在 `DitingAdrenoClocks.c` 用一次 RMW 同时置两位（行为参考，非 yudi 证据） | E1 + diting 参考 |
-| `+0x62000` bit15 在真机上是否置位 | **至今未观测到置位** | 多次真机读数只出现两种取值：`00e0257f` 与 `00e1257f`，bit15 均为 0；其中 `00e1257f` 仅在 A1 单次出现（A1 置 bit16 之后）。因此条件 2 在真机上只会是 `mismatch`，除非将来有新的读数把 bit15 读成 1 | E2 真机读数（bit15 均为 0） |
+| `+0x62000` bit15 在真机上是否置位 | **至今未观测到置位** | 多次真机读数只出现两种取值：`00e0257f`（A532DE72）与 `00e1257f`（A1 置 bit16 之后），bit15 均为 0。按旧谓词（bit15∧bit16）条件 2 恒为 `mismatch`；现行谓词只判 bit16，A532DE72 的 bit16=0 仍是 `mismatch`，只有 A1 的 `00e1257f` 会是 `true`（也只证明请求）。bit15 自 2026-12-20 起退出谓词，只作诊断：为 0 时打 `note=main-branch-not-requested` | E2 真机读数（bit15 均为 0） |
 | 置位后"一定在跑" | **不成立** | 矩阵 `branch_semantics`：`BRANCH_HALT_DELAY` 没有 ready 位，置位只是"请求" | 结论：条件 2 只证明请求 |
 | `+0x81004` / `+0x81010` 的"开/关"位 | 未定 | 本板没有证实哪一位表示运行；diting 的 bit0/bit31 语义不能搬过来 | E0：**只记录数值，不参与判定** |
 | GPLL0 实际频点 | 未知 | L=`+0x10`、ALPHA=`+0x14`、vote=`0x62018` 都不在四个只读目标内 | 未读：条件 1 只证明"锁定"，不证明速率 |
@@ -73,7 +77,7 @@ stock DTB 已声明的第二个只读窗口）、没有新 boot-arg；本轮不�
   `PROBED`、`report==1` 且六个 verdict 全真，任何一项不符都返回 0。
 - glue 只在 `should_report()==1` 时调一次 `yudi_gmu31_ready_report(YUDI_GMU31_READY_CLOCK)`。
 - **当前预期：`ready=0`。** 条件 6 恒为 `UNKNOWN`；条件 1、2 即使读到真值也只证明"GPLL0
-  锁定"和"两个父源分支被请求"，不证明速率，所以本板不会上报。生产者存在的意义是把
+  锁定"和"div 父源分支（bit16）请求已发出"，不证明速率，所以本板不会上报。生产者存在的意义是把
   "缺什么"写进日志，并把上报门做成可测试的代码而不是口头约定。
 - 若将来测量也闭合、六条全真，注册表会多一位。stage5 的 `ready_missing` 与
   `missing` 是从注册表派生的，会随之少一位（这是注册表的设计行为，本模块不写这两个字段）；
@@ -99,7 +103,7 @@ GPUCC 九项。
 ```text
 yudi-gmu31: clk-ready: window=0x03d68000+0x00037000
 yudi-gmu31: clk-ready: cond=1 name=gpll0-lock state=true reason=none reg=gcc+0x00000000 value=0x80000000
-yudi-gmu31: clk-ready: cond=2 name=gcc-gpll0-div state=true reason=none reg=gcc+0x00062000/0x00081004/0x00081010 value=0x00018000,0x00000001,0x00004220
+yudi-gmu31: clk-ready: cond=2 name=gcc-gpll0-div state=true reason=none reg=gcc+0x00062000/0x00081004/0x00081010 value=0x00010000,0x00000001,0x00004220 note=main-branch-not-requested
 yudi-gmu31: clk-ready: cond=3 name=gmu-rcg state=false reason=mismatch reg=win+0x00031318/0x0003131c value=0x00000000,0x00000000
 ...
 yudi-gmu31: clk-ready: cond=6 name=measured-tap state=unknown reason=write-required reg=none value=UNREAD
@@ -113,38 +117,41 @@ yudi-gmu31: clk-ready: ready=0 report=0 true=0x03 false=0x04 unknown=0x38
 `window=... rejected expected=0x03d68000+0x00037000` 再加汇总行，零读、零映射（GCC 也不映射）。
 
 上面是**按格式拼出的示意行，不是任何一次真机输出**。特别是条件 2 的
-`state=true value=0x00018000` 是示意值，非真机观测：多次真机读数的 `+0x62000` 只出现两种取值
-`00e0257f`/`00e1257f`，bit15 均为 0（`00e1257f` 仅在 A1 单次出现），所以真机上条件 2 会是
-`state=false reason=mismatch`，`value=` 首项也不会是 `0x00018000`；`cond=1` 的 `0x80000000`
-同理只是示意。
+`value=0x00010000`（只有 bit16，bit15=0）是示意值，非真机观测：按现行单条件它是 `state=true`，
+并因 bit15 为 0 在行末带 `note=main-branch-not-requested`。多次真机读数的 `+0x62000` 只出现两种
+取值 `00e0257f`（A532DE72）/`00e1257f`（A1 写后）：前者 bit16=0 时是
+`state=false reason=mismatch` 且同样带该 note，后者 bit16=1 时是 `state=true`（也只证明请求）；
+两者 `value=` 首项都不会是 `0x00010000`；`cond=1` 的 `0x80000000` 同理只是示意。
 
 ## 6. 验证（host/离线）
 
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
-| 核心用例（24 个：六个条件、GCC 窗口 tuple 与四个偏移字面值、GCC 三态与读失败、切片边界） | `CC="python3 -m ziglang cc" bash scripts/yudi-gpu/run-clock-ready-tests.sh` | **rc=0**，`UBSan` |
+| 核心用例（25 个：六个条件、条件 2 的 bit16 单条件与 bit15 诊断、GCC 窗口 tuple 与四个偏移字面值、GCC 三态与读失败、切片边界） | `CC="python3 -m ziglang cc" bash scripts/yudi-gpu/run-clock-ready-tests.sh` | **rc=0**，`UBSan` |
 | glue 场景（13 个：门禁关闭、无窗口、null ctx、reject、GCC 映射被拒、一次性、不上报、双只读映射） | 同上脚本内（`test_yudi_gmu31_clock_ready_boot_host.cpp`） | **rc=0** |
-| mutation | 同上脚本内 | **rc=0**，`mutations killed 18/18` |
-| 反伪造门（新增 `clock-ready-write`，并把 `ready-mask-write` 改成"只有登记 owner 能报自己的位"） | `python3 scripts/yudi-gpu/check-stage31-no-forgery.py`、`test-stage31-no-forgery.py` | **rc=0**，9 规则 / 172 文件；33 用例 OK |
+| mutation | 同上脚本内 | **rc=0**，`mutations killed 20/20` |
+| 反伪造门（新增 `clock-ready-write`，并把 `ready-mask-write` 改成"只有登记 owner 能报自己的位"） | `python3 scripts/yudi-gpu/check-stage31-no-forgery.py`、`test-stage31-no-forgery.py` | **rc=0**，13 规则 / 178 文件；43 用例 OK |
 | arm64 | 同上脚本内 | **PASS**（arm64 Mach-O、无可写段、9 个只读导出、0 个 import） |
 | stage31 wiring + 最小链接 | `CC=... CXX=... bash scripts/yudi-gpu/run-stage31-wiring-tests.sh` | **rc=0**，archive 已列新模块与头哈希 |
 | board archive | `bash scripts/yudi-gpu/run-board-archive-tests.sh` | **rc=0** |
 | CX 只读/使能套件 | `bash scripts/yudi-gpu/run-cx-read-tests.sh` | **rc=0**（回归） |
 | 证据一致性 | `python3 scripts/yudi-gpu/check-evidence-consistency.py` | **rc=0** |
-| boot-arg 预算 | `python3 scripts/check-yudi.py` | 932/1000 B，余 68 B，53 项（未增） |
-| 真实内核构建 / 刷写 / 上机 | — | **本分支 NOT_RUN**：本文件所在分支未构建镜像、未刷写、未上机；本板真机观测见 §8 的 session A532DE72，该会话已记入 `porting.toml` 的 A532DE72 条目，不由本分支产出 |
+| boot-arg 预算 | `python3 scripts/check-yudi.py` | 957/1000 B，余 43 B，54 switches；余量门槛是常设 ≥40 B（2026-12-20 由 50 B 调整）。switch 数比此前 +1 来自同日记录的 `yudi-gmu31-clock-write=0` 一次性例外；本模块自身不新增参数 |
+| 真实内核构建 / 刷写 / 上机 | — | **本分支 NOT_RUN**：本文件所在分支未构建镜像、未刷写、未上机；本板真机观测见 §8 的 session A532DE72，该会话已记入 `porting.toml` 的 A532DE72 条目（artifact 为维护者本地、未入库，`artifact_committed = false`、`artifact_pending = true`），不由本分支产出 |
 
 mutation 覆盖任务要求的三类：`M01`（只要有一条真就上报）、`M04`（HUB 少判 divider）、
 `M02`（UNKNOWN 当 TRUE）、`M03`/`M05`/`M06`（掩码丢 bit20、用 bit0 代替 bit31、忽略
 ROOT_OFF），另有读失败、重复尝试、非板级窗口、越界、上报门本身、reject 未消耗尝试、
-开关取值过宽、切片不做边界检查，以及本轮新增的 `M16`（GCC 窗口缺失当已证实）、
-`M17`（接受非板级 GCC 窗口）、`M18`（只要求一个 GPLL0 分支请求），共 18 条。
+开关取值过宽、切片不做边界检查，以及 `M16`（GCC 窗口缺失当已证实）、
+`M17`（接受非板级 GCC 窗口）、`M18`（用 bit15 代替 bit16 判定），还有随条件 2 收窄新增的
+`M19`（回退成 bit15∧bit16 双条件）、`M20`（接受任一 GPU GPLL0 分支请求），共 20 条。
 
 ## 7. 未闭合风险
 
 1. **本板仍不会上报**：条件 6 结构性 `UNKNOWN`（需要一次经授权的测量写）。条件 1、2 现在
-   有真实读数，但它们分别只证明"GPLL0 已锁定"和"两个 GPU 父源分支被请求"，不证明速率；
-   `BRANCH_HALT_DELAY` 没有 ready 位，所以"请求置位"不等于"时钟在跑"。
+   有真实读数，但它们分别只证明"GPLL0 已锁定"和"div 父源分支（bit16）请求已发出"，不证明速率；
+   `BRANCH_HALT_DELAY` 没有 ready 位，所以"请求置位"不等于"时钟在跑"。bit15 只作诊断，其
+   `note=main-branch-not-requested` 不参与判定。
 2. 本模块只在 `yudi-gmu31-cx-read=1|2` 的实验路径里读这两个窗口，因此不改变默认 boot 的
    MMIO 行为；但在这条实验路径上，"CX 关闭时 GPUCC/GCC 是否可读"仍未证实：读失败会落成
    `UNKNOWN/read-failed` 且不上报，总线级挂死无法在本层处理。日志里看到 `read-failed`
@@ -172,7 +179,8 @@ ROOT_OFF），另有读失败、重复尝试、非板级窗口、越界、上报
 
 2026-12-20 的 session `A532DE72-05D0-4A5E-A172-4DC630777F28` 是只读 clock-ready
 快照的第一次真机读取（`yudi-gmu31-cx-read=2`，`yudi-gmu31-xnu=1`）。本节只抄录
-这次启动的 `kmsg-early.txt` 行，并把"读到了什么"和"不能推出什么"分开写。
+这次启动的 `kmsg-early.txt` 行，并把"读到了什么"和"不能推出什么"分开写。该条目的 artifact
+未入库（见文首口径），本节只依赖 `porting.toml` 里的文本，不提供可点击的日志附件。
 
 ### 8.1 日志抄录（493–499、500/502/513 为逐字；492 行为行号占位）
 
@@ -194,6 +202,10 @@ A532DE72 条目逐字抄录，500/502/513 保留了时间戳；行 492 是窗口
 499  yudi-gmu31: clk-ready: ready=0 report=0 true=0x01 false=0x1e unknown=0x20
 ```
 
+行 494 由条件 2 收窄**之前**的构建打印，因此没有 `note=main-branch-not-requested`。同一读数在
+现行构建下只会在行 494 末尾多出该 note（bit15=0），`state`/`reason` 仍为 `false`/`mismatch`
+（bit16=0）；这是日志格式差异，不是新的读数，也不改变本节任何结论。
+
 同一 boot 的上下文行：
 
 ```text
@@ -207,7 +219,7 @@ A532DE72 条目逐字抄录，500/502/513 保留了时间戳；行 492 是窗口
 | 行 | `cond` | `name` | `state` | `reason` | 关键值 | 判读 |
 | --- | --- | --- | --- | --- | --- | --- |
 | 493 | 1 | `gpll0-lock` | `true` | `none` | `gcc+0x0=0xe0000005` | bit31 LOCK=1；只证 GPLL0 已锁定，不是频点 |
-| 494 | 2 | `gcc-gpll0-div` | `false` | `mismatch` | `0x00e0257f,0x00000001,0x00000001` | `+0x62000` 的 bit15/bit16 均为 0，两个父源请求都不在 |
+| 494 | 2 | `gcc-gpll0-div` | `false` | `mismatch` | `0x00e0257f,0x00000001,0x00000001` | bit16=0 → div 父源请求不在，按现行单条件判 `false`；bit15 也只作诊断（为 0，现行构建会在该行末追加 `note=main-branch-not-requested`） |
 | 495 | 3 | `gmu-rcg` | `false` | `mismatch` | cmd=`0x80000000`、cfg=`0x00000000` | `CLK_OFF`(bit31)=1，cfg=0，RCG 未配置 |
 | 496 | 4 | `hub-rcg` | `false` | `mismatch` | cmd/cfg/div=`0,0,0` | cfg=0，divider=0，HUB 行未配置 |
 | 497 | 5 | `branches` | `false` | `mismatch` | `0x80002221,0x80000001,0x80000001,0x00000000` | 前三条分支 CBCR 的 bit31=1（仍 `CLK_OFF`），第四条为 0 |

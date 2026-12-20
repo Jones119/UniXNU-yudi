@@ -178,15 +178,19 @@ host/离线 PASS 不等于真机；`UNKNOWN`、`NOT_RUN`、`0`、idle、stable r
 
 ## 9. 用户本地执行步骤（本任务未执行任何设备操作）
 
-**预算约束（未放宽）**：命令行 < 1000 B、余量 ≥ 50 B、switch 数不增。用
+**预算约束（未放宽）**：命令行 < 1000 B、余量常设门槛 ≥ 40 B（2026-12-20 由 50 B 调整，当前
+957/1000 B、43 B free）、switch 数不增。用
 `python3 scripts/check-yudi.py` 的算法（`len(" ".join(kernel_args))`）实测：
 
 | 组合 | 字节 | 余量 | switch |
 | --- | --- | --- | --- |
-| 仓库默认（当前） | 932 | 68 | 53 |
+| 仓库默认（本文撰写时） | 932 | 68 | 53 |
 | 只加 `yudi-gmu31-xnu=1`（到达 `resolve_status()` 的前提） | 949 | 51 | 54 |
 | 再加 `yudi-gmu31-cx-read=1`（朴素做法，**违反**） | 970 | 30 | 55 |
 | 本方案 B：换掉两项诊断后加两者（**采用**） | **920** | **80** | **53** |
+
+上表的绝对字节按撰写时的 932 B 默认测得。2026-12-20 起 board 默认含 `yudi-gmu31-clock-write=0`，
+当前是 957/1000 B、43 B free、54 switches，因此套用前必须用当前默认重算，不能直接抄这一列的字节数。
 
 选择方案 B（本地替换）而不是方案 A（把 cx-read 编进 `yudi-gmu31-xnu` 的取值）：
 A 必须让 `yudi-gmu31-xnu` 接受 1 以外的值，等于改写“严格 `==1` 才启用”的既有契约；
@@ -203,7 +207,8 @@ B 不改任何生产代码与语义，只在本机构建时腾空间。
 1. 在 `board.toml` 的 `payload.kernel_args` 中：删除上面两条，加入
    `"yudi-gmu31-xnu=1"` 与 `"yudi-gmu31-cx-read=1"`；跑
    `python3 scripts/check-yudi.py`，确认输出 `920/1000 B (80 B free)`、53 个 switch。
-   若你要用别的诊断项替换，必须给出同等或更大的字节节省，并保持 ≥50 B 余量。
+   若你要用别的诊断项替换，必须给出同等或更大的字节节省，并保持常设 ≥40 B 余量（2026-12-20 由
+   50 B 调整，当前 957/1000 B、43 B free）。
 2. **构建**：`scripts/dev/build-all.sh`，产物在 `OUT_ROOT`（
    `OUT_ROOT=/home/gaojie/work/out/yudi/ipados-17.7.11-21H461/yudi`）：
    `$OUT_ROOT/vendor_boot/vendor_boot.img`、`$OUT_ROOT/boot/boot.img`。核对

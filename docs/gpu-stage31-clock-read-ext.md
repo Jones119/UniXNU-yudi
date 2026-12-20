@@ -15,7 +15,7 @@
 | 门禁 | 沿用现有实验开关 `yudi-gmu31-cx-read=1|2`；默认 boot 零映射、零读 |
 | 次数 | 每 boot 一次；失败保留，不重试；窗口被拒也算用过这一次（`ERR_REPEAT`） |
 | 上报 | **没有上报路径**：不调用 `yudi_gmu31_ready_report()`，不改 `ready_mask`、`prepared`、`missing`、三个 eligibility 或 `release_ready()` |
-| boot-arg | 不新增；预算仍为 932/1000 B、68 B free、53 switches |
+| boot-arg | 不新增；当前预算 957/1000 B、43 B free、54 switches（撰写时为 932/68/53；2026-12-20 起 board 默认含 `yudi-gmu31-clock-write=0`，余量门槛为常设 ≥40 B） |
 | 未改动 | `yudi_gmu31_clock_ready.*`（13 个偏移仍各读一次）、`board.toml`、`unixnu.lock`、DTS |
 
 文件：[yudi_gmu31_clk_read_ext.h](../scripts/yudi-gpu/yudi_gmu31_clk_read_ext.h)、
@@ -113,11 +113,11 @@ boot-arg。GPUCC 窗口沿用解析结果，不做第二次树遍历；GCC 窗�
 | core 用例 | 同上（`test_yudi_gmu31_clk_read_ext.c`） | 稳定 / 稳定 0 / 变化 / 首样本失败 / 后样本失败 / GCC 缺失 / GCC 非板级 / GCC 读失败 / 窗口拒绝 / 偏移越界 / 一次性 / 拒绝消耗尝试 / 格式化器守护 / 门禁 / 元数据与 9 个偏移字面值，共 **15** 个 |
 | mutation | 同上（`mutate-yudi-clk-read-ext.py`） | **18/18 killed**，含任务要求的三类："变化当稳定"（M01）、"读失败当 0"（M02）、"越界仍读"（M03），以及窗口接受、重复尝试、门禁过宽、GCC 缺失当稳定、采样数不足、读计数、`UNREAD` 当 0、格式化器一致性等 |
 | 反伪造门 | `python3 scripts/yudi-gpu/check-stage31-no-forgery.py`、`test-stage31-no-forgery.py` | **rc=0**，9 规则 / 175 文件；35 用例 OK（新增 2 例：扩展内 write 调用、扩展映射非 `kIOMapReadOnly`） |
-| 时钟就绪回归 | `CC=... bash scripts/yudi-gpu/run-clock-ready-tests.sh` | **rc=0**（24 core / 13 glue / 18 mutations / arm64） |
+| 时钟就绪回归 | `CC=... bash scripts/yudi-gpu/run-clock-ready-tests.sh` | **rc=0**（25 core / 13 glue / 20 mutations / arm64；2026-12-21 复核） |
 | stage31 wiring + 最小链接 | `CC=... CXX=... bash scripts/yudi-gpu/run-stage31-wiring-tests.sh` | **rc=0**，diag/link 清单已含新模块 |
 | board archive | `CC=... CXX=... bash scripts/yudi-gpu/run-board-archive-tests.sh` | **rc=0**（irq host 链接清单含新模块） |
 | 证据一致性 | `python3 scripts/yudi-gpu/check-evidence-consistency.py` | **rc=0** |
-| boot-arg 预算 | `python3 scripts/check-yudi.py` | 932/1000 B，余 68 B，53 项（未增）。该脚本 rc=1 是 main 上同样存在的本地 stock/seed/DTB/trust 输入缺失，与本次改动无关（已用 `8437fa2` 工作树对照） |
+| boot-arg 预算 | `python3 scripts/check-yudi.py` | 957/1000 B，余 43 B，54 switches（撰写时为 932/68/53；常设余量门槛 ≥40 B，2026-12-20 由 50 B 调整）。该脚本 rc=1 是 main 上同样存在的本地 stock/seed/DTB/trust 输入缺失，与本次改动无关（已用 `8437fa2` 工作树对照） |
 | 真实内核构建 / 刷写 / 上机 | — | **NOT_RUN**：本轮未构建镜像、未接触设备 |
 
 ## 7. 未闭合风险
