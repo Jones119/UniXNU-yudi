@@ -32,18 +32,23 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 BUILD_SCRIPT = ROOT / "scripts/build-yudi-gpu-clock-probe.py"
 
-REQUIRED_SOURCES = ("'scripts/yudi-gpu/yudi_gmu31_diag.c'",)
+REQUIRED_SOURCES = ("'scripts/yudi-gpu/yudi_gmu31_diag.c'",
+                    "'scripts/yudi-gpu/yudi_gmu31_cx_read.c'",
+                    "'scripts/yudi-gpu/yudi_gmu31_cx_read_xnu.cpp'")
 REQUIRED_SYMBOLS = (
     "'_yudi_gmu31_xnu_platform_diag'",
     "'_yudi_gmu31_diag_build'",
     "'_yudi_gmu31_diag_format'",
     "'_yudi_gmu31_diag_emit_once'",
+    "'_yudi_gmu31_cx_read_once'",
+    "'_yudi_gmu31_cx_read_format'",
+    "'_yudi_gmu31_cx_read_boot'",
 )
 REQUIRED_HEADER = "'yudi_gmu31_diag.h': sha256("
 
 C_SOURCES = ("yudi_gmu31_diag", "yudi_gmu31_platform", "yudi_gmu31_stage5",
-             "yudi_gmu31_ready", "yudi_gmu_platform")
-GLUE_SOURCE = "yudi_gmu31_platform_xnu.cpp"
+             "yudi_gmu31_ready", "yudi_gmu_platform", "yudi_gmu31_cx_read")
+GLUE_SOURCES = ("yudi_gmu31_platform_xnu.cpp", "yudi_gmu31_cx_read_xnu.cpp")
 LINK_SOURCE = "test_yudi_gmu31_diag_link.cpp"
 DIAG_OBJECT = "yudi_gmu31_diag.o"
 
@@ -71,8 +76,8 @@ def check_build_script():
         print("FAIL: clock archive build script does not list: "
               + ", ".join(missing), file=sys.stderr)
         return 1
-    print("PASS: clock archive build lists yudi_gmu31_diag.c, its header hash "
-          "and the four diag exports")
+    print("PASS: clock archive build lists yudi_gmu31_diag.c, "
+          "yudi_gmu31_cx_read.c/-xnu.cpp, their header hashes and exports")
     return 0
 
 
@@ -88,7 +93,7 @@ def compile_objects(cc, cxx, work):
         if done.returncode != 0:
             print(f"FAIL: compile {name}.c\n{done.stderr}", file=sys.stderr)
             return None
-    for name in (GLUE_SOURCE, LINK_SOURCE):
+    for name in (*GLUE_SOURCES, LINK_SOURCE):
         command = cxx + ["-std=c++14", "-O2", "-Wall", "-Wextra", "-Werror"] + \
             include + ["-c", str(HERE / name),
                        "-o", str(work / f"{Path(name).stem}.o")]
@@ -111,6 +116,7 @@ def run_link_cases(cc, cxx, work):
         return 1
     link_inputs = [work / "test_yudi_gmu31_diag_link.o",
                    work / "yudi_gmu31_platform_xnu.o",
+                   work / "yudi_gmu31_cx_read_xnu.o",
                    *(objects[name] for name in C_SOURCES)]
 
     with_diag = link(cxx, link_inputs, work / "diag-link")

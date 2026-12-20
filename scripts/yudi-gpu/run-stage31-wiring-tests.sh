@@ -151,7 +151,7 @@ if CXX_CMD=$(detect_cxx); then
   DIAG_OUT=$OUT/diag
   mkdir -p "$DIAG_OUT"
   DIAG_SRCS=(yudi_gmu31_platform yudi_gmu31_stage5 yudi_gmu31_ready
-             yudi_gmu_platform yudi_gmu31_diag)
+             yudi_gmu_platform yudi_gmu31_diag yudi_gmu31_cx_read)
 
   build_diag() {
     local output=$1
@@ -167,7 +167,8 @@ if CXX_CMD=$(detect_cxx); then
     "${CXX_ARR[@]}" -std=c++14 "$@" -Wall -Wextra -Werror \
       -I "$HERE/test-xnu-stubs/include" -I "$HERE" -I "$ROOT/scripts" \
       "$HERE/test_yudi_gmu31_platform_diag_host.cpp" \
-      "$HERE/yudi_gmu31_platform_xnu.cpp" "${objects[@]}" -o "$output"
+      "$HERE/yudi_gmu31_platform_xnu.cpp" \
+      "$HERE/yudi_gmu31_cx_read_xnu.cpp" "${objects[@]}" -o "$output"
   }
 
   # Sanitizers are probed, not assumed: zig links -fsanitize=address but does

@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 CHECKER = HERE / "check-stage31-no-forgery.py"
 
 RULE_PATTERN = re.compile(r": (test-symbol|host-test-seam|ready-mask-write|"
-                          r"prepared-forgery|boot-arg-default): ")
+                          r"prepared-forgery|boot-arg-default|cx-read-write): ")
 
 
 class ForgeGateTest(unittest.TestCase):
@@ -162,6 +162,60 @@ class ForgeGateTest(unittest.TestCase):
                     "\nstatic const char *forged_default = "
                     '"yudi-gmu31-cm3-release=1";\n')
         self.assert_red("boot-arg-default")
+
+    def test_default_cx_read_boot_arg_is_red(self):
+        self.append("yudi_gmu31_cx_read_xnu.cpp",
+                    "\nstatic const char *forged_cx_default = "
+                    '"yudi-gmu31-cx-read=1";\n')
+        self.assert_red("boot-arg-default")
+
+    def test_cx_read_write_call_is_red(self):
+        self.append("yudi_gmu31_cx_read_xnu.cpp",
+                    "\nstatic void forged_write(void *words)\n{\n"
+                    "    IOWrite32(words, 0x31108u, 0u);\n}\n")
+        stderr = self.assert_red("cx-read-write")
+        self.assertIn("names a write call", stderr)
+
+    def test_cx_read_store_through_mapped_pointer_is_red(self):
+        self.append("yudi_gmu31_cx_read.c",
+                    "\nstatic void forged_store(uint32_t *words)\n{\n"
+                    "    words[0x31108u >> 2u] = 1u;\n}\n")
+        stderr = self.assert_red("cx-read-write")
+        self.assertIn("stores through the mapped window pointer", stderr)
+
+    def test_cx_read_writable_mapping_is_red(self):
+        self.append("yudi_gmu31_cx_read_xnu.cpp",
+                    "\nstatic IOMemoryMap *forged_map(IODeviceMemory *memory)\n"
+                    "{\n    return memory->map(kIOMapAnywhere);\n}\n")
+        stderr = self.assert_red("cx-read-write")
+        self.assertIn("not kIOMapReadOnly", stderr)
+
+    def test_cx_read_postfix_increment_is_red(self):
+        self.append("yudi_gmu31_cx_read.c",
+                    "\nstatic void forged_inc(uint32_t *words)\n{\n"
+                    "    words[0]++;\n}\n")
+        stderr = self.assert_red("cx-read-write")
+        self.assertIn("stores through the mapped window pointer", stderr)
+
+    def test_cx_read_prefix_decrement_is_red(self):
+        self.append("yudi_gmu31_cx_read.c",
+                    "\nstatic void forged_dec(uint32_t *words)\n{\n"
+                    "    --words[1];\n}\n")
+        stderr = self.assert_red("cx-read-write")
+        self.assertIn("increments the mapped window", stderr)
+
+    def test_cx_read_shift_assign_is_red(self):
+        self.append("yudi_gmu31_cx_read.c",
+                    "\nstatic void forged_shift(uint32_t *words)\n{\n"
+                    "    words[2] <<= 1;\n}\n")
+        self.assert_red("cx-read-write")
+
+    def test_cx_read_builtin_memcpy_is_red(self):
+        self.append("yudi_gmu31_cx_read.c",
+                    "\nstatic void forged_copy(uint32_t *words, const void *src)\n"
+                    "{\n    __builtin_memcpy(words, src, 4);\n}\n")
+        stderr = self.assert_red("cx-read-write")
+        self.assertIn("names a write call", stderr)
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@
  *
  * NOT real XNU and NOT hardware evidence: the IOKit surface below is a
  * synthetic tree, no MMIO, no CM3/HFI access, no eligibility change. */
+#include <IOKit/IODeviceMemory.h>
 #include <IOKit/IODeviceTreeSupport.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSIterator.h>
@@ -216,6 +217,23 @@ extern "C" void IOLog(const char *, ...)
 bool PE_parse_boot_argn(const char *, void *, int)
 {
     return false;
+}
+
+/* The CX read-only glue links into this binary as part of the same archive. It
+ * is default-off here (no boot argument) so it never asks for memory; the stub
+ * returns none, which the glue treats as a silent no-op. */
+IODeviceMemory *IODeviceMemory::withRange(uint32_t, uint32_t)
+{
+    return nullptr;
+}
+
+IOMemoryMap *IODeviceMemory::map(unsigned)
+{
+    return nullptr;
+}
+
+void IODeviceMemory::release()
+{
 }
 
 int main(void)

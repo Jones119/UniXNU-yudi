@@ -65,6 +65,19 @@ STAGE9_PUBLIC_SYMBOLS = frozenset((
     '_yudi_gop_present_ready',
     '_yudi_gop_present_write_count',
 ))
+# The CX read-only snapshot exports exactly these entry points under its
+# prefix. The behavioural test proves a zero write count; this set keeps a
+# write-shaped helper (or a second entry) from being added silently.
+CX_READ_PUBLIC_SYMBOLS = frozenset((
+    '_yudi_gmu31_cx_read_wanted',
+    '_yudi_gmu31_cx_read_count',
+    '_yudi_gmu31_cx_read_offset',
+    '_yudi_gmu31_cx_read_name',
+    '_yudi_gmu31_cx_read_window_matches_board',
+    '_yudi_gmu31_cx_read_once',
+    '_yudi_gmu31_cx_read_format',
+    '_yudi_gmu31_cx_read_boot',
+))
 
 
 def find_unixnu() -> Path:
@@ -175,6 +188,11 @@ def main() -> int:
                # force_load pulls every object in, so its module must be linked
                # here too even though it is not a "contract" symbol.
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_diag.c',
+               # Read-only CX snapshot: default-off boot argument, one attempt
+               # per boot, no write callback. Its glue is linked here because
+               # the archive is force-loaded as a whole.
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_cx_read.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_cx_read_xnu.cpp',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_hfi_prep.c',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_board_archive.c',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_platform_xnu.cpp',
@@ -264,6 +282,7 @@ def main() -> int:
     if archive_nm.returncode != 0 or not archive_nm.stdout.strip():
         raise SystemExit('clock build: empty/failed archive nm report')
     for forbidden in ('yudi_irs_test_', 'yudi_gmu31_test_',
+                      'yudi_gmu31_cx_read_test_', 'yudi_cx_read_test_',
                       'yudi_rpmh_adapter_test_', 'yudi_iccr_test_',
                       'yudi_gmu31_archive_test_',
                       'yudi_stage40_board_test_'):
@@ -297,6 +316,9 @@ def main() -> int:
                      '_yudi_gmu31_diag_build',
                      '_yudi_gmu31_diag_format',
                      '_yudi_gmu31_diag_emit_once',
+                     '_yudi_gmu31_cx_read_once',
+                     '_yudi_gmu31_cx_read_format',
+                     '_yudi_gmu31_cx_read_boot',
                      '_yudi_gmu31_ready_report',
                      '_yudi_gmu31_ready_mask',
                      '_yudi_gmu31_ready_required',
@@ -328,6 +350,15 @@ def main() -> int:
         unexpected = sorted(stage9_exported - set(STAGE9_PUBLIC_SYMBOLS))
         raise SystemExit(
             'clock build: stage9 export mismatch: missing=%s unexpected=%s'
+            % (missing, unexpected))
+    cx_read_exported = set(re.findall(
+        r'_yudi_gmu31_cx_read[A-Za-z0-9_]*',
+        archive_nm.stdout))
+    if cx_read_exported != set(CX_READ_PUBLIC_SYMBOLS):
+        missing = sorted(set(CX_READ_PUBLIC_SYMBOLS) - cx_read_exported)
+        unexpected = sorted(cx_read_exported - set(CX_READ_PUBLIC_SYMBOLS))
+        raise SystemExit(
+            'clock build: cx-read export mismatch: missing=%s unexpected=%s'
             % (missing, unexpected))
     # The clock entry must call the shared external CX vote helper.  Its full
     # undefined report is checked by the strict archive-wide gate below.
@@ -387,6 +418,7 @@ def main() -> int:
             'yudi_gmu31_ready.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_ready.h'),
             'yudi_gmu31_stage5.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_stage5.h'),
             'yudi_gmu31_diag.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_diag.h'),
+            'yudi_gmu31_cx_read.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_cx_read.h'),
             'yudi_gmu31_hfi_prep.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_hfi_prep.h'),
             'yudi_gmu31_board_archive.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_board_archive.h'),
             'yudi_rpmh_transport.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_rpmh_transport.h'),
@@ -459,6 +491,30 @@ def main() -> int:
         'stage5_platform_nodes': ['gpu', 'gpu-rscc', 'gmu', 'gmu-pdc', 'gmu-ao'],
         'stage5_platform_hfi_prep_default': 0,
         'stage5_platform_hardware_verified': False,
+        'cx_read': {
+            'boot_arg': 'yudi-gmu31-cx-read=1',
+            'boot_arg_default': False,
+            'module': 'yudi_gmu31_cx_read.c + yudi_gmu31_cx_read_xnu.cpp',
+            'window': 'the resolved GMU window from yudi_gmu31_platform_xnu.cpp '
+                      '(no board constant, no second tree walk)',
+            'entries': ['+0x31318 gmu_rcg_cmd', '+0x3131c gmu_rcg_cfg',
+                        '+0x313ec hub_rcg_cmd', '+0x313f0 hub_rcg_cfg',
+                        '+0x31010 xo_rcg_cmd', '+0x31014 xo_rcg_cfg',
+                        '+0x3111c ahb_cbcr', '+0x31150 memnoc_gfx_cbcr',
+                        '+0x31430 hub_ahb_div', '+0x31108 cx_gdscr'],
+            'gdscr_offset': 0x31108,
+            'gdscr_offset_note': 'the GMU-window offset of GPUCC+0x9108 is '
+                                 '+0x31108; window +0x9108 would be 0x03d71108, '
+                                 'an address no evidence names',
+            'gdscr_power_bit': 31,
+            'gdscr_power_bit_assumption': True,
+            'read_only': True,
+            'write_callbacks': 0,
+            'attempts_per_boot': 1,
+            'eligibility_effect': 0,
+            'platform_prepared_effect': 0,
+            'device_verified': False,
+        },
         'stage40_board_s0_adapter': 'yudi_stage40_census_adapter.c (S0 frozen core linked; read32-only; host-only validated)',
         'phasec_contract_link': {
             'included': ['yudi_icc_release_source', 'yudi_icc_release_provider',
