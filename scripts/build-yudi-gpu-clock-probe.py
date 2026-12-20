@@ -103,6 +103,18 @@ CLOCK_READY_PUBLIC_SYMBOLS = frozenset((
     '_yudi_gmu31_clock_ready_format',
     '_yudi_gmu31_clock_ready_boot',
 ))
+# The CLOCK read-only observation extension has no report or write entry at
+# all: these eight entries (seven core plus the glue) are the whole surface.
+CLK_READ_EXT_PUBLIC_SYMBOLS = frozenset((
+    '_yudi_gmu31_clk_read_ext_count',
+    '_yudi_gmu31_clk_read_ext_name',
+    '_yudi_gmu31_clk_read_ext_register',
+    '_yudi_gmu31_clk_read_ext_window_matches_board',
+    '_yudi_gmu31_clk_read_ext_wanted',
+    '_yudi_gmu31_clk_read_ext_probe_once',
+    '_yudi_gmu31_clk_read_ext_format',
+    '_yudi_gmu31_clk_read_ext_boot',
+))
 
 
 def find_unixnu() -> Path:
@@ -228,6 +240,12 @@ def main() -> int:
                # here because the archive is force-loaded as a whole.
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_clock_ready.c',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_clock_ready_xnu.cpp',
+               # CLOCK read-only observation extension: same inherited boot
+               # argument, three-sample observation of GX GDSCR, CX HW_CTRL and
+               # the GCC GPLL0 branch word; no write and no report path. Linked
+               # here because the archive is force-loaded as a whole.
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_clk_read_ext.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_clk_read_ext_xnu.cpp',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_hfi_prep.c',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_board_archive.c',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_platform_xnu.cpp',
@@ -359,6 +377,7 @@ def main() -> int:
                      '_yudi_gmu31_cx_enable_format',
                      '_yudi_gmu31_cx_enable_boot',
                      '_yudi_gmu31_clock_ready_boot',
+                     '_yudi_gmu31_clk_read_ext_boot',
                      '_yudi_gmu31_ready_report',
                      '_yudi_gmu31_ready_mask',
                      '_yudi_gmu31_ready_required',
@@ -420,6 +439,17 @@ def main() -> int:
         raise SystemExit(
             'clock build: clock-ready export mismatch: missing=%s unexpected=%s'
             % (missing, unexpected))
+    clk_read_ext_exported = set(re.findall(
+        r'_yudi_gmu31_clk_read_ext[A-Za-z0-9_]*',
+        archive_nm.stdout))
+    if clk_read_ext_exported != set(CLK_READ_EXT_PUBLIC_SYMBOLS):
+        missing = sorted(set(CLK_READ_EXT_PUBLIC_SYMBOLS) -
+                         clk_read_ext_exported)
+        unexpected = sorted(clk_read_ext_exported -
+                            set(CLK_READ_EXT_PUBLIC_SYMBOLS))
+        raise SystemExit(
+            'clock build: clk-read-ext export mismatch: missing=%s '
+            'unexpected=%s' % (missing, unexpected))
     # The clock entry must call the shared external CX vote helper.  Its full
     # undefined report is checked by the strict archive-wide gate below.
     entry_object = OUT / 'YudiGpuClockProbe.o'
@@ -481,6 +511,7 @@ def main() -> int:
             'yudi_gmu31_cx_read.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_cx_read.h'),
             'yudi_gmu31_cx_enable.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_cx_enable.h'),
             'yudi_gmu31_clock_ready.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_clock_ready.h'),
+            'yudi_gmu31_clk_read_ext.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_clk_read_ext.h'),
             'yudi_gmu31_hfi_prep.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_hfi_prep.h'),
             'yudi_gmu31_board_archive.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_board_archive.h'),
             'yudi_rpmh_transport.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_rpmh_transport.h'),
@@ -594,6 +625,27 @@ def main() -> int:
             'attempts_per_boot': 1,
             'post_readback': True,
             'gcc_81004_write': False,
+            'eligibility_effect': 0,
+            'platform_prepared_effect': 0,
+            'device_verified': False,
+        },
+        'clk_read_ext': {
+            'boot_arg': 'yudi-gmu31-cx-read=1|2 (inherited; no new switch)',
+            'boot_arg_default': False,
+            'module': 'yudi_gmu31_clk_read_ext.c + '
+                      'yudi_gmu31_clk_read_ext_xnu.cpp',
+            'window': 'the resolved GMU window plus GCC 0x00100000+0x1f4200 '
+                      '(both kIOMapReadOnly; no board constant for the GMU '
+                      'window)',
+            'items': ['+0x03105c gx_gdscr (GPUCC 0x905c)',
+                      '+0x03153c cx_hw_ctrl (GPUCC 0x953c)',
+                      'gcc+0x062000 gpll0 branch word (0x00162000)'],
+            'samples_per_item': 3,
+            'reads_per_boot': 9,
+            'verdicts': ['stable', 'changing', 'read-failed', 'unread'],
+            'report_path': None,
+            'write_callbacks': 0,
+            'attempts_per_boot': 1,
             'eligibility_effect': 0,
             'platform_prepared_effect': 0,
             'device_verified': False,

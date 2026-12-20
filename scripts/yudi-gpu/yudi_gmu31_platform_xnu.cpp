@@ -33,6 +33,10 @@
  * stage31=unwired. The line is best effort: it changes no return code, is not
  * emitted twice and cannot report an unprepared platform as prepared.
  *
+ * The CLOCK read-only observation extension (yudi_gmu31_clk_read_ext_xnu.cpp)
+ * runs at the same point behind the same inherited cx-read gate and only logs
+ * three-sample observations; it has no report path.
+ *
  * Compile assumptions to verify against a real XNU build (NOT verified here):
  *   - ADT properties are little-endian cells and exported arm-io children carry
  *     arm-io-relative reg offsets translated by the arm-io ranges property.
@@ -87,6 +91,16 @@ extern "C" void yudi_gmu31_cx_enable_boot(uint32_t window_base,
 extern "C" void yudi_gmu31_clock_ready_boot(uint32_t window_base,
                                             uint32_t window_size,
                                             unsigned window_valid);
+
+/* CLOCK read-only observation extension (yudi_gmu31_clk_read_ext_xnu.cpp).
+ * Same call site and same inherited yudi-gmu31-cx-read gate (1|2), so a default
+ * boot maps nothing and reads nothing. It samples GX GDSCR (+0x3105c), CX
+ * HW_CTRL (+0x3153c) and GCC +0x62000 three times each and prints one line per
+ * item plus a summary; it has no report path and cannot change ready_mask,
+ * prepared, missing, an eligibility or release_ready(). */
+extern "C" void yudi_gmu31_clk_read_ext_boot(uint32_t window_base,
+                                             uint32_t window_size,
+                                             unsigned window_valid);
 
 namespace {
 
@@ -576,6 +590,13 @@ static int resolve_status(void)
     yudi_gmu31_clock_ready_boot(record.core.gmu_base, record.core.gmu_size,
                                 (record.core.observed_mask &
                                  YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
+    /* CLOCK read-only observation extension: same window and same inherited
+     * cx-read gate (1|2), one attempt, no write, no report. It samples the GX
+     * GDSCR, CX HW_CTRL and the GCC GPLL0 branch word three times each, so the
+     * log can tell a stable zero from a changing word or a failed read. */
+    yudi_gmu31_clk_read_ext_boot(record.core.gmu_base, record.core.gmu_size,
+                                 (record.core.observed_mask &
+                                  YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
     gCoreError = yudi_gmu31_platform_evaluate(&record.core, &gCoreStatus);
     gStage5Error = yudi_gmu31_stage5_evaluate(&record, &gStage5Status);
     gStatusResolved = true;

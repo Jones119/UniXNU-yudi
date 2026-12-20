@@ -152,7 +152,8 @@ if CXX_CMD=$(detect_cxx); then
   mkdir -p "$DIAG_OUT"
   DIAG_SRCS=(yudi_gmu31_platform yudi_gmu31_stage5 yudi_gmu31_ready
              yudi_gmu_platform yudi_gmu31_diag yudi_gmu31_cx_read
-             yudi_gmu31_cx_enable yudi_gmu31_clock_ready)
+             yudi_gmu31_cx_enable yudi_gmu31_clock_ready
+             yudi_gmu31_clk_read_ext)
 
   build_diag() {
     local output=$1
@@ -171,7 +172,8 @@ if CXX_CMD=$(detect_cxx); then
       "$HERE/yudi_gmu31_platform_xnu.cpp" \
       "$HERE/yudi_gmu31_cx_read_xnu.cpp" \
       "$HERE/yudi_gmu31_cx_enable_xnu.cpp" \
-      "$HERE/yudi_gmu31_clock_ready_xnu.cpp" "${objects[@]}" -o "$output"
+      "$HERE/yudi_gmu31_clock_ready_xnu.cpp" \
+      "$HERE/yudi_gmu31_clk_read_ext_xnu.cpp" "${objects[@]}" -o "$output"
   }
 
   # Sanitizers are probed, not assumed: zig links -fsanitize=address but does

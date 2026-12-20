@@ -145,6 +145,22 @@ class ForgeGateTest(unittest.TestCase):
                     "memory->map(kIOMapAnywhere | kIOMapInhibitCache)")
         self.assert_red("clock-ready-write")
 
+    def test_clk_read_ext_store_is_red(self):
+        # The read-only observation extension shares the CLOCK prefix rule: a
+        # store shape anywhere in it must turn the gate red.
+        self.append("yudi_gmu31_clk_read_ext.c",
+                    "\nstatic void forged_ext_store(void *ctx)\n{\n"
+                    "    write32(ctx, 0x3105cu, 1u);\n}\n")
+        stderr = self.assert_red("clock-ready-write")
+        self.assertIn("names a write call", stderr)
+
+    def test_clk_read_ext_writable_map_is_red(self):
+        self.mutate("yudi_gmu31_clk_read_ext_xnu.cpp",
+                    "memory->map(kIOMapAnywhere | kIOMapInhibitCache | "
+                    "kIOMapReadOnly)",
+                    "memory->map(kIOMapAnywhere | kIOMapInhibitCache)")
+        self.assert_red("clock-ready-write")
+
     def test_constant_ready_mask_is_red(self):
         self.append("yudi_gmu31_stage5.c",
                     "\nstatic void forged_ready_snapshot(void)\n{\n"
