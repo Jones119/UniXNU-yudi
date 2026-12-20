@@ -84,13 +84,13 @@ fi
   echo "FAIL: clock-ready core host test" >&2
   exit 1
 }
-grep -qx 'PASS: 24 GMU31 clock-ready core cases (six conditions, GCC window, UNKNOWN never true, one-shot, zero writes)' \
+grep -qx 'PASS: 25 GMU31 clock-ready core cases (six conditions, GCC window, bit16-only condition 2, UNKNOWN never true, one-shot, zero writes)' \
   "$OUT/core.log" || {
   cat "$OUT/core.log" >&2
   echo "FAIL: clock-ready core cases did not reach their sentinel" >&2
   exit 1
 }
-echo "PASS: GMU31 clock-ready core host test (24 cases, six conditions; $SAN_STATUS)"
+echo "PASS: GMU31 clock-ready core host test (25 cases, six conditions; $SAN_STATUS)"
 
 # --- glue scenarios ---------------------------------------------------------
 
@@ -130,11 +130,11 @@ fi
 # --- mutation suite ---------------------------------------------------------
 
 CC="$CC_CMD" python3 "$HERE/mutate-yudi-clock-ready.py" | tee "$OUT/mutations.log"
-grep -q 'mutations killed 18/18' "$OUT/mutations.log" || {
+grep -q 'mutations killed 20/20' "$OUT/mutations.log" || {
   echo "FAIL: clock-ready mutation suite did not kill every mutant" >&2
   exit 1
 }
-echo "PASS: clock-ready mutation suite (18/18 killed)"
+echo "PASS: clock-ready mutation suite (20/20 killed)"
 
 # --- anti-forgery gate ------------------------------------------------------
 

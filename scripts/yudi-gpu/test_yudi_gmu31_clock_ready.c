@@ -696,7 +696,58 @@ static void case_gcc_false(void)
                         "value=0x00008000,0x00000001,0x00004220") != NULL);
 }
 
-/* 23: no GCC callback, then a wrong base and a wrong size: both UNKNOWN and
+/* 23: decision §4.1 — condition 2 needs bit16 only. A stock word with bit15
+ * clear is TRUE and records main-branch-not-requested; bit15 alone is still
+ * FALSE, so the widening did not turn into "either bit". */
+static void case_gcc_div_only(void)
+{
+    FakeWindow fake;
+    FakeGcc gcc;
+    YudiGmu31ClockReadyState state = fresh_state();
+    YudiGmu31ClockReadyResult result;
+    char block[YUDI_GMU31_CLK_READY_MIN_BYTES];
+    size_t length = 0;
+
+    fake_init(&fake);
+    gcc_init(&gcc);
+    gcc.branches = YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH;
+    CHECK(yudi_gmu31_clock_ready_probe_once_gcc(
+              WINDOW_BASE, WINDOW_SIZE, YUDI_GMU31_CLK_READY_GCC_BASE,
+              YUDI_GMU31_CLK_READY_GCC_SIZE, &state, fake_read, &fake,
+              gcc_fake_read, &gcc, &result) == YUDI_GMU31_CLK_READY_OK);
+    CHECK(result.state[1] == YUDI_GMU31_CLK_READY_TRUE);
+    CHECK(result.reason[1] == YUDI_GMU31_CLK_READY_REASON_NONE);
+    CHECK(result.read_count == 13u);
+    CHECK(result.true_mask == 0x1fu);
+    CHECK(result.unknown_mask == 0x20u);
+    CHECK(result.report == 0u);
+    CHECK(yudi_gmu31_clock_ready_format(&result, block, sizeof(block),
+                                        &length) ==
+          YUDI_GMU31_CLK_READY_OK);
+    CHECK(strstr(block, "cond=2 name=gcc-gpll0-div state=true reason=none "
+                        "reg=gcc+0x00062000/0x00081004/0x00081010 "
+                        "value=0x00010000,0x00000001,0x00004220 "
+                        "note=main-branch-not-requested") != NULL);
+    CHECK(strstr(block, "ready=0 report=0 true=0x1f false=0x00 unknown=0x20") !=
+          NULL);
+
+    /* bit15 without bit16 is not the row this board uses. */
+    state = fresh_state();
+    gcc.branches = YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH;
+    CHECK(yudi_gmu31_clock_ready_probe_once_gcc(
+              WINDOW_BASE, WINDOW_SIZE, YUDI_GMU31_CLK_READY_GCC_BASE,
+              YUDI_GMU31_CLK_READY_GCC_SIZE, &state, fake_read, &fake,
+              gcc_fake_read, &gcc, &result) == YUDI_GMU31_CLK_READY_OK);
+    CHECK(result.state[1] == YUDI_GMU31_CLK_READY_FALSE);
+    CHECK(result.reason[1] == YUDI_GMU31_CLK_READY_REASON_MISMATCH);
+    CHECK(result.report == 0u);
+    CHECK(yudi_gmu31_clock_ready_format(&result, block, sizeof(block),
+                                        &length) ==
+          YUDI_GMU31_CLK_READY_OK);
+    CHECK(strstr(block, "note=main-branch-not-requested") == NULL);
+}
+
+/* 24: no GCC callback, then a wrong base and a wrong size: both UNKNOWN and
  * zero GCC reads in every case. */
 static void case_gcc_unknown_and_reject(void)
 {
@@ -746,7 +797,7 @@ static void case_gcc_unknown_and_reject(void)
     CHECK(result.reason[1] == YUDI_GMU31_CLK_READY_REASON_NON_BOARD_WINDOW);
 }
 
-/* 24: a GCC read failure marks only that condition and still walks GPUCC. */
+/* 25: a GCC read failure marks only that condition and still walks GPUCC. */
 static void case_gcc_read_fail(void)
 {
     FakeWindow fake;
@@ -810,6 +861,7 @@ int main(void)
     case_gcc_offsets_literal();
     case_gcc_nominal_ready_still_zero();
     case_gcc_false();
+    case_gcc_div_only();
     case_gcc_unknown_and_reject();
     case_gcc_read_fail();
 
@@ -817,7 +869,8 @@ int main(void)
         printf("FAIL: %u GMU31 clock-ready checks failed\n", gFailures);
         return 1;
     }
-    printf("PASS: 24 GMU31 clock-ready core cases (six conditions, GCC window, "
-           "UNKNOWN never true, one-shot, zero writes)\n");
+    printf("PASS: 25 GMU31 clock-ready core cases (six conditions, GCC window, "
+           "bit16-only condition 2, UNKNOWN never true, one-shot, zero "
+           "writes)\n");
     return 0;
 }

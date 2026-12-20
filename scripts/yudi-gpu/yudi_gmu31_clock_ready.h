@@ -30,12 +30,15 @@
  *                     (+0x14) and the vote register are outside the read list
  *                     and are never decoded, so a lock is not a parent state
  *                     and not a rate. No GCC window -> UNKNOWN(no-gcc-window).
- *   2 gcc-gpll0-div   GCC +0x62000 bits 15 and 16 both set: the two GPU GPLL0
- *                     branches (out_main, out_main_div) are requested. That is
- *                     a request, not a running clock (BRANCH_HALT_DELAY has no
- *                     readiness bit). +0x81004 and +0x81010 are printed as
- *                     observations only; their on/off bit is not proven on
- *                     yudi, so they never decide the verdict.
+ *   2 gcc-gpll0-div   GCC +0x62000 bit16 set: the out_main_div GPU GPLL0
+ *                     branch is requested (decision §4.1). bit15
+ *                     (out_main) is still sampled and printed but never
+ *                     decides the verdict; when it is clear the log appends
+ *                     `note=main-branch-not-requested`. That is a request, not
+ *                     a running clock (BRANCH_HALT_DELAY has no readiness
+ *                     bit). +0x81004 and +0x81010 are printed as observations
+ *                     only; their on/off bit is not proven on yudi, so they
+ *                     never decide the verdict.
  *                     No GCC window -> UNKNOWN(no-gcc-window).
  *   3 gmu-rcg         GMU RCG CMD/CFG settled on the 200 MHz row
  *                     (src_sel 6, pre_div_raw 2, HW_CLK_CTRL, UPDATE clear,
@@ -97,8 +100,9 @@ extern "C" {
  * Only these four offsets are read, all inside the window:
  *   +0x00000000 GPLL0 MODE   bit31 = LOCK (stock clk-alpha-pll trion lock bit;
  *                            yudi matrix gpll0_parent.lock_bit=31)
- *   +0x00062000 GPU GPLL0 branches bit15 = gpll0_out_main, bit16 =
- *                            gpll0_out_main_div (yudi matrix
+ *   +0x00062000 GPU GPLL0 branches bit16 = gpll0_out_main_div is the request
+ *                            condition 2 judges; bit15 = gpll0_out_main is
+ *                            sampled and printed only (yudi matrix
  *                            gpll0_parent.gpu_main_branch/gpu_div_branch; same
  *                            two bits diting requests in one RMW)
  *   +0x00081004 gcc_gpu_cfg_ahb CBCR (yudi matrix offset 528388). Read for the
@@ -279,8 +283,11 @@ int yudi_gmu31_clock_ready_probe_once(uint32_t window_base,
  * the two windows are independent.
  *
  * Condition 1 is TRUE iff gcc+0x0 bit31 (GPLL0 lock) is set. Condition 2 is
- * TRUE iff gcc+0x62000 has both bit15 and bit16 set (the two GPU GPLL0
- * branches are requested); that is a request, not a running clock, because
+ * TRUE iff gcc+0x62000 bit16 (the out_main_div GPU GPLL0 branch) is set
+ * (decision §4.1). bit15 (out_main) stays in the read log and is printed, but
+ * it never decides the verdict; a clear bit15 appends
+ * `note=main-branch-not-requested` to that line, which changes no state, no
+ * mask and no report bit. That is a request, not a running clock, because
  * BRANCH_HALT_DELAY has no readiness bit. gcc+0x81004 and gcc+0x81010 are read
  * and printed for condition 2 but never decide it: their on/off bit is not
  * proven on yudi. */
