@@ -22,7 +22,8 @@ CHECKER = HERE / "check-stage31-no-forgery.py"
 
 RULE_PATTERN = re.compile(r": (test-symbol|host-test-seam|ready-mask-write|"
                           r"prepared-forgery|boot-arg-default|cx-read-write|"
-                          r"cx-enable-write|cx-enable-order): ")
+                          r"cx-enable-write|cx-enable-order|"
+                          r"clock-ready-write): ")
 
 
 class ForgeGateTest(unittest.TestCase):
@@ -115,7 +116,34 @@ class ForgeGateTest(unittest.TestCase):
                     "\nvoid forged_owner_report(void)\n{\n"
                     "    yudi_gmu31_ready_report(YUDI_GMU31_READY_SMMU);\n}\n")
         stderr = self.assert_red("ready-mask-write")
-        self.assertIn("no production owner is wired", stderr)
+        self.assertIn("not this file's own registered bit", stderr)
+
+    def test_clock_owner_reporting_another_bit_is_red(self):
+        # The CLOCK glue is the one registered reporter; a different bit from
+        # the same file is not its own fact.
+        self.append("yudi_gmu31_clock_ready_xnu.cpp",
+                    "\nextern \"C\" void forged_clock_owner(void)\n{\n"
+                    "    (void)yudi_gmu31_ready_report(YUDI_GMU31_READY_ALL);\n}\n")
+        self.assert_red("ready-mask-write")
+
+    def test_second_clock_reporter_is_red(self):
+        self.append("yudi_gmu31_clock_ready.c",
+                    "\nint forged_clock_report(void)\n{\n"
+                    "    return yudi_gmu31_ready_report(YUDI_GMU31_READY_CLOCK);\n}\n")
+        self.assert_red("ready-mask-write")
+
+    def test_clock_ready_store_is_red(self):
+        self.append("yudi_gmu31_clock_ready.c",
+                    "\nstatic void forged_clock_store(void *ctx)\n{\n"
+                    "    write32(ctx, 0x31318u, 1u);\n}\n")
+        self.assert_red("clock-ready-write")
+
+    def test_clock_ready_writable_map_is_red(self):
+        self.mutate("yudi_gmu31_clock_ready_xnu.cpp",
+                    "memory->map(kIOMapAnywhere | kIOMapInhibitCache | "
+                    "kIOMapReadOnly)",
+                    "memory->map(kIOMapAnywhere | kIOMapInhibitCache)")
+        self.assert_red("clock-ready-write")
 
     def test_constant_ready_mask_is_red(self):
         self.append("yudi_gmu31_stage5.c",

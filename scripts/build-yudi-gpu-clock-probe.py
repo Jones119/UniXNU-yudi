@@ -88,6 +88,21 @@ CX_ENABLE_PUBLIC_SYMBOLS = frozenset((
     '_yudi_gmu31_cx_enable_format',
     '_yudi_gmu31_cx_enable_boot',
 ))
+# The CLOCK readiness producer is read-only: these ten exports (nine core
+# entries plus the glue entry) are the whole surface, so a write/measure helper
+# cannot enter the archive under its prefix.
+CLOCK_READY_PUBLIC_SYMBOLS = frozenset((
+    '_yudi_gmu31_clock_ready_count',
+    '_yudi_gmu31_clock_ready_name',
+    '_yudi_gmu31_clock_ready_register',
+    '_yudi_gmu31_clock_ready_window_matches_board',
+    '_yudi_gmu31_clock_ready_wanted',
+    '_yudi_gmu31_clock_ready_probe_once',
+    '_yudi_gmu31_clock_ready_probe_once_gcc',
+    '_yudi_gmu31_clock_ready_should_report',
+    '_yudi_gmu31_clock_ready_format',
+    '_yudi_gmu31_clock_ready_boot',
+))
 
 
 def find_unixnu() -> Path:
@@ -208,6 +223,11 @@ def main() -> int:
                # archive is force-loaded as a whole.
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_cx_enable.c',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_cx_enable_xnu.cpp',
+               # CLOCK owner readiness producer: read-only, no boot argument,
+               # reports 1<<2 only when all six conditions are proven. Linked
+               # here because the archive is force-loaded as a whole.
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_clock_ready.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_clock_ready_xnu.cpp',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_hfi_prep.c',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_board_archive.c',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_platform_xnu.cpp',
@@ -338,6 +358,7 @@ def main() -> int:
                      '_yudi_gmu31_cx_enable_once',
                      '_yudi_gmu31_cx_enable_format',
                      '_yudi_gmu31_cx_enable_boot',
+                     '_yudi_gmu31_clock_ready_boot',
                      '_yudi_gmu31_ready_report',
                      '_yudi_gmu31_ready_mask',
                      '_yudi_gmu31_ready_required',
@@ -387,6 +408,17 @@ def main() -> int:
         unexpected = sorted(cx_enable_exported - set(CX_ENABLE_PUBLIC_SYMBOLS))
         raise SystemExit(
             'clock build: cx-enable export mismatch: missing=%s unexpected=%s'
+            % (missing, unexpected))
+    clock_ready_exported = set(re.findall(
+        r'_yudi_gmu31_clock_ready[A-Za-z0-9_]*',
+        archive_nm.stdout))
+    if clock_ready_exported != set(CLOCK_READY_PUBLIC_SYMBOLS):
+        missing = sorted(set(CLOCK_READY_PUBLIC_SYMBOLS) -
+                         clock_ready_exported)
+        unexpected = sorted(clock_ready_exported -
+                            set(CLOCK_READY_PUBLIC_SYMBOLS))
+        raise SystemExit(
+            'clock build: clock-ready export mismatch: missing=%s unexpected=%s'
             % (missing, unexpected))
     # The clock entry must call the shared external CX vote helper.  Its full
     # undefined report is checked by the strict archive-wide gate below.
@@ -448,6 +480,7 @@ def main() -> int:
             'yudi_gmu31_diag.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_diag.h'),
             'yudi_gmu31_cx_read.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_cx_read.h'),
             'yudi_gmu31_cx_enable.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_cx_enable.h'),
+            'yudi_gmu31_clock_ready.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_clock_ready.h'),
             'yudi_gmu31_hfi_prep.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_hfi_prep.h'),
             'yudi_gmu31_board_archive.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_gmu31_board_archive.h'),
             'yudi_rpmh_transport.h': sha256(ROOT / 'scripts/yudi-gpu/yudi_rpmh_transport.h'),

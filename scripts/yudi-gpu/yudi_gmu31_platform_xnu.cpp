@@ -20,9 +20,11 @@
  * error code per missing or malformed node/value. A duplicated adt-name is
  * ambiguous: no node is selected and the provider fails closed.
  *
- * Owner readiness comes only from yudi_gmu31_ready_mask(). No owner reports a
- * bit in this stage, so platform_prepared() stays 0 and the archive keeps
- * failing closed with ERR_NOT_PREPARED before any gate, CM3 write or HFI call.
+ * Owner readiness comes only from yudi_gmu31_ready_mask(). The CLOCK owner can
+ * report 1<<2 from read-only observations (yudi_gmu31_clock_ready_xnu.cpp);
+ * the other five owners report nothing, and stage5 requires all six bits, so
+ * platform_prepared() stays 0 and the archive keeps failing closed with
+ * ERR_NOT_PREPARED before any gate, CM3 write or HFI call.
  * stage31_request()/stage32_inputs() remain unimplemented.
  *
  * The same resolution publishes a read-only YudiGmu31Diag snapshot through
@@ -74,6 +76,17 @@ extern "C" void yudi_gmu31_cx_read_boot(uint32_t window_base,
 extern "C" void yudi_gmu31_cx_enable_boot(uint32_t window_base,
                                           uint32_t window_size,
                                           unsigned window_valid);
+
+/* CLOCK owner readiness producer (yudi_gmu31_clock_ready_xnu.cpp). Read-only,
+ * called once at the resolution point, and gated by the existing experimental
+ * yudi-gmu31-cx-read argument (value 1 or 2) so a default boot performs none of
+ * its reads. It reports YUDI_GMU31_READY_CLOCK only when every read-only
+ * condition is proven; conditions 1/2 read the board GCC window read-only and
+ * condition 6 still needs a measurement write, so the expected verdict is
+ * ready=0. */
+extern "C" void yudi_gmu31_clock_ready_boot(uint32_t window_base,
+                                            uint32_t window_size,
+                                            unsigned window_valid);
 
 namespace {
 
@@ -555,6 +568,14 @@ static int resolve_status(void)
 
     if (gStatusResolved) return gStage5Error;
     resolve_records(&record, &node_mask);
+    /* CLOCK owner: read-only, one attempt, gated by the existing
+     * yudi-gmu31-cx-read experiment (1|2), called at the resolution point and
+     * before the stage5 status that consumes ready_mask(). It reports 1<<2 only
+     * when all six read-only conditions are proven; condition 6 needs a
+     * measurement write, so the expected verdict is ready=0. */
+    yudi_gmu31_clock_ready_boot(record.core.gmu_base, record.core.gmu_size,
+                                (record.core.observed_mask &
+                                 YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
     gCoreError = yudi_gmu31_platform_evaluate(&record.core, &gCoreStatus);
     gStage5Error = yudi_gmu31_stage5_evaluate(&record, &gStage5Status);
     gStatusResolved = true;

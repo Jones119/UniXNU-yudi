@@ -18,7 +18,14 @@ Rules (a red line names one rule id):
   ready-mask-write   the owner registry is written outside yudi_gmu31_ready.c,
                      yudi_gmu31_ready_report() is called by a non-owner, or a
                      ready mask is assigned a constant outside READY_BASELINE.
-                     Only an owner may report its own bit.
+                     Only an owner may report its own bit; OWNER_REPORTERS lists
+                     the one file allowed to report, and it must name exactly
+                     its own bit.
+  clock-ready-write  the CLOCK readiness producer (yudi_gmu31_clock_ready*.c/
+                     .h/.cpp) is read-only: no write32/IOWrite/writel/memcpy
+                     token, no store through the mapped `words` pointer, and no
+                     non-read-only mapping in its glue. Its only side effect is
+                     the owner report, which the rule above pins to one bit.
   prepared-forgery   the production glue assigns a nonzero literal to prepared
                      (decimal, hex or suffixed) or has platform_prepared()
                      return a literal 1. `prepared` may only come from a
@@ -113,6 +120,13 @@ GLUE_FILES = {
 REGISTRY_FILE = "yudi_gmu31_ready.c"
 REGISTRY_HEADER = "yudi_gmu31_ready.h"
 
+# The one production owner that may report a bit, and the only bit it may
+# report. The CLOCK producer's glue reports 1<<2 after its read-only conditions
+# were all proven; any other file, or any other bit from this file, is red.
+OWNER_REPORTERS = {
+    "yudi_gmu31_clock_ready_xnu.cpp": "YUDI_GMU31_READY_CLOCK",
+}
+
 TEST_SYMBOL = re.compile(r"\byudi_[A-Za-z0-9_]*_test_[A-Za-z0-9_]*")
 HOST_TEST_MACRO = re.compile(r"YUDI_[A-Z0-9_]*HOST_TEST[A-Z0-9_]*")
 REGISTRY_WRITE = re.compile(r"\bgReadyMask\b\s*(?:[|&^+\-*/]?=)")
@@ -158,6 +172,14 @@ CX_ENABLE_FORBIDDEN_TOKEN = re.compile(
 CX_ENABLE_BUSY_GATE = "YUDI_GMU31_CX_EN_HW_CONTROL"
 # The call, not the null-check mention of the callback field.
 CX_ENABLE_WRITE_CALL = re.compile(r"ops->write32\s*\(")
+
+# The CLOCK readiness producer is read-only: it may not name a store, a delay
+# or a non-read-only mapping. Its only side effect is the owner report, which
+# the ready-mask rule pins to YUDI_GMU31_READY_CLOCK in the glue file.
+CLOCK_READY_PREFIX = "yudi_gmu31_clock_ready"
+CLOCK_READY_GLUE = "yudi_gmu31_clock_ready_xnu.cpp"
+CLOCK_READY_DELAY_TOKEN = re.compile(
+    r"\b(?:IODelay|delay_us|udelay|mdelay|wait_us|spin_us)\b")
 
 DIRECTIVE = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif|define|undef)\b(.*)$")
 
@@ -391,11 +413,13 @@ def find_violations(sources):
                     )
                 if name not in (REGISTRY_FILE, REGISTRY_HEADER) and \
                         REGISTRY_REPORT.search(line):
-                    violations.append(
-                        (name, line_number, "ready-mask-write",
-                         "reports an owner ready bit; no production owner is "
-                         "wired in this stage")
-                    )
+                    own_bit = OWNER_REPORTERS.get(name)
+                    if own_bit is None or own_bit not in line:
+                        violations.append(
+                            (name, line_number, "ready-mask-write",
+                             "reports an owner ready bit that is not this "
+                             "file's own registered bit")
+                        )
 
         for line_number, line in source.production_lines():
             for match in READY_CONSTANT.finditer(line):
@@ -550,6 +574,45 @@ def find_violations(sources):
                          "the GDSCR write is not preceded by the HW_CONTROL "
                          "busy gate")
                     )
+
+        if name.startswith(CLOCK_READY_PREFIX):
+            for line_number, line in source.production_lines():
+                for match in CX_READ_WRITE_TOKEN.finditer(line):
+                    violations.append(
+                        (name, line_number, "clock-ready-write",
+                         "the CLOCK readiness producer names a write call: "
+                         f"{match.group(0)}")
+                    )
+                for match in CLOCK_READY_DELAY_TOKEN.finditer(line):
+                    violations.append(
+                        (name, line_number, "clock-ready-write",
+                         "the CLOCK readiness producer names a delay call: "
+                         f"{match.group(0)}")
+                    )
+                for _ in CX_READ_MMIO_STORE.finditer(line):
+                    violations.append(
+                        (name, line_number, "clock-ready-write",
+                         "the CLOCK readiness producer stores through the "
+                         "mapped window pointer")
+                    )
+                for _ in CX_READ_MMIO_PREFIX.finditer(line):
+                    violations.append(
+                        (name, line_number, "clock-ready-write",
+                         "the CLOCK readiness producer increments the mapped "
+                         "window")
+                    )
+                for _ in CX_READ_POINTER_STORE.finditer(line):
+                    violations.append(
+                        (name, line_number, "clock-ready-write",
+                         "the CLOCK readiness producer overwrites the mapped "
+                         "window pointer")
+                    )
+                if name == CLOCK_READY_GLUE and CX_READ_MAP_CALL.search(line) \
+                        and "kIOMapReadOnly" not in line:
+                    violations.append(
+                        (name, line_number, "clock-ready-write",
+                         "the CLOCK readiness mapping is not kIOMapReadOnly")
+                    )
     return violations
 
 
@@ -596,7 +659,7 @@ def main(argv=None) -> int:
               f"in {len(sources)} production files", file=sys.stderr)
         return 1
     if not args.quiet:
-        print(f"PASS: stage31 no-forgery gate (8 rules, {len(sources)} "
+        print(f"PASS: stage31 no-forgery gate (9 rules, {len(sources)} "
               "production files)")
     return 0
 

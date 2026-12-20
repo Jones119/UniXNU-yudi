@@ -3,8 +3,10 @@
  *
  * Each owning subsystem (ICC release authority, RPMh, clock, power, SMMU, GMU
  * prepare) is the only party allowed to report its own bit. Nothing in this
- * module derives a bit: the mask starts at 0 and no production caller reports
- * anything yet, so stage5 stays fail-closed.
+ * module derives a bit: the mask starts at 0, and the only production reporter
+ * is the CLOCK producer (yudi_gmu31_clock_ready_xnu.cpp), which reports 1<<2
+ * and only after its read-only conditions were all proven. The other five
+ * owners report nothing, so stage5 stays fail-closed.
  *
  * Reporting is one bit per call, idempotent for an already-set bit and
  * rejected (without changing the mask) for zero, unknown or multi-bit
