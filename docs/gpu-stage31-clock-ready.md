@@ -52,7 +52,7 @@ stock DTB 已声明的第二个只读窗口）、没有新 boot-arg、没有刷�
 | GPUCC 独立节点 | `0x3d90000` + `0xa000`，`compatible="qcom,cape-gpucc"` | 同上，节点 `clock-controller@3d90000`；说明 GMU 窗口不能顶替 GCC | E2 |
 | `+0x0` bit31 = LOCK | GPLL0 MODE 锁定位 | 时钟矩阵 `gpll0_parent.lock_bit=31`（源自 pinned stock `clk-alpha-pll.c` 的锁定轮询） | E1 源码派生+真机读数 |
 | `+0x62000` bit15 = `gpll0_out_main` 请求、bit16 = `gpll0_out_main_div` 请求 | 两个 GPU 父源分支 | 时钟矩阵 `gpll0_parent.gpu_main_branch{offset 0x62000, bit 15}`、`gpu_div_branch{bit 16}`；diting 在 `DitingAdrenoClocks.c` 用一次 RMW 同时置两位（行为参考，非 yudi 证据） | E1 + diting 参考 |
-| `+0x62000` bit15 在真机上是否置位 | **至今未观测到置位** | 本板只有两次真机读数：`00e0257f`（A1 之前，bit15=0、bit16=0）与 `00e1257f`（A1 置 bit16 之后，bit15 仍为 0）；因此条件 2 在真机上只会是 `mismatch`，除非将来有新的读数把 bit15 读成 1 | E2 真机读数（两次，bit15 均为 0） |
+| `+0x62000` bit15 在真机上是否置位 | **至今未观测到置位** | 多次真机读数只出现两种取值：`00e0257f` 与 `00e1257f`，bit15 均为 0；其中 `00e1257f` 仅在 A1 单次出现（A1 置 bit16 之后）。因此条件 2 在真机上只会是 `mismatch`，除非将来有新的读数把 bit15 读成 1 | E2 真机读数（bit15 均为 0） |
 | 置位后"一定在跑" | **不成立** | 矩阵 `branch_semantics`：`BRANCH_HALT_DELAY` 没有 ready 位，置位只是"请求" | 结论：条件 2 只证明请求 |
 | `+0x81004` / `+0x81010` 的"开/关"位 | 未定 | 本板没有证实哪一位表示运行；diting 的 bit0/bit31 语义不能搬过来 | E0：**只记录数值，不参与判定** |
 | GPLL0 实际频点 | 未知 | L=`+0x10`、ALPHA=`+0x14`、vote=`0x62018` 都不在四个只读目标内 | 未读：条件 1 只证明"锁定"，不证明速率 |
@@ -110,9 +110,10 @@ yudi-gmu31: clk-ready: ready=0 report=0 true=0x03 false=0x04 unknown=0x38
 `window=... rejected expected=0x03d68000+0x00037000` 再加汇总行，零读、零映射（GCC 也不映射）。
 
 上面是**按格式拼出的示意行，不是任何一次真机输出**。特别是条件 2 的
-`state=true value=0x00018000` 是示意值，非真机观测：本板现有两次 `+0x62000` 读数
-（`00e0257f`、`00e1257f`）的 bit15 都是 0，所以真机上条件 2 会是 `state=false reason=mismatch`，
-`value=` 首项也不会是 `0x00018000`；`cond=1` 的 `0x80000000` 同理只是示意。
+`state=true value=0x00018000` 是示意值，非真机观测：多次真机读数的 `+0x62000` 只出现两种取值
+`00e0257f`/`00e1257f`，bit15 均为 0（`00e1257f` 仅在 A1 单次出现），所以真机上条件 2 会是
+`state=false reason=mismatch`，`value=` 首项也不会是 `0x00018000`；`cond=1` 的 `0x80000000`
+同理只是示意。
 
 ## 6. 验证（host/离线）
 
