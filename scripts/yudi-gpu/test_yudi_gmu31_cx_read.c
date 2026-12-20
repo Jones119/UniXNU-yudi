@@ -217,7 +217,8 @@ static int test_powered_off_skips_gpucc(void)
     rc = yudi_gmu31_cx_read_format(&result, block, sizeof(block), &length);
     CHECK(rc == YUDI_GMU31_CX_READ_OK);
     CHECK(strcmp(block,
-                 "yudi-gmu31: cx-read: gdscr=0x0022f001 powered=0 skip") == 0);
+                 "yudi-gmu31: cx-read: window=0x03d68000 "
+                 "gdscr=0x0022f001 powered=0 skip") == 0);
     CHECK(length == strlen(block));
 
     /* One attempt only, even after a successful skip. */
@@ -269,8 +270,11 @@ static int test_powered_reads_ten_entries(void)
 
     rc = yudi_gmu31_cx_read_format(&result, block, sizeof(block), &length);
     CHECK(rc == YUDI_GMU31_CX_READ_OK);
-    CHECK(strncmp(block, "yudi-gmu31: cx-read: gdscr=0xf822f000 powered=1\n",
-                  strlen("yudi-gmu31: cx-read: gdscr=0xf822f000 powered=1\n")) == 0);
+    CHECK(strncmp(block,
+                  "yudi-gmu31: cx-read: window=0x03d68000 "
+                  "gdscr=0xf822f000 powered=1\n",
+                  strlen("yudi-gmu31: cx-read: window=0x03d68000 "
+                         "gdscr=0xf822f000 powered=1\n")) == 0);
     CHECK(strstr(block, "yudi-gmu31: cx-read: gmu_rcg_cmd=0x00000040") != NULL);
     CHECK(strstr(block, "yudi-gmu31: cx-read: gmu_rcg_cfg=0x00000041") != NULL);
     CHECK(strstr(block, "yudi-gmu31: cx-read: hub_rcg_cmd=0x00000042") != NULL);
@@ -284,6 +288,49 @@ static int test_powered_reads_ten_entries(void)
     CHECK(block[strlen(block) - 1u] != '\n');
     CHECK(length == strlen(block));
     CHECK(length + 1u <= YUDI_GMU31_CX_READ_MIN_BYTES);
+    return 0;
+}
+
+static int test_board_window_gate(void)
+{
+    Fake fake;
+    YudiGmu31CxReadState state = fresh_state();
+    YudiGmu31CxReadResult result;
+    char block[YUDI_GMU31_CX_READ_MIN_BYTES];
+    size_t length = 0;
+    int rc;
+
+    CHECK(yudi_gmu31_cx_read_window_matches_board(0x03d68000u, 0x37000u) == 1);
+    CHECK(yudi_gmu31_cx_read_window_matches_board(0x03d70000u, 0x37000u) == 0);
+    CHECK(yudi_gmu31_cx_read_window_matches_board(0x03d68000u, 0x36000u) == 0);
+
+    /* Inside 32 bits and covering every offset, but not the board window: one
+     * line, zero reads, attempt consumed, no mapping needed. */
+    fake_init(&fake, 0xf822f000u, 0x80u);
+    rc = yudi_gmu31_cx_read_once(0x03d70000u, 0x37000u, &state, fake_read, &fake,
+                                 &result);
+    CHECK(rc == YUDI_GMU31_CX_READ_OK);
+    CHECK(result.outcome == YUDI_GMU31_CX_READ_OUTCOME_WINDOW_REJECTED);
+    CHECK(result.window_base == 0x03d70000u);
+    CHECK(result.window_size == 0x37000u);
+    CHECK(result.powered == 0u);
+    CHECK(result.read_mask == 0u);
+    CHECK(fake.reads == 0u);
+    CHECK(fake.writes == 0u);
+    CHECK(state.attempts == 1u);
+
+    rc = yudi_gmu31_cx_read_format(&result, block, sizeof(block), &length);
+    CHECK(rc == YUDI_GMU31_CX_READ_OK);
+    CHECK(strcmp(block,
+                 "yudi-gmu31: cx-read: window=0x03d70000+0x00037000 "
+                 "rejected expected=0x03d68000+0x00037000") == 0);
+    CHECK(length == strlen(block));
+
+    /* The reject is retained: no second attempt, no retry. */
+    rc = yudi_gmu31_cx_read_once(0x03d68000u, 0x37000u, &state, fake_read, &fake,
+                                 &result);
+    CHECK(rc == YUDI_GMU31_CX_READ_ERR_REPEAT);
+    CHECK(fake.reads == 0u);
     return 0;
 }
 
@@ -398,11 +445,12 @@ int main(void)
     if (test_null_inputs()) return 1;
     if (test_powered_off_skips_gpucc()) return 1;
     if (test_powered_reads_ten_entries()) return 1;
+    if (test_board_window_gate()) return 1;
     if (test_format_space_and_inconsistent()) return 1;
     if (test_read_failure_is_retained()) return 1;
     if (test_boot_arg_predicate()) return 1;
     if (test_entry_contract()) return 1;
-    printf("PASS: 8 GMU31 cx-read core cases (read-only, zero writes, "
+    printf("PASS: 9 GMU31 cx-read core cases (read-only, zero writes, "
            "one-shot)\n");
     return 0;
 }

@@ -10,11 +10,17 @@
  * What it does not do: no write of any register, no clock enable, no CX vote,
  * no CM3 release, no HFI, no ready/eligibility change. The mapping is created
  * with kIOMapReadOnly and the core has no write callback, so a store cannot be
- * issued through this path.
+ * issued through this path. Read-only here is established by three things: the
+ * core's read32-only entry points, the host test's zero write-call count and
+ * the read-only mapping flag. A byte-identical window afterwards is only a
+ * regression check, not proof, because writing a value back unchanged would
+ * also leave the bytes equal.
  *
- * Failure is silent: a missing window, a failed mapping, a refused window or a
- * failed read produces no line and changes no return code. The snapshot is
- * attempted once per boot; a retained failure is not retried.
+ * Failure is silent: a missing window, a failed mapping or a failed read
+ * produces no line and changes no return code. A resolved window that is not
+ * the board window is the one exception: it prints a single `rejected ...
+ * expected=...` line naming the base and size, then stays quiet. The snapshot
+ * is attempted once per boot; a retained failure is not retried.
  *
  * GDSCR bit31 is a working assumption (vendor GDSC PWR_ON = BIT(31)), not a
  * proven yudi fact: the device log is what validates it. A bit31=0 line means
@@ -85,6 +91,20 @@ extern "C" void yudi_gmu31_cx_read_boot(uint32_t window_base,
      * with YUDI_GMU31_CX_READ_ERR_REPEAT, this only keeps the retained
      * single attempt from touching the window again. */
     if (gState.attempts != 0u) return;
+
+    /* window_matches_board: a resolved window that is not the board GMU window
+     * is refused with one named line and no mapping at all. The core repeats
+     * the check, so the decision is host-tested rather than glue-only; the
+     * null context below is never dereferenced on that path. */
+    if (!yudi_gmu31_cx_read_window_matches_board(window_base, window_size)) {
+        rc = yudi_gmu31_cx_read_once(window_base, window_size, &gState,
+                                     read32_mapped, nullptr, &gResult);
+        if (rc == YUDI_GMU31_CX_READ_OK &&
+            yudi_gmu31_cx_read_format(&gResult, gBlock, sizeof(gBlock),
+                                      &length) == YUDI_GMU31_CX_READ_OK)
+            log_block(gBlock);
+        return;
+    }
 
     memory = IODeviceMemory::withRange(window_base, window_size);
     if (!memory) return;

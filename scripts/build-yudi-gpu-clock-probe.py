@@ -73,6 +73,7 @@ CX_READ_PUBLIC_SYMBOLS = frozenset((
     '_yudi_gmu31_cx_read_count',
     '_yudi_gmu31_cx_read_offset',
     '_yudi_gmu31_cx_read_name',
+    '_yudi_gmu31_cx_read_window_matches_board',
     '_yudi_gmu31_cx_read_once',
     '_yudi_gmu31_cx_read_format',
     '_yudi_gmu31_cx_read_boot',

@@ -87,13 +87,13 @@ fi
   echo "FAIL: cx-read core host test" >&2
   exit 1
 }
-grep -qx 'PASS: 8 GMU31 cx-read core cases (read-only, zero writes, one-shot)' \
+grep -qx 'PASS: 9 GMU31 cx-read core cases (read-only, zero writes, one-shot)' \
   "$OUT/core.log" || {
   cat "$OUT/core.log" >&2
   echo "FAIL: cx-read core cases did not reach their sentinel" >&2
   exit 1
 }
-echo "PASS: GMU31 cx-read core host test (8 cases; $SAN_STATUS)"
+echo "PASS: GMU31 cx-read core host test (9 cases; $SAN_STATUS)"
 
 # --- glue scenarios ---------------------------------------------------------
 
@@ -110,7 +110,7 @@ if [ -n "$CXX_CMD" ]; then
     exit 1
   }
   for scenario in absent zero two negative no-window bad-size alloc-fail \
-                  map-fail virtual-fail off on twice; do
+                  map-fail virtual-fail reject off on twice; do
     output=$("$OUT/test-cx-read-boot" "$scenario") || {
       printf 'FAIL: cx-read glue scenario %s\n%s\n' "$scenario" "$output" >&2
       exit 1
@@ -121,7 +121,7 @@ if [ -n "$CXX_CMD" ]; then
       exit 1
     }
   done
-  echo "PASS: GMU31 cx-read glue host scenarios (12; default-off, read-only map, one shot)"
+  echo "PASS: GMU31 cx-read glue host scenarios (13; default-off, window gate, read-only map, one shot)"
 else
   echo "NOT_RUN: cx-read glue host scenarios (no C++ compiler)" >&2
 fi
@@ -129,11 +129,11 @@ fi
 # --- mutation suite ---------------------------------------------------------
 
 CC="$CC_CMD" python3 "$HERE/mutate-yudi-cx-read.py" | tee "$OUT/mutations.log"
-grep -q 'mutations killed 7/7' "$OUT/mutations.log" || {
+grep -q 'mutations killed 8/8' "$OUT/mutations.log" || {
   echo "FAIL: cx-read mutation suite did not kill every mutant" >&2
   exit 1
 }
-echo "PASS: cx-read mutation suite (7/7 killed)"
+echo "PASS: cx-read mutation suite (8/8 killed)"
 
 # --- anti-forgery gate ------------------------------------------------------
 
@@ -238,6 +238,7 @@ allowed_defined = {
     "_yudi_gmu31_cx_read_offset",
     "_yudi_gmu31_cx_read_once",
     "_yudi_gmu31_cx_read_wanted",
+    "_yudi_gmu31_cx_read_window_matches_board",
 }
 defined = {name for name, kind, ext in symbols if ext and kind != 0x0}
 unexpected = sorted(defined - allowed_defined)
@@ -251,8 +252,8 @@ bad = [name for name, kind, ext in symbols
 if bad:
     raise SystemExit(f"arm64 gate: forbidden undefined symbols: {sorted(bad)}")
 
-print("arm64 gate: PASS (arm64 Mach-O, no writable data, seven exports, "
-      "no write/test import)")
+print("arm64 gate: PASS (arm64 Mach-O, no writable data, seven read32-only "
+      "core exports, no write/test import)")
 PY
     then
       arm64_status=PASS

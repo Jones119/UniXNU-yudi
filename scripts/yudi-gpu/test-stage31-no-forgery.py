@@ -190,6 +190,33 @@ class ForgeGateTest(unittest.TestCase):
         stderr = self.assert_red("cx-read-write")
         self.assertIn("not kIOMapReadOnly", stderr)
 
+    def test_cx_read_postfix_increment_is_red(self):
+        self.append("yudi_gmu31_cx_read.c",
+                    "\nstatic void forged_inc(uint32_t *words)\n{\n"
+                    "    words[0]++;\n}\n")
+        stderr = self.assert_red("cx-read-write")
+        self.assertIn("stores through the mapped window pointer", stderr)
+
+    def test_cx_read_prefix_decrement_is_red(self):
+        self.append("yudi_gmu31_cx_read.c",
+                    "\nstatic void forged_dec(uint32_t *words)\n{\n"
+                    "    --words[1];\n}\n")
+        stderr = self.assert_red("cx-read-write")
+        self.assertIn("increments the mapped window", stderr)
+
+    def test_cx_read_shift_assign_is_red(self):
+        self.append("yudi_gmu31_cx_read.c",
+                    "\nstatic void forged_shift(uint32_t *words)\n{\n"
+                    "    words[2] <<= 1;\n}\n")
+        self.assert_red("cx-read-write")
+
+    def test_cx_read_builtin_memcpy_is_red(self):
+        self.append("yudi_gmu31_cx_read.c",
+                    "\nstatic void forged_copy(uint32_t *words, const void *src)\n"
+                    "{\n    __builtin_memcpy(words, src, 4);\n}\n")
+        stderr = self.assert_red("cx-read-write")
+        self.assertIn("names a write call", stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

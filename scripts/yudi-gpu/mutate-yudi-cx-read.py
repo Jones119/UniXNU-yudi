@@ -67,9 +67,14 @@ MUTATIONS = [
     (
         "M07",
         "format a record that is missing entries",
-        "        if (result->powered != 1u ||\n"
-        "            result->read_mask != (1u << YUDI_GMU31_CX_READ_COUNT) - 1u)\n",
-        "        if (result->powered != 1u)\n",
+        "            result->read_mask != (1u << YUDI_GMU31_CX_READ_COUNT) - 1u ||\n",
+        "            0u != 0u ||\n",
+    ),
+    (
+        "M08",
+        "read a resolved window that is not the board window",
+        "    if (!yudi_gmu31_cx_read_window_matches_board(window_base, window_size)) {\n",
+        "    if (0) {\n",
     ),
 ]
 

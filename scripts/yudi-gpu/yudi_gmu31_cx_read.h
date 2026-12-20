@@ -31,11 +31,19 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "yudi_gmu_platform.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 #define YUDI_GMU31_CX_READ_VERSION 1u
+/* The only window this snapshot may read, from the board evidence carried by
+ * yudi_gmu_platform.h (the same constants the v1 platform validator checks a
+ * resolved GMU node against). A resolved window that differs is refused with a
+ * single logged line instead of being read. */
+#define YUDI_GMU31_CX_READ_WINDOW_BASE YUDI_GMU_PLATFORM_GMU_BASE
+#define YUDI_GMU31_CX_READ_WINDOW_SIZE YUDI_GMU_PLATFORM_GMU_SIZE
 /* GDSCR offset relative to the resolved GMU window.
  *
  * The task text says "GDSCR at GMU window relative 0x9108", but 0x9108 is the
@@ -53,8 +61,8 @@ extern "C" {
 /* Fixed entry count; the order is part of the contract and is asserted by the
  * host test so a reshuffle cannot silently change what the log means. */
 #define YUDI_GMU31_CX_READ_COUNT 10u
-/* 48 bytes for the GDSCR line plus 10 * 47-byte entry lines plus separators is
- * 528; 576 keeps the whole block intact with headroom and no dynamic memory. */
+/* 66 bytes for the GDSCR line plus 10 * 47-byte entry lines plus separators is
+ * 546; 576 keeps the whole block intact with headroom and no dynamic memory. */
 #define YUDI_GMU31_CX_READ_MIN_BYTES 576u
 
 enum {
@@ -80,7 +88,10 @@ enum {
     /* GDSCR bit31 == 0: GPUCC was not read at all. */
     YUDI_GMU31_CX_READ_OUTCOME_SKIPPED = 1u,
     /* GDSCR bit31 == 1 and all fixed offsets were read. */
-    YUDI_GMU31_CX_READ_OUTCOME_READ = 2u
+    YUDI_GMU31_CX_READ_OUTCOME_READ = 2u,
+    /* The resolved window is inside 32 bits and covers every fixed offset, but
+     * it is not the board window: refused with one line, nothing read. */
+    YUDI_GMU31_CX_READ_OUTCOME_WINDOW_REJECTED = 3u
 };
 
 /* Reads one aligned 32-bit word at a GMU-window relative byte offset. Returns
@@ -115,6 +126,13 @@ typedef struct {
  * disabled. */
 int yudi_gmu31_cx_read_wanted(int present, int value);
 
+/* True only for the board GMU window recorded in yudi_gmu_platform.h. The glue
+ * calls this before creating a mapping so a rejected window never touches
+ * MMIO; yudi_gmu31_cx_read_once() repeats the check itself and turns it into a
+ * single logged line, so the decision is host-tested. */
+int yudi_gmu31_cx_read_window_matches_board(uint32_t window_base,
+                                            uint32_t window_size);
+
 /* Fixed entry metadata. Out-of-range indices return count 0 / offset 0 / NULL. */
 unsigned yudi_gmu31_cx_read_count(void);
 uint32_t yudi_gmu31_cx_read_offset(unsigned index);
@@ -123,13 +141,18 @@ const char *yudi_gmu31_cx_read_name(unsigned index);
 /* Performs the single read-only snapshot:
  *
  *   1. validates the window against every fixed offset (no read on failure);
- *   2. reads GDSCR once and stops with OUTCOME_SKIPPED when bit31 is 0;
- *   3. otherwise reads the ten fixed offsets in contract order.
+ *   2. refuses any window that is not the board window with
+ *      OUTCOME_WINDOW_REJECTED and one logged line: the attempt is consumed and
+ *      the read32 callback is never invoked, so the reject path needs no
+ *      mapping;
+ *   3. reads GDSCR once and stops with OUTCOME_SKIPPED when bit31 is 0;
+ *   4. otherwise reads the ten fixed offsets in contract order.
  *
  * `out` is zeroed on every call before anything else, so a refused snapshot
  * leaves a record with struct_version 0 and never a fabricated value. The
- * attempt is consumed only after the window and state checks pass, i.e. only
- * when this call really starts reading. */
+ * attempt is consumed once the window is inside 32 bits and covers every fixed
+ * offset, i.e. from the board-window decision onwards; a bound/alignment
+ * failure is reported without consuming it. */
 int yudi_gmu31_cx_read_once(uint32_t window_base, uint32_t window_size,
                             YudiGmu31CxReadState *state,
                             YudiGmu31CxRead32 read32, void *ctx,
@@ -137,8 +160,9 @@ int yudi_gmu31_cx_read_once(uint32_t window_base, uint32_t window_size,
 
 /* Formats the block without a trailing newline, lines separated by '\n':
  *
- *   yudi-gmu31: cx-read: gdscr=0x<8 hex> powered=0 skip
- *   yudi-gmu31: cx-read: gdscr=0x<8 hex> powered=1
+ *   yudi-gmu31: cx-read: window=0x<8 hex>+0x<8 hex> rejected expected=0x<8 hex>+0x<8 hex>
+ *   yudi-gmu31: cx-read: window=0x<8 hex> gdscr=0x<8 hex> powered=0 skip
+ *   yudi-gmu31: cx-read: window=0x<8 hex> gdscr=0x<8 hex> powered=1
  *   yudi-gmu31: cx-read: gmu_rcg_cmd=0x<8 hex>
  *   ... ten entry lines in contract order
  *

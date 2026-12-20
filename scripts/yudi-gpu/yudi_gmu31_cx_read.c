@@ -104,6 +104,15 @@ int yudi_gmu31_cx_read_wanted(int present, int value)
     return present != 0 && value == 1 ? 1 : 0;
 }
 
+int yudi_gmu31_cx_read_window_matches_board(uint32_t window_base,
+                                            uint32_t window_size)
+{
+    return window_base == YUDI_GMU31_CX_READ_WINDOW_BASE &&
+                   window_size == YUDI_GMU31_CX_READ_WINDOW_SIZE
+               ? 1
+               : 0;
+}
+
 int yudi_gmu31_cx_read_once(uint32_t window_base, uint32_t window_size,
                             YudiGmu31CxReadState *state,
                             YudiGmu31CxRead32 read32, void *ctx,
@@ -124,9 +133,20 @@ int yudi_gmu31_cx_read_once(uint32_t window_base, uint32_t window_size,
 
     out->window_base = window_base;
     out->window_size = window_size;
-    /* The attempt is consumed here: the window and state are acceptable, so a
-     * fault from now on is retained for this boot instead of retried. */
+    /* The attempt is consumed here: the window is inside 32 bits and covers
+     * every fixed offset, so from now on the decision is retained for this
+     * boot instead of retried. */
     state->attempts = 1u;
+
+    /* Fail closed on any window that is not the board window, with one named
+     * line. No callback runs, so the glue can take this path without a
+     * mapping. */
+    if (!yudi_gmu31_cx_read_window_matches_board(window_base, window_size)) {
+        out->outcome = YUDI_GMU31_CX_READ_OUTCOME_WINDOW_REJECTED;
+        out->struct_version = YUDI_GMU31_CX_READ_VERSION;
+        out->struct_size = (uint32_t)sizeof(*out);
+        return YUDI_GMU31_CX_READ_OK;
+    }
 
     rc = read32(ctx, YUDI_GMU31_CX_READ_GDSCR_OFFSET, &gdscr);
     if (rc) goto fail_read;
@@ -183,12 +203,19 @@ int yudi_gmu31_cx_read_format(const YudiGmu31CxReadResult *result,
     if (result->struct_version != YUDI_GMU31_CX_READ_VERSION ||
         result->struct_size != (uint32_t)sizeof(*result))
         return fail_clear(buffer, capacity, YUDI_GMU31_CX_READ_ERR_INPUT);
-    if (result->outcome == YUDI_GMU31_CX_READ_OUTCOME_SKIPPED) {
+    if (result->outcome == YUDI_GMU31_CX_READ_OUTCOME_WINDOW_REJECTED) {
         if (result->powered != 0u || result->read_mask != 0u)
+            return fail_clear(buffer, capacity, YUDI_GMU31_CX_READ_ERR_INPUT);
+    } else if (result->outcome == YUDI_GMU31_CX_READ_OUTCOME_SKIPPED) {
+        if (result->powered != 0u || result->read_mask != 0u ||
+            !yudi_gmu31_cx_read_window_matches_board(result->window_base,
+                                                     result->window_size))
             return fail_clear(buffer, capacity, YUDI_GMU31_CX_READ_ERR_INPUT);
     } else if (result->outcome == YUDI_GMU31_CX_READ_OUTCOME_READ) {
         if (result->powered != 1u ||
-            result->read_mask != (1u << YUDI_GMU31_CX_READ_COUNT) - 1u)
+            result->read_mask != (1u << YUDI_GMU31_CX_READ_COUNT) - 1u ||
+            !yudi_gmu31_cx_read_window_matches_board(result->window_base,
+                                                     result->window_size))
             return fail_clear(buffer, capacity, YUDI_GMU31_CX_READ_ERR_INPUT);
     } else {
         return fail_clear(buffer, capacity, YUDI_GMU31_CX_READ_ERR_INPUT);
@@ -199,11 +226,22 @@ int yudi_gmu31_cx_read_format(const YudiGmu31CxReadResult *result,
     w.length = 0;
     w.overflow = 0u;
 
-    put_text(&w, "yudi-gmu31: cx-read: gdscr=");
-    put_hex32(&w, result->gdscr);
+    put_text(&w, "yudi-gmu31: cx-read: window=");
+    put_hex32(&w, result->window_base);
+    if (result->outcome == YUDI_GMU31_CX_READ_OUTCOME_WINDOW_REJECTED) {
+        put_char(&w, '+');
+        put_hex32(&w, result->window_size);
+        put_text(&w, " rejected expected=");
+        put_hex32(&w, YUDI_GMU31_CX_READ_WINDOW_BASE);
+        put_char(&w, '+');
+        put_hex32(&w, YUDI_GMU31_CX_READ_WINDOW_SIZE);
+    } else {
+        put_text(&w, " gdscr=");
+        put_hex32(&w, result->gdscr);
+    }
     if (result->outcome == YUDI_GMU31_CX_READ_OUTCOME_SKIPPED) {
         put_text(&w, " powered=0 skip");
-    } else {
+    } else if (result->outcome == YUDI_GMU31_CX_READ_OUTCOME_READ) {
         put_text(&w, " powered=1");
         for (unsigned i = 0; i < YUDI_GMU31_CX_READ_COUNT; ++i) {
             put_char(&w, '\n');

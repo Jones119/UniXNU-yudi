@@ -29,16 +29,21 @@ Rules (a red line names one rule id):
                      PE_parse_boot_argn() that still answers enabled).
   cx-read-write      the CX read-only snapshot (yudi_gmu31_cx_read*.c/.h/.cpp)
                      grows a write shape: a write32/IOWrite/writel/memcpy_toio
-                     token, a store through the mapped `words` pointer, or a
-                     .map() call in the glue without kIOMapReadOnly. This path
-                     must stay read32-only; the behavioural test also asserts a
-                     zero write count, but a static rule keeps the shape out of
-                     the kernel link in the first place.
+                     token, a memcpy/memset family call, a store or
+                     increment/shift-assign through the mapped `words` pointer,
+                     or a .map() call in the glue without kIOMapReadOnly. This
+                     path must stay read32-only; the behavioural test also
+                     asserts a zero write count, but a static rule keeps the
+                     shape out of the kernel link in the first place.
 
 The scanner is textual: it reads comment-stripped source, ignores the body of a
 HOST_TEST conditional (production never compiles it) and never executes code.
-It cannot prove the absence of every forgery; it fails a merge on the shapes
-this stage would otherwise be tempted to write.
+It cannot prove the absence of every forgery: a store reached through an alias
+(`uint32_t *p = words; p[0] = ...`) or through a macro wrapper is not visible to
+a text rule. Zero writes are established by three things together - the core's
+read32-only entry points, the host test's fake-MMIO write counter staying 0, and
+the kIOMapReadOnly mapping - not by this rule alone. It fails a merge on the
+shapes this stage would otherwise be tempted to write.
 
 Usage: check-stage31-no-forgery.py [--root DIR] [--list-sources] [--quiet]
 Exit codes: 0 clean, 1 violations, 2 usage error.
@@ -120,9 +125,11 @@ CX_READ_PREFIX = "yudi_gmu31_cx_read"
 CX_READ_GLUE = "yudi_gmu31_cx_read_xnu.cpp"
 CX_READ_WRITE_TOKEN = re.compile(
     r"\b(?:write32|write64|IOWrite32|IOWrite64|writel|iowrite32|memcpy_toio|"
-    r"store32|mmio_write)\b")
+    r"store32|mmio_write|__builtin_memcpy|__builtin_memset|__builtin_memmove|"
+    r"memcpy|memset|memmove)\b")
 CX_READ_MMIO_STORE = re.compile(
-    r"\bwords\s*\[[^\]]*\]\s*[|&^+\-*/]?=(?!=)")
+    r"\bwords\s*\[[^\]]*\]\s*(?:\+\+|--|<<=|>>=|[|&^+\-*/]?=(?!=))")
+CX_READ_MMIO_PREFIX = re.compile(r"(?:\+\+|--)\s*words\s*\[")
 # A whole-pointer store, but not the `volatile uint32_t *words = ...` binding.
 CX_READ_POINTER_STORE = re.compile(r"(?<!uint32_t )\*\s*words\s*=(?!=)")
 CX_READ_MAP_CALL = re.compile(r"(?:->|\.)\s*map\s*\(")
@@ -421,6 +428,12 @@ def find_violations(sources):
                         (name, line_number, "cx-read-write",
                          "the read-only CX snapshot stores through the mapped "
                          "window pointer")
+                    )
+                for _ in CX_READ_MMIO_PREFIX.finditer(line):
+                    violations.append(
+                        (name, line_number, "cx-read-write",
+                         "the read-only CX snapshot increments the mapped "
+                         "window")
                     )
                 for _ in CX_READ_POINTER_STORE.finditer(line):
                     violations.append(

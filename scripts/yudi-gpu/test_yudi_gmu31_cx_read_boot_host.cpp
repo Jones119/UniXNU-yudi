@@ -102,8 +102,10 @@ int scenario(const char *name)
 {
     bool twice = strcmp(name, "twice") == 0;
     bool powered_off = strcmp(name, "off") == 0;
+    bool reject = strcmp(name, "reject") == 0;
     unsigned window_valid = strcmp(name, "no-window") == 0 ? 0u : 1u;
     uint32_t size = strcmp(name, "bad-size") == 0 ? 0u : kSize;
+    uint32_t base = reject ? 0x03d70000u : kBase;
 
     gPresent = !is_disabled(name);
     gValue = 1;
@@ -115,10 +117,12 @@ int scenario(const char *name)
     gFailVirtual = strcmp(name, "virtual-fail") == 0;
 
     reset_window(powered_off ? 0x0022f001u : 0xf822f000u);
-    yudi_gmu31_cx_read_boot(kBase, size, window_valid);
-    if (twice) yudi_gmu31_cx_read_boot(kBase, size, window_valid);
+    yudi_gmu31_cx_read_boot(base, size, window_valid);
+    if (twice) yudi_gmu31_cx_read_boot(base, size, window_valid);
 
-    /* No path may store through the mapping. */
+    /* A store could write the same bytes back, so this is only a regression
+     * check. Zero writes is established by the core's read32-only entry points,
+     * the host test's write-call count and the read-only mapping flag. */
     CHECK(memcmp(gSnapshot, gWindow, sizeof(gWindow)) == 0);
 
     if (is_disabled(name) || strcmp(name, "no-window") == 0 ||
@@ -127,6 +131,17 @@ int scenario(const char *name)
         CHECK(gMaps == 0u);
         CHECK(gLogLength == 0u);
         printf("PASS: %s (no map, no line)\n", name);
+        return 0;
+    }
+    if (reject) {
+        /* One named line with both bases, no mapping, one attempt. */
+        CHECK(gAllocations == 0u);
+        CHECK(gMaps == 0u);
+        CHECK(line_count() == 1u);
+        CHECK(strcmp(gLog,
+                     "yudi-gmu31: cx-read: window=0x03d70000+0x00037000 "
+                     "rejected expected=0x03d68000+0x00037000\n") == 0);
+        printf("PASS: %s (one reject line, no map)\n", name);
         return 0;
     }
     if (is_silent_failure(name)) {
@@ -148,14 +163,18 @@ int scenario(const char *name)
     if (powered_off) {
         CHECK(line_count() == 1u);
         CHECK(strcmp(gLog,
-                     "yudi-gmu31: cx-read: gdscr=0x0022f001 powered=0 skip\n") == 0);
+                     "yudi-gmu31: cx-read: window=0x03d68000 "
+                     "gdscr=0x0022f001 powered=0 skip\n") == 0);
         printf("PASS: %s (one skip line, GPUCC not read)\n", name);
         return 0;
     }
 
     CHECK(line_count() == 11u);
-    CHECK(strncmp(gLog, "yudi-gmu31: cx-read: gdscr=0xf822f000 powered=1\n",
-                  strlen("yudi-gmu31: cx-read: gdscr=0xf822f000 powered=1\n")) == 0);
+    CHECK(strncmp(gLog,
+                  "yudi-gmu31: cx-read: window=0x03d68000 "
+                  "gdscr=0xf822f000 powered=1\n",
+                  strlen("yudi-gmu31: cx-read: window=0x03d68000 "
+                         "gdscr=0xf822f000 powered=1\n")) == 0);
     CHECK(strstr(gLog, "yudi-gmu31: cx-read: gmu_rcg_cmd=0x00000060") != nullptr);
     CHECK(strstr(gLog, "yudi-gmu31: cx-read: gmu_rcg_cfg=0x00000061") != nullptr);
     CHECK(strstr(gLog, "yudi-gmu31: cx-read: hub_rcg_cmd=0x00000062") != nullptr);
