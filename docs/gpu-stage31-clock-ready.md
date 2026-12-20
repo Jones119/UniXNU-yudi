@@ -1,7 +1,8 @@
 # stage31 CLOCK owner ready 生产者（只读上报，不打开时钟）
 
-基线：`main @ 29f5d3d8afbd955f574bad867ab4292b5c086110`（tree
-`1fcae1fbc4a866603d51e7c4e2808dd04889bca5`）。工作分支 `s2/stage31-clock-ready`。
+基线：`main @ eb639e6a49500dc13776ee3b091d0c6175339b6a`（tree
+`c2158cd50a390751c024988610340e53df3f4727`）。工作分支 `s2/stage31-clock-ready-minors`
+（在 `s2/stage31-clock-ready` 的成果之上只做 S5 复核 minor）。
 本文件说明设备侧只会新增一组只读日志行：**没有时钟使能、没有新 MMIO 窗口（GCC 窗口是
 stock DTB 已声明的第二个只读窗口）、没有新 boot-arg、没有刷写、没有上机**。
 
@@ -28,7 +29,7 @@ stock DTB 已声明的第二个只读窗口）、没有新 boot-arg、没有刷�
 
 | # | 名称 | 来源寄存器 | 判定式 | FALSE | UNKNOWN 原因 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `gpll0-parent` | GCC `0x00100000` 窗口的 `+0x0`（GPLL0 MODE） | bit31 LOCK 置位 | `mismatch`（MODE 读到但 bit31=0） | `no-gcc-window` / `non-board-window` / `read-failed` |
+| 1 | `gpll0-lock` | GCC `0x00100000` 窗口的 `+0x0`（GPLL0 MODE） | bit31 LOCK 置位 | `mismatch`（MODE 读到但 bit31=0） | `no-gcc-window` / `non-board-window` / `read-failed` |
 | 2 | `gcc-gpll0-div` | GCC `+0x62000`（GPU GPLL0 分支），另只读记录 `+0x81004`、`+0x81010` | bit15 与 bit16 同时置位（`gpll0_out_main` 与 `gpll0_out_main_div` 两个请求都在） | `mismatch` | 同 #1，另 `read-failed` |
 | 3 | `gmu-rcg` | `win+0x31318` CMD、`+0x3131c` CFG | `CMD.UPDATE==0`、`CMD.ROOT_OFF==0`、`CFG[0x10371f]==0x100602`（src_sel 6、pre_div_raw 2、HW_CLK_CTRL） | `mismatch` | `read-failed` / `not-run` |
 | 4 | `hub-rcg` | `win+0x313ec`、`+0x313f0`、`+0x31430` | 同 #3 且 `CFG[0x10371f]==0x100603`（pre_div_raw 3），并且只读 divider `0x31430 != 0` | `mismatch` | `read-failed` / `not-run` |
@@ -39,14 +40,19 @@ stock DTB 已声明的第二个只读窗口）、没有新 boot-arg、没有刷�
 不会用 `0` 冒充。条件 1、2 只在调用方提供 GCC 窗口时才读；窗口缺失或不是板级二元组时
 保持 `UNKNOWN`，日志逐条带原因（`no-gcc-window` / `non-board-window`），此时 GCC 侧零读。
 
+条件 1 的名称是 `gpll0-lock` 而不是 `gpll0-parent`：它**只判** GCC `+0x0` 的 MODE bit31（LOCK），
+既不读 L（`+0x10`）、ALPHA（`+0x14`），也不读投票寄存器 `0x62018`。所以"锁定"只说明 PLL 已锁定，
+既不等于"父源已就绪"，也不等于频点。
+
 ### 2.1 GCC 窗口与位含义的证据等级
 
 | 事实 | 值 | 来源 | 等级 |
 | --- | --- | --- | --- |
-| GCC 窗口基址/大小 | `0x00100000` + `0x1f4200`（到 `0x002f4200`） | 用户本地 stock `single.dtb` 节点 `clock-controller@100000`，`compatible="qcom,cape-gcc","syscon"`，`reg=<0x100000 0x1f4200>`，`#clock-cells=1` | E2 设备 FDT 实测 |
+| GCC 窗口基址/大小 | `0x00100000` + `0x1f4200`（到 `0x002f4200`） | `scripts/YudiGpuClockProbe.cpp:97-98` 既有常量 `0x00100000`/`0x1f4200`（`kGccBase`/`kGccSize`），并在 session `AEAFB9F6`/`82B092FA` 的真机只读读数中实际使用；stock `single.dtb` 节点 `clock-controller@100000`（`compatible="qcom,cape-gcc","syscon"`，`reg=<0x100000 0x1f4200>`，`#clock-cells=1`）只作旁证；本仓无该 dtb 哈希，换固件需重新取证 | E1 代码常量 + E2 真机读数（dtb 旁证） |
 | GPUCC 独立节点 | `0x3d90000` + `0xa000`，`compatible="qcom,cape-gpucc"` | 同上，节点 `clock-controller@3d90000`；说明 GMU 窗口不能顶替 GCC | E2 |
 | `+0x0` bit31 = LOCK | GPLL0 MODE 锁定位 | 时钟矩阵 `gpll0_parent.lock_bit=31`（源自 pinned stock `clk-alpha-pll.c` 的锁定轮询） | E1 源码派生+真机读数 |
 | `+0x62000` bit15 = `gpll0_out_main` 请求、bit16 = `gpll0_out_main_div` 请求 | 两个 GPU 父源分支 | 时钟矩阵 `gpll0_parent.gpu_main_branch{offset 0x62000, bit 15}`、`gpu_div_branch{bit 16}`；diting 在 `DitingAdrenoClocks.c` 用一次 RMW 同时置两位（行为参考，非 yudi 证据） | E1 + diting 参考 |
+| `+0x62000` bit15 在真机上是否置位 | **至今未观测到置位** | 多次真机读数只出现两种取值：`00e0257f` 与 `00e1257f`，bit15 均为 0；其中 `00e1257f` 仅在 A1 单次出现（A1 置 bit16 之后）。因此条件 2 在真机上只会是 `mismatch`，除非将来有新的读数把 bit15 读成 1 | E2 真机读数（bit15 均为 0） |
 | 置位后"一定在跑" | **不成立** | 矩阵 `branch_semantics`：`BRANCH_HALT_DELAY` 没有 ready 位，置位只是"请求" | 结论：条件 2 只证明请求 |
 | `+0x81004` / `+0x81010` 的"开/关"位 | 未定 | 本板没有证实哪一位表示运行；diting 的 bit0/bit31 语义不能搬过来 | E0：**只记录数值，不参与判定** |
 | GPLL0 实际频点 | 未知 | L=`+0x10`、ALPHA=`+0x14`、vote=`0x62018` 都不在四个只读目标内 | 未读：条件 1 只证明"锁定"，不证明速率 |
@@ -89,7 +95,7 @@ GPUCC 九项。
 
 ```text
 yudi-gmu31: clk-ready: window=0x03d68000+0x00037000
-yudi-gmu31: clk-ready: cond=1 name=gpll0-parent state=true reason=none reg=gcc+0x00000000 value=0x80000000
+yudi-gmu31: clk-ready: cond=1 name=gpll0-lock state=true reason=none reg=gcc+0x00000000 value=0x80000000
 yudi-gmu31: clk-ready: cond=2 name=gcc-gpll0-div state=true reason=none reg=gcc+0x00062000/0x00081004/0x00081010 value=0x00018000,0x00000001,0x00004220
 yudi-gmu31: clk-ready: cond=3 name=gmu-rcg state=false reason=mismatch reg=win+0x00031318/0x0003131c value=0x00000000,0x00000000
 ...
@@ -102,6 +108,12 @@ yudi-gmu31: clk-ready: ready=0 report=0 true=0x03 false=0x04 unknown=0x38
 `state=unknown reason=no-gcc-window value=UNREAD`，GCC 侧零读，GPUCC 九项照常。
 未读到的值恒为 `UNREAD`。窗口不是板级 GMU 窗口时只打一行
 `window=... rejected expected=0x03d68000+0x00037000` 再加汇总行，零读、零映射（GCC 也不映射）。
+
+上面是**按格式拼出的示意行，不是任何一次真机输出**。特别是条件 2 的
+`state=true value=0x00018000` 是示意值，非真机观测：多次真机读数的 `+0x62000` 只出现两种取值
+`00e0257f`/`00e1257f`，bit15 均为 0（`00e1257f` 仅在 A1 单次出现），所以真机上条件 2 会是
+`state=false reason=mismatch`，`value=` 首项也不会是 `0x00018000`；`cond=1` 的 `0x80000000`
+同理只是示意。
 
 ## 6. 验证（host/离线）
 
@@ -134,9 +146,10 @@ ROOT_OFF），另有读失败、重复尝试、非板级窗口、越界、上报
    MMIO 行为；但在这条实验路径上，"CX 关闭时 GPUCC/GCC 是否可读"仍未证实：读失败会落成
    `UNKNOWN/read-failed` 且不上报，总线级挂死无法在本层处理。日志里看到 `read-failed`
    应视为"可读性未确认"，不是"时钟不工作"。
-3. GCC 窗口来自用户本地 stock DTB，本仓没有该 dtb 的哈希或节点转储附件；若后续换机型或换
-   固件，基址/大小必须重新取证。窗口二元组不符时本模块记 `non-board-window` 并零读，不会
-   去猜另一个基址。
+3. GCC 窗口的基址/大小取自 `scripts/YudiGpuClockProbe.cpp:97-98` 的既有板级常量，并在
+   session `AEAFB9F6`/`82B092FA` 的真机只读路径上实际使用；stock `single.dtb` 只是旁证。
+   本仓没有该 dtb 的哈希或节点转储附件，若后续换机型或换固件，基址/大小必须重新取证。
+   窗口二元组不符时本模块记 `non-board-window` 并零读，不会去猜另一个基址。
 4. `0x81004` / `0x81010` 的"开/关"位含义在 yudi 上未证实，只打印数值；不要从这两个值反推
    AHB/MEMNOC 分支状态。
 5. `CLK_OFF==0` 只证明"该时钟没被关掉"，不代表频率正确；实现里没有任何一处把解码值当成
@@ -145,4 +158,9 @@ ROOT_OFF），另有读失败、重复尝试、非板级窗口、越界、上报
    行已编程而 tap 仍在 CXO）。
 7. 被拒的窗口会消耗每 boot 唯一一次尝试（用例已断言），所以一次错误的窗口解析不会在同一次
    启动里被后续调用"重试修正"。
-8. 本文件不改 `porting.toml`：没有新的真机证据、没有状态/完成度变化。
+8. **`value=` 的语义**：它只列**已成功读取**的值，按读取顺序排列。多寄存器条件中途读失败时，
+   列出的个数会少于该条件 `reg=` 里的偏移个数——缺失项看 `reason=read-failed`，不要按位置
+   把 `value=` 的第 n 项对到 `reg=` 的第 n 个偏移上。`reg=` 是条件声明的完整偏移集，
+   两者数量不必相等。
+9. 本文件不改 `porting.toml` 的状态、完成度或证据等级；`porting.toml` 只补一条 findings，
+   说明本模块已存在且恒不上报。

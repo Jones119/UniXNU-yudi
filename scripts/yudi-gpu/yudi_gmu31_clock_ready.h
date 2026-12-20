@@ -25,9 +25,11 @@
  * docs/gpu-stage31-clk-branch-gap.md §6. Each one is TRUE, FALSE or UNKNOWN,
  * and UNKNOWN is never folded into FALSE or into 0:
  *
- *   1 gpll0-parent    GCC +0x0 bit31: GPLL0 MODE locked. L/ALPHA and the vote
- *                     register are outside the read list, so a lock is not a
- *                     rate. No GCC window -> UNKNOWN(no-gcc-window).
+ *   1 gpll0-lock      GCC +0x0 bit31: GPLL0 MODE locked. The name says lock, not
+ *                     parent: only MODE bit31 is judged. L (+0x10), ALPHA
+ *                     (+0x14) and the vote register are outside the read list
+ *                     and are never decoded, so a lock is not a parent state
+ *                     and not a rate. No GCC window -> UNKNOWN(no-gcc-window).
  *   2 gcc-gpll0-div   GCC +0x62000 bits 15 and 16 both set: the two GPU GPLL0
  *                     branches (out_main, out_main_div) are requested. That is
  *                     a request, not a running clock (BRANCH_HALT_DELAY has no
@@ -243,7 +245,13 @@ int yudi_gmu31_clock_ready_window_matches_board(uint32_t window_base,
  * passes what PE_parse_boot_argn() returned for yudi-gmu31-cx-read. */
 int yudi_gmu31_clock_ready_wanted(int present, int value);
 
-/* Evaluates the six conditions once:
+/* Pointer contract shared by both entry points below: `state` and `out` live in
+ * caller storage and must not overlap. The implementation writes `out` in place
+ * through its own pointer (a stack copy would become a memcpy import in the
+ * freestanding arm64 object), so aliasing the two is caller error and is not
+ * detected or supported.
+ *
+ * Evaluates the six conditions once:
  *
  *   1. validates the window shape and every fixed offset (no read on failure,
  *      attempt not consumed);
