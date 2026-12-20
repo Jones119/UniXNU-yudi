@@ -1,6 +1,6 @@
 # stage31 时钟树写入设计：条件 2 位义与 GMU/HUB/分支写入顺序
 
-基线：`main @ 8437fa2e29d1a98e496f57f27a597742ae9ef791`。工作分支
+基线：`main @ 25a56d7e2b6399a7f0986391cf63a3fe49292886`（tree `a493771c47b5091e7827f8ea120340a41af4151d`）。工作分支
 `s2/stage31-clock-analysis`。本文件是**纯分析**（§4 是协调方按用户授权记录的裁定，不含代码
 改动）：不含生产代码、不改
 `board.toml`、不改 [gpu-stage31-clock-ready.md](gpu-stage31-clock-ready.md)（另一任务正在改
