@@ -9,8 +9,9 @@
 | `1` | 只读快照（10 个 GPUCC 寄存器） | `yudi_gmu31_cx_read*.c/.h/.cpp` |
 | `2` | 使能 + 回读（本文件） | `yudi_gmu31_cx_enable*.c/.h/.cpp` |
 
-用取值而不是新开关，是因为命令行预算不允许新增 switch（见第 9 节）。本轮**全部为
-host/离线验证**：没有构建镜像、没有刷写、没有上机，见第 8 节。
+用取值而不是新开关，是因为命令行预算不允许新增 switch（见第 9 节）。本分支只做
+host/离线验证（不构建镜像、不刷写、不读日志）；该候选随后由维护者在真机执行了一次，
+结果、边界与证据引用见第 8 节。
 
 ## 1. 范围与红线
 
@@ -160,12 +161,12 @@ yudi-gmu31: cx-enable: cx_gdscr=0xf8228000
 | `already-out sw_collapse=0 writes=0` | GDSCR bit0 已为 0，本候选不需要再拉出 collapse | 域是否真的上电（bit31 仍为 0）、时钟状态 |
 | `timeout poisoned` | 写了使能请求，1000 µs 内 `+0x3153c` bit31 未置起 | 是写被拒、被清除、还是需要更长时间；也不等于"CX 一定断电" |
 | `enabled` + `hw_ctrl_final` bit31=1 | 按 stock 权威状态位，CX 已上电 | 任何时钟频率、clock-ready、GMU 可访问 |
-| 10 项寄存器都可读 | GPUCC 在 CX 上电时可读、总线不挂死。**同一 session `0805B1C1` 使能后 `0x911c` 仍为 0，可读不等于 AHB 分支生效** | 时钟在跑、RCG 已编程、GMU 已释放 |
+| 10 项寄存器都可读 | GPUCC 在 CX 上电时可读、总线不挂死。session `50663525` 的实测分布是**8 项读 0**、`memnoc_gfx_cbcr=0x00004220`、`cx_gdscr=0xf8228000`。**同一 session 使能后 `0x911c` 仍为 0，可读不等于 AHB 分支生效** | 时钟在跑、RCG 已编程、GMU 已释放 |
 | `readback` 的 bit0=0、[15:12]=8 | 本次写入被寄存器接受 | 该字段的硬件语义 |
 | `hw_ctrl_final=UNREAD` | 写已发出，但一次状态读都没有成功，因此不给出状态值 | 该域到底上电没有（`UNREAD` 不是 0，也不是"未上电"） |
 | 完全没有 `cx-enable:` 行（取值 2、窗口正确） | 映射失败或写前读失败（静默） | 具体原因 |
 
-## 8. 本轮验证状态（host/离线，未上机）
+## 8. 验证状态（host/离线 + 一次真机执行）
 
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
@@ -183,11 +184,15 @@ yudi-gmu31: cx-enable: cx_gdscr=0xf8228000
 | 证据一致性 | `check-evidence-consistency.py` | **rc=0** |
 | arm64 门 | `run-cx-read-tests.sh` 内 | **PASS**：两个核心各自 arm64 Mach-O、无可写数据段；只读 7 个导出、使能 4 个导出，使能核心的未定义符号只有只读表 4 个 |
 | 预算 | `check-yudi.py` 的算法 | 仓库默认 **932/68/53**（未改 `board.toml`）；本地方案 B **920/80/53**（取值 1 与 2 字节数相同） |
-| 真机构建/刷写/日志 | — | **NOT_RUN**：本任务不构建、不刷写、不读日志 |
+| 真机执行（写入 + 回读） | 维护者本地 `python3 scripts/read-yudi-log.py --serial 5329c7f4 --partition unixnu --output logs` | **已执行一次**：session `50663525-2FD9-42C8-A1BC-6A428DCA002A`（2026-12-20），写 `0x9108`（窗口 `+0x31108`），回读 `0xf8228000`，`+0x3153c=0x80001fe0`，`polls=1`，结果 `enabled`。该次证据与全部哈希只记在 `porting.toml` gpu 区的 W 档 device 条目和 `docs/evidence-index.md` 的 W 行，本文不复制哈希表 |
 | 真实内核链接 / `-force_load` | — | **NOT_RUN**：沙箱无 `xcrun`、UniXNU 检出与 XNU 树 |
 
-host/离线 PASS 不等于真机；`UNKNOWN`、`NOT_RUN`、`0`、idle、stable read、readback 是
-不同事实。`hw_ctrl_final` bit31=1 只表示"按权威状态寄存器，该域已上电"，不是 ready。
+真机那次只证明**写被接受并回读**（`readback=0xf8228000`、`+0x3153c` bit31 置起、
+`polls=1`），不证明任何时钟频率或 clock-ready，不证明 CM3 释放、FW_INIT_RESULT 或
+HFI INIT/ACK；`CLK_DIS_WAIT=8` 的取值语义仍未在 yudi 证实；该次写入没有回滚写，
+不可回滚。host/离线 PASS 不等于真机；`UNKNOWN`、`NOT_RUN`、`0`、idle、stable read、
+readback 是不同事实。`hw_ctrl_final` bit31=1 只表示"按权威状态寄存器，该域已上电"，
+不是 ready。
 
 ### 8.1 S5 复核意见的关闭情况
 
@@ -198,7 +203,7 @@ host/离线 PASS 不等于真机；`UNKNOWN`、`NOT_RUN`、`0`、idle、stable r
 | m2 | 文档 §7「十项寄存器可读」需补 AHB 分支未生效的限定 | 该行加"同一 session `0805B1C1` 使能后 `0x911c` 仍为 0，可读不等于 AHB 分支生效" | 本文第 7 节 |
 | m3 | 末次轮询失败后不应再延时，`delays_us` 不得超过 1000 | 轮询循环内 `poll + 1u < LIMIT` 才延时；格式器拒绝 `delays_us > 1000` | 用例断言 `delays_us == 1000`（1 settle + 999 间隔）与 `fake.delays == 1000`；mutant N14 专门验证多延时一次会被杀 |
 
-## 9. 用户本地执行步骤（本任务未执行任何设备操作）
+## 9. 用户本地执行步骤（分支不执行设备操作；本轮已由维护者执行一次，结果见第 8 节）
 
 **预算（未放宽）**：命令行 < 1000 B、余量 ≥ 50 B、switch 数不增。仓库默认是
 932 B / 68 B free / 53 switches；把 `yudi-gmu31-xnu=1` 与 `yudi-gmu31-cx-read=2` 都加上
@@ -252,7 +257,8 @@ host/离线 PASS 不等于真机；`UNKNOWN`、`NOT_RUN`、`0`、idle、stable r
 - GCC `0x81004` bit0 的 diting 平台前置**未纳入本候选**：`resolve_status()` 只有 GMU
   窗口，没有 GCC 窗口；且 session `55EC11C7` 已读到 `gcc_gpu_cfg_ahb=1`。若确认要写，
   必须另开候选并先取得 GCC 窗口的板级证据。
-- 真实内核构建、`-force_load` 链接与全部真机步骤未由本分支执行（NOT_RUN）。
+- 真机执行已发生一次（session `50663525`，写入 + 回读，见第 8 节与 `porting.toml` 的
+  W 档记录）；真实内核构建与 `-force_load` 链接仍未由本分支执行（NOT_RUN）。
 - 本候选不改任何 eligibility：
 
   | 项 | 位置 | 判定 | 证据等级 | 结论 |
