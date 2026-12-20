@@ -24,7 +24,8 @@ RULE_PATTERN = re.compile(r": (test-symbol|host-test-seam|ready-mask-write|"
                           r"prepared-forgery|boot-arg-default|cx-read-write|"
                           r"cx-enable-write|cx-enable-order|"
                           r"clock-ready-write|clock-write-store|"
-                          r"clock-write-map|clock-write-g6): ")
+                          r"clock-write-map|clock-write-g6|"
+                          r"clock-write-lazy): ")
 
 
 class ForgeGateTest(unittest.TestCase):
@@ -336,13 +337,30 @@ class ForgeGateTest(unittest.TestCase):
 
     def test_clock_write_writable_view_with_read_only_flag_is_red(self):
         self._replace("yudi_gmu31_clock_write_xnu.cpp",
-                      "    windows.gmu_write = map_window(window_base, window_size,\n"
-                      "                                   kIOMapAnywhere | kIOMapInhibitCache);",
-                      "    windows.gmu_write = map_window(window_base, window_size,\n"
-                      "                                   kIOMapAnywhere | kIOMapInhibitCache |\n"
-                      "                                       kIOMapReadOnly);")
+                      "        windows->gmu_write = map_window(windows->gmu_base, windows->gmu_size,\n"
+                      "                                        kIOMapAnywhere | kIOMapInhibitCache);",
+                      "        windows->gmu_write = map_window(windows->gmu_base, windows->gmu_size,\n"
+                      "                                        kIOMapAnywhere | kIOMapInhibitCache |\n"
+                      "                                            kIOMapReadOnly);")
         stderr = self.assert_red("clock-write-map")
         self.assertIn("writable view is", stderr)
+
+    def test_clock_write_eager_writable_view_is_red(self):
+        # Creating the writable view in the boot entry, before the core can stop
+        # early, would ask for write permission even when a gate refuses the run.
+        # The view count stays at two, so only the lazy rule may fire.
+        self._replace("yudi_gmu31_clock_write_xnu.cpp",
+                      "    windows.gcc_write = nullptr;",
+                      "    windows.gcc_write = map_window(\n"
+                      "        YUDI_GMU31_CLK_WRITE_GCC_BASE, YUDI_GMU31_CLK_WRITE_GCC_SIZE,\n"
+                      "        kIOMapAnywhere | kIOMapInhibitCache);")
+        self._replace("yudi_gmu31_clock_write_xnu.cpp",
+                      "            windows->gcc_write = map_window(YUDI_GMU31_CLK_WRITE_GCC_BASE,\n"
+                      "                                            YUDI_GMU31_CLK_WRITE_GCC_SIZE,\n"
+                      "                                            kIOMapAnywhere | kIOMapInhibitCache);",
+                      "            windows->gcc_write = windows->gmu_write;")
+        stderr = self.assert_red("clock-write-lazy")
+        self.assertIn("writable_for", stderr)
 
     def test_clock_write_missing_g6_gate_is_red(self):
         # Deleting the CX HW_CTRL permission gate would let the sequence write

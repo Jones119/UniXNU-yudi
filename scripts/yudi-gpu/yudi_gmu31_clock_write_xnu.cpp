@@ -9,10 +9,11 @@
  *
  * Mapping discipline: every read goes through a kIOMapReadOnly mapping of its
  * window, so the eight gates and every readback cannot store even by accident.
- * A writable mapping is created only for the two windows this sequence must
- * write (GMU and GCC) and only after the boot argument was accepted; the single
- * store that can reach it is write32_mapped(), called by the core at an offset
- * it already validated. Both window pairs are the board tuples the existing
+ * A writable view exists only for the two windows this sequence may write (GMU
+ * and GCC), is created lazily by writable_for() on the first store into that
+ * window, and is reachable only through write32_mapped(), which the core calls
+ * at an offset it already validated. A run that stops in the gate phase - the
+ * zero-write case - therefore never asks for write permission at all. Both window pairs are the board tuples the existing
  * resolver and the read-only CLOCK producer already use, so this file adds no
  * board address and no second device-tree walk.
  *
@@ -50,12 +51,17 @@ static YudiGmu31ClockWriteState gState = {
 };
 
 /* One pair of windows: a read-only view for every read and a writable view used
- * only by write32_mapped(). */
+ * only by write32_mapped(). The writable views start empty: writable_for()
+ * creates one the first time the core actually stores into that window, so a run
+ * that stops in the gate phase (the zero-write case) never asks for write
+ * permission at all. */
 struct Windows {
     volatile uint32_t *gmu_read;
     volatile uint32_t *gcc_read;
     volatile uint32_t *gmu_write;
     volatile uint32_t *gcc_write;
+    uint32_t gmu_base;
+    uint32_t gmu_size;
 };
 
 static volatile uint32_t *pick_read(const Windows *windows, unsigned window)
@@ -87,17 +93,42 @@ static int read32_mapped(void *ctx, unsigned window, uint32_t offset,
     return 0;
 }
 
+static volatile uint32_t *map_window(uint32_t base, uint32_t size,
+                                     unsigned flags);
+
+/* Lazy write permission: the first store into a window creates its writable
+ * view, and every later store reuses it. Returns 1 when the view exists. Each
+ * assignment is its own statement so the static gate can classify the mapping as
+ * the writable view it is. */
+static int writable_for(Windows *windows, unsigned window)
+{
+    if (window == YUDI_GMU31_CLK_WRITE_WINDOW_GCC) {
+        if (!windows->gcc_write)
+            windows->gcc_write = map_window(YUDI_GMU31_CLK_WRITE_GCC_BASE,
+                                            YUDI_GMU31_CLK_WRITE_GCC_SIZE,
+                                            kIOMapAnywhere | kIOMapInhibitCache);
+        return windows->gcc_write ? 1 : 0;
+    }
+    if (!windows->gmu_write)
+        windows->gmu_write = map_window(windows->gmu_base, windows->gmu_size,
+                                        kIOMapAnywhere | kIOMapInhibitCache);
+    return windows->gmu_write ? 1 : 0;
+}
+
 /* The only store in this file, and the only shape the static gate allows: one
  * aligned 32-bit store at an offset the core already validated, never a
  * whole-window copy and never a memcpy/memset. */
 static int write32_mapped(void *ctx, unsigned window, uint32_t offset,
                           uint32_t value)
 {
-    const Windows *windows = static_cast<const Windows *>(ctx);
-    volatile uint32_t *words = pick_write(windows, window);
+    Windows *windows = static_cast<Windows *>(ctx);
+    volatile uint32_t *words;
 
-    if (!words) return -1;
+    if (!windows) return -1;
     if ((offset & 3u) != 0u) return -1;
+    if (!writable_for(windows, window)) return -1;
+    words = pick_write(windows, window);
+    if (!words) return -1;
     words[offset >> 2u] = value;
     return 0;
 }
@@ -182,8 +213,13 @@ extern "C" void yudi_gmu31_clock_write_boot(uint32_t window_base,
         return;
     }
 
-    /* Reads stay read-only; the writable pair exists only because S1-S5 must
-     * store, and it is created after the boot argument was accepted. */
+    /* Reads stay read-only. No writable view is created here: writable_for()
+     * asks for write permission only when the core is about to store, so a gate
+     * stop maps two read-only views and nothing writable. */
+    windows.gmu_write = nullptr;
+    windows.gcc_write = nullptr;
+    windows.gmu_base = window_base;
+    windows.gmu_size = window_size;
     windows.gmu_read = map_window(window_base, window_size,
                                   kIOMapAnywhere | kIOMapInhibitCache |
                                       kIOMapReadOnly);
@@ -192,13 +228,6 @@ extern "C" void yudi_gmu31_clock_write_boot(uint32_t window_base,
                                   kIOMapAnywhere | kIOMapInhibitCache |
                                       kIOMapReadOnly);
     if (!windows.gmu_read || !windows.gcc_read) return;
-
-    windows.gmu_write = map_window(window_base, window_size,
-                                   kIOMapAnywhere | kIOMapInhibitCache);
-    windows.gcc_write = map_window(YUDI_GMU31_CLK_WRITE_GCC_BASE,
-                                   YUDI_GMU31_CLK_WRITE_GCC_SIZE,
-                                   kIOMapAnywhere | kIOMapInhibitCache);
-    if (!windows.gmu_write || !windows.gcc_write) return;
 
     ops.read32 = read32_mapped;
     ops.write32 = write32_mapped;

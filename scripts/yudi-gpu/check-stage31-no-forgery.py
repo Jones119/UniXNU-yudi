@@ -66,6 +66,9 @@ Rules (a red line names one rule id):
                      exactly two of each. Reads therefore cannot store and the
                      writable view exists only for the two board windows the
                      sequence must write.
+  clock-write-lazy   the glue's writable views may be created only inside
+                     writable_for(); created up front they would ask for write
+                     permission even when a gate stops the run before S1
   clock-write-g6     the core must still contain the exact CX HW_CTRL
                      permission gate (0x953c bit31) that returns G6_CX_NOT_ON, so
                      the one gate that permits any write at all cannot be
@@ -212,6 +215,8 @@ CLOCK_WRITE_PREFIX = "yudi_gmu31_clock_write"
 CLOCK_WRITE_CORE = "yudi_gmu31_clock_write.c"
 CLOCK_WRITE_GLUE = "yudi_gmu31_clock_write_xnu.cpp"
 CLOCK_WRITE_STORE_FUNCTION = "write32_mapped"
+CLOCK_WRITE_LAZY_FUNCTION = "writable_for"
+CLOCK_WRITE_BOOT_FUNCTION = "yudi_gmu31_clock_write_boot"
 CLOCK_WRITE_MAP_FUNCTION = "map_window"
 CLOCK_WRITE_READ_VIEWS = 2
 CLOCK_WRITE_WRITE_VIEWS = 2
@@ -698,6 +703,38 @@ def find_violations(sources):
                          f"{read_views} and {write_views}")
                     )
 
+            if name == CLOCK_WRITE_GLUE:
+                lazy = function_body_lines(text, offsets,
+                                           CLOCK_WRITE_LAZY_FUNCTION)
+                if not lazy:
+                    violations.append(
+                        (name, 1, "clock-write-lazy",
+                         "the clock-write glue has no writable_for() helper, so "
+                         "a writable view can be created before a gate stop")
+                    )
+                for match in CLOCK_WRITE_MAP_CALL.finditer(text):
+                    end = text.find(";", match.end())
+                    statement = text[match.start():
+                                     end if end >= 0 else len(text)]
+                    stmt_start = max(text.rfind(";", 0, match.start()),
+                                     text.rfind("{", 0, match.start()),
+                                     text.rfind("}", 0, match.start()))
+                    before = text[stmt_start + 1:match.start()]
+                    # Only the writable views are lazy: a read view is already
+                    # covered by the kIOMapReadOnly rule above.
+                    if "_write" not in before:
+                        continue
+                    if "static" in before:
+                        continue  # the helper's own declaration or definition
+                    line = line_at_offset(offsets, match.start())
+                    if line not in lazy:
+                        violations.append(
+                            (name, line, "clock-write-lazy",
+                             "a writable clock-write view is created outside "
+                             "writable_for(), so a gate stop would still map it "
+                             "writable")
+                        )
+
             if name == CLOCK_WRITE_CORE and \
                     CLOCK_WRITE_G6_GATE.search(text) is None:
                 violations.append(
@@ -792,7 +829,7 @@ def main(argv=None) -> int:
               f"in {len(sources)} production files", file=sys.stderr)
         return 1
     if not args.quiet:
-        print(f"PASS: stage31 no-forgery gate (12 rules, {len(sources)} "
+        print(f"PASS: stage31 no-forgery gate (13 rules, {len(sources)} "
               "production files)")
     return 0
 

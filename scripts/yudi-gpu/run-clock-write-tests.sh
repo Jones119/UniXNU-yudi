@@ -2,7 +2,7 @@
 # Host-only checks for the GMU31 stage31 clock-tree write candidate.
 #
 # Runs, in order: the core behaviour test (fake MMIO with a recording write32,
-# scripted read/write failures and stuck polls), the twelve glue scenarios over
+# scripted read/write failures and stuck polls), the thirteen glue scenarios over
 # the xnu stubs (default-off zero mapping, window refusal, read-only reads,
 # writable-only stores, one attempt per boot), the mutation suite (every mutant
 # must be killed), the stage31 anti-forgery gate with its own mutation proof, and
@@ -88,7 +88,7 @@ fi
   echo "FAIL: clock-write core host test" >&2
   exit 1
 }
-grep -q '^PASS: 18 GMU31 clock-write core cases' "$OUT/core.log" || {
+grep -q '^PASS: 21 GMU31 clock-write core cases' "$OUT/core.log" || {
   cat "$OUT/core.log" >&2
   echo "FAIL: clock-write core cases did not reach their sentinel" >&2
   exit 1
@@ -110,7 +110,7 @@ if [ -n "$CXX_CMD" ]; then
     exit 1
   }
   for scenario in absent zero two negative no-window reject run already-on \
-                  map-fail write-map-fail; do
+                  map-fail write-map-fail gate-stop g7 gcc-read-map-fail; do
     output=$("$OUT/test-clock-write-boot" "$scenario") || {
       printf 'FAIL: clock-write glue scenario %s\n%s\n' "$scenario" "$output" >&2
       exit 1
@@ -121,7 +121,7 @@ if [ -n "$CXX_CMD" ]; then
       exit 1
     }
   done
-  echo "PASS: GMU31 clock-write glue scenarios (10; default-off zero mapping, window refusal, read-only reads, writable-only stores, one attempt)"
+  echo "PASS: GMU31 clock-write glue scenarios (13; default-off zero mapping, window refusal, read-only reads, lazy writable views, gate/G7 stops map nothing writable, one attempt)"
 else
   echo "NOT_RUN: clock-write glue scenarios (no C++ compiler)" >&2
 fi
@@ -130,11 +130,11 @@ fi
 
 CC="$CC_CMD" python3 "$HERE/mutate-yudi-gmu31-clock-write.py" \
   | tee "$OUT/mutations.log"
-grep -q 'mutations killed 15/15' "$OUT/mutations.log" || {
+grep -q 'mutations killed 17/17' "$OUT/mutations.log" || {
   echo "FAIL: clock-write mutation suite did not kill every mutant" >&2
   exit 1
 }
-echo "PASS: clock-write mutation suite (15/15 killed; retry, continue-after-mismatch, default-on and skip-G6 all caught)"
+echo "PASS: clock-write mutation suite (17/17 killed; retry, continue-after-mismatch, default-on, skip-G6, late-G7 and skip-root-poll all caught)"
 
 # --- anti-forgery gate ------------------------------------------------------
 
@@ -145,7 +145,7 @@ python3 "$HERE/test-stage31-no-forgery.py" > "$OUT/forgery-test.log" 2>&1 || {
   echo "FAIL: stage31 no-forgery mutation proof" >&2
   exit 1
 }
-echo "PASS: stage31 anti-forgery gate and its mutation proof (clock-write-store, clock-write-map, clock-write-g6)"
+echo "PASS: stage31 anti-forgery gate and its mutation proof (clock-write-store, clock-write-map, clock-write-lazy, clock-write-g6)"
 
 # --- arm64 gate -------------------------------------------------------------
 

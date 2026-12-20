@@ -15,7 +15,8 @@
  * only be cleared after the branches are requested (clk_rcg2 safe-config
  * semantics):
  *
- *   prefight, zero writes (G1-G8, see below)
+ *   pre-gate, zero writes: G1-G8 are all read-only and every one of them is
+ *   evaluated before the first store, so any refusal is a zero-write stop
  *   S1  GCC +0x62000: request bit16 only (bit15 is left exactly as read)
  *   S2  GMU RCG +0x9318/+0x931c: ROOT_EN -> CFG 0x00100602 -> UPDATE -> polls
  *   S3  HUB RCG +0x93ec/+0x93f0: ROOT_EN -> CFG 0x00100603 -> UPDATE -> polls
@@ -187,11 +188,12 @@ enum {
     YUDI_GMU31_CLK_WRITE_MODE_WRITE = 1
 };
 
-/* Gate identifiers, in evaluation order. G7 is evaluated once per channel
- * before that channel is written and, like the design table, stops the whole
- * sequence when a channel is force-disabled. G8 is the "every pre-write value
- * was sampled" rule and is satisfied by construction: every written register is
- * read in the same step before its write. */
+/* Gate identifiers, in evaluation order. G7 samples all four channel CBCRs in
+ * the read-only gate phase, so a force-disabled channel stops the whole sequence
+ * before any store. S4 re-reads the word it is about to write (G8) and refuses
+ * that channel if the bit changed after the gate phase. G8 is the "every
+ * pre-write value was sampled" rule and holds by construction: every written
+ * register is read in the same step before its write. */
 enum {
     YUDI_GMU31_CLK_WRITE_GATE_NONE = 0u,
     YUDI_GMU31_CLK_WRITE_GATE_G1_PARENT_LOCK = 1u,
@@ -216,7 +218,13 @@ enum {
     YUDI_GMU31_CLK_WRITE_STOP_ROOT_OFF_TIMEOUT = 5u,
     YUDI_GMU31_CLK_WRITE_STOP_UPDATE_TIMEOUT = 6u,
     YUDI_GMU31_CLK_WRITE_STOP_CFG_MISMATCH = 7u,
-    YUDI_GMU31_CLK_WRITE_STOP_BRANCH_TIMEOUT = 8u
+    YUDI_GMU31_CLK_WRITE_STOP_BRANCH_TIMEOUT = 8u,
+    /* S5's post-clear readback did not show ROOT_EN/UPDATE clear. Its own name:
+     * no store was refused and nothing timed out. */
+    YUDI_GMU31_CLK_WRITE_STOP_S5_READBACK = 9u,
+    /* A written channel read CLK_DIS back as set. Not a poll timeout: the
+     * channel turned off after its request, which is a different fact. */
+    YUDI_GMU31_CLK_WRITE_STOP_BRANCH_CLK_DIS_AFTER = 10u
 };
 
 /* Per-step state. ALREADY means "the register already read as the requested
@@ -282,6 +290,12 @@ enum {
 #define YUDI_GMU31_CLK_WRITE_READ_BRANCH3 (1u << 15)
 #define YUDI_GMU31_CLK_WRITE_READ_S5_GMU_CMD (1u << 16)
 #define YUDI_GMU31_CLK_WRITE_READ_S5_HUB_CMD (1u << 17)
+/* The four channel words G7 reads in the read-only gate phase, before any
+ * store. Kept apart from READ_BRANCH0..3, which are S4's own pre-write samples. */
+#define YUDI_GMU31_CLK_WRITE_READ_BRANCH_GATE0 (1u << 18)
+#define YUDI_GMU31_CLK_WRITE_READ_BRANCH_GATE1 (1u << 19)
+#define YUDI_GMU31_CLK_WRITE_READ_BRANCH_GATE2 (1u << 20)
+#define YUDI_GMU31_CLK_WRITE_READ_BRANCH_GATE3 (1u << 21)
 
 /* Callbacks. Every offset is window-relative and was validated against the
  * resolved window, so no callback can be handed a guessed address. All three are
@@ -365,6 +379,10 @@ typedef struct {
     uint32_t branch_polls[YUDI_GMU31_CLK_WRITE_BRANCH_COUNT];
     uint32_t branch_state[YUDI_GMU31_CLK_WRITE_BRANCH_COUNT];
     uint32_t branch_write[YUDI_GMU31_CLK_WRITE_BRANCH_COUNT];
+    /* G7's own read-only samples, taken before any store. branch_gate_mask has
+     * one bit per channel actually read; an unread channel stays UNREAD. */
+    uint32_t branch_gate[YUDI_GMU31_CLK_WRITE_BRANCH_COUNT];
+    uint32_t branch_gate_mask;
 
     /* S5 */
     uint32_t s5_state;

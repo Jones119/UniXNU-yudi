@@ -137,13 +137,11 @@ MUTATIONS = [
     (
         "W11",
         "drop the RCG clear-force tail after a ROOT_OFF timeout",
-        "            if (wr(r, plan->window, plan->cmd_offset,\n"
-        "                   value & ~(uint32_t)YUDI_GMU31_CLK_WRITE_CMD_ROOT_EN))\n"
-        "                return stop_at(r, plan->step,\n"
-        "                               YUDI_GMU31_CLK_WRITE_STOP_WRITE);\n",
-        "            if (0)\n"
-        "                return stop_at(r, plan->step,\n"
-        "                               YUDI_GMU31_CLK_WRITE_STOP_WRITE);\n",
+        "        if (wr(r, plan->window, plan->cmd_offset,\n"
+        "               value & ~(uint32_t)YUDI_GMU31_CLK_WRITE_CMD_ROOT_EN))\n"
+        "            return stop_at(r, plan->step, YUDI_GMU31_CLK_WRITE_STOP_WRITE);\n",
+        "        if (0)\n"
+        "            return stop_at(r, plan->step, YUDI_GMU31_CLK_WRITE_STOP_WRITE);\n",
     ),
     (
         "W12",
@@ -180,8 +178,31 @@ MUTATIONS = [
     (
         "W15",
         "write ROOT_EN again even though it already reads set",
-        "    if ((cmd & YUDI_GMU31_CLK_WRITE_CMD_ROOT_EN) == 0u) {\n",
+        "    if (root_owner) {\n",
         "    if (1) {\n",
+    ),
+    (
+        "W16",
+        "move the G7 CLK_DIS refusal out of the read-only gate phase",
+        "        if ((value & YUDI_GMU31_CLK_WRITE_CBCR_CLK_DIS) != 0u) {\n"
+        "            r->out->gate = YUDI_GMU31_CLK_WRITE_GATE_G7_BRANCH_CLK_DIS;\n"
+        "            return (int)YUDI_GMU31_CLK_WRITE_GATE_G7_BRANCH_CLK_DIS;\n"
+        "        }\n",
+        "        if (0) {\n"
+        "            r->out->gate = YUDI_GMU31_CLK_WRITE_GATE_G7_BRANCH_CLK_DIS;\n"
+        "            return (int)YUDI_GMU31_CLK_WRITE_GATE_G7_BRANCH_CLK_DIS;\n"
+        "        }\n",
+    ),
+    (
+        "W17",
+        "poll ROOT_OFF only when this run set ROOT_EN",
+        "    settled = poll_clear(r, plan->window, plan->cmd_offset,\n"
+        "                         YUDI_GMU31_CLK_WRITE_CMD_ROOT_OFF, &value, &polls);\n",
+        "    settled = root_owner\n"
+        "                  ? poll_clear(r, plan->window, plan->cmd_offset,\n"
+        "                               YUDI_GMU31_CLK_WRITE_CMD_ROOT_OFF, &value,\n"
+        "                               &polls)\n"
+        "                  : 1;\n",
     ),
 ]
 

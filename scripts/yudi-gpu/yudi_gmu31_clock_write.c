@@ -122,6 +122,9 @@ const char *yudi_gmu31_clock_write_stop_name(uint32_t reason)
     case YUDI_GMU31_CLK_WRITE_STOP_UPDATE_TIMEOUT: return "update-timeout";
     case YUDI_GMU31_CLK_WRITE_STOP_CFG_MISMATCH: return "cfg-mismatch";
     case YUDI_GMU31_CLK_WRITE_STOP_BRANCH_TIMEOUT: return "branch-timeout";
+    case YUDI_GMU31_CLK_WRITE_STOP_S5_READBACK: return "s5-readback";
+    case YUDI_GMU31_CLK_WRITE_STOP_BRANCH_CLK_DIS_AFTER:
+        return "branch-clk-dis-after";
     default: return "stop-invalid";
     }
 }
@@ -297,8 +300,9 @@ static int poll_branch_on(Run *r, unsigned window, uint32_t offset,
     return 0;
 }
 
-/* G1-G8 except the per-channel G7. Returns 0 when every gate held, the gate id
- * when one refused, and -1 when a read failed. `cx_on` carries the already-on
+/* Every gate G1-G8, all read-only, so a refusal here is a zero-write stop.
+ * Returns 0 when every gate held, the gate id when one refused, and -1 when a
+ * read failed. `cx_on` carries the already-on
  * probe's CX HW_CTRL value so G6 reads the register once per boot. */
 static int evaluate_gates(Run *r, unsigned cx_read, uint32_t cx_hw_ctrl)
 {
@@ -313,10 +317,15 @@ static int evaluate_gates(Run *r, unsigned cx_read, uint32_t cx_hw_ctrl)
 
     /* G2 is the recorded nominal pair, not a frequency: A1's own gate required
      * L=31 and ALPHA=0x4000 and stage11 measured 600,001,336 Hz through the
-     * debug counter, so "600 MHz" is a nominal value. The gcc_gpll0_out_even
-     * post-div field is NOT read here: no offset for it exists in this
-     * repository, and inventing one would be a guessed address. The /2 path is
-     * verified indirectly by S2/S3 requiring src_sel=6 (out_main_div). */
+     * debug counter, so "600 MHz" is a nominal value.
+     *
+     * NOT IMPLEMENTED, NOT COVERED: the gcc_gpll0_out_even (/2) post-divider is
+     * not checked. No archived record in this repository names a field offset or
+     * a bit meaning for it, so reading one would be a guessed address. G2
+     * therefore covers only MODE.LOCK, L and ALPHA of gcc_gpll0; the /2 stage
+     * after it is neither verified by this gate nor implied by it. S2/S3 setting
+     * src_sel=6 (out_main_div) selects the divider output and says nothing about
+     * whether its /2 is programmed, so it is not evidence for this field. */
     if (rd(r, YUDI_GMU31_CLK_WRITE_WINDOW_GCC,
            YUDI_GMU31_CLK_WRITE_GCC_GPLL0_L, &l))
         return -1;
@@ -367,6 +376,27 @@ static int evaluate_gates(Run *r, unsigned cx_read, uint32_t cx_hw_ctrl)
      * "not on", never "on". */
     if (!cx_read || (cx_hw_ctrl & YUDI_GMU31_CLK_WRITE_PWR_ON) == 0u)
         return (int)YUDI_GMU31_CLK_WRITE_GATE_G6_CX_NOT_ON;
+
+    /* G7 belongs to this read-only phase, not to S4: the four channel CBCRs are
+     * sampled here so a CLK_DIS=1 baseline refuses the whole sequence with zero
+     * writes instead of stopping after S1-S3 have stored. S4 re-reads the word
+     * it is about to write (G8) and stops before that channel's store if the bit
+     * changed in between; that re-check cannot make the sequence zero-write, so
+     * this loop is what carries the guarantee. The first channel with CLK_DIS
+     * set stops the phase and the rest stay UNREAD. */
+    for (unsigned i = 0; i < YUDI_GMU31_CLK_WRITE_BRANCH_COUNT; ++i) {
+        uint32_t offset = yudi_gmu31_clock_write_branch_offset(i);
+        uint32_t value = 0;
+
+        if (rd(r, YUDI_GMU31_CLK_WRITE_WINDOW_GMU, offset, &value)) return -1;
+        r->out->branch_gate[i] = value;
+        r->out->branch_gate_mask |= 1u << i;
+        r->out->read_mask |= YUDI_GMU31_CLK_WRITE_READ_BRANCH_GATE0 << i;
+        if ((value & YUDI_GMU31_CLK_WRITE_CBCR_CLK_DIS) != 0u) {
+            r->out->gate = YUDI_GMU31_CLK_WRITE_GATE_G7_BRANCH_CLK_DIS;
+            return (int)YUDI_GMU31_CLK_WRITE_GATE_G7_BRANCH_CLK_DIS;
+        }
+    }
 
     /* G8: every written register is read in its own step before its write, so
      * the baseline is sampled by construction. */
@@ -448,6 +478,7 @@ typedef struct {
 static int run_rcg(Run *r, const RcgPlan *plan)
 {
     uint32_t cmd = 0, cfg = 0, value = 0, polls = 0;
+    unsigned root_owner;
     int settled;
 
     if (rd(r, plan->window, plan->cmd_offset, &cmd)) {
@@ -463,7 +494,14 @@ static int run_rcg(Run *r, const RcgPlan *plan)
     *plan->cfg_before = cfg;
     r->out->read_mask |= plan->read_cfg;
 
-    if ((cmd & YUDI_GMU31_CLK_WRITE_CMD_ROOT_EN) == 0u) {
+    /* 2. ROOT_EN. The force is requested when it is not already held, and the
+     * ROOT_OFF poll below runs unconditionally: §3.3 step 2 is "poll until
+     * ROOT_OFF reads 0", not "poll only after our own request". A baseline that
+     * already holds ROOT_EN and also reads ROOT_OFF=1 is a forced-but-not-halted
+     * divider, and writing CFG into it would be a store with no settle behind
+     * it, so that state stops here with zero CFG writes. */
+    root_owner = (cmd & YUDI_GMU31_CLK_WRITE_CMD_ROOT_EN) == 0u;
+    if (root_owner) {
         if (wr(r, plan->window, plan->cmd_offset,
                cmd | YUDI_GMU31_CLK_WRITE_CMD_ROOT_EN)) {
             *plan->state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
@@ -471,28 +509,35 @@ static int run_rcg(Run *r, const RcgPlan *plan)
         }
         ++(*plan->writes);
         cmd |= YUDI_GMU31_CLK_WRITE_CMD_ROOT_EN;
+    }
 
-        settled = poll_clear(r, plan->window, plan->cmd_offset,
-                             YUDI_GMU31_CLK_WRITE_CMD_ROOT_OFF, &value, &polls);
-        *plan->root_polls = polls;
-        if (settled < 0) {
-            *plan->state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
-            return read_stop(r, plan->step);
-        }
-        if (settled == 0) {
-            /* The only write this design allows after a failure: the RCG
-             * protocol's own clear-force tail on the same register, because this
-             * module set ROOT_EN and must not leave it behind. CFG and the
-             * parent are untouched. */
-            *plan->state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
-            if (wr(r, plan->window, plan->cmd_offset,
-                   value & ~(uint32_t)YUDI_GMU31_CLK_WRITE_CMD_ROOT_EN))
-                return stop_at(r, plan->step,
-                               YUDI_GMU31_CLK_WRITE_STOP_WRITE);
-            ++(*plan->writes);
+    settled = poll_clear(r, plan->window, plan->cmd_offset,
+                         YUDI_GMU31_CLK_WRITE_CMD_ROOT_OFF, &value, &polls);
+    *plan->root_polls = polls;
+    if (settled < 0) {
+        *plan->state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
+        return read_stop(r, plan->step);
+    }
+    if (settled == 0) {
+        *plan->state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
+        if (!root_owner) {
+            /* ROOT_EN was already held before this run: the clear-force tail
+             * would write a register this module did not set, so it is not
+             * issued. ROOT_EN stays held, hence keep_cx. */
+            r->out->keep_cx = 1u;
             return stop_at(r, plan->step,
                            YUDI_GMU31_CLK_WRITE_STOP_ROOT_OFF_TIMEOUT);
         }
+        /* The only write this design allows after a failure: the RCG protocol's
+         * own clear-force tail on the same register, because this module set
+         * ROOT_EN and must not leave it behind. CFG and the parent are
+         * untouched, and the tail is not repeated. */
+        if (wr(r, plan->window, plan->cmd_offset,
+               value & ~(uint32_t)YUDI_GMU31_CLK_WRITE_CMD_ROOT_EN))
+            return stop_at(r, plan->step, YUDI_GMU31_CLK_WRITE_STOP_WRITE);
+        ++(*plan->writes);
+        return stop_at(r, plan->step,
+                       YUDI_GMU31_CLK_WRITE_STOP_ROOT_OFF_TIMEOUT);
     }
 
     if ((cfg & YUDI_GMU31_CLK_WRITE_CFG_FIELD_MASK) !=
@@ -571,6 +616,8 @@ static int step_s4(Run *r)
         int settled;
 
         if (rd(r, YUDI_GMU31_CLK_WRITE_WINDOW_GMU, offset, &before)) {
+            /* S2/S3 already hold ROOT_EN, so a stopped S4 keeps the domain. */
+            r->out->keep_cx = 1u;
             r->out->branch_state[i] = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
             r->out->s4_state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
             return read_stop(r, 4u);
@@ -578,10 +625,13 @@ static int step_s4(Run *r)
         r->out->branch_before[i] = before;
         r->out->read_mask |= read_bit;
 
-        /* G7: a channel whose baseline has CLK_DIS set is never written and the
-         * whole sequence stops, because a later channel's parent may depend on
-         * it. */
+        /* G8 re-check of G7: the gate phase already refused a CLK_DIS baseline
+         * before any store. If the bit is set here, the channel changed between
+         * the gate phase and this sample, so this channel's store is not issued
+         * and the sequence stops naming G7. This is the late-detected case, not
+         * the zero-write guarantee: that one is the gate phase. */
         if ((before & YUDI_GMU31_CLK_WRITE_CBCR_CLK_DIS) != 0u) {
+            r->out->keep_cx = 1u;
             r->out->gate = YUDI_GMU31_CLK_WRITE_GATE_G7_BRANCH_CLK_DIS;
             r->out->branch_state[i] = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
             r->out->s4_state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
@@ -601,6 +651,7 @@ static int step_s4(Run *r)
         } else {
             value = yudi_gmu31_clock_write_branch_value(before);
             if (wr(r, YUDI_GMU31_CLK_WRITE_WINDOW_GMU, offset, value)) {
+                r->out->keep_cx = 1u;
                 r->out->branch_state[i] = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
                 r->out->s4_state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
                 return stop_at(r, 4u, YUDI_GMU31_CLK_WRITE_STOP_WRITE);
@@ -613,6 +664,7 @@ static int step_s4(Run *r)
                 wait_us(r, YUDI_GMU31_CLK_WRITE_BRANCH_SETTLE_US);
                 settled = 1;
                 if (rd(r, YUDI_GMU31_CLK_WRITE_WINDOW_GMU, offset, &after)) {
+                    r->out->keep_cx = 1u;
                     r->out->branch_state[i] =
                         YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
                     r->out->s4_state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
@@ -625,6 +677,7 @@ static int step_s4(Run *r)
         }
 
         if (settled < 0) {
+            r->out->keep_cx = 1u;
             r->out->branch_state[i] = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
             r->out->s4_state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
             return read_stop(r, 4u);
@@ -639,12 +692,16 @@ static int step_s4(Run *r)
             r->out->s4_state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
             return stop_at(r, 4u, YUDI_GMU31_CLK_WRITE_STOP_BRANCH_TIMEOUT);
         }
-        /* The delay-only channel's CLK_OFF is recorded, never judged. */
+        /* The delay-only channel's CLK_OFF is recorded, never judged. A judged
+         * channel that reads CLK_DIS back as set did turn off, which is neither
+         * a poll timeout nor a refused store, so it has its own reason. */
         if (i + 1u < YUDI_GMU31_CLK_WRITE_BRANCH_COUNT &&
             (after & YUDI_GMU31_CLK_WRITE_CBCR_CLK_DIS) != 0u) {
+            r->out->keep_cx = 1u;
             r->out->branch_state[i] = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
             r->out->s4_state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
-            return stop_at(r, 4u, YUDI_GMU31_CLK_WRITE_STOP_BRANCH_TIMEOUT);
+            return stop_at(r, 4u,
+                           YUDI_GMU31_CLK_WRITE_STOP_BRANCH_CLK_DIS_AFTER);
         }
     }
     r->out->s4_state = YUDI_GMU31_CLK_WRITE_STEP_DONE;
@@ -658,6 +715,8 @@ static int step_s5(Run *r)
 
     if (rd(r, YUDI_GMU31_CLK_WRITE_WINDOW_GMU, YUDI_GMU31_CLK_WRITE_GMU_RCG_CMD,
            &gmu_cmd)) {
+        /* ROOT_EN may still be held and the force is unread: keep the domain. */
+        r->out->keep_cx = 1u;
         r->out->s5_state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
         return read_stop(r, 5u);
     }
@@ -665,6 +724,7 @@ static int step_s5(Run *r)
     r->out->read_mask |= YUDI_GMU31_CLK_WRITE_READ_S5_GMU_CMD;
     if (rd(r, YUDI_GMU31_CLK_WRITE_WINDOW_GMU, YUDI_GMU31_CLK_WRITE_HUB_RCG_CMD,
            &hub_cmd)) {
+        r->out->keep_cx = 1u;
         r->out->s5_state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
         return read_stop(r, 5u);
     }
@@ -694,11 +754,13 @@ static int step_s5(Run *r)
 
     if (rd(r, YUDI_GMU31_CLK_WRITE_WINDOW_GMU, YUDI_GMU31_CLK_WRITE_GMU_RCG_CMD,
            &gmu_after)) {
+        r->out->keep_cx = 1u;
         r->out->s5_state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
         return read_stop(r, 5u);
     }
     if (rd(r, YUDI_GMU31_CLK_WRITE_WINDOW_GMU, YUDI_GMU31_CLK_WRITE_HUB_RCG_CMD,
            &hub_after)) {
+        r->out->keep_cx = 1u;
         r->out->s5_state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
         return read_stop(r, 5u);
     }
@@ -708,9 +770,11 @@ static int step_s5(Run *r)
                       YUDI_GMU31_CLK_WRITE_CMD_UPDATE)) != 0u ||
         (hub_after & (YUDI_GMU31_CLK_WRITE_CMD_ROOT_EN |
                       YUDI_GMU31_CLK_WRITE_CMD_UPDATE)) != 0u) {
+        /* No store was refused and nothing timed out: the clear did not read
+         * back, so the reason names the readback, not the write. */
         r->out->keep_cx = 1u;
         r->out->s5_state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
-        return stop_at(r, 5u, YUDI_GMU31_CLK_WRITE_STOP_WRITE);
+        return stop_at(r, 5u, YUDI_GMU31_CLK_WRITE_STOP_S5_READBACK);
     }
 
     r->out->s5_state = wrote == 0u ? YUDI_GMU31_CLK_WRITE_STEP_ALREADY
@@ -1053,6 +1117,24 @@ int yudi_gmu31_clock_write_format(const YudiGmu31ClockWriteResult *result,
         put_text(&w, " keep_cx=");
         put_decimal(&w, result->keep_cx ? 1u : 0u);
         break;
+    }
+
+    /* A G7 refusal happens before S1, so no step line follows. The four words
+     * it sampled are the whole evidence for the zero-write stop; an unread
+     * channel prints UNREAD. */
+    if (result->outcome == YUDI_GMU31_CLK_WRITE_OUTCOME_GATE_STOP &&
+        result->gate == YUDI_GMU31_CLK_WRITE_GATE_G7_BRANCH_CLK_DIS &&
+        result->branch_gate_mask != 0u) {
+        put_char(&w, '\n');
+        put_text(&w, "yudi-gmu31: clock-write: g7");
+        for (unsigned i = 0; i < YUDI_GMU31_CLK_WRITE_BRANCH_COUNT; ++i) {
+            put_char(&w, ' ');
+            put_text(&w, yudi_gmu31_clock_write_branch_name(i));
+            put_char(&w, '=');
+            put_value(&w, result->read_mask,
+                      YUDI_GMU31_CLK_WRITE_READ_BRANCH_GATE0 << i,
+                      result->branch_gate[i]);
+        }
     }
 
     if (result->s1_state != YUDI_GMU31_CLK_WRITE_STEP_NONE) {

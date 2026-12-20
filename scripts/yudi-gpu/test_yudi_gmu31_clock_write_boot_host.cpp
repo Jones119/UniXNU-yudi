@@ -339,7 +339,11 @@ void test_already_on_maps_read_only_and_writes_nothing()
     reset_counters();
     memcpy(gmu + 0x3105cu, &value, sizeof(value));
     yudi_gmu31_clock_write_boot(WINDOW_BASE, WINDOW_SIZE, 1u);
-    CHECK(gMapCalls == 4u);
+    /* The skip is decided from read-only views: no store, hence no writable
+     * mapping at all. */
+    CHECK(gMapCalls == 2u);
+    CHECK(gMapReadOnly == 2u);
+    CHECK(gMapWritable == 0u);
     CHECK(strstr(gLog, "already-on gx_gdscr=0x80100000") != nullptr);
     CHECK(strstr(gLog, "skip writes=0") != nullptr);
     /* Every writable byte is unchanged: this path never stores. */
@@ -366,20 +370,85 @@ void test_missing_read_only_map_writes_nothing()
     CHECK(read_u32(gWindows[1].bytes, 0x62000u) == 0x00e0257fu);
 }
 
-/* The writable GMU map fails: no store may happen anywhere, including through
- * the GCC writable view that the glue still creates before it checks. */
+/* The writable view is created lazily on the first store, which is S1's GCC
+ * request. When that map fails the store is refused, the core stops at step 1
+ * and nothing else is written: the GMU window never even asks for write
+ * permission. */
 void test_write_map_fail_writes_nothing()
 {
     reset_counters();
     seed_windows();
     gMapFailAt = 3u;
     yudi_gmu31_clock_write_boot(WINDOW_BASE, WINDOW_SIZE, 1u);
-    CHECK(gMapCalls == 4u);
+    CHECK(gMapCalls == 3u);
     CHECK(gMapReadOnly == 2u);
-    CHECK(gMapWritable == 1u);
-    CHECK(gLogLength == 0u);
+    /* The third call is the GCC writable view, and it failed. */
+    CHECK(gMapWritable == 0u);
+    CHECK(strstr(gLog, "stopped step=1 reason=write keep_cx=0") != nullptr);
+    CHECK(strstr(gLog, "s1 gcc_62000=0x00e0257f write=none "
+                       "readback=UNREAD state=stopped") != nullptr);
     CHECK(read_u32(gWindows[0].bytes, 0x3131cu) == 0x00000000u);
     CHECK(read_u32(gWindows[0].bytes, 0x3113cu) == 0x00000000u);
+    CHECK(read_u32(gWindows[1].bytes, 0x62000u) == 0x00e0257fu);
+}
+
+/* A gate stop asks for no write permission: G6 refuses in the read-only phase,
+ * so the writable views are never created. */
+void test_gate_stop_never_maps_writable()
+{
+    uint32_t value = 0x00005ff4u; /* CX HW_CTRL without bit31 */
+
+    reset_counters();
+    seed_windows();
+    {
+        unsigned char *gmu = gWindows[0].bytes;
+
+        memcpy(gmu + 0x3153cu, &value, sizeof(value));
+    }
+    yudi_gmu31_clock_write_boot(WINDOW_BASE, WINDOW_SIZE, 1u);
+    CHECK(gMapCalls == 2u);
+    CHECK(gMapReadOnly == 2u);
+    CHECK(gMapWritable == 0u);
+    CHECK(strstr(gLog, "gate=g6-cx-not-on stop writes=0") != nullptr);
+    CHECK(read_u32(gWindows[1].bytes, 0x62000u) == 0x00e0257fu);
+}
+
+/* G7 refuses in the read-only phase as well: a channel with CLK_DIS set stops
+ * the whole sequence before the first store. */
+void test_g7_clk_dis_never_maps_writable()
+{
+    uint32_t value = 0x00400001u; /* 0x9144 with CLK_DIS and CLK_EN */
+
+    reset_counters();
+    seed_windows();
+    {
+        unsigned char *gmu = gWindows[0].bytes;
+
+        memcpy(gmu + 0x31144u, &value, sizeof(value));
+    }
+    yudi_gmu31_clock_write_boot(WINDOW_BASE, WINDOW_SIZE, 1u);
+    CHECK(gMapCalls == 2u);
+    CHECK(gMapWritable == 0u);
+    CHECK(strstr(gLog, "gate=g7-branch-clk-dis stop writes=0") != nullptr);
+    CHECK(strstr(gLog, "g7 branch_913c=0x00000000 branch_9144=0x00400001 "
+                       "branch_9148=UNREAD branch_911c=UNREAD") != nullptr);
+    CHECK(read_u32(gWindows[0].bytes, 0x31318u) == 0x80000000u);
+    CHECK(read_u32(gWindows[1].bytes, 0x62000u) == 0x00e0257fu);
+}
+
+/* The GCC read-only view fails: the glue stops before the core runs, so no
+ * writable view and no store exist. */
+void test_gcc_read_map_fail_writes_nothing()
+{
+    reset_counters();
+    seed_windows();
+    gMapFailAt = 2u;
+    yudi_gmu31_clock_write_boot(WINDOW_BASE, WINDOW_SIZE, 1u);
+    CHECK(gMapCalls == 2u);
+    CHECK(gMapReadOnly == 1u);
+    CHECK(gMapWritable == 0u);
+    CHECK(gLogLength == 0u);
+    CHECK(read_u32(gWindows[0].bytes, 0x3131cu) == 0x00000000u);
     CHECK(read_u32(gWindows[1].bytes, 0x62000u) == 0x00e0257fu);
 }
 
@@ -402,6 +471,9 @@ int main(int argc, char **argv)
         { "already-on", test_already_on_maps_read_only_and_writes_nothing },
         { "map-fail", test_missing_read_only_map_writes_nothing },
         { "write-map-fail", test_write_map_fail_writes_nothing },
+        { "gate-stop", test_gate_stop_never_maps_writable },
+        { "g7", test_g7_clk_dis_never_maps_writable },
+        { "gcc-read-map-fail", test_gcc_read_map_fail_writes_nothing },
     };
 
     if (argc != 2) {
