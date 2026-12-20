@@ -98,17 +98,18 @@ extern "C" void yudi_gmu31_clock_ready_boot(uint32_t window_base,
  * HW_CTRL (+0x3153c) and GCC +0x62000 three times each and prints one line per
  * item plus a summary; it has no report path and cannot change ready_mask,
  * prepared, missing, an eligibility or release_ready(). */
-/* Stage31 clock-tree write candidate: S1-S5 on the same GMU window plus the
- * board GCC window, behind its own default-off boot argument. It never touches
- * prepared/ready_mask/missing, and a completed sequence is a set of register
- * requests with their readbacks, not a clock rate. */
-extern "C" void yudi_gmu31_clock_write_boot(uint32_t window_base,
-                                            uint32_t window_size,
-                                            unsigned window_valid);
-
 extern "C" void yudi_gmu31_clk_read_ext_boot(uint32_t window_base,
                                              uint32_t window_size,
                                              unsigned window_valid);
+
+/* Stage31 clock-tree write candidate (yudi_gmu31_clock_write_xnu.cpp). Same
+ * window and same one-shot rule, but its own default-off boot argument, because
+ * this sequence is not a CX operation. It touches neither prepared nor
+ * ready_mask nor missing, and a completed sequence is a set of register requests
+ * with their readbacks, not a clock rate. */
+extern "C" void yudi_gmu31_clock_write_boot(uint32_t window_base,
+                                            uint32_t window_size,
+                                            unsigned window_valid);
 
 namespace {
 
