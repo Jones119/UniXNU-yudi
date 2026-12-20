@@ -10,9 +10,9 @@
 
 | 领域 | 已有实现 | 本轮结论 |
 | --- | --- | --- |
-| 21H461 IOGPU ABI | [21h461-iogpu-abi.md](../../metal/reports/21h461-iogpu-abi.md)：provider 736 B / 215 entries、user client 304 B / 189 entries、parent 216 B、槽 14/86/87/141/170；证据等级 E1/E2 | 只作为**待核对输入**，没有当作 yudi 已启动实例。本轮新增严格比对与生命周期，不重跑 audit。 |
+| 21H461 IOGPU ABI | [21h461-iogpu-abi.md](../metal/reports/21h461-iogpu-abi.md)：provider 736 B / 215 entries、user client 304 B / 189 entries、parent 216 B、槽 14/86/87/141/170；证据等级 E1/E2 | 只作为**待核对输入**，没有当作 yudi 已启动实例。本轮新增严格比对与生命周期，不重跑 audit。 |
 | AdrenoMetal 前端 | `metal/patches/adreno-metal-yudi-a730.patch`、`components/AdrenoMetal`（独立仓库，本沙箱未检出） | 不修改组件 pin、patch 或第三方源码；本轮只在设备仓内新增适配层合同。 |
-| HostImport | [hostimport-absorb-plan.md](../../metal/reports/hostimport-absorb-plan.md)、`NativeAdrenoParamsHostImport` 决策单 | 仍待跨 owner 批准；本轮不实现 HostImport，不声明其可用。 |
+| HostImport | [hostimport-absorb-plan.md](../metal/reports/hostimport-absorb-plan.md)、`NativeAdrenoParamsHostImport` 决策单 | 仍待跨 owner 批准；本轮不实现 HostImport，不声明其可用。 |
 | stage40 只读 census | `scripts/yudi-gpu/yudi_stage40_*`、[gpu-stage40-board-registration.md](gpu-stage40-board-registration.md) | 保持只读、boot-arg 默认关闭；本轮不引用、不修改。 |
 | GOP 呈现 | `package/display/SweetFramebuffer.cpp`、`SweetSurface.*`（CPU 拷贝/ABI 兼容层）与 `scripts/build-gop-legacy-display.py`（`IOMobileFramebufferLegacy` 派生、0x18a0 extent） | 保留为唯一参照显示路径。本轮只定义“未来 GPU→GOP 交接”合同，不替换、不包装、不初始化它。 |
 | diting 参考 | `nagatoquin33/UniXNU-diting` @ `8451e9de61c5eb6144bcb888609bff5a5efc34d6` 的 `drivers/DitingMetal`：`DitingMetalAbi.h`、`DitingMetalScanout.h`、`DitingSurfaceHandoff.h`、`GpuScanoutPresenter.h`、`NativeGOPWire.h`、`NativeBridgeMetalFrontend.h`、`DitingMetalPlugin.mm` | 只读审计。其头文件为 MIT，但目标是 22H374、Diting 专属 surface/scanout wire 与 600 B `_MTLDevice`；**没有复制任何代码**，也没有把 600/528、NGP 结构、TCS/地址/固件路径、`DitingAdrenoCpProfile` 带入 yudi。 |

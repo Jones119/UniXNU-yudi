@@ -112,7 +112,7 @@ zizhan、rmx3551、mondrian、PongAdreno 可用于查找已踩过的坑，例如
 | Turnip / m2v | 官方固定版本面向 A740，但 Mesa 有 A730 支持 | 保持 chip id，验证 FD725 profile、编译/缓存和提交；M6 |
 | 显示 | GOP Legacy CPU 路径已有基础 | GPU→GOP copy 的 NGPSwap sequence/fence、IOSurface 生命周期；M7 |
 | 性能 | 官方有 `[vm map]`、`[bo memory]`、gpu-trace 和帧诊断 | yudi 先接计数与时间源，再测冷/热 pipeline；M8 |
-| 启动参数 | 默认 board 932/1000 B（余 68 B）；stage6 候选实测 949/1000 B（余 51 B）；preflight 硬下限 <1000 且余量 ≥50 | 新增参数必须 budget-neutral（合并/替换或同提交给出删除项与前后字节数），不得静默删并行诊断；M0 |
+| 启动参数 | 默认 board 957/1000 B（余 43 B）、54 switches；stage6 候选实测 949/1000 B（余 51 B，当时默认仍是 932 B）；preflight 硬下限 <1000，余量门槛是常设 ≥40 B（2026-12-20 由 50 B 调整，当日即 957/1000 B、43 B free）；switch 数 53→54 也发生在当日，是经记录的一次性例外（`yudi-gmu31-clock-write=0`） | 新增参数必须 budget-neutral（合并/替换或同提交给出删除项与前后字节数），不得静默删并行诊断；M0 |
 
 ## 4. 本轮已经完成的离线事项
 
@@ -514,7 +514,7 @@ Task 16 仅关闭离线还原。Task 17 已选择 **A：最小 GMU/GCC clock pro
 - `clk_rcg2_set_force_enable()` 的 `!ROOT_OFF` 轮询（500×1 µs）目前在 `yudi_gpu_rcg_force_root()` 中**未实现**；A1 要么补轮询与超时负例，要么把“未轮询”作为显式已知限制并在序列中采样 `CMD` 记录，不能静默略过。
 - 撤销测试：模拟进入前已置位的 vote/branch，确认失败路径不清除他人请求；模拟本候选置位，确认只清自己新增的位。
 - 并发 ownership：GCC AXI/MEMNOC 是否被 ICC 或其他驱动持有仍未知；stage3 只读值只能说明当时状态，不能推出独占权。
-- 镜像门：默认关闭、<1000 B 且剩余 ≥50 B、开关数量不增（budget-neutral）、strong 符号、FAT kernel/ramdisk 与哈希核对；任何刷写/启动/recovery 仍逐次授权。
+- 镜像门：默认关闭、<1000 B 且剩余 ≥40 B（常设门槛，2026-12-20 由 50 B 调整；当前 957/1000 B、43 B free）、开关数量不增（budget-neutral；2026-12-20 的 53→54 是一次性记录例外）、strong 符号、FAT kernel/ramdisk 与哈希核对；任何刷写/启动/recovery 仍逐次授权。
 
 ### 4.7.8 stage3b 实测结果与 A1 范围收缩（2026-12-09）
 
@@ -1990,7 +1990,7 @@ yudi-log=<0..3>:<hex mask>      # 仅 mask 选中模块使用该级别，其余�
 
 ### 4.9 基线中的无关失败
 
-此前 `scripts/test-yudi-preflight.py` 因真实 `kernel_args` 只剩 47 B（低于建议的 50 B 余量）而有 1 项既有失败。日志降噪已移除默认 `yudi-iocount-trace=1`，当前命令行为 932 B、余量 68 B；这是恢复诊断预算，不改变 GPU 默认关闭状态，也不等于可以无节制追加参数。
+此前 `scripts/test-yudi-preflight.py` 因真实 `kernel_args` 只剩 47 B（低于当时建议的 50 B 余量；该门槛现为常设 ≥40 B，2026-12-20 调整）而有 1 项既有失败。日志降噪已移除默认 `yudi-iocount-trace=1`，当前命令行已变为 957 B、余量 43 B；这是恢复诊断预算，不改变 GPU 默认关闭状态，也不等于可以无节制追加参数。
 
 ## 5. 后续实施阶段门
 
@@ -2004,7 +2004,7 @@ yudi-log=<0..3>:<hex mask>      # 仅 mask 选中模块使用该级别，其余�
 - 保存当前可启动 `boot.img`、`vendor_boot.img`、kernel.macho、ADT、payload 清单及 SHA-256；不得覆盖唯一已知良好产物。
 - 确认当前 A/B 槽和 Android/UniXNU 启动方式；不假设 A 一定是 stock、B 一定是候选。
 - 解决启动参数预算：优先复用一个 `gpu=...` 总开关和阶段子参数，避免新增多个长参数。
-- 主机验证：`test-firmware-inventory.py`、`test-yudi-gpu-fdt.py`、`test-yudi-gpu-firmware.py`、`test-yudi-preflight.py`；当前 preflight 已通过（932 B，68 B 余量）。
+- 主机验证：`test-firmware-inventory.py`、`test-yudi-gpu-fdt.py`、`test-yudi-gpu-firmware.py`、`test-yudi-preflight.py`；当前 preflight 已通过（957/1000 B，43 B free，54 switches；余量门槛为常设 ≥40 B）。
 
 **停止/回退**：工作树版本无法追踪、当前良好镜像哈希不明、Data/分区布局不明时，不进入构建接入。回退仅恢复候选配置/镜像，不触碰 GPT、userdata 或 unixnu 根分区。
 

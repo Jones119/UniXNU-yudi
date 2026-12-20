@@ -1,10 +1,11 @@
 # stage31 时钟树写入设计：条件 2 位义与 GMU/HUB/分支写入顺序
 
-基线：`main @ 25a56d7e2b6399a7f0986391cf63a3fe49292886`（tree `a493771c47b5091e7827f8ea120340a41af4151d`）。工作分支
-`s2/stage31-clock-write-design-decisions`。本文件是**纯分析**（§4 是协调方按用户授权记录的裁定，不含代码
-改动）：不含生产代码、不改
-`board.toml`、不改 [gpu-stage31-clock-ready.md](gpu-stage31-clock-ready.md)（另一任务正在改
-该文件）、不改 `porting.toml`、不读设备、不刷写、不上机。
+基线：`main @ 2c613c5a4a24890f03c8a643e6af5964da2c5b82`（tree `da535e2a97f2d2a8cbf4220538625745252f5a21`）。原工作分支
+`s2/stage31-clock-write-design-decisions`（已合入 `main`）；条件 2 落码与写入序列合入后，本文档在
+`docs/stage31-clock-sync-20261221` 上同步「已实现」状态。本文件是**纯分析 + 决策记录**（§4 是协调方按用户授权
+记录的裁定）：文档本身不含生产代码、不改
+`board.toml`、不改 [gpu-stage31-clock-ready.md](gpu-stage31-clock-ready.md)、不改 `porting.toml`、
+不读设备、不刷写、不上机。
 
 ## 0. 一页结论
 
@@ -15,7 +16,7 @@
 | 「两位同时置位」是否过严 | **对当前 200/150 MHz 目标过严**：它把一条本板未使用的父源路径也当成必要条件，于是健康配置下条件 2 恒为 `false`。但它并不过分到「错」——若将来选 `src_sel=5` 行，bit15 就变成必需 | §2.2–§2.4 |
 | A532DE72 的 `0x00e0257f` | **bit15=0 且 bit16=0**。任务输入记的「bit16=1」与数值不符（见 §1.2 勘误）；bit16 为 1 的读数只出现在 A1 会话置位之后（`0x00e1257f`） | `porting.toml:326` 的 cond=2 行、`porting.toml:278` 的 A1 结果 |
 | 写入顺序 | 保留 bit15、按需置 bit16 → GMU RCG（`0x9318/0x931c`，`0x00100602`）→ HUB RCG（`0x93ec/0x93f0`，`0x00100603`）→ 分支 CBCR（`0x913c/0x9144/0x9148` 后 `0x911c`）→ 清 ROOT_EN。任一步失败即停，不重试 | §3 |
-| 决策已记录 | 条件 2 / 条件 6 / already-on 判据 / `0x911c` bit0 源头四项已由协调方按用户授权裁定并记入 §4（S5 可驳回）；裁定不含代码改动，落码另开任务，当前判定与 `ready=0` 不变 | §4 |
+| 决策已记录并落码 | 条件 2 / 条件 6 / already-on 判据 / `0x911c` bit0 源头四项已由协调方按用户授权裁定并记入 §4（S5 可驳回）；条件 2 已按裁定落码为 **bit16 单条件**，写入序列已落码为默认关闭的候选（`yudi-gmu31-clock-write=0`）；`ready=0`、三个 eligibility 与任何证据等级都不变 | §4 |
 
 ## 1. 输入事实与勘误
 
@@ -191,16 +192,21 @@ iPadOS 18/22H374、另一块 SM8475 板，**不是 yudi 硬件证据**；记录�
 
 | 选项 | 具体改法 | 需要的证据 | 代价/风险 |
 | --- | --- | --- | --- |
-| **A 保留**（现状） | 仍要求 bit15 与 bit16 同时为 1 | 需要一条 yudi 证据说明「GPUCC main 分支是 GMU/HUB 链路的必需请求」。目前**没有任何这样的证据**；原厂 ABL/固件在本板留下的就是 bit15=0（`0x00e0257f`） | 条件 2 结构性 false，CLOCK owner 永远差一位；`ready=0` 与实况无关 |
+| **A 保留**（裁定前实现） | 仍要求 bit15 与 bit16 同时为 1 | 需要一条 yudi 证据说明「GPUCC main 分支是 GMU/HUB 链路的必需请求」。目前**没有任何这样的证据**；原厂 ABL/固件在本板留下的就是 bit15=0（`0x00e0257f`） | 条件 2 结构性 false，CLOCK owner 永远差一位；`ready=0` 与实况无关 |
 | **B 放宽** | 谓词改为「bit16 为 1」，bit15 只打印 | 无需新证据即可改，但必须同时把「父源是否正确」写进别处的门（`L/ALPHA` 解码 = 600 MHz 名义值、或 `parent_rate_not_nominal`），否则等于降低证据强度而不设替代 | 若将来选 `src_sel=5` 行（HUB 240/300），条件 2 会在真正缺 bit15 时错误地为 true |
 | **C 替换** | 不再看 `0x62000`，改判「父源解码 + 该 RCG 的 CFG 已落到目标行」 | 需要先解决一个 CMD/CFG 的时序前提（§3.6）：只读快照必须在 CX 使能之后采样，否则 CFG 恒为 0 | 改动面最大；且 `BRANCH_HALT_DELAY` 的请求仍无人观察，会丢掉「请求是否存在」这一条弱事实 |
 
 三个选项都不改变的事实：无论选哪个，`ready` 仍会被条件 6 卡住（§4.2）。
 
-## 3. 时钟树写入顺序设计（只设计，不实现）
+## 3. 时钟树写入顺序设计（已落码为默认关闭候选）
 
-下列设计只描述**如果**要做 stage31 时钟写入，应该按什么顺序、什么掩码、期望什么回读、
-在什么条件下停下。它不包含可执行代码，也不表示本轮建议实施。
+下列设计描述 stage31 时钟写入应按什么顺序、什么掩码、期望什么回读、在什么条件下停下。
+本节仍按设计口径描述，不把实现当成证据。
+
+**实现状态**：写入序列已实现为默认关闭的候选——开关 `yudi-gmu31-clock-write` 默认取 `0`，
+只有显式 `=1` 才执行；缺省、`0`、`2`、负数与非数值都不映射、不写
+（[yudi_gmu31_clock_write.h:179-184](../scripts/yudi-gpu/yudi_gmu31_clock_write.h)）。它不改任何
+证据等级，也不改变 `ready=0`、三个 eligibility 与 `release_ready()`。
 
 ### 3.1 依赖图与总顺序
 
@@ -439,8 +445,9 @@ A1 也没有「`0x911c` 必须为 0」这样的前置条件。
   不替代真机日志。
 - S5 复核若认为某项裁定与源码或既有证据冲突，可**书面驳回该项**；被驳回的项退回「未决」，
   对应行为维持现状（fail-closed，`ready=0`），不因本节文字而生效。
-- 本节只改本文件文本，**不含任何代码改动**。凡「影响」里涉及实现行为的，都以「落码另开任务」
-  为前提；在落码之前，代码的实际判定与本节裁定不一致时以**代码现状**为准并记录。
+- 本节记录的是裁定文本本身，当时不含代码改动；条件 2 的收窄与 §3 写序列已在后续提交分别落码
+  （条件 2 = bit16 单条件，写序列 = 默认关闭候选）。代码与本节裁定仍不一致时，以**代码现状**
+  为准并记录。
 - 四项裁定**都不改变**：三个 eligibility（`stage31_release_eligible`、
   `scoped_transfer_eligible`、`global_commit_eligible`）与 `release_ready()` 仍恒为 0，
   `porting.toml` 的设备证据档位 R/W/E 与 area 状态/完成度一字不改。
@@ -448,7 +455,7 @@ A1 也没有「`0x911c` 必须为 0」这样的前置条件。
 
 ### 4.1 条件 2（`gcc-gpll0-div`）→ 只要求 bit16
 
-| 选项 | 影响 | 需要的证据 | 现状（代码） |
+| 选项 | 影响 | 需要的证据 | 裁定前代码状态 |
 | --- | --- | --- | --- |
 | A 保留两位同时置位 | CLOCK owner 结构性不可满足；`ready` 恒 0（另有条件 6） | 需要 yudi 证据证明 GPUCC main 分支是链路必需——**当前不存在** | 条件 2 恒 `false` |
 | B 放宽为「bit16 为 1」 | 条件在健康配置下可满足；但需把父源判定搬到别处 | 无需新硬件证据；需一份「父源门替代条件」的设计评审 | — |
@@ -477,16 +484,19 @@ A1 的门同样规定不动 bit15。按原谓词，即使 GMU/HUB 全部跑到�
 `BRANCH_HALT_DELAY` 无 ready 位，两位都置也只证明「请求已发出」（§2.1）。父源正确性仍由
 G1/G2 与 `parent_rate_not_nominal` 判定，不因删掉 bit15 而取消（§2.4 的反向约束照旧）。
 残余风险：若将来改用 `src_sel=5` 行（HUB 240/300），条件 2 会在真正缺 bit15 时判 `true`，
-只能靠 `main-branch-not-requested` 日志发现，不自动拦截。**落码另开任务**：当前
-[yudi_gmu31_clock_ready.h:282-286](../scripts/yudi-gpu/yudi_gmu31_clock_ready.h) 与
-[yudi_gmu31_clock_ready.c:248](../scripts/yudi-gpu/yudi_gmu31_clock_ready.c) 仍是「bit15 与
-bit16 同时」，因此本 commit 上条件 2 的实际判定行为不变。
+只能靠 `main-branch-not-requested` 日志发现，不自动拦截。**已落码**：判定改为 bit16 单条件
+（[yudi_gmu31_clock_ready.c:232-256](../scripts/yudi-gpu/yudi_gmu31_clock_ready.c) 只对
+`YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH` 取与，bit15 仍采样、由格式器在条件 2 已判 TRUE/FALSE
+且 bit15 为 0 时追加 `note=main-branch-not-requested`（`UNKNOWN`/`read-failed` 不追加）；`bit15`/
+`bit16` 的宏定义见 [yudi_gmu31_clock_ready.h:122-123](../scripts/yudi-gpu/yudi_gmu31_clock_ready.h)，
+条件 2 的注释块见 [同文件:33-41](../scripts/yudi-gpu/yudi_gmu31_clock_ready.h)）。落码不改变
+`ready`：条件 6 仍恒为 `UNKNOWN`，本板 `ready` 仍为 0。
 
 **证据边界**：只到 `O`/E1（矩阵、原厂 `.ko` 交叉核对）+ `Y`/E2（A1 写-回读、A532DE72 只读）。
 它不证明任何频率，也不证明「bit15=0 对后续消费者无害」——§2.7 选项 A 标出的那个假设仍未闭合。
 
 **不改变什么**：三个 eligibility、`release_ready()`、`porting.toml` 的设备证据档位 R/W/E 与 area 状态/完成度均不变；
-代码落地前条件 2 仍按两位判定，`ready` 仍为 0。
+谓词从两位收窄到 bit16 只改判定范围，证据等级仍是 `O`/E1 + `Y`/E2，`ready` 仍为 0。
 
 ### 4.2 条件 6（`measured-tap`）
 
@@ -557,13 +567,15 @@ bit16 同时」，因此本 commit 上条件 2 的实际判定行为不变。
 `C98C1744`，2026-12-08）读到 `0x905c = 0x0022f001`（bit31=0，GX 域折叠）与
 `0x953c = 0x00005ff4`（bit31=0），故跳过条件不成立。注意 A532DE72（2026-12-20）的
 clk-ready 只读快照没有读 `0x905c`/`0x953c`（同一 boot 的 cx-enable 会读 `+0x3153c`，
-但那是使能序列的观测与轮询，不是本判据的输入），因此那一次不给本判据任何输入。
+但那是使能序列的观测与轮询，不是本判据的输入：该次 A532DE72 写入前的 `+0x3153c` 读数
+未打印，只有写后轮询的 `hw_ctrl_final`），因此那一次不给本判据任何输入。
 
 **影响**：跳过路径要求两个域同时给出 on 读数，缺一个读数按「不跳过」处理；GX 域的 on 属
 GX owner，本轮不做，故跳过在本板短期不可达——这正是保守合取的本意。它与 §3.2 G6 不冲突：
 G6 仍是「执行」的必要条件（`0x953c` bit31=1，否则停止），本裁定只决定「能否省掉写序列」，
-两者方向相反、读数来源不同。**落码另开任务**：§3 的写序列本身仍是设计、尚未实现，本裁定不
-引入实现，也不要求改 A1 既有的位判据。
+两者方向相反、读数来源不同。**落码另开任务（写入序列现已落码，默认关闭）**：§3 的写序列已实现为
+候选，开关 `yudi-gmu31-clock-write` 默认 `0`、只有 `=1` 才执行（§3 开头）；本裁定不改变该默认、
+不引入 already-on 跳过的实现，也不要求改 A1 既有的位判据。
 
 **证据边界**：`0x953c` bit31 有 `Y`/E2 的权威状态位依据；GX GDSCR bit31 是 `O`/E1
 （stock FDT + `gdsc-regulator` 序列）加一次本板只读数值，**没有**本板 GX 使能的 0→1 实测。
@@ -629,7 +641,7 @@ CX 使能后的同一批读数（`0x9318/0x931c`、`0x93ec/0x93f0`、四个 CBCR
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
 | 证据一致性（含 `porting.toml` 的 artifact/image 语义、三个 eligibility 与 `release_ready()` 恒 0） | `python3 scripts/yudi-gpu/check-evidence-consistency.py` | **rc=0**（11 device 条目、0 committed artifact、11 pending image、11 唯一 reference） |
-| boot-arg 预算 | `python3 scripts/check-yudi.py` | `kernel args: 932/1000 B (68 B free)`，**53 个 switch**（与 `board.toml` 一致，本轮零改动）；该脚本因沙箱缺 `.cache/firmware/yudi-stock/`、Data seed、DTB 与 trust bundle 而在 preflight 处 rc=1——**缺的是本地输入，不是本次改动引入** |
+| boot-arg 预算 | `python3 scripts/check-yudi.py` | `kernel args: 957/1000 B (43 B free)`，**54 个 switch**（撰写时为 932/68/53；2026-12-20 起 board 默认含 `yudi-gmu31-clock-write=0`，余量门槛为常设 ≥40 B、当日由 50 B 调整）；该脚本因沙箱缺 `.cache/firmware/yudi-stock/`、Data seed、DTB 与 trust bundle 而在 preflight 处 rc=1——**缺的是本地输入，不是本次改动引入** |
 | 真实内核构建 / 刷写 / 上机 | — | **NOT_RUN**：本文件是纯分析，未构建、未接触设备 |
 | CX 使能后的同批时钟读数 | — | **NOT_RUN**（§4.5 所需） |
 

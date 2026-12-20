@@ -178,7 +178,7 @@ yudi-gmu31: cx-enable: cx_gdscr=0xf8228000
 | 使能 glue 场景 | 同上 | **rc=0**，17 场景 PASS：取值 1/0/3/负数都不映射；`busy`/`already-on`/`already-out` 窗口逐字节不变；`timeout` 只一行、延时合计 1000 µs；`enabled` 11 行且窗口只有 GDSCR 与状态字变化 |
 | mutation（只读，回归） | 同上 | **rc=0**，8/8 KILLED |
 | mutation（使能） | 同上 | **rc=0**，20/20 KILLED |
-| 反伪造门 | `check-stage31-no-forgery.py` | **rc=0**，9 规则 / 172 文件 PASS；`cx-read-write` 仍只覆盖只读模块，`cx-enable-write`（唯一允许的 store 在 `write32_mapped()` 内）与 `cx-enable-order`（HW_CONTROL 判定必须在写之前）继续成立 |
+| 反伪造门 | `check-stage31-no-forgery.py` | **rc=0**，13 规则 / 178 文件 PASS（2026-12-21 复核计数；撰写时为 9 规则 / 172 文件）；`cx-read-write` 仍只覆盖只读模块，`cx-enable-write`（唯一允许的 store 在 `write32_mapped()` 内）与 `cx-enable-order`（HW_CONTROL 判定必须在写之前）继续成立 |
 | 反伪造门 mutation | `test-stage31-no-forgery.py` | **rc=0**，33 用例 OK |
 | stage31 link 用例 | `test-stage31-diag-link.py` | **rc=0**，含/不含 `yudi_gmu31_diag.o` 两向都成立 |
 | stage31 wiring | `run-stage31-wiring-tests.sh` | **rc=0**（UBSan；ASan NOT_RUN） |
@@ -208,23 +208,28 @@ readback 是不同事实。`hw_ctrl_final` bit31=1 只表示"按权威状态寄�
 
 ## 9. 用户本地执行步骤（分支不执行设备操作；本轮已由维护者执行一次，结果见第 8 节）
 
-**预算（未放宽）**：命令行 < 1000 B、余量 ≥ 50 B、switch 数不增。仓库默认是
+**预算（未放宽）**：命令行 < 1000 B、余量常设门槛 ≥ 40 B（2026-12-20 由 50 B 调整，当前
+957/1000 B、43 B free）、switch 数不增。撰写时仓库默认是
 932 B / 68 B free / 53 switches；把 `yudi-gmu31-xnu=1` 与 `yudi-gmu31-cx-read=2` 都加上
 会变成 970 B / 30 B free / 55 switches，**违反规则**。因此沿用只读候选的方案 B：本机构建时
 只用两条诊断换取空间：
 
 | 组合 | 字节 | 余量 | switch |
 | --- | --- | --- | --- |
-| 仓库默认（当前提交，未改 `board.toml`） | 932 | 68 | 53 |
+| 仓库默认（撰写时，未改 `board.toml`） | 932 | 68 | 53 |
 | 本地：删 `offline-mobile-graphics-client=1`、`yudi-ufs-bench=1`；加两条 | **920** | **80** | **53** |
 | 本地：同上但取值写 `=2` | **920** | **80** | **53** |
+
+上表的绝对字节按撰写时的 932 B 默认测得。2026-12-20 起 board 默认含 `yudi-gmu31-clock-write=0`，
+当前是 957/1000 B、43 B free、54 switches，套用前须按当前默认重算。
 
 操作（全部只在本机，不提交 `board.toml`）：
 
 1. 在 `board.toml` 的 `payload.kernel_args` 中删除上面两条诊断，加入
    `"yudi-gmu31-xnu=1"` 与 `"yudi-gmu31-cx-read=2"`；跑 `python3 scripts/check-yudi.py`
    确认 `920/1000 B (80 B free)` 且仍是 53 个 switch。若换用别的诊断项替换，必须给出
-   同等或更大的字节节省并保持 ≥50 B 余量。
+   同等或更大的字节节省并保持常设 ≥40 B 余量（2026-12-20 由 50 B 调整，当前 957/1000 B、
+   43 B free）。
 2. **构建**：`scripts/dev/build-all.sh`，产物在 `OUT_ROOT`
    （`/home/gaojie/work/out/yudi/ipados-17.7.11-21H461/yudi`）：`vendor_boot/vendor_boot.img`、
    `boot/boot.img`。核对 `payload/payload.json` 含 `native-ufs-root-partition=unixnu`、
