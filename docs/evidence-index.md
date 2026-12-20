@@ -64,14 +64,17 @@ None of the R rows proves GMU/HFI/ZAP/CP/fence/Metal.
 | Session | Date | rc | Decisive log line / result | Readback | artifact_sha256 | image_sha256 | image_pending |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `C6DB899E-EB68-4813-97E1-851AC2F14F26` | 2026-12-09 | 0 | `seven HALT/ACK samples all 8/3`; `CX collapse/probe rc=0`; `no GBIF write` | restore of `40d176a7…` hash-verified at 20:16:08; `fastboot/current-slot=b` confirmed at 20:16:11 | `1434c77d10ed8d13f15a1018e7ff9d6ef100265a28f9256421c3416ea1781b49` | `UNKNOWN` | true |
-| `50663525-2FD9-42C8-A1BC-6A428DCA002A` | 2026-12-20 | -3 | `yudi-gmu31: cx-enable: window=0x03d68000 gdscr_before=0x0022f001 write=0x00228000 readback=0xf8228000 hw_ctrl_final=0x80001fe0 polls=1 enabled`; `stage31 rc=-3 retained=1 stage32=unwired` | 设备回读写入的 GDSCR=`0xf8228000` 与 `+0x3153c` ack=`0x80001fe0`；本轮无刷写/无槽位回读 | `6dbe698237bfda00f8f81b2b172a69734b2466dec9a02f7873220506a8da9280` | `c6b1cba124668c58f1074c59bc3caf31defb9531967d370ad40c234c9eeea3a2` | true |
+| `50663525-2FD9-42C8-A1BC-6A428DCA002A` | 2026-12-20 | -3 | `yudi-gmu31: cx-enable: window=0x03d68000 gdscr_before=0x0022f001 write=0x00228000 readback=0xf8228000 hw_ctrl_final=0x80001fe0 polls=1 enabled`; `stage31 rc=-3 retained=1 stage32=unwired` | W 支柱：设备回读写入的 GDSCR=`0xf8228000`（bit0 1→0）；写后 `+0x3153c` bit31=1 且 `polls=1`，写前值未打印、未证明跃迁；本轮无刷写/无槽位回读 | `6dbe698237bfda00f8f81b2b172a69734b2466dec9a02f7873220506a8da9280` | `c6b1cba124668c58f1074c59bc3caf31defb9531967d370ad40c234c9eeea3a2` | true |
 
 `C6DB899E` is W because its vendor_boot restore is hash-verified and the slot was
 read back. `50663525` is W because the CX enable executed exactly one 32-bit
-GDSCR write on the device and read that register back (plus the `+0x3153c`
-power-status acknowledgement) in the same session; the `rc` column carries the
-unchanged `stage31 rc=-3`, because the `cx-enable` line itself prints no return
-code. Its `image_sha256` is the `vendor_boot_b` value declared by the maintainer
+GDSCR write on the device and read that register back in the same session: the
+readback `0xf8228000` shows bit0 going 1->0, and that readback is the W pillar.
+The post-write `+0x3153c` reads bit31=1 with `polls=1`, but the pre-write value is
+not printed, so no bit transition is proven and it is not an acknowledgement
+record. The `rc` column carries the unchanged `stage31 rc=-3`, because the
+`cx-enable` line itself prints no return code. Its `image_sha256` is the
+`vendor_boot_b` value declared by the maintainer
 for that run - the package contains no image and nothing was re-hashed here - so
 `image_pending` stays true and this row records no flash or slot readback. Neither
 W row is a GPU DDR commit, CM3 release, HFI INIT or stage31/32 success.
