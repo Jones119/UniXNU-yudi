@@ -36,7 +36,9 @@ REQUIRED_SOURCES = ("'scripts/yudi-gpu/yudi_gmu31_diag.c'",
                     "'scripts/yudi-gpu/yudi_gmu31_cx_read.c'",
                     "'scripts/yudi-gpu/yudi_gmu31_cx_read_xnu.cpp'",
                     "'scripts/yudi-gpu/yudi_gmu31_cx_enable.c'",
-                    "'scripts/yudi-gpu/yudi_gmu31_cx_enable_xnu.cpp'")
+                    "'scripts/yudi-gpu/yudi_gmu31_cx_enable_xnu.cpp'",
+                    "'scripts/yudi-gpu/yudi_gmu31_clock_ready.c'",
+                    "'scripts/yudi-gpu/yudi_gmu31_clock_ready_xnu.cpp'")
 REQUIRED_SYMBOLS = (
     "'_yudi_gmu31_xnu_platform_diag'",
     "'_yudi_gmu31_diag_build'",
@@ -48,14 +50,19 @@ REQUIRED_SYMBOLS = (
     "'_yudi_gmu31_cx_enable_once'",
     "'_yudi_gmu31_cx_enable_format'",
     "'_yudi_gmu31_cx_enable_boot'",
+    "'_yudi_gmu31_clock_ready_probe_once'",
+    "'_yudi_gmu31_clock_ready_format'",
+    "'_yudi_gmu31_clock_ready_boot'",
 )
-REQUIRED_HEADER = "'yudi_gmu31_diag.h': sha256("
+REQUIRED_HEADER = ("'yudi_gmu31_diag.h': sha256(",
+                   "'yudi_gmu31_clock_ready.h': sha256(")
 
 C_SOURCES = ("yudi_gmu31_diag", "yudi_gmu31_platform", "yudi_gmu31_stage5",
              "yudi_gmu31_ready", "yudi_gmu_platform", "yudi_gmu31_cx_read",
-             "yudi_gmu31_cx_enable")
+             "yudi_gmu31_cx_enable", "yudi_gmu31_clock_ready")
 GLUE_SOURCES = ("yudi_gmu31_platform_xnu.cpp", "yudi_gmu31_cx_read_xnu.cpp",
-                "yudi_gmu31_cx_enable_xnu.cpp")
+                "yudi_gmu31_cx_enable_xnu.cpp",
+                "yudi_gmu31_clock_ready_xnu.cpp")
 LINK_SOURCE = "test_yudi_gmu31_diag_link.cpp"
 DIAG_OBJECT = "yudi_gmu31_diag.o"
 
@@ -77,15 +84,15 @@ def command_exists(argv):
 
 def check_build_script():
     text = BUILD_SCRIPT.read_text(encoding="utf-8")
-    missing = [item for item in REQUIRED_SOURCES + REQUIRED_SYMBOLS + (REQUIRED_HEADER,)
-               if item not in text]
+    missing = [item for item in REQUIRED_SOURCES + REQUIRED_SYMBOLS +
+               REQUIRED_HEADER if item not in text]
     if missing:
         print("FAIL: clock archive build script does not list: "
               + ", ".join(missing), file=sys.stderr)
         return 1
     print("PASS: clock archive build lists yudi_gmu31_diag.c, "
           "yudi_gmu31_cx_read.c/-xnu.cpp, yudi_gmu31_cx_enable.c/-xnu.cpp, "
-          "their header hashes and exports")
+          "yudi_gmu31_clock_ready.c/-xnu.cpp, their header hashes and exports")
     return 0
 
 
@@ -126,6 +133,7 @@ def run_link_cases(cc, cxx, work):
                    work / "yudi_gmu31_platform_xnu.o",
                    work / "yudi_gmu31_cx_read_xnu.o",
                    work / "yudi_gmu31_cx_enable_xnu.o",
+                   work / "yudi_gmu31_clock_ready_xnu.o",
                    *(objects[name] for name in C_SOURCES)]
 
     with_diag = link(cxx, link_inputs, work / "diag-link")
