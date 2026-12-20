@@ -1,10 +1,13 @@
 # stage31 CLOCK owner ready 生产者（只读上报，不打开时钟）
 
-基线：`main @ eb639e6a49500dc13776ee3b091d0c6175339b6a`（tree
-`c2158cd50a390751c024988610340e53df3f4727`）。工作分支 `s2/stage31-clock-ready-minors`
-（在 `s2/stage31-clock-ready` 的成果之上只做 S5 复核 minor）。
+基线：`main @ 8437fa2e29d1a98e496f57f27a597742ae9ef791`（tree
+`6d04a6742b9284f9f8be78225595af42d62175eb`）。模块实现分支为
+`s2/stage31-clock-ready-minors`（在 `s2/stage31-clock-ready` 的成果之上只做 S5
+复核 minor）；本文档的 A532DE72 观测小节由 `s0/stage31-docs-refresh` 补齐，只改
+文档，不改模块代码与证据结论。
 本文件说明设备侧只会新增一组只读日志行：**没有时钟使能、没有新 MMIO 窗口（GCC 窗口是
-stock DTB 已声明的第二个只读窗口）、没有新 boot-arg、没有刷写、没有上机**。
+stock DTB 已声明的第二个只读窗口）、没有新 boot-arg；本轮不新增写路径、不刷写；§8
+收录的是已入档的 A532DE72 真机观测**。
 
 ## 1. 边界
 
@@ -164,3 +167,73 @@ ROOT_OFF），另有读失败、重复尝试、非板级窗口、越界、上报
    两者数量不必相等。
 9. 本文件不改 `porting.toml` 的状态、完成度或证据等级；`porting.toml` 只补一条 findings，
    说明本模块已存在且恒不上报。
+
+## 8. 真机观测 A532DE72
+
+2026-12-20 的 session `A532DE72-05D0-4A5E-A172-4DC630777F28` 是只读 clock-ready
+快照的第一次真机读取（`yudi-gmu31-cx-read=2`，`yudi-gmu31-xnu=1`）。本节只抄录
+这次启动的 `kmsg-early.txt` 行，并把"读到了什么"和"不能推出什么"分开写。
+
+### 8.1 逐字日志
+
+`kmsg-early.txt` 行 492 是窗口行，493–499 是七条条件/汇总行。493–499 的正文按
+`porting.toml` 的 A532DE72 条目逐字抄录，500/502/513 保留了时间戳。**492 行为模块
+固定格式串，窗口值取自板级常量 0x03d68000+0x37000；条目仅记录行号，未逐字收录该
+行**——下面的代码块对 492 只保留行号占位，读到这里不应把它当成同源逐字。492–499
+行首的原始时间戳前缀同样未在条目中保存，因此不补造时间。这次快照的读取时刻是
+**84.677489 s**。
+
+```text
+492  （条目仅记录行号；窗口行正文未逐字收录）
+493  yudi-gmu31: clk-ready: cond=1 name=gpll0-lock state=true reason=none reg=gcc+0x00000000 value=0xe0000005
+494  yudi-gmu31: clk-ready: cond=2 name=gcc-gpll0-div state=false reason=mismatch reg=gcc+0x00062000/0x00081004/0x00081010 value=0x00e0257f,0x00000001,0x00000001
+495  yudi-gmu31: clk-ready: cond=3 name=gmu-rcg state=false reason=mismatch reg=win+0x00031318/0x0003131c value=0x80000000,0x00000000
+496  yudi-gmu31: clk-ready: cond=4 name=hub-rcg state=false reason=mismatch reg=win+0x000313ec/0x000313f0/0x00031430 value=0x00000000,0x00000000,0x00000000
+497  yudi-gmu31: clk-ready: cond=5 name=branches state=false reason=mismatch reg=win+0x0003111c/0x0003113c/0x00031144/0x00031148 value=0x80002221,0x80000001,0x80000001,0x00000000
+498  yudi-gmu31: clk-ready: cond=6 name=measured-tap state=unknown reason=write-required reg=none value=UNREAD
+499  yudi-gmu31: clk-ready: ready=0 report=0 true=0x01 false=0x1e unknown=0x20
+```
+
+同一 boot 的上下文行：
+
+```text
+500  [   85.115240]: yudi-gmu31: platform owner-not-ready core=ok missing=0x3f00 ready=0x0 prepared=0
+502  [   85.328166]: yudi-gmu31: cx-enable: window=0x03d68000 gdscr_before=0x0022f001 write=0x00228000 readback=0xf8228000 hw_ctrl_final=0x80001fe0 polls=1 enabled
+513  [   85.824226]: yudi-gmu31: stage31 rc=-3 retained=1 stage32=unwired
+```
+
+### 8.2 七行值表
+
+| 行 | `cond` | `name` | `state` | `reason` | 关键值 | 判读 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 493 | 1 | `gpll0-lock` | `true` | `none` | `gcc+0x0=0xe0000005` | bit31 LOCK=1；只证 GPLL0 已锁定，不是频点 |
+| 494 | 2 | `gcc-gpll0-div` | `false` | `mismatch` | `0x00e0257f,0x00000001,0x00000001` | `+0x62000` 的 bit15/bit16 均为 0，两个父源请求都不在 |
+| 495 | 3 | `gmu-rcg` | `false` | `mismatch` | cmd=`0x80000000`、cfg=`0x00000000` | `CLK_OFF`(bit31)=1，cfg=0，RCG 未配置 |
+| 496 | 4 | `hub-rcg` | `false` | `mismatch` | cmd/cfg/div=`0,0,0` | cfg=0，divider=0，HUB 行未配置 |
+| 497 | 5 | `branches` | `false` | `mismatch` | `0x80002221,0x80000001,0x80000001,0x00000000` | 前三条分支 CBCR 的 bit31=1（仍 `CLK_OFF`），第四条为 0 |
+| 498 | 6 | `measured-tap` | `unknown` | `write-required` | `UNREAD` | 结构性不可判定，观测手段本身是写 |
+| 499 | — | 汇总 | — | — | `ready=0 report=0 true=0x01 false=0x1e unknown=0x20` | 只有条件 1 为真；六条未全真，`yudi_gmu31_ready_report()` 未被调用 |
+
+由 495–497 可直接得出：**RCG cfg 均为 0、三条分支 bit31=1，时钟树未配置**。这里的
+"未配置"是寄存器快照事实，不是"时钟不工作"的推断。
+
+### 8.3 时间关系与 CX collapse 的来源
+
+- 只读快照读取于 **84.677489 s**；同一 boot 的 cx-enable store 在 **85.328166 s**
+  （行 502），两者间隔 **0.650677 s**。
+- 行 502 的 `gdscr_before=0x0022f001` 是写前读到值：bit0 `SW_COLLAPSE`=1、bits[15:12]
+  `CLK_DIS_WAIT`=0xf、bit31 `PWR_ON`=0。**"CX 处于 collapse"是由这个随后写前的
+  `gdscr_before` 推得，不是 84.677489 s 的同一行直读**——492–499 这组行根本不打印
+  collapse 或 power 位。
+- 两行之间只打印 platform 与 diag 状态行，**期间无 GPUCC 写**；这次 boot 唯一的
+  GPUCC 写路径是受 `yudi-gmu31-cx-read=2` 门控的 cx-enable 块，它只打印一次。这是
+  "日志中没有写"的缺席证据，不是"硬件上不可能有写"的证明。
+
+### 8.4 不能推出什么
+
+这组行只证明这 13 个偏移在 84.677489 s 可读、且读到了上述值；它**不证频率、
+不证 clock-ready、不证 CM3 释放、不证 FW_INIT_RESULT、不证 HFI INIT/ACK**，也不
+涉及 SMMU、ICC/DDR、ZAP/CP、fence 或 Metal。`ready=0 report=0` 表示
+"六条全真才上报"的门没有被调用，`prepared`/`ready_mask`/`missing` 与三个
+eligibility、`release_ready()` 都保持原值（0）。`state=true` 只覆盖条件 1 的
+LOCK 位，不能扩大成"时钟就绪"。
