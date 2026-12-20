@@ -33,8 +33,11 @@
  *   2 gcc-gpll0-div   GCC +0x62000 bit16 set: the out_main_div GPU GPLL0
  *                     branch is requested (decision §4.1). bit15
  *                     (out_main) is still sampled and printed but never
- *                     decides the verdict; when it is clear the log appends
- *                     `note=main-branch-not-requested`. That is a request, not
+ *                     decides the verdict; when condition 2 reached TRUE or
+ *                     FALSE and bit15 is clear the log appends
+ *                     `note=main-branch-not-requested`. An UNKNOWN condition 2
+ *                     (no/refused GCC window, or a read failure) never carries
+ *                     the note. That is a request, not
  *                     a running clock (BRANCH_HALT_DELAY has no readiness
  *                     bit). +0x81004 and +0x81010 are printed as observations
  *                     only; their on/off bit is not proven on yudi, so they
@@ -285,9 +288,11 @@ int yudi_gmu31_clock_ready_probe_once(uint32_t window_base,
  * Condition 1 is TRUE iff gcc+0x0 bit31 (GPLL0 lock) is set. Condition 2 is
  * TRUE iff gcc+0x62000 bit16 (the out_main_div GPU GPLL0 branch) is set
  * (decision §4.1). bit15 (out_main) stays in the read log and is printed, but
- * it never decides the verdict; a clear bit15 appends
- * `note=main-branch-not-requested` to that line, which changes no state, no
- * mask and no report bit. That is a request, not a running clock, because
+ * it never decides the verdict; when condition 2 is TRUE or FALSE and bit15 is
+ * clear, `note=main-branch-not-requested` is appended to that line, which
+ * changes no state, no mask and no report bit. An UNKNOWN condition 2 never
+ * carries the note, so a failed read cannot fabricate it. That is a request,
+ * not a running clock, because
  * BRANCH_HALT_DELAY has no readiness bit. gcc+0x81004 and gcc+0x81010 are read
  * and printed for condition 2 but never decide it: their on/off bit is not
  * proven on yudi. */

@@ -5,8 +5,10 @@
  * registers this module may touch, records every read (window + offset), every
  * write (window + offset + value) and every delay, models "the hardware clears
  * UPDATE after the write" and can make one read fail, one write fail, a CFG
- * write not stick, a ROOT_OFF/UPDATE poll stick, a branch CLK_OFF stick or the
- * GCC branch word drop bit16 again. The test asserts behaviour only: the exact
+ * write not stick, a ROOT_OFF/UPDATE poll stick, a branch CLK_OFF stick, a
+ * branch that reads CLK_DIS back after its own request, a GMU CMD that never
+ * drops ROOT_EN or the GCC branch word drop bit16 again. The test asserts
+ * behaviour only: the exact
  * step order, the exact write list and values, the poll/delay budgets, the
  * already-on conjunction, every zero-write gate, the stop-and-never-retry rule,
  * the UNREAD form and the formatted block.
@@ -57,6 +59,8 @@ typedef struct {
     unsigned update_pending_gmu;
     unsigned update_pending_hub;
     unsigned branch_stuck_mask;
+    unsigned branch_clk_dis_after_mask;
+    unsigned root_en_stuck_gmu;
     unsigned unknown_offsets;
 } Fake;
 
@@ -178,6 +182,16 @@ static int fake_write(void *ctx, unsigned window, uint32_t offset,
         else
             fake->update_pending_hub = 1u;
     }
+    /* A GMU CMD that never drops ROOT_EN: S5's clear does not read back. */
+    if (window == YUDI_GMU31_CLK_WRITE_WINDOW_GMU &&
+        offset == YUDI_GMU31_CLK_WRITE_GMU_RCG_CMD && fake->root_en_stuck_gmu)
+        value |= YUDI_GMU31_CLK_WRITE_CMD_ROOT_EN;
+    /* A channel that reads CLK_DIS set right after its own request. */
+    for (unsigned i = 0; i < YUDI_GMU31_CLK_WRITE_BRANCH_COUNT; ++i)
+        if (window == YUDI_GMU31_CLK_WRITE_WINDOW_GMU &&
+            offset == yudi_gmu31_clock_write_branch_offset(i) &&
+            (fake->branch_clk_dis_after_mask & (1u << i)) != 0u)
+            value |= YUDI_GMU31_CLK_WRITE_CBCR_CLK_DIS;
     reg->value = value;
     return 0;
 }
@@ -984,7 +998,8 @@ static int test_read_failure_prints_unread(void)
                         "state=stopped") != NULL);
     CHECK(strstr(block, "0x00000000") == NULL);
 
-    /* A failed read after a write: the CFG readback is UNREAD, not zero. */
+    /* A failed read after a write: the CFG readback is UNREAD, not zero, and
+     * ROOT_EN is held so the record keeps the domain. */
     state = fresh_state();
     fake_init(&fake);
     /* Fail the CFG readback after the ROOT_EN write: reads gx..9430 (11), the
@@ -997,6 +1012,7 @@ static int test_read_failure_prints_unread(void)
     CHECK(rc == YUDI_GMU31_CLK_WRITE_ERR_READ);
     CHECK(result.outcome == YUDI_GMU31_CLK_WRITE_OUTCOME_READ_FAIL);
     CHECK(result.stop_step == 2u);
+    CHECK(result.keep_cx == 1u);
     rc = yudi_gmu31_clock_write_format(&result, block, sizeof(block), &length);
     CHECK(rc == YUDI_GMU31_CLK_WRITE_OK);
     CHECK(strstr(block, "cfg_after=UNREAD") != NULL);
@@ -1016,6 +1032,28 @@ static int test_read_failure_prints_unread(void)
     rc = yudi_gmu31_clock_write_format(&result, block, sizeof(block), &length);
     CHECK(rc == YUDI_GMU31_CLK_WRITE_OK);
     CHECK(strstr(block, "read-fail step=0 keep_cx=0") != NULL);
+
+    /* A read failure inside G7 keeps the channel words already sampled: the
+     * record still carries the g7 line, and only the unread channels print
+     * UNREAD. Read 13 is the second G7 channel (0x9144); channel 0 read 12. */
+    state = fresh_state();
+    fake_init(&fake);
+    fake.fail_read_at = 13u;
+    rc = run(&fake, &state, WINDOW_BASE, WINDOW_SIZE, GCC_BASE, GCC_SIZE,
+             &result);
+    CHECK(rc == YUDI_GMU31_CLK_WRITE_ERR_READ);
+    CHECK(result.outcome == YUDI_GMU31_CLK_WRITE_OUTCOME_READ_FAIL);
+    CHECK(result.stop_step == 0u);
+    CHECK(result.stop_reason == YUDI_GMU31_CLK_WRITE_STOP_READ);
+    CHECK(result.keep_cx == 0u);
+    CHECK(fake.writes == 0u);
+    CHECK(result.branch_gate_mask == 0x1u);
+    CHECK(result.branch_gate[0] == 0u);
+    rc = yudi_gmu31_clock_write_format(&result, block, sizeof(block), &length);
+    CHECK(rc == YUDI_GMU31_CLK_WRITE_OK);
+    CHECK(strstr(block, "read-fail step=0 keep_cx=0") != NULL);
+    CHECK(strstr(block, "g7 branch_913c=0x00000000 branch_9144=UNREAD "
+                        "branch_9148=UNREAD branch_911c=UNREAD") != NULL);
 
     /* An unreadable PWR_ON bit does not skip and does not stop by itself: the
      * gates then decide, and G6 uses the CX word that did read. */
@@ -1051,6 +1089,8 @@ static int test_write_refused(void)
     CHECK(result.stop_reason == YUDI_GMU31_CLK_WRITE_STOP_WRITE);
     CHECK(result.stop_step == 1u);
     CHECK(result.writes == 0u);
+    /* No ROOT_EN store happened, so the domain is not held by this run. */
+    CHECK(result.keep_cx == 0u);
     CHECK(result.gcc_branch_written == 0u);
     CHECK(fake.writes == 1u);
     CHECK(fake.delays_count == 0u);
@@ -1193,6 +1233,165 @@ static int test_root_held_but_not_halted_stops(void)
     CHECK(rc == YUDI_GMU31_CLK_WRITE_OK);
     CHECK(strstr(block, "stopped step=2 reason=root-off-timeout keep_cx=1") !=
           NULL);
+    return 0;
+}
+
+/* Every stop that leaves ROOT_EN set and never reaches S5 must ask the caller to
+ * keep the CX domain: the refused clear-force tail, the refused CFG/UPDATE
+ * stores and the failed ROOT_OFF/CFG/UPDATE/CMD reads. The two stops that are
+ * not keep_cx are S1's own refusal (no ROOT_EN store yet) and the ROOT_OFF
+ * timeout whose tail succeeded (ROOT_EN was removed). */
+static int test_keep_cx_when_root_en_held(void)
+{
+    /* Read indices, after the two already-on probes: 3-7 G1-G3, 8-11 G4/G5,
+     * 12-15 G7, 16 S1 before, 17 S1 readback, 18 S2 cmd, 19 S2 cfg, 20 ROOT_OFF
+     * poll, 21 CFG readback, 22 UPDATE poll, 23 CMD readback. Write indices:
+     * 1 S1 request, 2 ROOT_EN, 3 CFG (or the clear-force tail), 4 UPDATE. */
+    static const struct {
+        unsigned fail_read_at;
+        unsigned fail_write_at;
+        unsigned root_off_stuck_gmu;
+        uint32_t reason;
+        const char *line;
+    } kCases[] = {
+        { 20u, 0u, 0u, YUDI_GMU31_CLK_WRITE_STOP_READ,
+          "read-fail step=2 keep_cx=1" },
+        { 0u, 3u, 1u, YUDI_GMU31_CLK_WRITE_STOP_WRITE,
+          "stopped step=2 reason=write keep_cx=1" },
+        { 0u, 3u, 0u, YUDI_GMU31_CLK_WRITE_STOP_WRITE,
+          "stopped step=2 reason=write keep_cx=1" },
+        { 21u, 0u, 0u, YUDI_GMU31_CLK_WRITE_STOP_READ,
+          "read-fail step=2 keep_cx=1" },
+        { 0u, 4u, 0u, YUDI_GMU31_CLK_WRITE_STOP_WRITE,
+          "stopped step=2 reason=write keep_cx=1" },
+        { 22u, 0u, 0u, YUDI_GMU31_CLK_WRITE_STOP_READ,
+          "read-fail step=2 keep_cx=1" },
+        { 23u, 0u, 0u, YUDI_GMU31_CLK_WRITE_STOP_READ,
+          "read-fail step=2 keep_cx=1" },
+    };
+
+    for (unsigned i = 0; i < sizeof(kCases) / sizeof(kCases[0]); ++i) {
+        Fake fake;
+        YudiGmu31ClockWriteState state = fresh_state();
+        YudiGmu31ClockWriteResult result;
+        char block[YUDI_GMU31_CLK_WRITE_MIN_BYTES];
+        size_t length = 0;
+        int rc;
+
+        fake_init(&fake);
+        fake.fail_read_at = kCases[i].fail_read_at;
+        fake.fail_write_at = kCases[i].fail_write_at;
+        fake.root_off_stuck_gmu = kCases[i].root_off_stuck_gmu;
+        rc = run(&fake, &state, WINDOW_BASE, WINDOW_SIZE, GCC_BASE, GCC_SIZE,
+                 &result);
+        if (result.stop_reason != kCases[i].reason || result.keep_cx != 1u)
+            printf("DEBUG keep_cx case %u rc=%d reason=%u keep_cx=%u "
+                   "step=%u\n", i, rc, result.stop_reason, result.keep_cx,
+                   result.stop_step);
+        CHECK(rc == (kCases[i].reason == YUDI_GMU31_CLK_WRITE_STOP_WRITE
+                         ? YUDI_GMU31_CLK_WRITE_ERR_WRITE
+                         : YUDI_GMU31_CLK_WRITE_ERR_READ));
+        CHECK(result.outcome ==
+              (kCases[i].reason == YUDI_GMU31_CLK_WRITE_STOP_WRITE
+                   ? YUDI_GMU31_CLK_WRITE_OUTCOME_STOPPED
+                   : YUDI_GMU31_CLK_WRITE_OUTCOME_READ_FAIL));
+        CHECK(result.stop_reason == kCases[i].reason);
+        CHECK(result.stop_step == 2u);
+        CHECK(result.keep_cx == 1u);
+        CHECK(result.s5_state == YUDI_GMU31_CLK_WRITE_STEP_NONE);
+        CHECK(result.s3_state == YUDI_GMU31_CLK_WRITE_STEP_NONE);
+        CHECK(check_offsets(&fake) == 0);
+        rc = yudi_gmu31_clock_write_format(&result, block, sizeof(block),
+                                          &length);
+        CHECK(rc == YUDI_GMU31_CLK_WRITE_OK);
+        CHECK(strstr(block, kCases[i].line) != NULL);
+
+        /* Retained: the refused/failed path is never retried. */
+        rc = run(&fake, &state, WINDOW_BASE, WINDOW_SIZE, GCC_BASE, GCC_SIZE,
+                 &result);
+        CHECK(rc == YUDI_GMU31_CLK_WRITE_ERR_REPEAT);
+    }
+
+    /* The ROOT_OFF timeout whose clear-force tail succeeded is the one step-2
+     * stop without keep_cx (test_root_off_timeout asserts it in full). */
+    {
+        Fake fake;
+        YudiGmu31ClockWriteState state = fresh_state();
+        YudiGmu31ClockWriteResult result;
+
+        fake_init(&fake);
+        fake.root_off_stuck_gmu = 1u;
+        CHECK(run(&fake, &state, WINDOW_BASE, WINDOW_SIZE, GCC_BASE, GCC_SIZE,
+                  &result) == YUDI_GMU31_CLK_WRITE_ERR_STOPPED);
+        CHECK(result.stop_reason == YUDI_GMU31_CLK_WRITE_STOP_ROOT_OFF_TIMEOUT);
+        CHECK(result.keep_cx == 0u);
+    }
+    return 0;
+}
+
+/* S5's own post-clear readback and the "a judged channel read CLK_DIS back"
+ * stop have their own names: neither is a refused store or a poll timeout. */
+static int test_s5_readback_and_branch_clk_dis_after(void)
+{
+    Fake fake;
+    YudiGmu31ClockWriteState state = fresh_state();
+    YudiGmu31ClockWriteResult result;
+    char block[YUDI_GMU31_CLK_WRITE_MIN_BYTES];
+    size_t length = 0;
+    int rc;
+
+    /* The GMU CMD never drops ROOT_EN, so S5's clear does not read back. */
+    fake_init(&fake);
+    fake.root_en_stuck_gmu = 1u;
+    rc = run(&fake, &state, WINDOW_BASE, WINDOW_SIZE, GCC_BASE, GCC_SIZE,
+             &result);
+    CHECK(rc == YUDI_GMU31_CLK_WRITE_ERR_STOPPED);
+    CHECK(result.outcome == YUDI_GMU31_CLK_WRITE_OUTCOME_STOPPED);
+    CHECK(result.stop_reason == YUDI_GMU31_CLK_WRITE_STOP_S5_READBACK);
+    CHECK(result.stop_step == 5u);
+    CHECK(result.keep_cx == 1u);
+    CHECK(result.s5_state == YUDI_GMU31_CLK_WRITE_STEP_STOPPED);
+    CHECK(result.s5_gmu_cmd == YUDI_GMU31_CLK_WRITE_CMD_ROOT_EN);
+    CHECK(result.s5_hub_cmd == YUDI_GMU31_CLK_WRITE_CMD_ROOT_EN);
+    /* The full sequence ran: S1 + three RCG stores per RCG + four channels + the
+     * two clear writes. */
+    CHECK(fake.writes == 13u);
+    CHECK(result.writes == 13u);
+    rc = yudi_gmu31_clock_write_format(&result, block, sizeof(block), &length);
+    CHECK(rc == YUDI_GMU31_CLK_WRITE_OK);
+    CHECK(strstr(block, "stopped step=5 reason=s5-readback keep_cx=1") != NULL);
+    CHECK(strstr(block, "s5 root_en gmu=0x00000002 hub=0x00000002 "
+                        "state=stopped") != NULL);
+    CHECK(strstr(block, " done") == NULL);
+
+    /* Judged channel 2 (0x9148) reads CLK_DIS back as set after its request. */
+    state = fresh_state();
+    fake_init(&fake);
+    fake.branch_clk_dis_after_mask = 1u << 2u;
+    rc = run(&fake, &state, WINDOW_BASE, WINDOW_SIZE, GCC_BASE, GCC_SIZE,
+             &result);
+    CHECK(rc == YUDI_GMU31_CLK_WRITE_ERR_STOPPED);
+    CHECK(result.outcome == YUDI_GMU31_CLK_WRITE_OUTCOME_STOPPED);
+    CHECK(result.stop_reason ==
+          YUDI_GMU31_CLK_WRITE_STOP_BRANCH_CLK_DIS_AFTER);
+    CHECK(result.stop_step == 4u);
+    CHECK(result.keep_cx == 1u);
+    CHECK(result.branch_state[0] == YUDI_GMU31_CLK_WRITE_STEP_DONE);
+    CHECK(result.branch_state[1] == YUDI_GMU31_CLK_WRITE_STEP_DONE);
+    CHECK(result.branch_state[2] == YUDI_GMU31_CLK_WRITE_STEP_STOPPED);
+    CHECK(result.branch_state[3] == YUDI_GMU31_CLK_WRITE_STEP_NONE);
+    CHECK((result.branch_after[2] & YUDI_GMU31_CLK_WRITE_CBCR_CLK_DIS) != 0u);
+    CHECK(result.branch_polls[2] == 1u);
+    /* S1, the three GMU RCG stores, the three HUB RCG stores and three branch
+     * requests; the delay-only AHB channel was never written. */
+    CHECK(fake.writes == 10u);
+    CHECK(fake.write_offset[9] == YUDI_GMU31_CLK_WRITE_BRANCH_HUB);
+    rc = yudi_gmu31_clock_write_format(&result, block, sizeof(block), &length);
+    CHECK(rc == YUDI_GMU31_CLK_WRITE_OK);
+    CHECK(strstr(block, "stopped step=4 reason=branch-clk-dis-after "
+                        "keep_cx=1") != NULL);
+    CHECK(strstr(block, "states=1,1,3,0") != NULL);
+    CHECK(strstr(block, " done") == NULL);
     return 0;
 }
 
@@ -1353,6 +1552,11 @@ static int test_contract_constants(void)
     CHECK(strcmp(yudi_gmu31_clock_write_gate_name(6), "g6-cx-not-on") == 0);
     CHECK(strcmp(yudi_gmu31_clock_write_step_name(2), "already") == 0);
     CHECK(strcmp(yudi_gmu31_clock_write_stop_name(8), "branch-timeout") == 0);
+    CHECK(YUDI_GMU31_CLK_WRITE_STOP_S5_READBACK == 9u);
+    CHECK(strcmp(yudi_gmu31_clock_write_stop_name(9), "s5-readback") == 0);
+    CHECK(YUDI_GMU31_CLK_WRITE_STOP_BRANCH_CLK_DIS_AFTER == 10u);
+    CHECK(strcmp(yudi_gmu31_clock_write_stop_name(10),
+                 "branch-clk-dis-after") == 0);
     return 0;
 }
 
@@ -1373,13 +1577,15 @@ int main(void)
     if (test_branch_en_without_off_is_not_success()) return 1;
     if (test_g7_clk_dis_is_zero_write()) return 1;
     if (test_root_held_but_not_halted_stops()) return 1;
+    if (test_keep_cx_when_root_en_held()) return 1;
+    if (test_s5_readback_and_branch_clk_dis_after()) return 1;
     if (test_cx_unreadable_is_g6_stop()) return 1;
     if (test_read_failure_prints_unread()) return 1;
     if (test_write_refused()) return 1;
     if (test_already_satisfied_is_zero_write()) return 1;
     if (test_format_refuses_inconsistent()) return 1;
     if (test_contract_constants()) return 1;
-    printf("PASS: 21 GMU31 clock-write core cases (S1-S5 order, G1-G8 zero-write, "
-           "already-on conjunction, stop-without-retry, UNREAD)\n");
+    printf("PASS: 23 GMU31 clock-write core cases (S1-S5 order, G1-G8 zero-write, "
+           "already-on conjunction, stop-without-retry, keep-cx, UNREAD)\n");
     return 0;
 }

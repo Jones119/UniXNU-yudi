@@ -826,6 +826,10 @@ static void case_gcc_read_fail(void)
     state = fresh_state();
     gcc.fail_on_read = 3u;
     gcc.reads = 0u;
+    /* The branch word was read and bit15 is clear, so only the verdict being
+     * UNKNOWN keeps the note off the line: an unevaluated condition 2 makes no
+     * claim even though the word is there. */
+    gcc.branches = YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH;
     CHECK(yudi_gmu31_clock_ready_probe_once_gcc(
               WINDOW_BASE, WINDOW_SIZE, YUDI_GMU31_CLK_READY_GCC_BASE,
               YUDI_GMU31_CLK_READY_GCC_SIZE, &state, fake_read, &fake,
@@ -835,6 +839,21 @@ static void case_gcc_read_fail(void)
     CHECK(result.state[1] == YUDI_GMU31_CLK_READY_UNKNOWN);
     CHECK(result.reason[1] == YUDI_GMU31_CLK_READY_REASON_READ_FAILED);
     CHECK(result.read_len[1] == 1u);
+    CHECK(result.read_value[result.first_read[1]] ==
+          YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH);
+    {
+        char block[YUDI_GMU31_CLK_READY_MIN_BYTES];
+        size_t length = 0;
+
+        CHECK(yudi_gmu31_clock_ready_format(&result, block, sizeof(block),
+                                            &length) ==
+              YUDI_GMU31_CLK_READY_OK);
+        CHECK(strstr(block, "cond=2 name=gcc-gpll0-div state=unknown "
+                            "reason=read-failed "
+                            "reg=gcc+0x00062000/0x00081004/0x00081010 "
+                            "value=0x00010000") != NULL);
+        CHECK(strstr(block, "note=main-branch-not-requested") == NULL);
+    }
 }
 
 int main(void)
