@@ -229,9 +229,13 @@ static int evaluate_gcc(uint32_t gcc_base, uint32_t gcc_size,
          ok ? YUDI_GMU31_CLK_READY_REASON_NONE
             : YUDI_GMU31_CLK_READY_REASON_MISMATCH);
 
-    /* Condition 2: both GPU GPLL0 branches requested. 0x81004 and 0x81010 are
-     * read and printed as observations; their on/off bit is not proven on yudi,
-     * so they never decide the verdict. */
+    /* Condition 2: the out_main_div GPU GPLL0 branch (bit16) is requested.
+     * Decision §4.1 narrowed the predicate to that bit, because both target
+     * rows (GMU 200 MHz, HUB 150 MHz) use src_sel=6 = gpll0_out_main_div and
+     * stock leaves bit15 clear. bit15 is still part of this word, so it is
+     * sampled and printed for diagnostics only; the formatter appends
+     * main-branch-not-requested when it is clear. 0x81004 and 0x81010 stay
+     * observations; their on/off bit is not proven on yudi. */
     out->first_read[1] = out->read_count;
     if (read_word(gcc_read, gcc_ctx, out, 1u,
                   YUDI_GMU31_CLK_READY_GCC_GPLL0_BRANCH, &branches) != 0 ||
@@ -245,10 +249,7 @@ static int evaluate_gcc(uint32_t gcc_base, uint32_t gcc_size,
     }
     (void)cfg_ahb;
     (void)memnoc;
-    ok = (branches & (YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH |
-                      YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH)) ==
-         (YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH |
-          YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH);
+    ok = (branches & YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH) != 0u;
     mark(out, 1u, ok ? YUDI_GMU31_CLK_READY_TRUE : YUDI_GMU31_CLK_READY_FALSE,
          ok ? YUDI_GMU31_CLK_READY_REASON_NONE
             : YUDI_GMU31_CLK_READY_REASON_MISMATCH);
@@ -513,6 +514,17 @@ static int masks_consistent(const YudiGmu31ClockReadyResult *result,
     return 1;
 }
 
+/* Diagnostic only: bit15 of the same gcc+0x62000 word is clear, so the main
+ * GPU GPLL0 branch is not requested. It never decides condition 2, no mask and
+ * no report bit depends on it. UNREAD makes no claim, so a missing read cannot
+ * fabricate the note. */
+static int main_branch_not_requested(const YudiGmu31ClockReadyResult *result)
+{
+    if (result->read_len[1] == 0u) return 0;
+    return (result->read_value[result->first_read[1]] &
+            YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH) == 0u;
+}
+
 int yudi_gmu31_clock_ready_format(const YudiGmu31ClockReadyResult *result,
                                   char *buffer, size_t capacity,
                                   size_t *out_len)
@@ -573,6 +585,8 @@ int yudi_gmu31_clock_ready_format(const YudiGmu31ClockReadyResult *result,
                             8u);
                 }
             }
+            if (i == 1u && main_branch_not_requested(result))
+                put_text(&w, " note=main-branch-not-requested");
         }
     }
 

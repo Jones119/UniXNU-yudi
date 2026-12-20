@@ -3,12 +3,14 @@
 """Mutation check for the GMU31 CLOCK owner readiness producer.
 
 Each mutation is a single textual edit to yudi_gmu31_clock_ready.c. The host
-test must fail for every mutant; a survivor means one of the three shapes the
+test must fail for every mutant; a survivor means one of the four shapes the
 task calls out is untested:
 
   * reporting while one condition is still unknown or false;
   * folding UNKNOWN into TRUE;
-  * decoding the wrong bit or dropping a bit from the row mask.
+  * decoding the wrong bit or dropping a bit from the row mask;
+  * judging the wrong GPU GPLL0 branch, or reverting condition 2 to the
+    retired bit15-and-bit16 predicate (decision §4.1).
 
 No device access, no kernel build and no XNU tree.
 
@@ -163,12 +165,25 @@ MUTATIONS = [
     ),
     (
         "M18",
-        "accept one GPU GPLL0 branch request instead of both",
+        "judge the main branch (bit15) instead of the div branch (bit16)",
+        "    ok = (branches & YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH) != 0u;\n",
+        "    ok = (branches & YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH) != 0u;\n",
+    ),
+    (
+        "M19",
+        "revert condition 2 to bit15 and bit16 both set",
+        "    ok = (branches & YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH) != 0u;\n",
         "    ok = (branches & (YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH |\n"
         "                      YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH)) ==\n"
         "         (YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH |\n"
         "          YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH);\n",
-        "    ok = (branches & YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH) != 0u;\n",
+    ),
+    (
+        "M20",
+        "accept either GPU GPLL0 branch request",
+        "    ok = (branches & YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH) != 0u;\n",
+        "    ok = (branches & (YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH |\n"
+        "                      YUDI_GMU31_CLK_READY_GCC_DIV_BRANCH)) != 0u;\n",
     ),
 ]
 
