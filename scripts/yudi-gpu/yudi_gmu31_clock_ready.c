@@ -11,7 +11,7 @@ typedef struct {
 /* Contract order. Conditions 1 and 2 read GCC when the caller supplies that
  * window; the label lists only the offsets this module actually reads. */
 static const CondMeta kConds[YUDI_GMU31_CLK_READY_COUNT] = {
-    { "gpll0-parent", "gcc+0x00000000" },
+    { "gpll0-lock", "gcc+0x00000000" },
     { "gcc-gpll0-div", "gcc+0x00062000/0x00081004/0x00081010" },
     { "gmu-rcg", "win+0x00031318/0x0003131c" },
     { "hub-rcg", "win+0x000313ec/0x000313f0/0x00031430" },

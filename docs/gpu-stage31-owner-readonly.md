@@ -27,7 +27,7 @@
 
 | owner | ready bit 语义 | 现有真实可观测事实 | 缺口 | 只读回读点（文件·函数·寄存器/ADT） | 能否只读闭合 |
 | --- | --- | --- | --- | --- | --- |
-| CLOCK | `1<<2`：GPUCC 根发生器/HUB 分支按平台声明的目标频点工作，且分支不是 `CLK_OFF` | ADT 七名时钟全部命中；历史真机：GPLL0 `600,001,336 Hz` 且 locked/voted、`0x62000` bit15/16=0、HUB 150 MHz 行编程后 ahb 抽头 `150,000,460 Hz`、GMU 200 MHz 行后 `cx_gmu` 抽头移动、stage13 只读审计读到 XO/HUB RCG 双 divider 与全部 CX/HUB CBCR | 无 clk framework/provider；没有 owner 模块把“解码=目标”变成一位；抽头测频要写 debug 仪表；CX 关闭时 GPUCC 是否可读**未验证** | GMU 窗口（ADT 已解析）`+0x31318/+0x3131c`（gmu RCG）、`+0x313ec/+0x313f0`（hub RCG）、`+0x31010/+0x31014`（xo RCG）、`+0x3111c`（ahb CBCR）、`+0x31150`（memnoc_gfx）、`+0x31430`（hub_ahb_div，只读）、`+0x31108`（GDSCR）；`yudi_gpu_rcg.c`、`yudi_gpu_hub_ahb.h`、`yudi_gpu_measure.h` | **部分**：名义值解码可只读判定；测频抽头需写仪表；读可行性前提未验证 |
+| CLOCK | `1<<2`：GPUCC 根发生器/HUB 分支按平台声明的目标频点工作，且分支不是 `CLK_OFF` | ADT 七名时钟全部命中；历史真机：GPLL0 `600,001,336 Hz` 且 locked/voted、`0x62000` bit15/16=0、HUB 150 MHz 行编程后 ahb 抽头 `150,000,460 Hz`、GMU 200 MHz 行后 `cx_gmu` 抽头移动、stage13 只读审计读到 XO/HUB RCG 双 divider 与全部 CX/HUB CBCR | 无 clk framework/provider；没有 owner 模块把“解码=目标”变成一位（2026-12-20 已存在但恒不上报，见 §3.1 末）；抽头测频要写 debug 仪表；CX 关闭时 GPUCC 是否可读**未验证** | GMU 窗口（ADT 已解析）`+0x31318/+0x3131c`（gmu RCG）、`+0x313ec/+0x313f0`（hub RCG）、`+0x31010/+0x31014`（xo RCG）、`+0x3111c`（ahb CBCR）、`+0x31150`（memnoc_gfx）、`+0x31430`（hub_ahb_div，只读）、`+0x31108`（GDSCR）；`yudi_gpu_rcg.c`、`yudi_gpu_hub_ahb.h`、`yudi_gpu_measure.h` | **部分**：名义值解码可只读判定；测频抽头需写仪表；读可行性前提未验证 |
 | POWER | `1<<3`：`vddcx`/`vdd` rail 实际使能且电压达到目标，并有回读 | ADT `unixnu,power-domain-names` 两名命中；cmd-db `cx.lvl`=0x30000（vlvl 0x180 @ hlvl 6）；GPUCC GDSCR `0x9108` bit31 `PWR_ON` 只在探针自己写过 GDSCR 之后读到 1 | 无 regulator framework；无 SPMI/PMIC 传输；RPMh 只有写请求路径、没有“读当前 rail 电压”的语义；GDSCR 是 GDSC 状态而非 regulator 电压 | `0x9108`（GDSCR，bit31 `PWR_ON`/bit0 `SW_COLLAPSE`）、`0x953c`（HW_CTRL）经 GMU 窗口 `+0x31108/+0x3153c`；cmd-db `cx.lvl` 只读字节（`yudi_cmd_db.c`） | **否** |
 | RPMH | `1<<1`：至少一次真实 RSC 请求/响应，并证明 TCS 归属 | host 合同（超时/部分/重入/错误 TCS）；**已有**生产绑定模块 `yudi_rpmh_xnu.cpp`（读 ADT apps RSC 几何、映射 DRV 窗口）；只读 TCS census（`yudi_stage40_census_adapter.c`，read32-only，写返回 `BLOCKED`）；真机 route30 只读 DRV/TCS/command 路径跑通 | 绑定模块无任何调用方；请求本身是写；TCS 归属要 AMC/trigger 写；离线 PASS 不是真机 | `0xd00 + 672*tcs` 起（`yudi_rsc_tcs_reg()`）：control `0x14`、status `0x18`、CMD_STATUS `0x3c`；ADT `qcom,rpmh-rsc` / `qcom,cmd-db` | **否** |
 | ICC | `1<<0`：vote 提交完成且 `owner_epoch` 匹配（漂移必须 fail-closed） | 88 B 拓扑快照/会话摘要/poison 合同（`yudi_icc_release_provider.c`）、lease/epoch（`yudi_icc_lease.c`）；真机只读：cmd-db 目录（CO0 slave5 index26 `0x50050` 等）、会话 `22743C62` 的 16 条 CMD 全部映射 | 无生产 commit 调用点；完成需要写；`owner_epoch` 只能由一次真实提交建立 | TCS CMD_STATUS `0x3c` bit16 `COMPLETE`（只能在提交后读）、cmd-db 条目、apps RSC DRV 窗口；`yudi_icc_cmd_plan.c` 的命令表 | **否** |
@@ -62,6 +62,12 @@
 **为什么还不能闭合。** (a) 生产里没有 provider/owner 模块；(b) 抽头测频越界到写；
 (c) “CX 关闭时 GPUCC 是否可读”没有任何真机证据——若必须先 vote CX（写）才能读，则 CLOCK 也
 不满足纯只读。
+
+**2026-12-20 更新（本节"没有 owner 模块"的说法已过时）。** CLOCK 的只读 ready 生产者已经存在：
+`3775ca1`（main 合并提交 `dabee78`），见 [gpu-stage31-clock-ready.md](gpu-stage31-clock-ready.md)。
+它会读 GCC/GPUCC 并逐条判定六个条件，但条件 6（实测频点）结构性 `UNKNOWN(write-required)`，
+所以它**读得到却恒不上报**，`ready_mask` bit2 仍为 0——"一位都没有"这个结论不变，变的只是
+原因从"没有生产者"变成"生产者存在但无法上报"。
 
 ### 3.2 POWER
 

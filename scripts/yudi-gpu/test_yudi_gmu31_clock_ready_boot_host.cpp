@@ -201,7 +201,7 @@ int scenario(const char *name)
         CHECK(gAllocations == 2u);
         CHECK(gReleases == 1u);
         CHECK(line_count() == kNominalLines);
-        CHECK(strstr(gLog, "cond=1 name=gpll0-parent state=unknown "
+        CHECK(strstr(gLog, "cond=1 name=gpll0-lock state=unknown "
                            "reason=no-gcc-window") != nullptr);
         CHECK(strstr(gLog, "ready=0 report=0 true=0x1c false=0x00 "
                            "unknown=0x23") != nullptr);
@@ -220,7 +220,7 @@ int scenario(const char *name)
     CHECK(strncmp(gLog,
                   "yudi-gmu31: clk-ready: window=0x03d68000+0x00037000\n",
                   strlen("yudi-gmu31: clk-ready: window=0x03d68000+0x00037000\n")) == 0);
-    CHECK(strstr(gLog, "cond=1 name=gpll0-parent state=true reason=none "
+    CHECK(strstr(gLog, "cond=1 name=gpll0-lock state=true reason=none "
                        "reg=gcc+0x00000000 value=0x80000000") != nullptr);
     CHECK(strstr(gLog, "cond=2 name=gcc-gpll0-div state=true reason=none "
                        "reg=gcc+0x00062000/0x00081004/0x00081010 "

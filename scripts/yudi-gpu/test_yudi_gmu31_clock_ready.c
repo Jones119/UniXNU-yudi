@@ -180,7 +180,7 @@ static void case_nominal_mixed(void)
     CHECK(yudi_gmu31_clock_ready_format(&result, block, sizeof(block),
                                         &length) ==
           YUDI_GMU31_CLK_READY_OK);
-    CHECK(strstr(block, "cond=1 name=gpll0-parent state=unknown "
+    CHECK(strstr(block, "cond=1 name=gpll0-lock state=unknown "
                         "reason=no-gcc-window") != NULL);
     CHECK(strstr(block, "cond=3 name=gmu-rcg state=true reason=none "
                         "reg=win+0x00031318/0x0003131c "
@@ -483,7 +483,7 @@ static void case_report_gate(void)
 static void case_metadata_and_contract(void)
 {
     CHECK(yudi_gmu31_clock_ready_count() == 6u);
-    CHECK(strcmp(yudi_gmu31_clock_ready_name(0), "gpll0-parent") == 0);
+    CHECK(strcmp(yudi_gmu31_clock_ready_name(0), "gpll0-lock") == 0);
     CHECK(strcmp(yudi_gmu31_clock_ready_name(1), "gcc-gpll0-div") == 0);
     CHECK(strcmp(yudi_gmu31_clock_ready_name(2), "gmu-rcg") == 0);
     CHECK(strcmp(yudi_gmu31_clock_ready_name(3), "hub-rcg") == 0);
@@ -689,7 +689,7 @@ static void case_gcc_false(void)
     CHECK(gcc.reads == 4u);
     CHECK(yudi_gmu31_clock_ready_format(&result, block, sizeof(block),
                                         &length) == YUDI_GMU31_CLK_READY_OK);
-    CHECK(strstr(block, "cond=1 name=gpll0-parent state=false reason=mismatch "
+    CHECK(strstr(block, "cond=1 name=gpll0-lock state=false reason=mismatch "
                         "reg=gcc+0x00000000 value=0x00000000") != NULL);
     CHECK(strstr(block, "cond=2 name=gcc-gpll0-div state=false reason=mismatch "
                         "reg=gcc+0x00062000/0x00081004/0x00081010 "
@@ -732,7 +732,7 @@ static void case_gcc_unknown_and_reject(void)
     CHECK(result.report == 0u);
     CHECK(yudi_gmu31_clock_ready_format(&result, block, sizeof(block),
                                         &length) == YUDI_GMU31_CLK_READY_OK);
-    CHECK(strstr(block, "cond=1 name=gpll0-parent state=unknown "
+    CHECK(strstr(block, "cond=1 name=gpll0-lock state=unknown "
                         "reason=non-board-window reg=gcc+0x00000000 "
                         "value=UNREAD") != NULL);
 
