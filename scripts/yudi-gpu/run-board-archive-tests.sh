@@ -277,7 +277,7 @@ fi
 if command -v "${CXX_ARR[0]}" >/dev/null 2>&1; then
   IRQ_OBJS=()
   for src in yudi_gmu31_platform yudi_gmu31_stage5 yudi_gmu31_ready \
-             yudi_gmu31_diag yudi_gmu_platform; do
+             yudi_gmu31_diag yudi_gmu_platform yudi_gmu31_cx_read; do
     "${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror "${SAN_FLAGS[@]}" \
       -I "$HERE" -I "$ROOT/scripts" \
       -c "$HERE/$src.c" -o "$OUT/$src-irq-host.o"
@@ -287,7 +287,8 @@ if command -v "${CXX_ARR[0]}" >/dev/null 2>&1; then
     -Wno-unused-command-line-argument "${SAN_FLAGS[@]}" \
     -I "$HERE/test-xnu-stubs/include" -I "$HERE" -I "$ROOT/scripts" \
     "$HERE/test_yudi_gmu31_platform_xnu_irq_host.cpp" \
-    "$HERE/yudi_gmu31_platform_xnu.cpp" "${IRQ_OBJS[@]}" \
+    "$HERE/yudi_gmu31_platform_xnu.cpp" \
+    "$HERE/yudi_gmu31_cx_read_xnu.cpp" "${IRQ_OBJS[@]}" \
     -o "$OUT/test-yudi-gmu31-platform-xnu-irq"
   "$OUT/test-yudi-gmu31-platform-xnu-irq" > "$OUT/gmu31-platform-xnu-irq.log"
   if ! grep -qx 'PASS: 11 GMU31 interrupt specifier host cases' \

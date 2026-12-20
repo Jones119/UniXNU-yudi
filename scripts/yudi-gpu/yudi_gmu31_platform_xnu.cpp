@@ -55,9 +55,17 @@
 #include <string.h>
 
 #include "yudi_gmu31_board_archive.h"
+#include "yudi_gmu31_cx_read.h"
 #include "yudi_gmu31_diag.h"
 #include "yudi_gmu31_platform.h"
 #include "yudi_gmu31_stage5.h"
+
+/* Read-only CX snapshot glue (yudi_gmu31_cx_read_xnu.cpp). Called from the
+ * existing resolution point below; default-off boot argument, one attempt per
+ * boot, no write and no effect on `prepared`. */
+extern "C" void yudi_gmu31_cx_read_boot(uint32_t window_base,
+                                        uint32_t window_size,
+                                        unsigned window_valid);
 
 namespace {
 
@@ -549,6 +557,12 @@ static int resolve_status(void)
           (unsigned)gStage5Status.ready_mask,
           (unsigned)gStage5Status.prepared);
     emit_platform_diag(&record, node_mask);
+    /* Read-only CX snapshot: default-off boot argument, one attempt per boot,
+     * no write, no prepare decision. It consumes the window this resolver just
+     * read, so it adds no second tree walk and no board constant. */
+    yudi_gmu31_cx_read_boot(record.core.gmu_base, record.core.gmu_size,
+                            (record.core.observed_mask &
+                             YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
     return gStage5Error;
 }
 

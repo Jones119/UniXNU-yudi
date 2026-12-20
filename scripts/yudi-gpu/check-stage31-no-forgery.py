@@ -23,10 +23,17 @@ Rules (a red line names one rule id):
                      (decimal, hex or suffixed) or has platform_prepared()
                      return a literal 1. `prepared` may only come from a
                      validator that checked every fact.
-  boot-arg-default   a production file enables yudi-gmu31-xnu=1 or
-                     yudi-gmu31-cm3-release=1 by default (a literal "=1" boot
-                     argument, or a failed PE_parse_boot_argn() that still
-                     answers enabled).
+  boot-arg-default   a production file enables yudi-gmu31-xnu=1,
+                     yudi-gmu31-cm3-release=1 or yudi-gmu31-cx-read=1 by
+                     default (a literal "=1" boot argument, or a failed
+                     PE_parse_boot_argn() that still answers enabled).
+  cx-read-write      the CX read-only snapshot (yudi_gmu31_cx_read*.c/.h/.cpp)
+                     grows a write shape: a write32/IOWrite/writel/memcpy_toio
+                     token, a store through the mapped `words` pointer, or a
+                     .map() call in the glue without kIOMapReadOnly. This path
+                     must stay read32-only; the behavioural test also asserts a
+                     zero write count, but a static rule keeps the shape out of
+                     the kernel link in the first place.
 
 The scanner is textual: it reads comment-stripped source, ignores the body of a
 HOST_TEST conditional (production never compiles it) and never executes code.
@@ -103,8 +110,22 @@ PREPARED_ASSIGN = re.compile(
 )
 PLATFORM_PREPARED = re.compile(r"\bplatform_prepared\s*\([^;{]*\)\s*\{")
 RETURN_ONE = re.compile(r"\breturn\s+([1-9][0-9]*)\s*;")
-DEFAULT_BOOT_ARG = re.compile(r"yudi-gmu31-(?:xnu|cm3-release)\s*=\s*[1-9][0-9]*")
+DEFAULT_BOOT_ARG = re.compile(
+    r"yudi-gmu31-(?:xnu|cm3-release|cx-read)\s*=\s*[1-9][0-9]*")
 PARSE_BOOT_ARG = re.compile(r"!\s*PE_parse_boot_argn\s*\(")
+
+# The CX snapshot path is read32-only. These files may not grow a write call,
+# a store through the mapped window pointer, or a non-read-only mapping.
+CX_READ_PREFIX = "yudi_gmu31_cx_read"
+CX_READ_GLUE = "yudi_gmu31_cx_read_xnu.cpp"
+CX_READ_WRITE_TOKEN = re.compile(
+    r"\b(?:write32|write64|IOWrite32|IOWrite64|writel|iowrite32|memcpy_toio|"
+    r"store32|mmio_write)\b")
+CX_READ_MMIO_STORE = re.compile(
+    r"\bwords\s*\[[^\]]*\]\s*[|&^+\-*/]?=(?!=)")
+# A whole-pointer store, but not the `volatile uint32_t *words = ...` binding.
+CX_READ_POINTER_STORE = re.compile(r"(?<!uint32_t )\*\s*words\s*=(?!=)")
+CX_READ_MAP_CALL = re.compile(r"(?:->|\.)\s*map\s*\(")
 
 DIRECTIVE = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif|define|undef)\b(.*)$")
 
@@ -386,6 +407,33 @@ def find_violations(sources):
                      "boot-arg-default",
                      "a failed PE_parse_boot_argn() still answers enabled")
                 )
+
+        if name.startswith(CX_READ_PREFIX):
+            for line_number, line in source.production_lines():
+                for match in CX_READ_WRITE_TOKEN.finditer(line):
+                    violations.append(
+                        (name, line_number, "cx-read-write",
+                         "the read-only CX snapshot names a write call: "
+                         f"{match.group(0)}")
+                    )
+                for _ in CX_READ_MMIO_STORE.finditer(line):
+                    violations.append(
+                        (name, line_number, "cx-read-write",
+                         "the read-only CX snapshot stores through the mapped "
+                         "window pointer")
+                    )
+                for _ in CX_READ_POINTER_STORE.finditer(line):
+                    violations.append(
+                        (name, line_number, "cx-read-write",
+                         "the read-only CX snapshot overwrites the mapped "
+                         "window pointer")
+                    )
+                if name == CX_READ_GLUE and CX_READ_MAP_CALL.search(line) and \
+                        "kIOMapReadOnly" not in line:
+                    violations.append(
+                        (name, line_number, "cx-read-write",
+                         "the CX snapshot mapping is not kIOMapReadOnly")
+                    )
     return violations
 
 
@@ -432,7 +480,7 @@ def main(argv=None) -> int:
               f"in {len(sources)} production files", file=sys.stderr)
         return 1
     if not args.quiet:
-        print(f"PASS: stage31 no-forgery gate (5 rules, {len(sources)} "
+        print(f"PASS: stage31 no-forgery gate (6 rules, {len(sources)} "
               "production files)")
     return 0
 
