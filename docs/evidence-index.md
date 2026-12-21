@@ -28,13 +28,16 @@ a write path was executed on the device **and read back**; E means end to end
 | Tier | Meaning | Count |
 | --- | --- | --- |
 | R | Read-only observation. A separate candidate flash/restore may have happened, but no readback verification is recorded; the row says so explicitly and is not promoted to W | 9 |
-| W | Write path executed and read back. Only `C6DB899E` records a hash-verified restore and a slot readback; `50663525` is a single register write with its own readback | 2 |
+| W | Write path executed and read back. `C6DB899E` records a hash-verified restore and a slot readback; `50663525` is a single register write with its own readback; `4E0F82A5` is the full stage31 clock-write sequence with same-register readbacks | 3 |
 | E | Eligibility proof: a successful stage31/stage32 path. None exists | 0 |
 
-Every entry below is `artifact_committed = false`: the `reference` is a
+Every entry below carries `artifact_committed = false`: the `reference` is a
 maintainer-local, gitignored `logs/` path, not a committed artifact and not a
-clickable evidence link. The artifact SHA-256 values are copied verbatim from
-`porting.toml`; they are not re-hashed in this repository.
+clickable evidence link. Where the artifact hash exists it is copied verbatim
+from `porting.toml`; `4E0F82A5` records no artifact hash at all, so it keeps
+`artifact_pending = true` with `artifact_sha256 = "UNKNOWN"` instead of a
+substituted or invented value. None of the hashes is re-hashed in this
+repository.
 
 ## R — read-only observation
 
@@ -79,6 +82,7 @@ None of the R rows proves GMU/HFI/ZAP/CP/fence/Metal.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `C6DB899E-EB68-4813-97E1-851AC2F14F26` | 2026-12-09 | 0 | `seven HALT/ACK samples all 8/3`; `CX collapse/probe rc=0`; `no GBIF write` | restore of `40d176a7…` hash-verified at 20:16:08; `fastboot/current-slot=b` confirmed at 20:16:11 | `1434c77d10ed8d13f15a1018e7ff9d6ef100265a28f9256421c3416ea1781b49` | `UNKNOWN` | true |
 | `50663525-2FD9-42C8-A1BC-6A428DCA002A` | 2026-12-20 | -3 | `yudi-gmu31: cx-enable: window=0x03d68000 gdscr_before=0x0022f001 write=0x00228000 readback=0xf8228000 hw_ctrl_final=0x80001fe0 polls=1 enabled`; `stage31 rc=-3 retained=1 stage32=unwired` | W 支柱：设备回读写入的 GDSCR=`0xf8228000`（bit0 1→0）；写后 `+0x3153c` bit31=1 且 `polls=1`，写前值未打印、未证明跃迁；本轮无刷写/无槽位回读 | `6dbe698237bfda00f8f81b2b172a69734b2466dec9a02f7873220506a8da9280` | `c6b1cba124668c58f1074c59bc3caf31defb9531967d370ad40c234c9eeea3a2` | true |
+| `4E0F82A5-7B9B-4624-952B-88CC59E7760C` | 2026-12-21 | -3（`retained=1`、`stage32=unwired`；rc 由 `platform_prepared()` 与 240.068 的 `prepared=0` 同一判定决定；打印该行的回调在 240.808743，晚于 clock-write 块 240.697，但 rc 不随本次存储改变，故不是本次写入的结果） | `yudi-gmu31: clock-write: … reads=43 writes=10 delays_us=22 done`（`keep_cx=0`，无 `stopped` 行、无第二次尝试）；S1 `0x62000` `0x00e0257f→0x00e1257f` 同寄存器回读逐位相等；S2/S3 CFG `0x00100602`/`0x00100603` 回读等于行值 | W 支柱：S1 同寄存器回读 + S2/S3 CFG 回读；`0x911c` 写入值未打印、S5 清理后两值未打印；无刷写/无槽位回读 | `UNKNOWN`（artifact_pending = true） | `9418b0a47209bbcba4050cf8a0e6e9a4aa5962a9fa71115817999c14f4c74913` | true |
 
 `C6DB899E` is W because its vendor_boot restore is hash-verified and the slot was
 read back. `50663525` is W because the CX enable executed exactly one 32-bit
@@ -91,7 +95,32 @@ record. The `rc` column carries the unchanged `stage31 rc=-3`, because the
 `vendor_boot_b` value declared by the maintainer
 for that run - the package contains no image and nothing was re-hashed here - so
 `image_pending` stays true and this row records no flash or slot readback. Neither
-W row is a GPU DDR commit, CM3 release, HFI INIT or stage31/32 success.
+of those two rows is a GPU DDR commit, CM3 release, HFI INIT or stage31/32 success.
+
+`4E0F82A5` is W because the stage31 clock-write sequence executed its stores on
+the device and three of those stores were read back in the same session, as two
+kinds of readback: S1 reads `0x62000`
+as `0x00e0257f`, writes `0x00e1257f` and reads the same register back equal bit
+for bit (bit15 preserved at 0), and S2/S3 write CFG `0x00100602`/`0x00100603` and
+read back the row value. Its ten stores are fully determined (S1 1, S2 3, S3 3,
+S4 1, S5 2). Two values are deliberately not claimed: the store to `0x911c`
+(the `s4` line prints the pre-write words, `states=2,2,2,1`) and the two post-clean
+CMD values (the `s5` line prints the pre-clean snapshots `root_en gmu=0x2
+hub=0x2`), so S5 is a passed predicate and not a value-level readback.
+`0x913c/0x9144/0x9148` already read bit0=1 before S4, so this row does not say
+the candidate enabled them. Its `rc` column reads `-3` because the same log
+carries `[  240.808743]: yudi-gmu31: stage31 rc=-3 retained=1 stage32=unwired`:
+the code is decided by `platform_prepared()` in the same determination that
+printed `prepared=0` at 240.068 - not at 240.808743, which is only where the
+callback printed it, after the clock-write block at 240.697. Since no store in
+this run changes `ready_mask` or `prepared`, the `-3` is not a result of the
+writes and must not be read as "the writes did not take effect". The clock-write
+block itself prints `outcome=done` and no return code, so the two facts stand side
+by side instead of one explaining the other. Its artifact hash is not transferred,
+so the hash column is `UNKNOWN` with `artifact_pending = true` rather than a
+substituted value; `image_sha256` is the maintainer-declared `vendor_boot` value
+and nothing was re-hashed here. No frequency, clock-ready bit, CM3 release, HFI
+INIT/ACK, `prepared` change or eligibility change is recorded.
 
 ## E — eligibility proof
 
