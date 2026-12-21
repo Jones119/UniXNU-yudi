@@ -66,12 +66,12 @@ switch 数持平（54 → 54），余量高于常设 ≥40 B 门槛；仓库 `bo
 | # | 日志/记录项 | 值 | 判定 | 证据等级 |
 | --- | --- | --- | --- | --- |
 | 1 | `clock-write` 头行 | `outcome=done`、`keep_cx=0` | 五个步骤全部完成或已满足；没有停止、没有重试、不需要保留 CX | E2（真机 W） |
-| 2 | `reads` / `writes` / `delays_us` | 43 / 10 / 22 | 与代码唯一可达路径逐项吻合（§3） | E2（真机计数）+ E1（代码路径） |
+| 2 | `reads` / `writes` / `delays_us` | 43 / 10 / 22 | 与代码路径逐项吻合；唯一未定项是两个 UPDATE 轮询的次数分配（§3.4） | E2（真机计数）+ E1（代码路径） |
 | 3 | S1 `gcc_62000` | 前 `0x00e0257f` → 写 `0x00e1257f` → 回读同值 | 只有 bit16 被请求并保持；bit15 未动（两值之差恰为 `0x10000`） | E2（写 + 同寄存器回读） |
 | 4 | S2 `gmu_rcg` | CFG 写 `0x00100602`，回读等于行值；`cmd_after=0x00000002` | UPDATE 自清、ROOT_EN 保留到 S5 | E2（写 + 回读） |
 | 5 | S3 `hub_rcg` | CFG 写 `0x00100603`，回读等于行值 | 同上 | E2（写 + 回读） |
 | 6 | S4 `states=2,2,2,1` | `0x913c/0x9144/0x9148` = ALREADY，`0x911c` = DONE | 前三者写前 bit0 已为 1，本步零写；本轮 S4 唯一被写通道是 `0x911c` | E2（真机状态）+ E1（`writes=10` 反证） |
-| 7 | S5 `root_en gmu=0x2 hub=0x2`、`state=done` | 清理前两个 CMD 都持有 ROOT_EN | 谓词通过；清理后的值未打印（§7） | E2（谓词）／清理后值：UNKNOWN |
+| 7 | S5 `root_en gmu=0x2 hub=0x2`、`state=done` | 清理前两个 CMD 都持有 ROOT_EN | 谓词通过；清理后的值未打印（§7） | E2（谓词）／清理后值：NOT_RECORDED |
 | 8 | `clk-read-ext` | `stable=0x7 changing=0x0 read-failed=0x0 unread=0x0` | 三项各 3 次采样一致；写前基线是稳定读 | E2（只读） |
 | 9 | `cx-read` | 计数 0 | `yudi-gmu31-cx-read=2` 只选了 cx-enable 分支，值 1 的只读路径没有运行 | E2（门控计数） |
 | 10 | 平台行 | `missing=0x3f00 ready=0x0 prepared=0` | 平台仍未 prepared；本轮不改变任何 owner 状态 | E2（只读） |
@@ -103,12 +103,13 @@ switch 数持平（54 → 54），余量高于常设 ≥40 B 门槛；仓库 `bo
 | S1 | 2 | 写前 + 写后回读 |
 | S2 | 4 | cmd、cfg、cfg_after、cmd_after |
 | S3 | 4 | 同上 |
-| S4 | 8 | 4 个写前采样 + 3 个 ALREADY 通道各 1 次 CLK_OFF 采样 + `0x911c` 的 1 次写后采样 |
+| S4 | 8 | 4 个写前采样 + 3 个 ALREADY 通道各 1 次 CLK_OFF 采样 + `0x911c` 的 1 次写后采样；其中前 4 次与最后 1 次是非轮询读，3 次是轮询读 |
 | S5 | 4 | 清理前两个 CMD + 清理后两个 CMD |
-| 小计（非轮询） | **37** | — |
-| ROOT_OFF 轮询 | 2 | 两个 RCG 各 `root_polls=1`（维护者读数） |
-| 其余轮询读 | 4 | 差值 |
-| 合计 | **43** | 与 `reads=43` 一致 |
+| 小计（非轮询） | **34** | 2 + 13 + 2 + 4 + 4 + 5（S4 只算 4 个写前采样与 1 个写后采样）+ 4 |
+| ROOT_OFF 轮询 | 2 | S2、S3 各 `root_polls=1`（维护者读数） |
+| UPDATE 轮询（合计） | 4 | S2 与 S3 的 UPDATE 轮询读之和 |
+| S4 ALREADY 通道轮询 | 3 | 三个 already 通道各 1 次 CLK_OFF 采样 |
+| 合计 | **43** | 34 + 2 + 4 + 3 = 43，与 `reads=43` 一致 |
 
 ### 3.3 delays_us = 22（分解到「定值」+「间隔」）
 
@@ -116,17 +117,17 @@ switch 数持平（54 → 54），余量高于常设 ≥40 B 门槛；仓库 `bo
 | --- | --- |
 | S1 `BRANCH_HALT_DELAY` 固定 settle | 10 |
 | S4 `0x911c` 固定 settle | 10 |
-| 两个轮询间隔（每次 1 µs） | 2 |
+| 两个 UPDATE 轮询间隔（每次 1 µs） | 2 |
 | 合计 | **22** |
 
-由 22 = 10 + 10 + 2 可知**恰好有两次轮询迭代真的等待过**，其余轮询在第一次读就结束。
+由于 S4 那 3 次 ALREADY 通道轮询各自只读 1 次就结束（无间隔），2 µs 只能来自两个 UPDATE
+轮询：`{2,2}` 分配给出 1 + 1，`{3,1}` 分配给出 2 + 0，两者都等于 2。
 
 ### 3.4 未定部分（必须写明）
 
-43 与 22 只约束「多的这 4 次轮询读里有 2 次带 1 µs 间隔」，并不指定它们落在哪：
-两个 UPDATE 轮询与 S4 三个 ALREADY 通道的 CLK_OFF 轮询之间的分配无法由转述的计数唯一确定。
-真要逐项固定，需要 `s2/s3` 行里的 `update_polls` 与 `s4` 行里的 `polls=` 四个值；本文不猜这些
-数字，只记录它们之和。
+43 与 22 都不指定 GMU 与 HUB 的 UPDATE 轮询各自读了几次，只把它们的**总数**固定为 4：
+`{2,2}` 与 `{3,1}` 两种分配（以及对称的 `{1,3}`）都与 43/22 相容。真要逐项固定，需要
+`s2`/`s3` 行里的 `update_polls` 两个值；本文不猜这两个数字，只记录它们之和为 4。
 
 ### 3.5 `root_polls=1` 不是 halt 握手证据
 
@@ -159,8 +160,8 @@ S2 的 `cmd=` 已经显示 ROOT_OFF=0，所以置 ROOT_EN 之后第一次轮询�
 | 同一 CBCR 偏移上 `CLK_OFF`(bit31) 在 `clk-ready` 快照读到 1，在同一 boot 的 S4 写前采样读到 0 | 两次采样之间发生了 1 → 0 |
 | 两处都不掩码 bit31 | 读的是整个字，差异不是掩码或字段抽取造成的 |
 | 偏移相同 | 同一个寄存器 |
-| 期间无软件写这三个通道 | S4 对 `0x913c/0x9144/0x9148` 零写（`states=2,2,2`）；本 boot 之间唯一的存储是 cx-enable 的 GDSCR 写，它不指向这三个 CBCR |
-| 因果 | **UNKNOWN**。不能记成 clock-write 的写入结果，也不能仅凭一次序列记成「CX 使能导致 CLK_OFF 清零」 |
+| 期间存在多次存储，但没有一次指向这三个通道 | S1/S2/S3 在同一区间共写 7 次（GCC `0x62000` 一次，GMU 与 HUB 各 ROOT_EN/CFG/UPDATE 三次），cx-enable 另写一次 GDSCR；这些存储都不指向 `0x913c/0x9144/0x9148`，S4 对它们也是零写（`states=2,2,2`） |
+| 因果 | **UNKNOWN**。`CBCR_CLK_OFF` 由 1→0 不能归因于上述任何一次存储，也不能记成 clock-write 的写入结果，还不能仅凭一次序列记成「CX 使能导致 CLK_OFF 清零」 |
 
 历史记录里 `0x911c` 的「bit0 不保持」都来自 CX 使能**之后**的写-回读，而 `A532DE72` 的
 `EN=1 且 CLK_OFF=1` 来自 CX **折叠**期的只读快照。本轮补上的是第三种时间点：CX 使能之后、
@@ -207,20 +208,26 @@ S2 的 `cmd=` 已经显示 ROOT_OFF=0，所以置 ROOT_EN 之后第一次轮询�
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
 | 证据一致性 | `python3 scripts/yudi-gpu/check-evidence-consistency.py` | **rc=0**：12 device 条目、0 committed artifact、1 pending artifact、12 pending image、12 唯一 reference |
-| 证据一致性负例 | `python3 scripts/yudi-gpu/test-check-evidence-consistency.py` | **rc=0**：非零拼写 6 例全部被拦、零拼写 5 例被接受、image 守卫 4 例通过 |
+| 证据一致性负例 | `python3 scripts/yudi-gpu/test-check-evidence-consistency.py` | **rc=0**：非零拼写 6 例全部被拦、零拼写 5 例被接受、image 守卫 11 例通过 |
 | boot-arg 预算 | `python3 scripts/check-yudi.py` | `kernel args: 957/1000 B (43 B free)`、54 switches；**rc=1**，原因是沙箱缺 `.cache/firmware/yudi-stock/`、Data seed、DTB 与 trust bundle 等本地输入（与 `main @ 17ccb17` 同一既存失败，不是本次改动引入） |
 | 真实内核构建 / 刷写 / 上机 / 读日志 | — | **NOT_RUN**（本分支）：全部设备步骤由维护者执行，本分支不重复它们 |
-| S5 清理后的值 | — | **UNKNOWN**（§7，记录里没有） |
-| `0x911c` 的写入值 | — | **UNKNOWN**（§4，未打印） |
+| S5 清理后的值 | — | **NOT_RECORDED**（§7，谓词通过但两个值未打印） |
+| `0x911c` 的写入值 | — | **NOT_RECORDED**（§4，未打印） |
 | 该次 1 → 0 变化的可重复性 | — | **NOT_RUN**（只有一个 boot） |
 
 ## 9. 未闭合
 
 1. `0x911c` 的写入值未打印；它的写后采样在 `s4` 行里也没有独立字段，只有 `states`/`polls`。
 2. S5 清理后的两个 CMD 值不可引用（§7）。
-3. §3.4 的 4 次「其余轮询读」在两个 UPDATE 轮询与 S4 的 ALREADY 通道轮询之间如何分配未定。
+3. §3.4：GMU 与 HUB 两个 UPDATE 轮询的次数分配未定（`{2,2}` 与 `{3,1}` 都与 43/22 相容，
+   总数固定为 4）；需要 `s2`/`s3` 行的 `update_polls` 才能逐项固定。
 4. §5 的 bit31 1 → 0 变化只有一个 boot 的一次观测，机制与可重复性都未证。
-5. cond5 标签顺序问题在 design 文档 §1.1 的表里仍按标签顺序列出，尚未统一（§6）。
+5. cond5 标签顺序问题：**跟踪项，本次不改设计文档**。待修位置是
+   [gpu-stage31-clock-write-design.md](gpu-stage31-clock-write-design.md) §1.1 的六条 `clk-ready`
+   表（`cond=5 branches` 行仍按标签顺序 `0x3111c → 0x3113c → 0x31144 → 0x31148` 列出
+   `0x80002221/0x80000001/0x80000001/0x00000000`），应改为按读顺序
+   `0x913c → 0x9144 → 0x9148 → 0x911c` 逐项对应；规划在下一轮「stage31 只读观测文档对齐」中修，
+   与本轮的写入证据无关（§6）。
 
 ## 10. 引用
 
