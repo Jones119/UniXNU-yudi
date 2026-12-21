@@ -35,6 +35,7 @@
 #include <pexpert/pexpert.h>
 #include <stdint.h>
 
+#include "yudi_gmu31_clock_ready.h"
 #include "yudi_gmu31_clock_write.h"
 
 namespace {
@@ -164,6 +165,74 @@ static void log_block(const char *block)
     IOLog("%s\n", block);
 }
 
+/* Post-write re-sample of the six clock-ready conditions through the same
+ * read-only views. It has its own one-shot state, so the pre-write
+ * `yudi-gmu31-clock-ready` probe is unaffected, and it can only read: the write
+ * block above is already finished, no store follows, and neither ready_mask nor
+ * prepared nor missing nor an eligibility nor release_ready() is touched.
+ *
+ * cond6 (`measured-tap`) stays UNKNOWN(write-required) on purpose: measuring the
+ * tap would itself be a write, so no observation can promote it. The clock-ready
+ * report is therefore still 0 after a completed write block, which the summary
+ * line states explicitly so a 0 is not read as "the write failed". */
+static char gPostBlock[YUDI_GMU31_CLK_READY_MIN_BYTES];
+static YudiGmu31ClockReadyResult gPostReady;
+static YudiGmu31ClockReadyState gPostState = {
+    YUDI_GMU31_CLK_READY_VERSION,
+    (uint32_t)sizeof(YudiGmu31ClockReadyState),
+    0u,
+};
+
+static int post_read_gmu(void *ctx, uint32_t offset, uint32_t *value)
+{
+    return read32_mapped(ctx, YUDI_GMU31_CLK_WRITE_WINDOW_GMU, offset, value);
+}
+
+static int post_read_gcc(void *ctx, uint32_t offset, uint32_t *value)
+{
+    return read32_mapped(ctx, YUDI_GMU31_CLK_WRITE_WINDOW_GCC, offset, value);
+}
+
+/* Only the three outcomes that stored anything reach the post-write probe, so
+ * this names those; "other" is never printed but keeps the switch total. */
+static const char *write_outcome_name(uint32_t outcome)
+{
+    switch (outcome) {
+    case YUDI_GMU31_CLK_WRITE_OUTCOME_DONE: return "done";
+    case YUDI_GMU31_CLK_WRITE_OUTCOME_STOPPED: return "stopped";
+    case YUDI_GMU31_CLK_WRITE_OUTCOME_READ_FAIL: return "read-fail";
+    default: return "other";
+    }
+}
+
+static void log_post_write_probe(const Windows *windows, uint32_t writes,
+                                 uint32_t outcome)
+{
+    size_t length = 0;
+    int rc;
+
+    if (!windows || writes == 0u) return;
+    if (gPostState.attempts != 0u) return;
+    rc = yudi_gmu31_clock_ready_probe_once_gcc(
+        windows->gmu_base, windows->gmu_size, YUDI_GMU31_CLK_WRITE_GCC_BASE,
+        YUDI_GMU31_CLK_WRITE_GCC_SIZE, &gPostState, post_read_gmu,
+        const_cast<Windows *>(windows), post_read_gcc,
+        const_cast<Windows *>(windows), &gPostReady);
+    if (rc != YUDI_GMU31_CLK_READY_OK && rc != YUDI_GMU31_CLK_READY_ERR_READ)
+        return;
+    IOLog("yudi-gmu31: clock-write: phase=post-write probe writes=%u "
+          "outcome=%s report=%u cond6=unknown(write-required) "
+          "note=observation-only ready_mask=0 prepared=0 missing=0 "
+          "eligibility=0 release_ready=0\n",
+          (unsigned)writes, write_outcome_name(outcome),
+          (unsigned)gPostReady.report);
+    if (yudi_gmu31_clock_ready_format_phase(&gPostReady, "post-write", gPostBlock,
+                                            sizeof(gPostBlock),
+                                            &length) ==
+        YUDI_GMU31_CLK_READY_OK)
+        log_block(gPostBlock);
+}
+
 } // namespace
 
 /* Called once from the existing platform resolution with the resolved GMU
@@ -246,4 +315,7 @@ extern "C" void yudi_gmu31_clock_write_boot(uint32_t window_base,
         return;
     (void)length;
     log_block(gBlock);
+    /* Only after at least one store: a zero-write run (already-on, gate stop) has
+     * nothing to re-sample and stays silent. */
+    log_post_write_probe(&windows, gResult.writes, gResult.outcome);
 }

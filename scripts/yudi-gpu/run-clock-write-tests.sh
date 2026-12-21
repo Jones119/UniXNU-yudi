@@ -104,10 +104,15 @@ if [ -n "$CXX_CMD" ]; then
   read -r -a CXX_ARR <<< "$CXX_CMD"
   "${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror -O2 -I "$HERE" \
     -c "$HERE/yudi_gmu31_clock_write.c" -o "$OUT/yudi_gmu31_clock_write.o"
+  # The glue also runs the read-only clock-ready probe after a writing run, so the
+  # existing read-only core is part of this link (it owns no store either).
+  "${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror -O2 -I "$HERE" \
+    -c "$HERE/yudi_gmu31_clock_ready.c" -o "$OUT/yudi_gmu31_clock_ready.o"
   "${CXX_ARR[@]}" -std=c++14 -Wall -Wextra -Werror -O2 \
     -I "$HERE/test-xnu-stubs/include" -I "$HERE" -I "$ROOT/scripts" \
     "$HERE/test_yudi_gmu31_clock_write_boot_host.cpp" \
     "$HERE/yudi_gmu31_clock_write_xnu.cpp" "$OUT/yudi_gmu31_clock_write.o" \
+    "$OUT/yudi_gmu31_clock_ready.o" \
     -o "$OUT/test-clock-write-boot" || {
     echo "FAIL: clock-write glue host test did not build" >&2
     exit 1

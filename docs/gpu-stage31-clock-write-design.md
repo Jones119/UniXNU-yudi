@@ -32,7 +32,7 @@
 | 2 | `gcc-gpll0-div` | `gcc+0x62000 = 0x00e0257f`；同条件另读 `gcc+0x81004 = 0x00000001`、`gcc+0x81010 = 0x00000001` | **bit15=0、bit16=0**；bit21/22/23=1。`0x81004/0x81010` 的 `=1` **仅作观测**，其「开/关」位义在本板未证，不参与判定 | `false`（mismatch） |
 | 3 | `gmu-rcg` | `win+0x31318 = 0x80000000`、`+0x3131c = 0` | CMD：ROOT_OFF(bit31)=1、UPDATE(bit0)=0、ROOT_EN(bit1)=0；CFG=0 | `false` |
 | 4 | `hub-rcg` | `win+0x313ec = 0`、`+0x313f0 = 0`、`+0x31430 = 0` | CMD：ROOT_OFF=0（根在开）、CFG=0、AHB divider raw=0 | `false` |
-| 5 | `branches` | `+0x3111c=0x80002221`、`+0x3113c=0x80000001`、`+0x31144=0x80000001`、`+0x31148=0` | 前三个 CLK_OFF(bit31)=1 且 EN(bit0)=1；第四个全 0 | `false` |
+| 5 | `branches` | 按读顺序 `+0x3113c=0x80000001`、`+0x31144=0x80000001`、`+0x31148=0`、`+0x3111c=0x80002221` | 前两个 CLK_OFF(bit31)=1 且 EN(bit0)=1；第三个全 0；第四个 CLK_OFF=1、EN=1，另 bit5/9/13=1 | `false` |
 | 6 | `measured-tap` | 无 | 观测手段本身是写 | `unknown(write-required)` |
 
 汇总行 `ready=0 report=0 true=0x01 false=0x1e unknown=0x20`。
