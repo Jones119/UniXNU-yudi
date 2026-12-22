@@ -220,10 +220,14 @@ static void log_post_write_probe(const Windows *windows, uint32_t writes,
         const_cast<Windows *>(windows), &gPostReady);
     if (rc != YUDI_GMU31_CLK_READY_OK && rc != YUDI_GMU31_CLK_READY_ERR_READ)
         return;
+    /* This line states only what the probe measured. It deliberately prints no
+     * ready_mask / prepared / missing / eligibility / release_ready() values:
+     * this file never touches them, and the platform line has its own values
+     * (missing=0x3f00 on this board), so a literal 0 here would be a fabricated
+     * fact rather than an "unchanged" one. */
     IOLog("yudi-gmu31: clock-write: phase=post-write probe writes=%u "
           "outcome=%s report=%u cond6=unknown(write-required) "
-          "note=observation-only ready_mask=0 prepared=0 missing=0 "
-          "eligibility=0 release_ready=0\n",
+          "note=observation-only platform_state=unchanged\n",
           (unsigned)writes, write_outcome_name(outcome),
           (unsigned)gPostReady.report);
     if (yudi_gmu31_clock_ready_format_phase(&gPostReady, "post-write", gPostBlock,

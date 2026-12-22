@@ -1613,6 +1613,44 @@ static int test_contract_constants(void)
     return 0;
 }
 
+/* S4's own store can be refused as well. That channel must print write=failed,
+ * not write=none, so "this run stored nothing because the request bit was
+ * already 1" and "this run's store was refused" cannot be read as one state. */
+static int test_s4_write_refused_prints_failed(void)
+{
+    Fake fake;
+    YudiGmu31ClockWriteState state = fresh_state();
+    YudiGmu31ClockWriteResult result;
+    char block[YUDI_GMU31_CLK_WRITE_MIN_BYTES];
+    size_t length = 0;
+    int rc;
+
+    fake_init(&fake);
+    /* Writes before S4: 1 S1, 2 GMU ROOT_EN, 3 GMU CFG, 4 GMU UPDATE,
+     * 5 HUB ROOT_EN, 6 HUB CFG, 7 HUB UPDATE; 8 is branch_913c, refused. */
+    fake.fail_write_at = 8u;
+    rc = run(&fake, &state, WINDOW_BASE, WINDOW_SIZE, GCC_BASE, GCC_SIZE,
+             &result);
+    CHECK(rc == YUDI_GMU31_CLK_WRITE_ERR_WRITE);
+    CHECK(result.outcome == YUDI_GMU31_CLK_WRITE_OUTCOME_STOPPED);
+    CHECK(result.stop_step == 4u);
+    CHECK(result.stop_reason == YUDI_GMU31_CLK_WRITE_STOP_WRITE);
+    CHECK(result.branch_write_refused == 1u);
+    CHECK(result.branch_state[0] == YUDI_GMU31_CLK_WRITE_STEP_STOPPED);
+    CHECK(result.branch_state[1] == YUDI_GMU31_CLK_WRITE_STEP_NONE);
+    /* A refused store is not counted as a write. */
+    CHECK(result.writes == 7u);
+    CHECK(fake.writes == 8u);
+    rc = yudi_gmu31_clock_write_format(&result, block, sizeof(block), &length);
+    CHECK(rc == YUDI_GMU31_CLK_WRITE_OK);
+    CHECK(strstr(block, "stopped step=4 reason=write keep_cx=1") != NULL);
+    CHECK(strstr(block, "s4 branch_913c_before=0x00000000 write=failed "
+                        "after=UNREAD branch_9144_before=UNREAD write=none "
+                        "after=UNREAD") != NULL);
+    CHECK(strstr(block, "states=3,0,0,0 polls=0,0,0,0 state=stopped") != NULL);
+    return 0;
+}
+
 int main(void)
 {
     if (test_mode_selector()) return 1;
@@ -1635,10 +1673,11 @@ int main(void)
     if (test_cx_unreadable_is_g6_stop()) return 1;
     if (test_read_failure_prints_unread()) return 1;
     if (test_write_refused()) return 1;
+    if (test_s4_write_refused_prints_failed()) return 1;
     if (test_already_satisfied_is_zero_write()) return 1;
     if (test_format_refuses_inconsistent()) return 1;
     if (test_contract_constants()) return 1;
-    printf("PASS: 23 GMU31 clock-write core cases (S1-S5 order, G1-G8 zero-write, "
+    printf("PASS: 24 GMU31 clock-write core cases (S1-S5 order, G1-G8 zero-write, "
            "already-on conjunction, stop-without-retry, keep-cx, UNREAD)\n");
     return 0;
 }

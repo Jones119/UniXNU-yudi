@@ -315,9 +315,10 @@ enum {
 #define YUDI_GMU31_CLK_WRITE_READ_BRANCH_AFTER3 (1u << 27)
 
 /* Gate-phase inputs G1-G3 and the G5 baseline. They are read before any store
- * and printed on every outcome that reaches them, so a done run shows the same
- * gate values a failing run would have shown. A second word because the first
- * one is full. */
+ * and printed on exactly the three outcomes that format a gate snapshot: done,
+ * already-on and gate stop. A stopped or read-fail run prints no snapshot, so
+ * this mask is only meaningful on those three lines. A second word because the
+ * first one is full. */
 #define YUDI_GMU31_CLK_WRITE_GATE_READ_MODE (1u << 0)
 #define YUDI_GMU31_CLK_WRITE_GATE_READ_L (1u << 1)
 #define YUDI_GMU31_CLK_WRITE_GATE_READ_ALPHA (1u << 2)
@@ -421,6 +422,10 @@ typedef struct {
     uint32_t branch_polls[YUDI_GMU31_CLK_WRITE_BRANCH_COUNT];
     uint32_t branch_state[YUDI_GMU31_CLK_WRITE_BRANCH_COUNT];
     uint32_t branch_write[YUDI_GMU31_CLK_WRITE_BRANCH_COUNT];
+    /* One bit per channel whose own store was refused by write32. The formatter
+     * prints write=failed for that channel, so "no store" (already-requested,
+     * write=none) and "store refused" cannot be read as the same thing. */
+    uint32_t branch_write_refused;
     /* G7's own read-only samples, taken before any store. branch_gate_mask has
      * one bit per channel actually read; an unread channel stays UNREAD. */
     uint32_t branch_gate[YUDI_GMU31_CLK_WRITE_BRANCH_COUNT];
@@ -515,7 +520,7 @@ int yudi_gmu31_clock_write_once(uint32_t window_base, uint32_t window_size,
  *   yudi-gmu31: clock-write: s1 gcc_62000=<v> write=<v|none> readback=<v|UNREAD> state=<name>
  *   yudi-gmu31: clock-write: s2 gmu_rcg cmd=<v> cfg=<v> cfg_after=<v|UNREAD> cmd_after=<v|UNREAD> root_polls=<n> update_polls=<n> state=<name>
  *   yudi-gmu31: clock-write: s3 hub_rcg ...
- *   yudi-gmu31: clock-write: s4 branch_913c_before=<v> write=<v|none> after=<v|UNREAD> branch_9144_... branch_9148_... branch_911c_... states=<n,n,n,n> polls=<n,n,n,n> state=<name>
+ *   yudi-gmu31: clock-write: s4 branch_913c_before=<v> write=<v|none|failed> after=<v|UNREAD> branch_9144_... branch_9148_... branch_911c_... states=<n,n,n,n> polls=<n,n,n,n> state=<name>
  *   yudi-gmu31: clock-write: s5 root_en_before gmu=<v|UNREAD> hub=<v|UNREAD>
  *   yudi-gmu31: clock-write: s5 root_en_after gmu=<v|UNREAD> hub=<v|UNREAD> state=<name>
  *

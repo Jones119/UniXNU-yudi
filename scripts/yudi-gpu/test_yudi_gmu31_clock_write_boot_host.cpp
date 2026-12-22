@@ -309,8 +309,15 @@ void test_run_maps_read_only_and_writable()
     CHECK(strstr(gLog, "phase=post-write probe writes=4 outcome=stopped") !=
           nullptr);
     CHECK(strstr(gLog, "cond6=unknown(write-required) note=observation-only "
-                       "ready_mask=0 prepared=0 missing=0 eligibility=0 "
-                       "release_ready=0") != nullptr);
+                       "platform_state=unchanged") != nullptr);
+    /* The line must not claim a platform value it never read: this board's real
+     * platform line has missing=0x3f00, so a literal missing=0 would be false,
+     * and prepared=1 later would make prepared=0 false too. */
+    CHECK(strstr(gLog, "ready_mask=") == nullptr);
+    CHECK(strstr(gLog, "prepared=") == nullptr);
+    CHECK(strstr(gLog, "missing=") == nullptr);
+    CHECK(strstr(gLog, "eligibility=") == nullptr);
+    CHECK(strstr(gLog, "release_ready=") == nullptr);
     CHECK(strstr(gLog, "yudi-gmu31: clk-ready: phase=post-write window=") !=
           nullptr);
     CHECK(strstr(gLog, "phase=post-write cond=6 name=measured-tap state=unknown "

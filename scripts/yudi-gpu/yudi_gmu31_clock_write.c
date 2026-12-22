@@ -678,6 +678,7 @@ static int step_s4(Run *r)
             value = yudi_gmu31_clock_write_branch_value(before);
             if (wr(r, YUDI_GMU31_CLK_WRITE_WINDOW_GMU, offset, value)) {
                 r->out->keep_cx = 1u;
+                r->out->branch_write_refused |= 1u << i;
                 r->out->branch_state[i] = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
                 r->out->s4_state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
                 return stop_at(r, 4u, YUDI_GMU31_CLK_WRITE_STOP_WRITE);
@@ -1281,9 +1282,10 @@ int yudi_gmu31_clock_write_format(const YudiGmu31ClockWriteResult *result,
         put_char(&w, '\n');
         put_text(&w, "yudi-gmu31: clock-write: s4");
         /* Per channel: the value read immediately before the store, the value
-         * this run wrote (none when the request bit was already 1) and the value
-         * read after. The 0x911c channel now has its own write/after fields
-         * instead of only appearing inside states/polls. */
+         * this run wrote (none when the request bit was already 1, failed when
+         * write32 refused that channel's store) and the value read after. The
+         * 0x911c channel now has its own write/after fields instead of only
+         * appearing inside states/polls. */
         for (unsigned i = 0; i < YUDI_GMU31_CLK_WRITE_BRANCH_COUNT; ++i) {
             put_char(&w, ' ');
             put_text(&w, yudi_gmu31_clock_write_branch_name(i));
@@ -1294,6 +1296,8 @@ int yudi_gmu31_clock_write_format(const YudiGmu31ClockWriteResult *result,
             put_text(&w, " write=");
             if (result->branch_state[i] == YUDI_GMU31_CLK_WRITE_STEP_DONE)
                 put_hex32(&w, result->branch_write[i]);
+            else if ((result->branch_write_refused & (1u << i)) != 0u)
+                put_text(&w, "failed");
             else
                 put_text(&w, "none");
             put_text(&w, " after=");
