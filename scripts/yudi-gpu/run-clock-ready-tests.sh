@@ -7,6 +7,8 @@
 # with its own mutation proof, and an arm64 gate: the core is cross-compiled
 # and the Mach-O object must be arm64, carry no writable data section, export
 # exactly its ten read-only entry points and import nothing.
+# Finally an offline pin proves the archive build script, the arm64 gate and the
+# header declarations carry the same export set.
 #
 # Never touches a device, a kernel image or a real XNU tree.
 # Exit codes: 0 = passed (NOT_RUN lines are explicit), 1 = failed,
@@ -261,5 +263,15 @@ if [ "$arm64_status" = PASS ]; then
 else
   echo "NOT_RUN: clock-ready arm64 object gate (no arm64 cross compiler)" >&2
 fi
+
+# The export surface is written down three times: the archive build script, the
+# arm64 gate above and the header declarations. Pin all three (and the core
+# definitions) offline, with its own negative proof, so a new export such as the
+# stage31 v2 clock_ready_format_phase cannot be added to only one of them.
+python3 "$HERE/test-yudi-gpu-export-sets.py" --self-test || {
+  echo "FAIL: clock export sets disagree" >&2
+  exit 1
+}
+echo "PASS: clock export sets pinned (archive == header+glue; arm64 gate == header)"
 
 echo "PASS: clock-ready suite ($SAN_STATUS; host-only, no device; arm64: $arm64_status)"

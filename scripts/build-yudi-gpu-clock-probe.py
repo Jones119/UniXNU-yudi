@@ -88,7 +88,7 @@ CX_ENABLE_PUBLIC_SYMBOLS = frozenset((
     '_yudi_gmu31_cx_enable_format',
     '_yudi_gmu31_cx_enable_boot',
 ))
-# The CLOCK readiness producer is read-only: these ten exports (nine core
+# The CLOCK readiness producer is read-only: these eleven exports (ten core
 # entries plus the glue entry) are the whole surface, so a write/measure helper
 # cannot enter the archive under its prefix.
 CLOCK_READY_PUBLIC_SYMBOLS = frozenset((
@@ -101,6 +101,7 @@ CLOCK_READY_PUBLIC_SYMBOLS = frozenset((
     '_yudi_gmu31_clock_ready_probe_once_gcc',
     '_yudi_gmu31_clock_ready_should_report',
     '_yudi_gmu31_clock_ready_format',
+    '_yudi_gmu31_clock_ready_format_phase',
     '_yudi_gmu31_clock_ready_boot',
 ))
 # The CLOCK read-only observation extension has no report or write entry at
