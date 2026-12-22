@@ -302,6 +302,28 @@ void test_run_maps_read_only_and_writable()
                        "readback=0x00e1257f state=done") != nullptr);
     CHECK(strstr(gLog, "cfg_after=0x00100602 cmd_after=UNREAD") != nullptr);
 
+    /* Four stores happened before the UPDATE poll timed out, so the read-only
+     * probe re-samples once and its summary names the outcome. The report is 0
+     * because condition 6 needs a measurement write, which the line states
+     * itself, so a 0 here cannot be read as "the stores failed". */
+    CHECK(strstr(gLog, "phase=post-write probe writes=4 outcome=stopped") !=
+          nullptr);
+    CHECK(strstr(gLog, "cond6=unknown(write-required) note=observation-only "
+                       "platform_state=unchanged") != nullptr);
+    /* The line must not claim a platform value it never read: this board's real
+     * platform line has missing=0x3f00, so a literal missing=0 would be false,
+     * and prepared=1 later would make prepared=0 false too. */
+    CHECK(strstr(gLog, "ready_mask=") == nullptr);
+    CHECK(strstr(gLog, "prepared=") == nullptr);
+    CHECK(strstr(gLog, "missing=") == nullptr);
+    CHECK(strstr(gLog, "eligibility=") == nullptr);
+    CHECK(strstr(gLog, "release_ready=") == nullptr);
+    CHECK(strstr(gLog, "yudi-gmu31: clk-ready: phase=post-write window=") !=
+          nullptr);
+    CHECK(strstr(gLog, "phase=post-write cond=6 name=measured-tap state=unknown "
+                       "reason=write-required") != nullptr);
+    CHECK(strstr(gLog, "phase=post-write ready=0 report=0") != nullptr);
+
     /* S1 and the two GMU requests landed; the UPDATE request is the last store. */
     CHECK(read_u32(gcc, 0x62000u) == 0x00e1257fu);
     CHECK(read_u32(gmu, 0x3131cu) == 0x00100602u);
@@ -346,6 +368,8 @@ void test_already_on_maps_read_only_and_writes_nothing()
     CHECK(gMapWritable == 0u);
     CHECK(strstr(gLog, "already-on gx_gdscr=0x80100000") != nullptr);
     CHECK(strstr(gLog, "skip writes=0") != nullptr);
+    /* Zero stores: there is nothing to re-sample, so no post-write block. */
+    CHECK(strstr(gLog, "post-write") == nullptr);
     /* Every writable byte is unchanged: this path never stores. */
     CHECK(read_u32(gmu, 0x31318u) == 0x80000000u);
     CHECK(read_u32(gmu, 0x3131cu) == 0x00000000u);
@@ -410,6 +434,8 @@ void test_gate_stop_never_maps_writable()
     CHECK(gMapReadOnly == 2u);
     CHECK(gMapWritable == 0u);
     CHECK(strstr(gLog, "gate=g6-cx-not-on stop writes=0") != nullptr);
+    /* A gate stop is zero-write, so the post-write re-sample never runs. */
+    CHECK(strstr(gLog, "post-write") == nullptr);
     CHECK(read_u32(gWindows[1].bytes, 0x62000u) == 0x00e0257fu);
 }
 

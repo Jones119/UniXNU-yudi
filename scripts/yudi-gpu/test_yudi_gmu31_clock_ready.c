@@ -856,6 +856,89 @@ static void case_gcc_read_fail(void)
     }
 }
 
+/* 26: the phase-labelled formatter is the same block with one extra token per
+ * line. NULL and "" reproduce the plain output byte for byte, and in the
+ * labelled block every line carries `phase=post-write`, so a post-write sample
+ * cannot be mistaken for a pre-write one. No verdict and no mask changes. */
+static void case_format_phase(void)
+{
+    FakeWindow fake;
+    YudiGmu31ClockReadyState state = fresh_state();
+    YudiGmu31ClockReadyResult result;
+    char plain[YUDI_GMU31_CLK_READY_MIN_BYTES];
+    char empty[YUDI_GMU31_CLK_READY_MIN_BYTES];
+    char labelled[YUDI_GMU31_CLK_READY_MIN_BYTES];
+    char small[64];
+    size_t plain_len = 0, empty_len = 0, labelled_len = 0, small_len = 1u;
+    const char *tag = "yudi-gmu31: clk-ready: phase=post-write ";
+    size_t tag_len = strlen(tag);
+    const char *p;
+    unsigned lines = 0, tagged = 0;
+
+    fake_init(&fake);
+    CHECK(yudi_gmu31_clock_ready_probe_once(WINDOW_BASE, WINDOW_SIZE, &state,
+                                            fake_read, &fake, &result) ==
+          YUDI_GMU31_CLK_READY_OK);
+    CHECK(yudi_gmu31_clock_ready_format(&result, plain, sizeof(plain),
+                                        &plain_len) == YUDI_GMU31_CLK_READY_OK);
+    CHECK(strstr(plain, "phase=") == NULL);
+
+    CHECK(yudi_gmu31_clock_ready_format_phase(&result, NULL, empty,
+                                              sizeof(empty), &empty_len) ==
+          YUDI_GMU31_CLK_READY_OK);
+    CHECK(empty_len == plain_len);
+    CHECK(memcmp(plain, empty, plain_len + 1u) == 0);
+
+    CHECK(yudi_gmu31_clock_ready_format_phase(&result, "", empty, sizeof(empty),
+                                              &empty_len) ==
+          YUDI_GMU31_CLK_READY_OK);
+    CHECK(empty_len == plain_len);
+    CHECK(memcmp(plain, empty, plain_len + 1u) == 0);
+
+    CHECK(yudi_gmu31_clock_ready_format_phase(&result, "post-write", labelled,
+                                              sizeof(labelled),
+                                              &labelled_len) ==
+          YUDI_GMU31_CLK_READY_OK);
+    CHECK(labelled_len > plain_len);
+
+    /* Same number of lines, and every one of them carries the label. */
+    for (p = plain; *p;) {
+        const char *end = strchr(p, '\n');
+
+        ++lines;
+        p = end ? end + 1 : p + strlen(p);
+    }
+    CHECK(lines == 8u);
+    tagged = 0;
+    for (p = labelled; *p;) {
+        const char *end = strchr(p, '\n');
+        size_t len = end ? (size_t)(end - p) : strlen(p);
+
+        if (len >= tag_len && strncmp(p, tag, tag_len) == 0) ++tagged;
+        p = end ? end + 1 : p + len;
+    }
+    CHECK(tagged == 8u);
+
+    /* The verdict and the condition fields are unchanged apart from the label. */
+    CHECK(strstr(labelled, "\nyudi-gmu31: clk-ready: phase=post-write cond=1 "
+                           "name=gpll0-lock state=unknown "
+                           "reason=no-gcc-window") != NULL);
+    CHECK(strstr(labelled, "\nyudi-gmu31: clk-ready: phase=post-write cond=6 "
+                           "name=measured-tap state=unknown "
+                           "reason=write-required") != NULL);
+    CHECK(strstr(labelled, "\nyudi-gmu31: clk-ready: phase=post-write ready=0 "
+                           "report=0 true=0x1c false=0x00 unknown=0x23") !=
+          NULL);
+
+    /* The space check is unchanged: a short buffer is refused and zeroed even
+     * with a label. */
+    CHECK(yudi_gmu31_clock_ready_format_phase(&result, "post-write", small,
+                                              sizeof(small), &small_len) ==
+          YUDI_GMU31_CLK_READY_ERR_SPACE);
+    CHECK(small[0] == '\0');
+    CHECK(small_len == 0u);
+}
+
 int main(void)
 {
     case_nominal_mixed();
@@ -883,12 +966,13 @@ int main(void)
     case_gcc_div_only();
     case_gcc_unknown_and_reject();
     case_gcc_read_fail();
+    case_format_phase();
 
     if (gFailures != 0u) {
         printf("FAIL: %u GMU31 clock-ready checks failed\n", gFailures);
         return 1;
     }
-    printf("PASS: 25 GMU31 clock-ready core cases (six conditions, GCC window, "
+    printf("PASS: 26 GMU31 clock-ready core cases (six conditions, GCC window, "
            "bit16-only condition 2, UNKNOWN never true, one-shot, zero "
            "writes)\n");
     return 0;

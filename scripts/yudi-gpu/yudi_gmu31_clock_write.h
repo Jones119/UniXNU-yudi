@@ -176,9 +176,10 @@ extern "C" {
  * channel. The order is asserted by the host test. */
 #define YUDI_GMU31_CLK_WRITE_BRANCH_COUNT 4u
 
-/* Header line plus up to five step lines at ~120 B each is ~700; 1024 keeps the
- * whole block intact with headroom and no dynamic memory. */
-#define YUDI_GMU31_CLK_WRITE_MIN_BYTES 1024u
+/* Header line, the gate snapshot, up to five step lines and the second S5 line
+ * at ~120 B each is ~1000; 1536 keeps the whole block intact with headroom and
+ * no dynamic memory. */
+#define YUDI_GMU31_CLK_WRITE_MIN_BYTES 1536u
 
 /* Boot argument `yudi-gmu31-clock-write`. Only a present argument whose integer
  * value is exactly 1 enables the path; absent, 0, 2, negative and non-numeric
@@ -300,6 +301,31 @@ enum {
 #define YUDI_GMU31_CLK_WRITE_READ_BRANCH_GATE1 (1u << 19)
 #define YUDI_GMU31_CLK_WRITE_READ_BRANCH_GATE2 (1u << 20)
 #define YUDI_GMU31_CLK_WRITE_READ_BRANCH_GATE3 (1u << 21)
+/* S5's post-clear readback (ROOT_EN and UPDATE bits). Kept apart from
+ * READ_S5_*_CMD, which are the pre-clear samples. */
+#define YUDI_GMU31_CLK_WRITE_READ_S5_GMU_AFTER (1u << 22)
+#define YUDI_GMU31_CLK_WRITE_READ_S5_HUB_AFTER (1u << 23)
+/* S4's post-write sample per channel, so an already-requested channel still
+ * prints both the value it read and the value it read after the (skipped) store.
+ * Already-on channels were never written, so their after value is the word as
+ * read, not the result of a store. */
+#define YUDI_GMU31_CLK_WRITE_READ_BRANCH_AFTER0 (1u << 24)
+#define YUDI_GMU31_CLK_WRITE_READ_BRANCH_AFTER1 (1u << 25)
+#define YUDI_GMU31_CLK_WRITE_READ_BRANCH_AFTER2 (1u << 26)
+#define YUDI_GMU31_CLK_WRITE_READ_BRANCH_AFTER3 (1u << 27)
+
+/* Gate-phase inputs G1-G3 and the G5 baseline. They are read before any store
+ * and printed on exactly the three outcomes that format a gate snapshot: done,
+ * already-on and gate stop. A stopped or read-fail run prints no snapshot, so
+ * this mask is only meaningful on those three lines. A second word because the
+ * first one is full. */
+#define YUDI_GMU31_CLK_WRITE_GATE_READ_MODE (1u << 0)
+#define YUDI_GMU31_CLK_WRITE_GATE_READ_L (1u << 1)
+#define YUDI_GMU31_CLK_WRITE_GATE_READ_ALPHA (1u << 2)
+#define YUDI_GMU31_CLK_WRITE_GATE_READ_USER_CTL (1u << 3)
+#define YUDI_GMU31_CLK_WRITE_GATE_READ_VOTE (1u << 4)
+#define YUDI_GMU31_CLK_WRITE_GATE_READ_DIV_942C (1u << 5)
+#define YUDI_GMU31_CLK_WRITE_GATE_READ_DIV_9430 (1u << 6)
 
 /* Callbacks. Every offset is window-relative and was validated against the
  * resolved window, so no callback can be handed a guessed address. All three are
@@ -360,6 +386,12 @@ typedef struct {
     uint32_t gmu_cfg_write;
     uint32_t gmu_cfg_after;
     uint32_t gmu_cmd_after;
+    /* root_polls is the poll count of the ROOT_OFF=0 check, not a handshake
+     * result: when ROOT_OFF already reads 0 before this run writes ROOT_EN (the
+     * documented baseline, e.g. gmu_cmd=0x80000000), the poll settles on its
+     * first read and reports 1 without any write having completed. A 1 here
+     * therefore does NOT mean the RCG acknowledged a halt; only update_polls
+     * follows a store. */
     uint32_t gmu_root_polls;
     uint32_t gmu_update_polls;
     uint32_t gmu_writes;
@@ -371,27 +403,54 @@ typedef struct {
     uint32_t hub_cfg_write;
     uint32_t hub_cfg_after;
     uint32_t hub_cmd_after;
+    /* Same ROOT_OFF poll semantic as gmu_root_polls above: a 1 is a settled
+     * read, not a halt handshake. */
     uint32_t hub_root_polls;
     uint32_t hub_update_polls;
     uint32_t hub_writes;
 
     /* S4: branch_before/after are the CBCR words; branch_polls is the number of
-     * CLK_OFF polls (0 for a channel that was not written or is delay-only). */
+     * CLK_OFF polls counted for that channel, so an already-requested channel
+     * that still had to be judged also reports its polls (the A532DE72 baseline
+     * gives 1) and 0 only means "no poll was needed: either the channel was never
+     * reached or it is the delay-only 0x911c channel". A channel that was not
+     * written and not judged (sequence stopped earlier) reports 0 and
+     * branch_state NONE. */
     uint32_t s4_state;
     uint32_t branch_before[YUDI_GMU31_CLK_WRITE_BRANCH_COUNT];
     uint32_t branch_after[YUDI_GMU31_CLK_WRITE_BRANCH_COUNT];
     uint32_t branch_polls[YUDI_GMU31_CLK_WRITE_BRANCH_COUNT];
     uint32_t branch_state[YUDI_GMU31_CLK_WRITE_BRANCH_COUNT];
     uint32_t branch_write[YUDI_GMU31_CLK_WRITE_BRANCH_COUNT];
+    /* One bit per channel whose own store was refused by write32. The formatter
+     * prints write=failed for that channel, so "no store" (already-requested,
+     * write=none) and "store refused" cannot be read as the same thing. */
+    uint32_t branch_write_refused;
     /* G7's own read-only samples, taken before any store. branch_gate_mask has
      * one bit per channel actually read; an unread channel stays UNREAD. */
     uint32_t branch_gate[YUDI_GMU31_CLK_WRITE_BRANCH_COUNT];
     uint32_t branch_gate_mask;
 
+    /* Gate-phase inputs, printed on done / already-on / gate outcomes. An unread
+     * value prints UNREAD: already-on reads none of them, so its snapshot is
+     * honest about that instead of showing zeros. */
+    uint32_t gate_read_mask;
+    uint32_t gcc_mode;
+    uint32_t gcc_l;
+    uint32_t gcc_alpha;
+    uint32_t gcc_user_ctl;
+    uint32_t gcc_vote;
+    uint32_t div_942c;
+    uint32_t div_9430;
+
     /* S5 */
     uint32_t s5_state;
     uint32_t s5_gmu_cmd;
     uint32_t s5_hub_cmd;
+    /* The post-clear readback of the same two CMD words, printed on their own
+     * `root_en_after` line. */
+    uint32_t s5_gmu_after;
+    uint32_t s5_hub_after;
 
     uint32_t reads;
     uint32_t writes;
@@ -454,13 +513,22 @@ int yudi_gmu31_clock_write_once(uint32_t window_base, uint32_t window_size,
  *   stopped step=<n> reason=<name> keep_cx=<0|1>
  *   read-fail step=<n> keep_cx=<0|1>
  *
- * followed, when the sequence ran past the gates, by one line per step:
+ * followed, when the sequence ran past the gates, by one line per step and, for
+ * the done / already-on / gate outcomes, one gate snapshot:
  *
+ *   yudi-gmu31: clock-write: gates gate_read_mask=<hex> gcc_mode=<v|UNREAD> gcc_l=<v|UNREAD> gcc_alpha=<v|UNREAD> gcc_user_ctl=<v|UNREAD> gcc_vote=<v|UNREAD> div_942c=<v|UNREAD> div_9430=<v|UNREAD> gx_gdscr=<v|UNREAD> cx_hw_ctrl=<v|UNREAD>
  *   yudi-gmu31: clock-write: s1 gcc_62000=<v> write=<v|none> readback=<v|UNREAD> state=<name>
  *   yudi-gmu31: clock-write: s2 gmu_rcg cmd=<v> cfg=<v> cfg_after=<v|UNREAD> cmd_after=<v|UNREAD> root_polls=<n> update_polls=<n> state=<name>
  *   yudi-gmu31: clock-write: s3 hub_rcg ...
- *   yudi-gmu31: clock-write: s4 branch_913c=<v> branch_9144=<v> branch_9148=<v> branch_911c=<v> states=<n,n,n,n> polls=<n,n,n,n> state=<name>
- *   yudi-gmu31: clock-write: s5 root_en gmu=<v|UNREAD> hub=<v|UNREAD> state=<name>
+ *   yudi-gmu31: clock-write: s4 branch_913c_before=<v> write=<v|none|failed> after=<v|UNREAD> branch_9144_... branch_9148_... branch_911c_... states=<n,n,n,n> polls=<n,n,n,n> state=<name>
+ *   yudi-gmu31: clock-write: s5 root_en_before gmu=<v|UNREAD> hub=<v|UNREAD>
+ *   yudi-gmu31: clock-write: s5 root_en_after gmu=<v|UNREAD> hub=<v|UNREAD> state=<name>
+ *
+ * The gate snapshot's values come from their own read mask, so an outcome that
+ * never sampled them (already-on reads only the two PWR_ON words) prints UNREAD
+ * instead of a fabricated zero. s5 is two lines on purpose: `root_en_before` is
+ * what the clear decision saw and `root_en_after` is the measured CMD after it,
+ * including ROOT_EN and UPDATE, so the two cannot be read as each other.
  *
  * A value that was never read prints UNREAD; a step that never ran is omitted.
  * All or nothing: an inconsistent record is refused and the destination zeroed. */

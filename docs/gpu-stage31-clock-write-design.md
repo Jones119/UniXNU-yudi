@@ -32,16 +32,17 @@
 | 2 | `gcc-gpll0-div` | `gcc+0x62000 = 0x00e0257f`；同条件另读 `gcc+0x81004 = 0x00000001`、`gcc+0x81010 = 0x00000001` | **bit15=0、bit16=0**；bit21/22/23=1。`0x81004/0x81010` 的 `=1` **仅作观测**，其「开/关」位义在本板未证，不参与判定 | `false`（mismatch） |
 | 3 | `gmu-rcg` | `win+0x31318 = 0x80000000`、`+0x3131c = 0` | CMD：ROOT_OFF(bit31)=1、UPDATE(bit0)=0、ROOT_EN(bit1)=0；CFG=0 | `false` |
 | 4 | `hub-rcg` | `win+0x313ec = 0`、`+0x313f0 = 0`、`+0x31430 = 0` | CMD：ROOT_OFF=0（根在开）、CFG=0、AHB divider raw=0 | `false` |
-| 5 | `branches` | `+0x3111c=0x80002221`、`+0x3113c=0x80000001`、`+0x31144=0x80000001`、`+0x31148=0` | 前三个 CLK_OFF(bit31)=1 且 EN(bit0)=1；第四个全 0 | `false` |
+| 5 | `branches` | 按读顺序 `+0x3113c=0x80002221`、`+0x31144=0x80000001`、`+0x31148=0x80000001`、`+0x3111c=0x00000000` | 第一个 CLK_OFF(bit31)=1 且 EN(bit0)=1，另 bit5/9/13=1；第二、三个 CLK_OFF=1 且 EN=1；第四个全 0 | `false` |
 | 6 | `measured-tap` | 无 | 观测手段本身是写 | `unknown(write-required)` |
 
 汇总行 `ready=0 report=0 true=0x01 false=0x1e unknown=0x20`。
 
 **其中两条是本文件必须点明的新事实**（此前文档没有按这两点解释过）：
 
-1. 条件 5 的三个 CBCR 是 `EN=1 且 CLK_OFF=1`。既有记录里 0x911c 的叙述是「bit0 置了也不保持」
-   （[yudi_gpu_ahb_variant.h](../scripts/yudi-gpu/yudi_gpu_ahb_variant.h) 的 stage16d 结论），
-   而本快照读到的是 bit0 **本来就是 1**、同时 CLK_OFF 也是 1。两者不矛盾但也不可互换：既有结论
+1. 条件 5 的三个 CBCR（`0x913c/0x9144/0x9148`）是 `EN=1 且 CLK_OFF=1`。既有记录里 0x911c 的叙述是
+   「bit0 置了也不保持」（[yudi_gpu_ahb_variant.h](../scripts/yudi-gpu/yudi_gpu_ahb_variant.h) 的
+   stage16d 结论），而本快照里这三个 CBCR 读到的是 bit0 **本来就是 1**、同时 CLK_OFF 也是 1
+   （`0x911c` 在本快照是全 0，见上表）。两者不矛盾但也不可互换：既有结论
    都来自 **CX 使能之后**的写-回读，本快照来自 **CX 仍折叠**的时刻（§3.6 的时序冲突）。
 2. 条件 3 是 `ROOT_OFF=1`（GMU 根关），而条件 4 是 `ROOT_OFF=0`（HUB 根开）。两个 RCG 的根状态
    并不一致，任何「进入前两者都是关的」的硬编码前置都不成立。

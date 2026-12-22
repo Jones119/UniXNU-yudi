@@ -530,9 +530,19 @@ static int main_branch_not_requested(const YudiGmu31ClockReadyResult *result)
             YUDI_GMU31_CLK_READY_GCC_MAIN_BRANCH) == 0u;
 }
 
-int yudi_gmu31_clock_ready_format(const YudiGmu31ClockReadyResult *result,
-                                  char *buffer, size_t capacity,
-                                  size_t *out_len)
+static void put_tag(BlockWriter *w, const char *phase)
+{
+    put_text(w, "yudi-gmu31: clk-ready: ");
+    if (phase && phase[0]) {
+        put_text(w, "phase=");
+        put_text(w, phase);
+        put_char(w, ' ');
+    }
+}
+
+int yudi_gmu31_clock_ready_format_phase(
+    const YudiGmu31ClockReadyResult *result, const char *phase, char *buffer,
+    size_t capacity, size_t *out_len)
 {
     BlockWriter w;
     uint32_t t = 0, f = 0, u = 0;
@@ -555,7 +565,8 @@ int yudi_gmu31_clock_ready_format(const YudiGmu31ClockReadyResult *result,
     w.length = 0u;
     w.overflow = 0u;
 
-    put_text(&w, "yudi-gmu31: clk-ready: window=");
+    put_tag(&w, phase);
+    put_text(&w, "window=");
     put_hex(&w, result->window_base, 8u);
     put_char(&w, '+');
     put_hex(&w, result->window_size, 8u);
@@ -569,7 +580,8 @@ int yudi_gmu31_clock_ready_format(const YudiGmu31ClockReadyResult *result,
     if (result->outcome != YUDI_GMU31_CLK_READY_OUTCOME_WINDOW_REJECTED) {
         for (unsigned i = 0; i < YUDI_GMU31_CLK_READY_COUNT; ++i) {
             put_char(&w, '\n');
-            put_text(&w, "yudi-gmu31: clk-ready: cond=");
+            put_tag(&w, phase);
+            put_text(&w, "cond=");
             put_char(&w, (char)('1' + i));
             put_text(&w, " name=");
             put_text(&w, kConds[i].name);
@@ -596,7 +608,8 @@ int yudi_gmu31_clock_ready_format(const YudiGmu31ClockReadyResult *result,
     }
 
     put_char(&w, '\n');
-    put_text(&w, "yudi-gmu31: clk-ready: ready=");
+    put_tag(&w, phase);
+    put_text(&w, "ready=");
     put_char(&w, t == (1u << YUDI_GMU31_CLK_READY_COUNT) - 1u ? '1' : '0');
     put_text(&w, " report=");
     put_char(&w, result->report != 0u ? '1' : '0');
@@ -614,4 +627,12 @@ int yudi_gmu31_clock_ready_format(const YudiGmu31ClockReadyResult *result,
     buffer[w.length] = '\0';
     if (out_len) *out_len = w.length;
     return YUDI_GMU31_CLK_READY_OK;
+}
+
+int yudi_gmu31_clock_ready_format(const YudiGmu31ClockReadyResult *result,
+                                  char *buffer, size_t capacity,
+                                  size_t *out_len)
+{
+    return yudi_gmu31_clock_ready_format_phase(result, NULL, buffer, capacity,
+                                               out_len);
 }

@@ -6,7 +6,7 @@
 # mutation suite (every mutant must be killed), the stage31 anti-forgery gate
 # with its own mutation proof, and an arm64 gate: the core is cross-compiled
 # and the Mach-O object must be arm64, carry no writable data section, export
-# exactly its seven read-only entry points and import nothing.
+# exactly its ten read-only entry points and import nothing.
 #
 # Never touches a device, a kernel image or a real XNU tree.
 # Exit codes: 0 = passed (NOT_RUN lines are explicit), 1 = failed,
@@ -84,13 +84,13 @@ fi
   echo "FAIL: clock-ready core host test" >&2
   exit 1
 }
-grep -qx 'PASS: 25 GMU31 clock-ready core cases (six conditions, GCC window, bit16-only condition 2, UNKNOWN never true, one-shot, zero writes)' \
+grep -qx 'PASS: 26 GMU31 clock-ready core cases (six conditions, GCC window, bit16-only condition 2, UNKNOWN never true, one-shot, zero writes)' \
   "$OUT/core.log" || {
   cat "$OUT/core.log" >&2
   echo "FAIL: clock-ready core cases did not reach their sentinel" >&2
   exit 1
 }
-echo "PASS: GMU31 clock-ready core host test (25 cases, six conditions; $SAN_STATUS)"
+echo "PASS: GMU31 clock-ready core host test (26 cases, six conditions; $SAN_STATUS)"
 
 # --- glue scenarios ---------------------------------------------------------
 
@@ -235,6 +235,7 @@ allowed_defined = {
     "_yudi_gmu31_clock_ready_probe_once_gcc",
     "_yudi_gmu31_clock_ready_should_report",
     "_yudi_gmu31_clock_ready_format",
+    "_yudi_gmu31_clock_ready_format_phase",
 }
 defined = {name for name, kind, ext in symbols if ext and kind != 0x0}
 undefined = {name for name, kind, ext in symbols if ext and kind == 0x0}
@@ -245,7 +246,7 @@ if defined != allowed_defined:
 if undefined:
     raise SystemExit(f"arm64 gate: unexpected imports: {sorted(undefined)}")
 
-print("arm64 gate: PASS (arm64 Mach-O, no writable data, nine read-only "
+print("arm64 gate: PASS (arm64 Mach-O, no writable data, ten read-only "
       "producer exports, no imports)")
 PY
     then

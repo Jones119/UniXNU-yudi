@@ -485,7 +485,14 @@ static int test_already_on_conjunction(void)
         CHECK(strstr(block,
                      "already-on gx_gdscr=0x80100000 cx_hw_ctrl=0x80005ff4 "
                      "skip writes=0") != NULL);
-        CHECK(strstr(block, "UNREAD") == NULL);
+        /* The gates line is still emitted, and it is honest: already-on skips
+         * before the gate phase, so every gate input prints UNREAD. */
+        CHECK(strstr(block, "gates gate_read_mask=0x00000000 "
+                            "gcc_mode=UNREAD gcc_l=UNREAD "
+                            "gcc_alpha=UNREAD gcc_user_ctl=UNREAD "
+                            "gcc_vote=UNREAD div_942c=UNREAD div_9430=UNREAD "
+                            "gx_gdscr=0x80100000 cx_hw_ctrl=0x80005ff4") != NULL);
+        CHECK(result.gate_read_mask == 0u);
         CHECK(strstr(block, "s1") == NULL);
         rc = run(&fake, &state, WINDOW_BASE, WINDOW_SIZE, GCC_BASE, GCC_SIZE,
                  &result);
@@ -593,6 +600,24 @@ static int test_gates_stop_with_zero_writes(void)
         CHECK(strstr(block, kCases[i].name) != NULL);
         CHECK(strstr(block, "writes=0") != NULL);
         CHECK(strstr(block, "s1") == NULL);
+        /* A gate stop prints the same snapshot line, and its mask names exactly
+         * the inputs that were sampled before the refusal: the untouched ones
+         * stay UNREAD instead of appearing as zeros. */
+        {
+            uint32_t mask = 0x7fu;
+            char expected[64];
+
+            switch (kCases[i].gate) {
+            case YUDI_GMU31_CLK_WRITE_GATE_G1_PARENT_LOCK: mask = 0x01u; break;
+            case YUDI_GMU31_CLK_WRITE_GATE_G2_PARENT_NOMINAL: mask = 0x07u; break;
+            case YUDI_GMU31_CLK_WRITE_GATE_G3_FSM_VOTE:
+            case YUDI_GMU31_CLK_WRITE_GATE_G4_RCG_IDLE: mask = 0x1fu; break;
+            default: mask = 0x7fu; break;
+            }
+            snprintf(expected, sizeof(expected), "gates gate_read_mask=0x%08x ",
+                     mask);
+            CHECK(strstr(block, expected) != NULL);
+        }
         CHECK(length == strlen(block));
     }
     return 0;
@@ -735,11 +760,31 @@ static int test_full_sequence(void)
     CHECK(strstr(block, "s3 hub_rcg cmd=0x00000000 cfg=0x00000000 "
                         "cfg_after=0x00100603 cmd_after=0x00000002 "
                         "root_polls=1 update_polls=1 state=done") != NULL);
-    CHECK(strstr(block, "s4 branch_913c=0x00000000 branch_9144=0x00000000 "
-                        "branch_9148=0x00000000 branch_911c=0x80000000 "
+    /* Gate visibility on a successful run: the same nine inputs a failing run
+     * would print, all read here. */
+    CHECK(strstr(block, "gates gate_read_mask=0x0000007f "
+                        "gcc_mode=0xe0000005 gcc_l=0x0000001f "
+                        "gcc_alpha=0x00004000 gcc_user_ctl=0x02000000 "
+                        "gcc_vote=0x00000001 div_942c=0x00000000 "
+                        "div_9430=0x00000000 gx_gdscr=0x0022f001 "
+                        "cx_hw_ctrl=0x80005ff4") != NULL);
+    /* Every channel now carries its own before / write / after triple, including
+     * the delay-only 0x911c one. */
+    CHECK(strstr(block, "s4 branch_913c_before=0x00000000 write=0x00000001 "
+                        "after=0x00000001 "
+                        "branch_9144_before=0x00000000 write=0x00000001 "
+                        "after=0x00000001 "
+                        "branch_9148_before=0x00000000 write=0x00000001 "
+                        "after=0x00000001 "
+                        "branch_911c_before=0x80000000 write=0x80000001 "
+                        "after=0x80000001 "
                         "states=1,1,1,1 polls=1,1,1,0 state=done") != NULL);
-    CHECK(strstr(block, "s5 root_en gmu=0x00000002 hub=0x00000002 "
+    CHECK(strstr(block, "s5 root_en_before gmu=0x00000002 hub=0x00000002") !=
+          NULL);
+    CHECK(strstr(block, "s5 root_en_after gmu=0x00000000 hub=0x00000000 "
                         "state=done") != NULL);
+    /* The old ambiguous field name must be gone. */
+    CHECK(strstr(block, "s5 root_en gmu=") == NULL);
     CHECK(strstr(block, "UNREAD") == NULL);
     CHECK(block[length - 1u] != '\n');
 
@@ -963,7 +1008,10 @@ static int test_branch_en_without_off_is_not_success(void)
     CHECK(result.branch_polls[0] == YUDI_GMU31_CLK_WRITE_POLL_LIMIT);
     rc = yudi_gmu31_clock_write_format(&result, block, sizeof(block), &length);
     CHECK(rc == YUDI_GMU31_CLK_WRITE_OK);
-    CHECK(strstr(block, "branch_913c=0x80000001") != NULL);
+    /* An already-requested channel writes nothing (write=none) but still prints
+     * both the value it read and the value it read after its CLK_OFF poll. */
+    CHECK(strstr(block, "branch_913c_before=0x80000001 write=none "
+                        "after=0x80000001") != NULL);
     CHECK(strstr(block, "states=3,0,0,0") != NULL);
     CHECK(strstr(block, " done") == NULL);
     return 0;
@@ -1360,7 +1408,12 @@ static int test_s5_readback_and_branch_clk_dis_after(void)
     rc = yudi_gmu31_clock_write_format(&result, block, sizeof(block), &length);
     CHECK(rc == YUDI_GMU31_CLK_WRITE_OK);
     CHECK(strstr(block, "stopped step=5 reason=s5-readback keep_cx=1") != NULL);
-    CHECK(strstr(block, "s5 root_en gmu=0x00000002 hub=0x00000002 "
+    CHECK(strstr(block, "s5 root_en_before gmu=0x00000002 hub=0x00000002") !=
+          NULL);
+    /* The clear was issued but the GMU CMD kept ROOT_EN (stuck flag) while the
+     * HUB cleared: the after line shows both values separately, which the old
+     * single root_en line could not. */
+    CHECK(strstr(block, "s5 root_en_after gmu=0x00000002 hub=0x00000000 "
                         "state=stopped") != NULL);
     CHECK(strstr(block, " done") == NULL);
 
@@ -1560,6 +1613,44 @@ static int test_contract_constants(void)
     return 0;
 }
 
+/* S4's own store can be refused as well. That channel must print write=failed,
+ * not write=none, so "this run stored nothing because the request bit was
+ * already 1" and "this run's store was refused" cannot be read as one state. */
+static int test_s4_write_refused_prints_failed(void)
+{
+    Fake fake;
+    YudiGmu31ClockWriteState state = fresh_state();
+    YudiGmu31ClockWriteResult result;
+    char block[YUDI_GMU31_CLK_WRITE_MIN_BYTES];
+    size_t length = 0;
+    int rc;
+
+    fake_init(&fake);
+    /* Writes before S4: 1 S1, 2 GMU ROOT_EN, 3 GMU CFG, 4 GMU UPDATE,
+     * 5 HUB ROOT_EN, 6 HUB CFG, 7 HUB UPDATE; 8 is branch_913c, refused. */
+    fake.fail_write_at = 8u;
+    rc = run(&fake, &state, WINDOW_BASE, WINDOW_SIZE, GCC_BASE, GCC_SIZE,
+             &result);
+    CHECK(rc == YUDI_GMU31_CLK_WRITE_ERR_WRITE);
+    CHECK(result.outcome == YUDI_GMU31_CLK_WRITE_OUTCOME_STOPPED);
+    CHECK(result.stop_step == 4u);
+    CHECK(result.stop_reason == YUDI_GMU31_CLK_WRITE_STOP_WRITE);
+    CHECK(result.branch_write_refused == 1u);
+    CHECK(result.branch_state[0] == YUDI_GMU31_CLK_WRITE_STEP_STOPPED);
+    CHECK(result.branch_state[1] == YUDI_GMU31_CLK_WRITE_STEP_NONE);
+    /* A refused store is not counted as a write. */
+    CHECK(result.writes == 7u);
+    CHECK(fake.writes == 8u);
+    rc = yudi_gmu31_clock_write_format(&result, block, sizeof(block), &length);
+    CHECK(rc == YUDI_GMU31_CLK_WRITE_OK);
+    CHECK(strstr(block, "stopped step=4 reason=write keep_cx=1") != NULL);
+    CHECK(strstr(block, "s4 branch_913c_before=0x00000000 write=failed "
+                        "after=UNREAD branch_9144_before=UNREAD write=none "
+                        "after=UNREAD") != NULL);
+    CHECK(strstr(block, "states=3,0,0,0 polls=0,0,0,0 state=stopped") != NULL);
+    return 0;
+}
+
 int main(void)
 {
     if (test_mode_selector()) return 1;
@@ -1582,10 +1673,11 @@ int main(void)
     if (test_cx_unreadable_is_g6_stop()) return 1;
     if (test_read_failure_prints_unread()) return 1;
     if (test_write_refused()) return 1;
+    if (test_s4_write_refused_prints_failed()) return 1;
     if (test_already_satisfied_is_zero_write()) return 1;
     if (test_format_refuses_inconsistent()) return 1;
     if (test_contract_constants()) return 1;
-    printf("PASS: 23 GMU31 clock-write core cases (S1-S5 order, G1-G8 zero-write, "
+    printf("PASS: 24 GMU31 clock-write core cases (S1-S5 order, G1-G8 zero-write, "
            "already-on conjunction, stop-without-retry, keep-cx, UNREAD)\n");
     return 0;
 }

@@ -312,6 +312,8 @@ static int evaluate_gates(Run *r, unsigned cx_read, uint32_t cx_hw_ctrl)
     if (rd(r, YUDI_GMU31_CLK_WRITE_WINDOW_GCC,
            YUDI_GMU31_CLK_WRITE_GCC_GPLL0_MODE, &mode))
         return -1;
+    r->out->gcc_mode = mode;
+    r->out->gate_read_mask |= YUDI_GMU31_CLK_WRITE_GATE_READ_MODE;
     if ((mode & YUDI_GMU31_CLK_WRITE_GPLL0_LOCK) == 0u)
         return (int)YUDI_GMU31_CLK_WRITE_GATE_G1_PARENT_LOCK;
 
@@ -329,9 +331,13 @@ static int evaluate_gates(Run *r, unsigned cx_read, uint32_t cx_hw_ctrl)
     if (rd(r, YUDI_GMU31_CLK_WRITE_WINDOW_GCC,
            YUDI_GMU31_CLK_WRITE_GCC_GPLL0_L, &l))
         return -1;
+    r->out->gcc_l = l;
+    r->out->gate_read_mask |= YUDI_GMU31_CLK_WRITE_GATE_READ_L;
     if (rd(r, YUDI_GMU31_CLK_WRITE_WINDOW_GCC,
            YUDI_GMU31_CLK_WRITE_GCC_GPLL0_ALPHA, &alpha))
         return -1;
+    r->out->gcc_alpha = alpha;
+    r->out->gate_read_mask |= YUDI_GMU31_CLK_WRITE_GATE_READ_ALPHA;
     if ((l & YUDI_GMU31_CLK_WRITE_GPLL0_L_MASK) !=
             YUDI_GMU31_CLK_WRITE_GPLL0_L_EXPECTED ||
         (alpha & YUDI_GMU31_CLK_WRITE_GPLL0_ALPHA_MASK) !=
@@ -341,9 +347,13 @@ static int evaluate_gates(Run *r, unsigned cx_read, uint32_t cx_hw_ctrl)
     if (rd(r, YUDI_GMU31_CLK_WRITE_WINDOW_GCC,
            YUDI_GMU31_CLK_WRITE_GCC_GPLL0_USER_CTL, &user_ctl))
         return -1;
+    r->out->gcc_user_ctl = user_ctl;
+    r->out->gate_read_mask |= YUDI_GMU31_CLK_WRITE_GATE_READ_USER_CTL;
     if (rd(r, YUDI_GMU31_CLK_WRITE_WINDOW_GCC,
            YUDI_GMU31_CLK_WRITE_GCC_GPLL0_VOTE, &vote))
         return -1;
+    r->out->gcc_vote = vote;
+    r->out->gate_read_mask |= YUDI_GMU31_CLK_WRITE_GATE_READ_VOTE;
     if ((user_ctl & YUDI_GMU31_CLK_WRITE_GPLL0_FSM_ENABLE) == 0u ||
         (vote & YUDI_GMU31_CLK_WRITE_GPLL0_VOTE_FSM) == 0u)
         return (int)YUDI_GMU31_CLK_WRITE_GATE_G3_FSM_VOTE;
@@ -366,9 +376,13 @@ static int evaluate_gates(Run *r, unsigned cx_read, uint32_t cx_hw_ctrl)
     if (rd(r, YUDI_GMU31_CLK_WRITE_WINDOW_GMU,
            YUDI_GMU31_CLK_WRITE_HUB_DIV_942C, &div_942c))
         return -1;
+    r->out->div_942c = div_942c;
+    r->out->gate_read_mask |= YUDI_GMU31_CLK_WRITE_GATE_READ_DIV_942C;
     if (rd(r, YUDI_GMU31_CLK_WRITE_WINDOW_GMU,
            YUDI_GMU31_CLK_WRITE_HUB_DIV_9430, &div_9430))
         return -1;
+    r->out->div_9430 = div_9430;
+    r->out->gate_read_mask |= YUDI_GMU31_CLK_WRITE_GATE_READ_DIV_9430;
     if (div_942c != 0u || div_9430 != 0u)
         return (int)YUDI_GMU31_CLK_WRITE_GATE_G5_DIVIDER_BASELINE;
 
@@ -664,6 +678,7 @@ static int step_s4(Run *r)
             value = yudi_gmu31_clock_write_branch_value(before);
             if (wr(r, YUDI_GMU31_CLK_WRITE_WINDOW_GMU, offset, value)) {
                 r->out->keep_cx = 1u;
+                r->out->branch_write_refused |= 1u << i;
                 r->out->branch_state[i] = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
                 r->out->s4_state = YUDI_GMU31_CLK_WRITE_STEP_STOPPED;
                 return stop_at(r, 4u, YUDI_GMU31_CLK_WRITE_STOP_WRITE);
@@ -695,6 +710,7 @@ static int step_s4(Run *r)
             return read_stop(r, 4u);
         }
         r->out->branch_after[i] = after;
+        r->out->read_mask |= YUDI_GMU31_CLK_WRITE_READ_BRANCH_AFTER0 << i;
         r->out->branch_polls[i] = polls;
         if (settled == 0) {
             /* Stop the remaining channels; the channels already written are not
@@ -778,6 +794,10 @@ static int step_s5(Run *r)
     }
     /* Expected readback: ROOT_EN=0 and UPDATE=0. ROOT_OFF is deliberately not a
      * predicate here: its behaviour after a clear was never sampled on yudi. */
+    r->out->s5_gmu_after = gmu_after;
+    r->out->read_mask |= YUDI_GMU31_CLK_WRITE_READ_S5_GMU_AFTER;
+    r->out->s5_hub_after = hub_after;
+    r->out->read_mask |= YUDI_GMU31_CLK_WRITE_READ_S5_HUB_AFTER;
     if ((gmu_after & (YUDI_GMU31_CLK_WRITE_CMD_ROOT_EN |
                       YUDI_GMU31_CLK_WRITE_CMD_UPDATE)) != 0u ||
         (hub_after & (YUDI_GMU31_CLK_WRITE_CMD_ROOT_EN |
@@ -1131,6 +1151,47 @@ int yudi_gmu31_clock_write_format(const YudiGmu31ClockWriteResult *result,
         break;
     }
 
+    /* Gate visibility on the outcomes that reached the gate phase: done,
+     * already-on and gate stop. Without this a successful run only implies the
+     * gate values, and the A1 baseline (all gates held) could not be compared
+     * with a later run. already-on never reads them, so its line is UNREAD rather
+     * than fabricated zeros. */
+    if (result->outcome == YUDI_GMU31_CLK_WRITE_OUTCOME_DONE ||
+        result->outcome == YUDI_GMU31_CLK_WRITE_OUTCOME_ALREADY_ON ||
+        result->outcome == YUDI_GMU31_CLK_WRITE_OUTCOME_GATE_STOP) {
+        put_char(&w, '\n');
+        put_text(&w, "yudi-gmu31: clock-write: gates gate_read_mask=");
+        put_hex32(&w, result->gate_read_mask);
+        put_text(&w, " gcc_mode=");
+        put_value(&w, result->gate_read_mask,
+                  YUDI_GMU31_CLK_WRITE_GATE_READ_MODE, result->gcc_mode);
+        put_text(&w, " gcc_l=");
+        put_value(&w, result->gate_read_mask,
+                  YUDI_GMU31_CLK_WRITE_GATE_READ_L, result->gcc_l);
+        put_text(&w, " gcc_alpha=");
+        put_value(&w, result->gate_read_mask,
+                  YUDI_GMU31_CLK_WRITE_GATE_READ_ALPHA, result->gcc_alpha);
+        put_text(&w, " gcc_user_ctl=");
+        put_value(&w, result->gate_read_mask,
+                  YUDI_GMU31_CLK_WRITE_GATE_READ_USER_CTL,
+                  result->gcc_user_ctl);
+        put_text(&w, " gcc_vote=");
+        put_value(&w, result->gate_read_mask,
+                  YUDI_GMU31_CLK_WRITE_GATE_READ_VOTE, result->gcc_vote);
+        put_text(&w, " div_942c=");
+        put_value(&w, result->gate_read_mask,
+                  YUDI_GMU31_CLK_WRITE_GATE_READ_DIV_942C, result->div_942c);
+        put_text(&w, " div_9430=");
+        put_value(&w, result->gate_read_mask,
+                  YUDI_GMU31_CLK_WRITE_GATE_READ_DIV_9430, result->div_9430);
+        put_text(&w, " gx_gdscr=");
+        put_value(&w, result->read_mask, YUDI_GMU31_CLK_WRITE_READ_GX_GDSCR,
+                  result->gx_gdscr);
+        put_text(&w, " cx_hw_ctrl=");
+        put_value(&w, result->read_mask, YUDI_GMU31_CLK_WRITE_READ_CX_HW_CTRL,
+                  result->cx_hw_ctrl);
+    }
+
     /* A G7 refusal happens before S1, so no step line follows. The four words
      * it sampled are the whole evidence for the zero-write stop; an unread
      * channel prints UNREAD. A read failure part-way through G7 keeps the same
@@ -1220,13 +1281,29 @@ int yudi_gmu31_clock_write_format(const YudiGmu31ClockWriteResult *result,
     if (result->s4_state != YUDI_GMU31_CLK_WRITE_STEP_NONE) {
         put_char(&w, '\n');
         put_text(&w, "yudi-gmu31: clock-write: s4");
+        /* Per channel: the value read immediately before the store, the value
+         * this run wrote (none when the request bit was already 1, failed when
+         * write32 refused that channel's store) and the value read after. The
+         * 0x911c channel now has its own write/after fields instead of only
+         * appearing inside states/polls. */
         for (unsigned i = 0; i < YUDI_GMU31_CLK_WRITE_BRANCH_COUNT; ++i) {
             put_char(&w, ' ');
             put_text(&w, yudi_gmu31_clock_write_branch_name(i));
-            put_char(&w, '=');
+            put_text(&w, "_before=");
             put_value(&w, result->read_mask,
                       YUDI_GMU31_CLK_WRITE_READ_BRANCH0 << i,
                       result->branch_before[i]);
+            put_text(&w, " write=");
+            if (result->branch_state[i] == YUDI_GMU31_CLK_WRITE_STEP_DONE)
+                put_hex32(&w, result->branch_write[i]);
+            else if ((result->branch_write_refused & (1u << i)) != 0u)
+                put_text(&w, "failed");
+            else
+                put_text(&w, "none");
+            put_text(&w, " after=");
+            put_value(&w, result->read_mask,
+                      YUDI_GMU31_CLK_WRITE_READ_BRANCH_AFTER0 << i,
+                      result->branch_after[i]);
         }
         put_text(&w, " states=");
         for (unsigned i = 0; i < YUDI_GMU31_CLK_WRITE_BRANCH_COUNT; ++i) {
@@ -1243,12 +1320,22 @@ int yudi_gmu31_clock_write_format(const YudiGmu31ClockWriteResult *result,
     }
     if (result->s5_state != YUDI_GMU31_CLK_WRITE_STEP_NONE) {
         put_char(&w, '\n');
-        put_text(&w, "yudi-gmu31: clock-write: s5 root_en gmu=");
+        /* Two lines so `root_en_before` and `root_en_after` can never be read
+         * as each other: the first is what the clear decision saw, the second is
+         * the measured CMD after the clear, with ROOT_EN and UPDATE in it. */
+        put_text(&w, "yudi-gmu31: clock-write: s5 root_en_before gmu=");
         put_value(&w, result->read_mask, YUDI_GMU31_CLK_WRITE_READ_S5_GMU_CMD,
                   result->s5_gmu_cmd);
         put_text(&w, " hub=");
         put_value(&w, result->read_mask, YUDI_GMU31_CLK_WRITE_READ_S5_HUB_CMD,
                   result->s5_hub_cmd);
+        put_char(&w, '\n');
+        put_text(&w, "yudi-gmu31: clock-write: s5 root_en_after gmu=");
+        put_value(&w, result->read_mask, YUDI_GMU31_CLK_WRITE_READ_S5_GMU_AFTER,
+                  result->s5_gmu_after);
+        put_text(&w, " hub=");
+        put_value(&w, result->read_mask, YUDI_GMU31_CLK_WRITE_READ_S5_HUB_AFTER,
+                  result->s5_hub_after);
         put_text(&w, " state=");
         put_text(&w, yudi_gmu31_clock_write_step_name(result->s5_state));
     }

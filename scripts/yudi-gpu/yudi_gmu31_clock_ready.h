@@ -314,6 +314,14 @@ int yudi_gmu31_clock_ready_format(const YudiGmu31ClockReadyResult *result,
                                   char *buffer, size_t capacity,
                                   size_t *out_len);
 
+/* Same block with a phase label on every line (`phase=<label>` right after the
+ * `clk-ready:` tag), so a post-write sample cannot be mistaken for a pre-write
+ * one. phase NULL or "" produces exactly the output of the call above. The label
+ * is text only: it changes no verdict, mask, report bit or state. */
+int yudi_gmu31_clock_ready_format_phase(
+    const YudiGmu31ClockReadyResult *result, const char *phase, char *buffer,
+    size_t capacity, size_t *out_len);
+
 #ifdef __cplusplus
 }
 #endif
