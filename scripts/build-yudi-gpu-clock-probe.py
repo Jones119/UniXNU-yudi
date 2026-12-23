@@ -273,6 +273,20 @@ def main() -> int:
                # is force-loaded as a whole.
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_clock_write.c',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_clock_write_xnu.cpp',
+               # Fail-closed single-bit owner readiness producers/reporters for
+               # POWER, RPMH, ICC_RELEASE, SMMU and GMU_PREPARE. Each glue is
+               # registered in check-stage31-no-forgery.py OWNER_REPORTERS and
+               # may report only its own single bit when all facts pass.
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_power_ready.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_power_ready_xnu.cpp',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_rpmh_ready.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_rpmh_ready_xnu.cpp',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_icc_ready.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_icc_ready_xnu.cpp',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_smmu_ready.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_smmu_ready_xnu.cpp',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_prepare_ready.c',
+               ROOT / 'scripts/yudi-gpu/yudi_gmu31_prepare_ready_xnu.cpp',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_hfi_prep.c',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_board_archive.c',
                ROOT / 'scripts/yudi-gpu/yudi_gmu31_platform_xnu.cpp',
@@ -406,6 +420,16 @@ def main() -> int:
                      '_yudi_gmu31_clock_ready_boot',
                      '_yudi_gmu31_clk_read_ext_boot',
                      '_yudi_gmu31_clock_write_boot',
+                     '_yudi_gmu31_power_ready_eval',
+                     '_yudi_gmu31_power_ready_submit',
+                     '_yudi_gmu31_rpmh_ready_eval',
+                     '_yudi_gmu31_rpmh_ready_submit',
+                     '_yudi_gmu31_icc_ready_eval',
+                     '_yudi_gmu31_icc_ready_submit',
+                     '_yudi_gmu31_smmu_ready_eval',
+                     '_yudi_gmu31_smmu_ready_submit',
+                     '_yudi_gmu31_prepare_ready_eval',
+                     '_yudi_gmu31_prepare_ready_submit',
                      '_yudi_gmu31_ready_report',
                      '_yudi_gmu31_ready_mask',
                      '_yudi_gmu31_ready_required',

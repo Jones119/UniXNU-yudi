@@ -149,13 +149,22 @@ if [ -n "$CXX_CMD" ]; then
   done
   echo "PASS: GMU31 cx-read glue host scenarios (13; default-off, window gate, read-only map, one shot)"
 
-  # CX enable glue: same stubs, writable mapping, exact one store.
+  # CX enable glue: same stubs, writable mapping, exact one store, plus the
+  # single-bit POWER owner reporter linked against the real ready registry.
   "${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror -O2 -I "$HERE" -I "$ROOT/scripts" \
     -c "$HERE/yudi_gmu31_cx_enable.c" -o "$OUT/yudi_gmu31_cx_enable.o"
+  "${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror -O2 -I "$HERE" -I "$ROOT/scripts" \
+    -c "$HERE/yudi_gmu31_power_ready.c" -o "$OUT/yudi_gmu31_power_ready.o"
+  "${CC_ARR[@]}" -std=c11 -Wall -Wextra -Werror -O2 -I "$HERE" -I "$ROOT/scripts" \
+    -c "$HERE/yudi_gmu31_ready.c" -o "$OUT/yudi_gmu31_ready.o"
   "${CXX_ARR[@]}" -std=c++14 -Wall -Wextra -Werror -O2 \
     -I "$HERE/test-xnu-stubs/include" -I "$HERE" -I "$ROOT/scripts" \
     "$HERE/test_yudi_gmu31_cx_enable_boot_host.cpp" \
-    "$HERE/yudi_gmu31_cx_enable_xnu.cpp" "$OUT/yudi_gmu31_cx_enable.o" \
+    "$HERE/yudi_gmu31_cx_enable_xnu.cpp" \
+    "$HERE/yudi_gmu31_power_ready_xnu.cpp" \
+    "$OUT/yudi_gmu31_cx_enable.o" \
+    "$OUT/yudi_gmu31_power_ready.o" \
+    "$OUT/yudi_gmu31_ready.o" \
     "$OUT/yudi_gmu31_cx_read.o" -o "$OUT/test-cx-enable-boot" || {
     echo "FAIL: cx-enable glue host test did not build" >&2
     exit 1

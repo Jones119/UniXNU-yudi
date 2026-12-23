@@ -249,7 +249,7 @@ int scenario(const char *name)
         return 0;
     }
 
-    CHECK(line_count() == 11u);
+    CHECK(line_count() == 12u);
     CHECK(strncmp(gLog,
                   "yudi-gmu31: cx-enable: window=0x03d68000 "
                   "gdscr_before=0x0022f001 write=0x00228000 "
@@ -262,6 +262,7 @@ int scenario(const char *name)
     CHECK(strstr(gLog, "yudi-gmu31: cx-enable: gmu_rcg_cmd=0x00000070") != nullptr);
     CHECK(strstr(gLog, "yudi-gmu31: cx-enable: memnoc_gfx_cbcr=0x00000077") != nullptr);
     CHECK(strstr(gLog, "yudi-gmu31: cx-enable: cx_gdscr=0x00228000") != nullptr);
+    CHECK(strstr(gLog, "yudi-gmu31: power-ready: rc=0 fail=0x00 report=1") != nullptr);
     CHECK(gWindow[kGdscrIndex] == kGdscrWritten);
     CHECK(gWindow[kHwCtrlIndex] == kHwCtrlAfter);
     for (uint32_t i = 0; i < kWords; ++i) {

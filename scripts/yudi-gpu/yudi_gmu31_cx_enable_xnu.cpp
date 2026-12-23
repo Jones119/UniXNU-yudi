@@ -34,6 +34,7 @@
 #include <stdint.h>
 
 #include "yudi_gmu31_cx_enable.h"
+#include "yudi_gmu31_power_ready.h"
 
 namespace {
 
@@ -158,4 +159,24 @@ extern "C" void yudi_gmu31_cx_enable_boot(uint32_t window_base,
         return;
     (void)length;
     log_block(gBlock);
+    /* Feed real post-write hardware readbacks into the POWER owner reporter.
+     * Only OUTCOME_ENABLED read both GDSCR (0x9108) and HW_CTRL (0x953c); no
+     * other outcome is allowed to report YUDI_GMU31_READY_POWER. */
+    if (gResult.outcome == YUDI_GMU31_CX_EN_OUTCOME_ENABLED) {
+        YudiGmu31PowerReadyFacts facts = {
+            YUDI_GMU31_PWR_READY_VERSION,
+            (uint32_t)sizeof(YudiGmu31PowerReadyFacts),
+            1u,
+            1u,
+            1u,
+            gResult.gdscr_after,
+            gResult.hw_ctrl_final,
+            0,
+        };
+        YudiGmu31PowerReadyResult power_result;
+        int power_rc = yudi_gmu31_power_ready_submit(&facts, &power_result);
+        IOLog("yudi-gmu31: power-ready: rc=%d fail=0x%02x report=%u\n",
+              power_rc, (unsigned)power_result.fail_mask,
+              (unsigned)power_result.report);
+    }
 }
