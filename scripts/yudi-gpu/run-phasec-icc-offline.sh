@@ -305,7 +305,8 @@ if command -v "${CXX_ARR[0]}" >/dev/null 2>&1; then
     local -a objs=()
     local src
     for src in yudi_icc_release_provider yudi_icc_release_source \
-               yudi_icc_lease yudi_cmd_db yudi_session_id yudi_rpmh_transport; do
+               yudi_icc_lease yudi_cmd_db yudi_session_id yudi_rpmh_transport \
+               yudi_gmu31_rpmh_ready yudi_gmu31_ready; do
       "${CC_CMD[@]}" -std=c11 -Wall -Wextra -Werror -UNDEBUG "$@" \
         -DYUDI_IRS_TRUSTED_PLATFORM -I "$HERE" -I "$ROOT/scripts" \
         -c "$HERE/$src.c" -o "$OUT/$src-rpmh-xnu-host-$tag.o"
@@ -315,7 +316,8 @@ if command -v "${CXX_ARR[0]}" >/dev/null 2>&1; then
       -Wno-unused-command-line-argument -DYUDI_IRS_TRUSTED_PLATFORM \
       -I "$HERE/test-xnu-stubs/include" -I "$HERE" -I "$ROOT/scripts" \
       "$HERE/test_yudi_rpmh_xnu_host.cpp" \
-      "$HERE/yudi_rpmh_xnu.cpp" "$HERE/yudi_icc_release_xnu.cpp" \
+      "$HERE/yudi_rpmh_xnu.cpp" "$HERE/yudi_gmu31_rpmh_ready_xnu.cpp" \
+      "$HERE/yudi_icc_release_xnu.cpp" \
       "${objs[@]}" -o "$OUT/test-rpmh-xnu-host-$tag"
   }
   rpmh_xnu_host_build san "${SAN_FLAGS[@]}"

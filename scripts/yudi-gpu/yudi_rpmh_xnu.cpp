@@ -18,6 +18,7 @@
 
 #include "yudi_cx_power.h"
 #include "yudi_icc_release_provider.h"
+#include "yudi_gmu31_rpmh_ready.h"
 #include "yudi_rpmh_xnu.h"
 
 extern "C" int yudi_icc_release_xnu_platform_read(
@@ -35,6 +36,7 @@ YudiRpmhRegOps gOps;
 YudiRpmhTcsDesc gDesc;
 YudiRpmhTransport gTransport;
 unsigned gBound;
+uint32_t gDrvId;
 int gLastError;
 
 static int xnu_read32(void *ctx, uint32_t offset, uint32_t *value)
@@ -220,6 +222,7 @@ extern "C" int yudi_rpmh_xnu_bind(const YudiRpmhXnuConfig *config,
     out_platform->clear_timeout_us = config->clear_timeout_us;
     out_platform->poll_interval_us = config->poll_interval_us;
     gBound = 1u;
+    gDrvId = topology.drv_id;
     gLastError = YUDI_RPMH_XNU_OK;
     return gLastError;
 }
@@ -272,6 +275,26 @@ extern "C" int yudi_rpmh_xnu_execute(const YudiRpmhCommand *commands,
     rc = yudi_rpmh_transport_execute(&gTransport, &gDesc, &gOps, commands,
                                      count, timeout_us, result);
     gLastError = rc;
+    {
+        /* Report YUDI_GMU31_READY_RPMH only when a real TCS execute completed
+         * cleanly on DRV2 with nothing retained in flight. */
+        YudiGmu31RpmhReadyFacts facts = {
+            YUDI_GMU31_RPMH_READY_VERSION,
+            (uint32_t)sizeof(YudiGmu31RpmhReadyFacts),
+            gBound,
+            gDrvId,
+            (result->complete_mask != 0u && result->idle_seen != 0u &&
+             result->cleanup_complete != 0u)
+                ? 1u
+                : 0u,
+            (result->last_irq_status != 0u || result->complete_mask != 0u) ? 1u
+                                                                           : 0u,
+            result->retained ? 1u : 0u,
+            rc,
+        };
+        YudiGmu31RpmhReadyResult rpmh_ready;
+        (void)yudi_gmu31_rpmh_ready_submit(&facts, &rpmh_ready);
+    }
     return rc;
 }
 
