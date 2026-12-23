@@ -2116,11 +2116,11 @@ extern "C" kern_return_t yudi_gpuclk_probe(void)
                   hub_rc, hub.cmd_before, hub.cfg_before, hub.div_before,
                   hub.branch_before, (unsigned long long)hub.rate_before_hz);
             IOLog("yudi-gpuclk: hubahb rcg root_rc=%d cfg_rc=%d programmed=%08x "
-                  "cmd=%08x div=%08x rate_after_rcg=%llu configured=%d\n",
+                  "cmd=%08x div=%08x rate_after_rcg=%llu div_nonzero=%d\n",
                   hub.root_rc, hub.configure_rc, hub.cfg_programmed,
                   hub.cmd_after_cfg, hub.div_after_rcg,
                   (unsigned long long)hub.rate_after_rcg_hz,
-                  hub.rcg_configured);
+                  hub.div_nonzero_observed);
             IOLog("yudi-gpuclk: hubahb ahb ours=%d writes=%u write=%08x "
                   "held=%d samples=%u rate_after_ahb=%llu\n",
                   hub.ahb_ours, hub.ahb_write_count, hub.branch_write_value,

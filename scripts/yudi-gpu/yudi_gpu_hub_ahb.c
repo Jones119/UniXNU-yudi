@@ -110,7 +110,7 @@ int yudi_gpu_hub_ahb_run_observed(const YudiMmio *gpucc,
     *out = saved;
     out->root_rc = YUDI_HUB_AHB_OK;
     out->configure_rc = YUDI_HUB_AHB_OK;
-    out->rcg_configured = 0;
+    out->div_nonzero_observed = 0;
     out->cfg_programmed = 0;
     out->cmd_after_cfg = 0;
     out->div_after_rcg = 0;
@@ -156,9 +156,9 @@ int yudi_gpu_hub_ahb_run_observed(const YudiMmio *gpucc,
         result = out->configure_rc;
         goto out_restore;
     }
-    /* A valid read-only divider is the only directly observable proof that the
-     * row took effect; the tap rate is recorded separately. */
-    out->rcg_configured = out->div_after_rcg != 0;
+    /* Record only the raw factual observation; 0x9430 != 0 is NOT proof that
+     * the HUB RCG row took effect (stage12 measured 150 MHz with 0x9430 == 0). */
+    out->div_nonzero_observed = out->div_after_rcg != 0;
 
     {
         const uint32_t cmd = rd(gpucc, YUDI_HUB_AHB_GPUCC_CMD);

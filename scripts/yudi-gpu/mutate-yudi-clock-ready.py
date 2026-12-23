@@ -62,10 +62,10 @@ MUTATIONS = [
     ),
     (
         "M04",
-        "accept the HUB row without a valid divider",
+        "re-introduce the retired 0x9430 != 0 gate into cond4",
+        "    ok = rcg_verdict(hub_cmd, hub_cfg, YUDI_GMU31_CLK_READY_HUB_ROW);\n",
         "    ok = rcg_verdict(hub_cmd, hub_cfg, YUDI_GMU31_CLK_READY_HUB_ROW) &&\n"
         "         div != 0u;\n",
-        "    ok = rcg_verdict(hub_cmd, hub_cfg, YUDI_GMU31_CLK_READY_HUB_ROW);\n",
     ),
     (
         "M05",

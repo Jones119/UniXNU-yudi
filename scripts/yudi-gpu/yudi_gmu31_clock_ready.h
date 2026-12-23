@@ -47,7 +47,13 @@
  *                     (src_sel 6, pre_div_raw 2, HW_CLK_CTRL, UPDATE clear,
  *                     ROOT_OFF clear).
  *   4 hub-rcg         HUB RCG CMD/CFG settled on the 150 MHz row
- *                     (pre_div_raw 3) and the read-only 0x9430 divider valid.
+ *                     (pre_div_raw 3). The read-only 0x9430 divider is still
+ *                     sampled and printed, but is OBSERVATIONAL ONLY and does
+ *                     NOT participate in this verdict: the stage12 real-device
+ *                     run matched the RCG row and measured the ahb tap at
+ *                     150 MHz while 0x9430 read zero, and diting's
+ *                     DitingAdrenoClocks.c does not read or gate on 0x9430.
+ *                     The formatter tags the line with note=div-observational.
  *   5 branches        CLK_OFF (bit31) clear on the four in-bulk GPUCC branch
  *                     CBCRs. Software EN (bit0) is deliberately not used as
  *                     the predicate: on this board it is not sticky.
@@ -90,7 +96,7 @@ extern "C" {
 #define YUDI_GMU31_CLK_READY_GMU_RCG_CFG 0x3131cu  /* GPUCC 0x931c */
 #define YUDI_GMU31_CLK_READY_HUB_RCG_CMD 0x313ecu  /* GPUCC 0x93ec */
 #define YUDI_GMU31_CLK_READY_HUB_RCG_CFG 0x313f0u  /* GPUCC 0x93f0 */
-#define YUDI_GMU31_CLK_READY_HUB_AHB_DIV 0x31430u  /* GPUCC 0x9430, read-only */
+#define YUDI_GMU31_CLK_READY_HUB_AHB_DIV 0x31430u  /* GPUCC 0x9430, read-only, OBSERVATIONAL only */
 #define YUDI_GMU31_CLK_READY_BRANCH_CX_GMU 0x3113cu   /* GPUCC 0x913c */
 #define YUDI_GMU31_CLK_READY_BRANCH_CXO 0x31144u      /* GPUCC 0x9144 */
 #define YUDI_GMU31_CLK_READY_BRANCH_HUB 0x31148u      /* GPUCC 0x9148 */

@@ -228,7 +228,7 @@ int scenario(const char *name)
     CHECK(strstr(gLog, "cond=3 name=gmu-rcg state=true reason=none "
                        "reg=win+0x00031318/0x0003131c") != nullptr);
     CHECK(strstr(gLog, "cond=5 name=branches state=true reason=none "
-                       "reg=win+0x0003111c/0x0003113c/0x00031144/0x00031148") !=
+                       "reg=win+0x0003113c/0x00031144/0x00031148/0x0003111c") !=
           nullptr);
     CHECK(strstr(gLog, "cond=6 name=measured-tap state=unknown "
                        "reason=write-required reg=none value=UNREAD") != nullptr);

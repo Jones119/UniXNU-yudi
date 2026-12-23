@@ -144,7 +144,7 @@ static void test_rcg_config_moves_tap_and_branch_holds(void)
           YUDI_HUB_AHB_OK);
     CHECK(r.rate_before_hz == 19200000ull);
     CHECK(r.rate_after_rcg_hz == 150000000ull);
-    CHECK(r.rcg_configured == 1);
+    CHECK(r.div_nonzero_observed == 1);
     CHECK(r.ahb_ours == 1);
     CHECK(r.ahb_held == 1);
     CHECK(r.sample_count == YUDI_HUB_AHB_SAMPLE_COUNT);
@@ -177,7 +177,7 @@ static void test_parent_off_reports_no_hold(void)
           YUDI_HUB_AHB_OK);
     CHECK(r.rate_before_hz == 19200000ull);
     CHECK(r.rate_after_rcg_hz == 19200000ull);
-    CHECK(r.rcg_configured == 0);
+    CHECK(r.div_nonzero_observed == 0);
     CHECK(r.ahb_held == 0);
     CHECK(r.restored == 1);
     CHECK(f.ahb == 0u);

@@ -15,7 +15,7 @@ static const CondMeta kConds[YUDI_GMU31_CLK_READY_COUNT] = {
     { "gcc-gpll0-div", "gcc+0x00062000/0x00081004/0x00081010" },
     { "gmu-rcg", "win+0x00031318/0x0003131c" },
     { "hub-rcg", "win+0x000313ec/0x000313f0/0x00031430" },
-    { "branches", "win+0x0003111c/0x0003113c/0x00031144/0x00031148" },
+    { "branches", "win+0x0003113c/0x00031144/0x00031148/0x0003111c" },
     { "measured-tap", "none" },
 };
 
@@ -327,9 +327,11 @@ static int probe_impl(uint32_t window_base, uint32_t window_size,
          ok ? YUDI_GMU31_CLK_READY_REASON_NONE
             : YUDI_GMU31_CLK_READY_REASON_MISMATCH);
 
-    /* Condition 4: HUB RCG plus the read-only divider. A zero divider is the
-     * state stage12 saw while the ahb tap was still parked at CXO, so it is a
-     * necessary (not sufficient) part of "the 150 MHz row took effect". */
+    /* Condition 4: HUB RCG CMD/CFG row only. The read-only divider (0x9430,
+     * third word) is still sampled and printed, but is OBSERVATIONAL and never
+     * participates in this verdict: stage12 measured the ahb tap at 150 MHz
+     * while 0x9430 stayed zero, and diting's DitingAdrenoClocks.c has no
+     * divider gate. */
     out->first_read[3] = out->read_count;
     if (read_word(read32, ctx, out, 3u, YUDI_GMU31_CLK_READY_HUB_RCG_CMD,
                   &hub_cmd) != 0 ||
@@ -344,8 +346,8 @@ static int probe_impl(uint32_t window_base, uint32_t window_size,
         finalize(out);
         return YUDI_GMU31_CLK_READY_ERR_READ;
     }
-    ok = rcg_verdict(hub_cmd, hub_cfg, YUDI_GMU31_CLK_READY_HUB_ROW) &&
-         div != 0u;
+    (void)div;
+    ok = rcg_verdict(hub_cmd, hub_cfg, YUDI_GMU31_CLK_READY_HUB_ROW);
     mark(out, 3u, ok ? YUDI_GMU31_CLK_READY_TRUE
                      : YUDI_GMU31_CLK_READY_FALSE,
          ok ? YUDI_GMU31_CLK_READY_REASON_NONE
@@ -604,6 +606,8 @@ int yudi_gmu31_clock_ready_format_phase(
             }
             if (i == 1u && main_branch_not_requested(result))
                 put_text(&w, " note=main-branch-not-requested");
+            if (i == 3u && result->read_len[3] == 3u)
+                put_text(&w, " note=div-observational");
         }
     }
 

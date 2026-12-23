@@ -251,19 +251,28 @@ static void case_gmu_cfg_without_hw_clk_ctrl(void)
     CHECK(result.state[2] == YUDI_GMU31_CLK_READY_FALSE);
 }
 
-/* 6: HUB divider must be valid. */
+/* 6: HUB divider 0x9430 is observational only; a zero value does not fail
+ * cond4 when the HUB RCG row matches, and the line carries the note tag. */
 static void case_hub_div_zero(void)
 {
     FakeWindow fake;
     YudiGmu31ClockReadyState state = fresh_state();
     YudiGmu31ClockReadyResult result;
+    char block[YUDI_GMU31_CLK_READY_MIN_BYTES];
+    size_t length = 0;
 
     fake_init(&fake);
     fake.hub_div = 0u;
     CHECK(yudi_gmu31_clock_ready_probe_once(WINDOW_BASE, WINDOW_SIZE, &state,
                                             fake_read, &fake, &result) ==
           YUDI_GMU31_CLK_READY_OK);
-    CHECK(result.state[3] == YUDI_GMU31_CLK_READY_FALSE);
+    CHECK(result.state[3] == YUDI_GMU31_CLK_READY_TRUE);
+    CHECK(result.reason[3] == YUDI_GMU31_CLK_READY_REASON_NONE);
+    CHECK(result.report == 0u);
+    CHECK(yudi_gmu31_clock_ready_format(&result, block, sizeof(block),
+                                        &length) == YUDI_GMU31_CLK_READY_OK);
+    CHECK(strstr(block, "cond=4 name=hub-rcg state=true reason=none") != NULL);
+    CHECK(strstr(block, "note=div-observational") != NULL);
 }
 
 /* 7: a CLK_OFF bit31 on any of the four branches is a FALSE. */

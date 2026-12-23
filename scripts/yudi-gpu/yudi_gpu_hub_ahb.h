@@ -75,7 +75,10 @@ typedef struct {
 
     int root_rc;
     int configure_rc;
-    int rcg_configured;
+    /* Observational only: 1 when read-only 0x9430 read non-zero after CFG.
+     * Not proof that the RCG row took effect (stage12 measured 150 MHz with
+     * 0x9430 still 0; diting never reads 0x9430). */
+    int div_nonzero_observed;
     uint32_t cfg_programmed;
     uint32_t cmd_after_cfg;
     uint32_t div_after_rcg;

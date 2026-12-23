@@ -245,7 +245,7 @@ S5  清 GMU/HUB 的 ROOT_EN (mask bit1 -> 0)
 | 门 | 判据 | 证据 | 不满足时 |
 | --- | --- | --- | --- |
 | G1 父源锁定 | `gcc+0x0` bit31=1 | `Y`/E2（cond1 `0xe0000005`） | 停止，`parent-not-locked` |
-| G2 父源名义值 | `L`(`+0x10`)低 16 位与 `ALPHA`(`+0x14`) 解码 = 600 MHz 名义值，且 `gcc_gpll0_out_even` post-div raw=1（/2 → 300 MHz）。历史实测是 `600,001,336 Hz`（stage11），所以「600 MHz」是名义值、不是测量值 | `O`+`Y`/E2（A1：L=31、ALPHA=0x4000；stage11 测量 `600,001,336 Hz`） | 停止，`parent_rate_not_nominal`（矩阵 `a1_gate` 第 5 条） |
+| G2 父源名义值 | `L`(`+0x10`)低 16 位与 `ALPHA`(`+0x14`) 解码 = 600 MHz 名义值。**注意：`gcc_gpll0_out_even` 的 `/2` post-div 检查在 `yudi_gmu31_clock_write.c` 中尚未实现（NOT IMPLEMENTED / NOT COVERED）**；历史实测 `600,001,336 Hz`（stage11），所以「600 MHz」是名义值、不是测量值 | `O`+`Y`/E2（A1：L=31、ALPHA=0x4000；stage11 测量 `600,001,336 Hz`） | 停止，`parent_rate_not_nominal`（矩阵 `a1_gate` 第 5 条） |
 | G3 FSM 投票 | `USER_CTL`(`+0x18`) bit25=1 且 `0x62018` bit0=1 | `O`+`Y`/E2 | 停止；**不写 OPMODE/RESET_N** |
 | G4 RCG 空闲 | `0x9318` 与 `0x93ec` 的 `UPDATE(bit0)=0` | `O`/E1（`clk_rcg2` busy 语义） | 停止，`rcg-busy`，零写 |
 | G5 分频器基线 | `0x942c=0` 且 `0x9430=0`，仅作**基线记录**。**不得读成「÷1」**：stage12 已实测同一路径 tap 到 150 MHz 时 `0x9430` 全程仍为 0，说明它不是「路径关闭/未分频」的指示，可能是 bypass 或硬件托管 | `O`/E1（只读分频器）+ `Y`/E2（stage12，plan §4.7.16 的判据纠错） | 停止；**不写只读分频器**，也不以它判定分频比。这里的「非 0 即停止」是未变更原则（A1 基线为 0），不是 ÷1 判据 |
