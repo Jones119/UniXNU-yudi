@@ -152,8 +152,12 @@ int scenario(const char *name)
     /* A store could write the same bytes back; this is a regression check. */
     CHECK(memcmp(gSnapshot, gWindow, sizeof(gWindow)) == 0);
     CHECK(memcmp(gGccSnapshot, gGcc, sizeof(gGcc)) == 0);
-    /* The producer never reports on this board: condition 6 is write-required. */
-    CHECK(yudi_gmu31_ready_mask() == 0u);
+    /* cond6 is decoupled from should_report(): nominal/twice report CLOCK once
+     * conditions 1..5 are all TRUE; every other scenario must leave it 0. */
+    if (strcmp(name, "nominal") == 0 || strcmp(name, "twice") == 0)
+        CHECK(yudi_gmu31_ready_mask() == YUDI_GMU31_READY_CLOCK);
+    else
+        CHECK(yudi_gmu31_ready_mask() == 0u);
 
     if (gate_closed(name)) {
         CHECK(gAllocations == 0u);
@@ -232,10 +236,10 @@ int scenario(const char *name)
           nullptr);
     CHECK(strstr(gLog, "cond=6 name=measured-tap state=unknown "
                        "reason=write-required reg=none value=UNREAD") != nullptr);
-    CHECK(strstr(gLog, "ready=0 report=0 true=0x1f false=0x00 unknown=0x20") !=
+    CHECK(strstr(gLog, "ready=1 report=1 true=0x1f false=0x00 unknown=0x20") !=
           nullptr);
-    printf("PASS: %s (%u lines, two read-only maps, no report)\n", name,
-           kNominalLines);
+    printf("PASS: %s (%u lines, two read-only maps, report=1 cond6-decoupled)\n",
+           name, kNominalLines);
     return 0;
 }
 

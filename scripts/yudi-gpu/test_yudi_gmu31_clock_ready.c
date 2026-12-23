@@ -275,19 +275,37 @@ static void case_hub_div_zero(void)
     CHECK(strstr(block, "note=div-observational") != NULL);
 }
 
-/* 7: a CLK_OFF bit31 on any of the four branches is a FALSE. */
+/* 7: CLK_OFF bit31 on any of the three halt-polled branches (0x913c/0x9144/
+ * 0x9148, f->cbc[1..3]) is a FALSE. AHB (0x911c, f->cbc[0]) is
+ * BRANCH_HALT_DELAY (delayed sample only) and never fails cond5; the line
+ * carries note=ahb-delay-only. */
 static void case_branch_clk_off(void)
 {
     FakeWindow fake;
     YudiGmu31ClockReadyState state = fresh_state();
     YudiGmu31ClockReadyResult result;
+    char block[YUDI_GMU31_CLK_READY_MIN_BYTES];
+    size_t length = 0;
 
+    /* Halt-polled HUB (0x9148) with CLK_OFF -> FALSE. */
     fake_init(&fake);
     fake.cbc[3] = YUDI_GMU31_CLK_READY_CBCR_CLK_OFF;
     CHECK(yudi_gmu31_clock_ready_probe_once(WINDOW_BASE, WINDOW_SIZE, &state,
                                             fake_read, &fake, &result) ==
           YUDI_GMU31_CLK_READY_OK);
     CHECK(result.state[4] == YUDI_GMU31_CLK_READY_FALSE);
+
+    /* Delay-only AHB (0x911c) with CLK_OFF -> still TRUE. */
+    state = fresh_state();
+    fake_init(&fake);
+    fake.cbc[0] = YUDI_GMU31_CLK_READY_CBCR_CLK_OFF;
+    CHECK(yudi_gmu31_clock_ready_probe_once(WINDOW_BASE, WINDOW_SIZE, &state,
+                                            fake_read, &fake, &result) ==
+          YUDI_GMU31_CLK_READY_OK);
+    CHECK(result.state[4] == YUDI_GMU31_CLK_READY_TRUE);
+    CHECK(yudi_gmu31_clock_ready_format(&result, block, sizeof(block),
+                                        &length) == YUDI_GMU31_CLK_READY_OK);
+    CHECK(strstr(block, "note=ahb-delay-only") != NULL);
 }
 
 /* 8: software EN (bit0) must not be the predicate. */
@@ -469,7 +487,17 @@ static void case_report_gate(void)
     result.reason[5] = YUDI_GMU31_CLK_READY_REASON_WRITE_REQUIRED;
     result.true_mask = 0x1fu;
     result.unknown_mask = 0x20u;
+    CHECK(yudi_gmu31_clock_ready_should_report(&result) == 1);
+
+    result.state[4] = YUDI_GMU31_CLK_READY_UNKNOWN;
+    result.reason[4] = YUDI_GMU31_CLK_READY_REASON_NOT_RUN;
+    result.true_mask = 0x0fu;
+    result.unknown_mask = 0x30u;
     CHECK(yudi_gmu31_clock_ready_should_report(&result) == 0);
+    result.state[4] = YUDI_GMU31_CLK_READY_TRUE;
+    result.reason[4] = YUDI_GMU31_CLK_READY_REASON_NONE;
+    result.true_mask = 0x1fu;
+    result.unknown_mask = 0x20u;
 
     result.state[5] = YUDI_GMU31_CLK_READY_TRUE;
     result.reason[5] = YUDI_GMU31_CLK_READY_REASON_NONE;
@@ -667,8 +695,8 @@ static void case_gcc_nominal_ready_still_zero(void)
     CHECK(result.true_mask == 0x1fu);
     CHECK(result.false_mask == 0x00u);
     CHECK(result.unknown_mask == 0x20u);
-    CHECK(result.report == 0u);
-    CHECK(yudi_gmu31_clock_ready_should_report(&result) == 0);
+    CHECK(result.report == 1u);
+    CHECK(yudi_gmu31_clock_ready_should_report(&result) == 1);
 }
 
 /* 22: GCC present but both predicates fail. */
@@ -729,7 +757,7 @@ static void case_gcc_div_only(void)
     CHECK(result.read_count == 13u);
     CHECK(result.true_mask == 0x1fu);
     CHECK(result.unknown_mask == 0x20u);
-    CHECK(result.report == 0u);
+    CHECK(result.report == 1u);
     CHECK(yudi_gmu31_clock_ready_format(&result, block, sizeof(block),
                                         &length) ==
           YUDI_GMU31_CLK_READY_OK);
@@ -737,7 +765,7 @@ static void case_gcc_div_only(void)
                         "reg=gcc+0x00062000/0x00081004/0x00081010 "
                         "value=0x00010000,0x00000001,0x00004220 "
                         "note=main-branch-not-requested") != NULL);
-    CHECK(strstr(block, "ready=0 report=0 true=0x1f false=0x00 unknown=0x20") !=
+    CHECK(strstr(block, "ready=1 report=1 true=0x1f false=0x00 unknown=0x20") !=
           NULL);
 
     /* bit15 without bit16 is not the row this board uses. */

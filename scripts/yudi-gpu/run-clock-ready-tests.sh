@@ -132,11 +132,11 @@ fi
 # --- mutation suite ---------------------------------------------------------
 
 CC="$CC_CMD" python3 "$HERE/mutate-yudi-clock-ready.py" | tee "$OUT/mutations.log"
-grep -q 'mutations killed 20/20' "$OUT/mutations.log" || {
+grep -q 'mutations killed 22/22' "$OUT/mutations.log" || {
   echo "FAIL: clock-ready mutation suite did not kill every mutant" >&2
   exit 1
 }
-echo "PASS: clock-ready mutation suite (20/20 killed)"
+echo "PASS: clock-ready mutation suite (22/22 killed)"
 
 # --- anti-forgery gate ------------------------------------------------------
 

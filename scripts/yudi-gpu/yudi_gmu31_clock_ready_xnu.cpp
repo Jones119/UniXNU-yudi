@@ -149,7 +149,8 @@ extern "C" void yudi_gmu31_clock_ready_boot(uint32_t window_base,
     if (gcc_map) gcc_map->release();
 
     /* A failed read still carries an explicit per-condition verdict, so it is
-     * logged; it can never report because should_report() requires all TRUE. */
+     * logged; it reports only when required conditions 1..5 are TRUE with no
+     * FALSE (condition 6 is observational only). */
     if (rc != YUDI_GMU31_CLK_READY_OK && rc != YUDI_GMU31_CLK_READY_ERR_READ)
         return;
     if (yudi_gmu31_clock_ready_format(&gResult, gBlock, sizeof(gBlock),

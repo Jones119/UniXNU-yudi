@@ -36,8 +36,12 @@ MUTATIONS = [
     (
         "M01",
         "report whenever any condition is TRUE",
-        "    out->report = t == (1u << YUDI_GMU31_CLK_READY_COUNT) - 1u "
-        "? 1u : 0u;\n",
+        "    out->report = ((t & YUDI_GMU31_CLK_READY_REQUIRED_MASK) ==\n"
+        "                       YUDI_GMU31_CLK_READY_REQUIRED_MASK &&\n"
+        "                   f == 0u &&\n"
+        "                   (u & YUDI_GMU31_CLK_READY_REQUIRED_MASK) == 0u)\n"
+        "                      ? 1u\n"
+        "                      : 0u;\n",
         "    out->report = t != 0u ? 1u : 0u;\n",
     ),
     (
@@ -72,6 +76,25 @@ MUTATIONS = [
         "read the branch software EN bit instead of CLK_OFF",
         "        if ((cbc[i] & YUDI_GMU31_CLK_READY_CBCR_CLK_OFF) != 0u) ok = 0;\n",
         "        if ((cbc[i] & 1u) != 0u) ok = 0;\n",
+    ),
+    (
+        "M21",
+        "re-introduce 0x911c (delay-only) into cond5 CLK_OFF check",
+        "    for (unsigned i = 0; i < 3u; ++i) {\n"
+        "        if ((cbc[i] & YUDI_GMU31_CLK_READY_CBCR_CLK_OFF) != 0u) ok = 0;\n",
+        "    for (unsigned i = 0; i < 4u; ++i) {\n"
+        "        if ((cbc[i] & YUDI_GMU31_CLK_READY_CBCR_CLK_OFF) != 0u) ok = 0;\n",
+    ),
+    (
+        "M22",
+        "re-couple cond6 (measured-tap) into should_report()",
+        "    if ((result->true_mask & req) != req ||\n"
+        "        (result->unknown_mask & req) != 0u ||\n"
+        "        result->false_mask != 0u)\n",
+        "    (void)req;\n"
+        "    if (result->true_mask != 0x3fu ||\n"
+        "        result->unknown_mask != 0u ||\n"
+        "        result->false_mask != 0u)\n",
     ),
     (
         "M06",

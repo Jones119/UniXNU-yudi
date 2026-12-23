@@ -135,7 +135,9 @@ static void mark_rest_unknown(YudiGmu31ClockReadyResult *out,
 }
 
 /* Derives the three masks and the report bit from the verdicts. The report bit
- * is 1 only when all six conditions are TRUE; every other mix stays 0. */
+ * is 1 when required conditions 1..5 (YUDI_GMU31_CLK_READY_REQUIRED_MASK) are all
+ * TRUE with no FALSE; condition 6 (measured-tap) stays UNKNOWN(write-required)
+ * as an observational field and does not veto reporting. */
 static void finalize(YudiGmu31ClockReadyResult *out)
 {
     uint32_t t = 0, f = 0, u = 0;
@@ -151,7 +153,12 @@ static void finalize(YudiGmu31ClockReadyResult *out)
     out->true_mask = t;
     out->false_mask = f;
     out->unknown_mask = u;
-    out->report = t == (1u << YUDI_GMU31_CLK_READY_COUNT) - 1u ? 1u : 0u;
+    out->report = ((t & YUDI_GMU31_CLK_READY_REQUIRED_MASK) ==
+                       YUDI_GMU31_CLK_READY_REQUIRED_MASK &&
+                   f == 0u &&
+                   (u & YUDI_GMU31_CLK_READY_REQUIRED_MASK) == 0u)
+                      ? 1u
+                      : 0u;
 }
 
 /* Conditions 3 and 4 share one shape: CMD settled (UPDATE and ROOT_OFF clear)
@@ -353,8 +360,12 @@ static int probe_impl(uint32_t window_base, uint32_t window_size,
          ok ? YUDI_GMU31_CLK_READY_REASON_NONE
             : YUDI_GMU31_CLK_READY_REASON_MISMATCH);
 
-    /* Condition 5: the four in-bulk branch CBCRs. CLK_OFF is a live status;
-     * bit0 is not used because this board does not keep it set. */
+    /* Condition 5: check CLK_OFF only on the three halt-polled branch CBCRs
+     * (0x913c, 0x9144, 0x9148). Index 3 (0x911c, gpu_cc_ahb_clk) is
+     * BRANCH_HALT_DELAY (delayed sample only, matching DitingAdrenoClocks.c
+     * and yudi_gmu31_clock_write.c); it is still sampled and printed but never
+     * fails this verdict. Software bit0 is not used because this board does
+     * not keep it set. */
     out->first_read[4] = out->read_count;
     for (unsigned i = 0; i < 4u; ++i) {
         if (read_word(read32, ctx, out, 4u, kReadOffsets[5u + i],
@@ -369,7 +380,7 @@ static int probe_impl(uint32_t window_base, uint32_t window_size,
         }
     }
     ok = 1;
-    for (unsigned i = 0; i < 4u; ++i) {
+    for (unsigned i = 0; i < 3u; ++i) {
         if ((cbc[i] & YUDI_GMU31_CLK_READY_CBCR_CLK_OFF) != 0u) ok = 0;
     }
     mark(out, 4u, ok ? YUDI_GMU31_CLK_READY_TRUE
@@ -415,20 +426,21 @@ int yudi_gmu31_clock_ready_probe_once_gcc(
 int yudi_gmu31_clock_ready_should_report(
     const YudiGmu31ClockReadyResult *result)
 {
-    uint32_t all = (1u << YUDI_GMU31_CLK_READY_COUNT) - 1u;
+    uint32_t req = YUDI_GMU31_CLK_READY_REQUIRED_MASK;
 
     if (!result) return 0;
     if (result->struct_version != YUDI_GMU31_CLK_READY_VERSION ||
         result->struct_size != (uint32_t)sizeof(*result))
         return 0;
     if (result->outcome != YUDI_GMU31_CLK_READY_OUTCOME_PROBED) return 0;
-    /* Both the probe's own decision bit and a recomputation from the verdicts
-     * must agree; either one being short is not a report. */
+    /* Both the probe's own decision bit and a recomputation from the required
+     * verdicts (cond1..5) must agree; condition 6 is observational only. */
     if (result->report != 1u) return 0;
-    if (result->true_mask != all || result->unknown_mask != 0u ||
+    if ((result->true_mask & req) != req ||
+        (result->unknown_mask & req) != 0u ||
         result->false_mask != 0u)
         return 0;
-    for (unsigned i = 0; i < YUDI_GMU31_CLK_READY_COUNT; ++i) {
+    for (unsigned i = 0; i < 5u; ++i) {
         if (result->state[i] != YUDI_GMU31_CLK_READY_TRUE) return 0;
     }
     return 1;
@@ -508,7 +520,13 @@ static int masks_consistent(const YudiGmu31ClockReadyResult *result,
     if (t != result->true_mask || f != result->false_mask ||
         u != result->unknown_mask)
         return 0;
-    if (result->report != (t == (1u << YUDI_GMU31_CLK_READY_COUNT) - 1u ? 1u : 0u))
+    if (result->report !=
+        (((t & YUDI_GMU31_CLK_READY_REQUIRED_MASK) ==
+              YUDI_GMU31_CLK_READY_REQUIRED_MASK &&
+          f == 0u &&
+          (u & YUDI_GMU31_CLK_READY_REQUIRED_MASK) == 0u)
+             ? 1u
+             : 0u))
         return 0;
     *true_mask = t;
     *false_mask = f;
@@ -608,13 +626,20 @@ int yudi_gmu31_clock_ready_format_phase(
                 put_text(&w, " note=main-branch-not-requested");
             if (i == 3u && result->read_len[3] == 3u)
                 put_text(&w, " note=div-observational");
+            if (i == 4u && result->read_len[4] == 4u)
+                put_text(&w, " note=ahb-delay-only");
         }
     }
 
     put_char(&w, '\n');
     put_tag(&w, phase);
     put_text(&w, "ready=");
-    put_char(&w, t == (1u << YUDI_GMU31_CLK_READY_COUNT) - 1u ? '1' : '0');
+    put_char(&w, ((t & YUDI_GMU31_CLK_READY_REQUIRED_MASK) ==
+                      YUDI_GMU31_CLK_READY_REQUIRED_MASK &&
+                  f == 0u &&
+                  (u & YUDI_GMU31_CLK_READY_REQUIRED_MASK) == 0u)
+                     ? '1'
+                     : '0');
     put_text(&w, " report=");
     put_char(&w, result->report != 0u ? '1' : '0');
     put_text(&w, " true=");

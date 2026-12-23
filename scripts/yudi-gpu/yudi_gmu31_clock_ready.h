@@ -54,18 +54,24 @@
  *                     150 MHz while 0x9430 read zero, and diting's
  *                     DitingAdrenoClocks.c does not read or gate on 0x9430.
  *                     The formatter tags the line with note=div-observational.
- *   5 branches        CLK_OFF (bit31) clear on the four in-bulk GPUCC branch
- *                     CBCRs. Software EN (bit0) is deliberately not used as
- *                     the predicate: on this board it is not sticky.
+ *   5 branches        CLK_OFF (bit31) clear on the three halt-polled GPUCC
+ *                     branch CBCRs (0x913c, 0x9144, 0x9148). Software EN
+ *                     (bit0) is deliberately not used as the predicate: on this
+ *                     board it is not sticky. 0x911c (gpu_cc_ahb_clk) is still
+ *                     sampled and printed, but is BRANCH_HALT_DELAY (delayed
+ *                     sample only, matching DitingAdrenoClocks.c and
+ *                     yudi_gmu31_clock_write.c) and does NOT participate in
+ *                     this verdict; the formatter tags the line with
+ *                     note=ahb-delay-only.
  *   6 measured-tap    An actual rate measurement through the debug mux.
- *                     That is a write -> UNKNOWN(write-required).
+ *                     That is a write -> UNKNOWN(write-required). Observational
+ *                     only: decoupled from should_report() so it does not veto
+ *                     CLOCK ready reporting when conditions 1..5 are TRUE.
  *
- * A successful decode is still not a running clock: condition 6 needs a
- * measurement write, and conditions 1/2 only prove lock and request, so on
- * this board the expected verdict is still ready=0. Nothing here changes
- * `prepared`, `missing`, an eligibility or release_ready(); the only side
- * effect the glue may perform is one owner report, and only when all six
- * conditions are TRUE.
+ * Nothing here changes `prepared`, `missing`, an eligibility or
+ * release_ready(); the only side effect the glue may perform is one owner
+ * report when the required conditions 1..5 (YUDI_GMU31_CLK_READY_REQUIRED_MASK)
+ * are all TRUE with no FALSE.
  */
 #ifndef YUDI_GMU31_CLOCK_READY_H
 #define YUDI_GMU31_CLOCK_READY_H
@@ -86,6 +92,9 @@ extern "C" {
 #define YUDI_GMU31_CLK_READY_WINDOW_SIZE YUDI_GMU_PLATFORM_GMU_SIZE
 
 #define YUDI_GMU31_CLK_READY_COUNT 6u
+/* Conditions 1..5 are required to report CLOCK ready; condition 6
+ * (measured-tap) is observational only and does not veto reporting. */
+#define YUDI_GMU31_CLK_READY_REQUIRED_MASK 0x1fu
 /* At most thirteen reads: 4 GCC (MODE, branches, two CBCR observations) plus
  * 9 GPUCC (2 GMU RCG, 3 HUB RCG, 4 branches). The array keeps three spare slots
  * so a future condition cannot overflow the log by construction. */
