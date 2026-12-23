@@ -162,3 +162,12 @@ extern "C" void yudi_gmu31_clock_ready_boot(uint32_t window_base,
     if (yudi_gmu31_clock_ready_should_report(&gResult))
         (void)yudi_gmu31_ready_report(YUDI_GMU31_READY_CLOCK);
 }
+
+/* Called by the clock-write post-write re-sample so the CLOCK owner bit stays
+ * strictly reported from this registered owner file. */
+extern "C" void yudi_gmu31_clock_ready_report_result(
+    const YudiGmu31ClockReadyResult *result)
+{
+    if (yudi_gmu31_clock_ready_should_report(result))
+        (void)yudi_gmu31_ready_report(YUDI_GMU31_READY_CLOCK);
+}

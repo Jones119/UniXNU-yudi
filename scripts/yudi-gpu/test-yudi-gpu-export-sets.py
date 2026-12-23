@@ -68,7 +68,7 @@ CALL_SITE_RE = re.compile(
     r'\b(yudi_gmu31_clock_(?:ready|write)_[a-z0-9_]+)\s*\(')
 GLUE_EXPORT_RE = re.compile(
     r'extern\s+"C"\s+[^;{}]*?\b'
-    r'(yudi_gmu31_clock_(?:ready|write)_[a-z0-9_]+)\s*\(')
+    r'(yudi_gmu31_clock_(?:ready|write)_[a-z0-9_]+)\s*\([^;{}]*\)\s*\{')
 
 
 def read(root, relative):
@@ -159,12 +159,13 @@ def compare(root, verbose, quiet=False):
                 'unexpected=%s'
                 % (module['name'], sorted(header - runner),
                    sorted(runner - header)))
-        # The glue entry is the only export allowed outside the core object and
-        # the header; it must not silently grow a second one.
-        if len(glue) != 1:
+        # clock-ready exports its boot entry plus the post-write owner report
+        # helper; clock-write exports only its boot entry.
+        expected_glue = 2 if module['name'] == 'clock-ready' else 1
+        if len(glue) != expected_glue:
             failures.append(
-                '%s glue must export exactly one entry, saw %s'
-                % (module['name'], sorted(glue)))
+                '%s glue must export exactly %d entr(y/ies), saw %s'
+                % (module['name'], expected_glue, sorted(glue)))
         if header & glue:
             failures.append(
                 '%s symbols declared in the header and defined in the glue: %s'

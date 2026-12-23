@@ -606,6 +606,19 @@ static int resolve_status(void)
     yudi_gmu31_clk_read_ext_boot(record.core.gmu_base, record.core.gmu_size,
                                  (record.core.observed_mask &
                                   YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
+    /* Run CX read/enable and the clock-tree write candidate BEFORE the stage5
+     * owner summary so POWER (from cx-enable readbacks) and CLOCK (from the
+     * post-write probe) are reflected in ready_mask / missing_mask on the same
+     * boot. */
+    yudi_gmu31_cx_read_boot(record.core.gmu_base, record.core.gmu_size,
+                            (record.core.observed_mask &
+                             YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
+    yudi_gmu31_cx_enable_boot(record.core.gmu_base, record.core.gmu_size,
+                              (record.core.observed_mask &
+                               YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
+    yudi_gmu31_clock_write_boot(record.core.gmu_base, record.core.gmu_size,
+                                (record.core.observed_mask &
+                                 YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
     gCoreError = yudi_gmu31_platform_evaluate(&record.core, &gCoreStatus);
     gStage5Error = yudi_gmu31_stage5_evaluate(&record, &gStage5Status);
     gStatusResolved = true;
@@ -616,25 +629,6 @@ static int resolve_status(void)
           (unsigned)gStage5Status.ready_mask,
           (unsigned)gStage5Status.prepared);
     emit_platform_diag(&record, node_mask);
-    /* Read-only CX snapshot: default-off boot argument, one attempt per boot,
-     * no write, no prepare decision. It consumes the window this resolver just
-     * read, so it adds no second tree walk and no board constant. */
-    yudi_gmu31_cx_read_boot(record.core.gmu_base, record.core.gmu_size,
-                            (record.core.observed_mask &
-                             YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
-    /* Write-capable CX enable: same window, same one-shot rule, default off and
-     * reachable only with the boot argument value 2. The read-only call above
-     * is a no-op for that value, so exactly one of the two paths can run. */
-    yudi_gmu31_cx_enable_boot(record.core.gmu_base, record.core.gmu_size,
-                              (record.core.observed_mask &
-                               YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
-    /* Stage31 clock-tree write candidate: same window, own default-off boot
-     * argument (`yudi-gmu31-clock-write=1`), one attempt per boot, no effect on
-     * prepared, ready_mask, missing or any eligibility. It only runs when that
-     * argument is present with the exact value 1. */
-    yudi_gmu31_clock_write_boot(record.core.gmu_base, record.core.gmu_size,
-                                (record.core.observed_mask &
-                                 YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
     return gStage5Error;
 }
 

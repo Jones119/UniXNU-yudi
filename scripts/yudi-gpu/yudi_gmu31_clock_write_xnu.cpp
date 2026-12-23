@@ -38,6 +38,9 @@
 #include "yudi_gmu31_clock_ready.h"
 #include "yudi_gmu31_clock_write.h"
 
+extern "C" void yudi_gmu31_clock_ready_report_result(
+    const YudiGmu31ClockReadyResult *result);
+
 namespace {
 
 /* The formatted block, the record and the one-shot word live here because the
@@ -227,7 +230,7 @@ static void log_post_write_probe(const Windows *windows, uint32_t writes,
      * fact rather than an "unchanged" one. */
     IOLog("yudi-gmu31: clock-write: phase=post-write probe writes=%u "
           "outcome=%s report=%u cond6=unknown(write-required) "
-          "note=observation-only platform_state=unchanged\n",
+          "note=post-write-clock-owner-report\n",
           (unsigned)writes, write_outcome_name(outcome),
           (unsigned)gPostReady.report);
     if (yudi_gmu31_clock_ready_format_phase(&gPostReady, "post-write", gPostBlock,
@@ -235,6 +238,7 @@ static void log_post_write_probe(const Windows *windows, uint32_t writes,
                                             &length) ==
         YUDI_GMU31_CLK_READY_OK)
         log_block(gPostBlock);
+    yudi_gmu31_clock_ready_report_result(&gPostReady);
 }
 
 } // namespace

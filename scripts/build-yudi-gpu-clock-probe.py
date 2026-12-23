@@ -103,6 +103,7 @@ CLOCK_READY_PUBLIC_SYMBOLS = frozenset((
     '_yudi_gmu31_clock_ready_format',
     '_yudi_gmu31_clock_ready_format_phase',
     '_yudi_gmu31_clock_ready_boot',
+    '_yudi_gmu31_clock_ready_report_result',
 ))
 # The CLOCK read-only observation extension has no report or write entry at
 # all: these eight entries (seven core plus the glue) are the whole surface.
@@ -418,6 +419,7 @@ def main() -> int:
                      '_yudi_gmu31_cx_enable_format',
                      '_yudi_gmu31_cx_enable_boot',
                      '_yudi_gmu31_clock_ready_boot',
+    '_yudi_gmu31_clock_ready_report_result',
                      '_yudi_gmu31_clk_read_ext_boot',
                      '_yudi_gmu31_clock_write_boot',
                      '_yudi_gmu31_power_ready_eval',
