@@ -142,11 +142,15 @@ GLUE_FILES = {
 REGISTRY_FILE = "yudi_gmu31_ready.c"
 REGISTRY_HEADER = "yudi_gmu31_ready.h"
 
-# The one production owner that may report a bit, and the only bit it may
-# report. The CLOCK producer's glue reports 1<<2 after its read-only conditions
-# were all proven; any other file, or any other bit from this file, is red.
+# Registered production owner reporters. Each file may report ONLY its own
+# single bit after its freestanding evaluator confirms every required fact.
 OWNER_REPORTERS = {
     "yudi_gmu31_clock_ready_xnu.cpp": "YUDI_GMU31_READY_CLOCK",
+    "yudi_gmu31_power_ready_xnu.cpp": "YUDI_GMU31_READY_POWER",
+    "yudi_gmu31_rpmh_ready_xnu.cpp": "YUDI_GMU31_READY_RPMH",
+    "yudi_gmu31_icc_ready_xnu.cpp": "YUDI_GMU31_READY_ICC_RELEASE",
+    "yudi_gmu31_smmu_ready_xnu.cpp": "YUDI_GMU31_READY_SMMU",
+    "yudi_gmu31_prepare_ready_xnu.cpp": "YUDI_GMU31_READY_GMU_PREPARE",
 }
 
 TEST_SYMBOL = re.compile(r"\byudi_[A-Za-z0-9_]*_test_[A-Za-z0-9_]*")
