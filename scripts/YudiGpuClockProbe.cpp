@@ -3241,6 +3241,90 @@ static void run_gpu_cp_smoke_test(void)
                   smmu.read(0x48u), fsr3, smmu.read(cb0 + 0x64u),
                   smmu.read(cb0 + 0x60u), smmu.read(cb0 + 0x68u));
             flushStep("cp8-ib1-done");
+
+            if (ib_ok) {
+                /* Retain live Adreno 730 state for reusable IB1 submissions
+                 * (next step: IOUserClient / Metal command buffer queue). */
+                static uint32_t g_rt_wptr = 48u;
+                static uint32_t g_rt_fence = 0u;
+                const uint32_t rb_dwords = 8192u;
+                const uint64_t rt_ts_iova = fence_iova + 0x58u;
+                const uint64_t rt_ib_iova = fence_iova + 0x200u;
+                const uint64_t rt_dst_base = fence_iova + 0x60u;
+                uint32_t *rt_ib_cpu = fence_cpu + 0x80u; /* +0x200 bytes */
+                bool batch_ok = true;
+                bool rt_poisoned = false;
+                unsigned total_polls = 0u;
+                uint32_t last_fsr = 0u, last_fault = 0u, last_rptr = 0u;
+                for (uint32_t i = 1u; i <= 4u && !rt_poisoned; ++i) {
+                    const uint32_t want = 0xa0000000u | i;
+                    const uint32_t fence_seq = ++g_rt_fence;
+                    const uint64_t dst_iova = rt_dst_base + (uint64_t)(i - 1u) * 4u;
+                    fence_cpu[24u + (i - 1u)] = 0u;
+                    fence_cpu[22u] = 0u;
+
+                    rt_ib_cpu[0] = cp_pm4_type7(0x3du, 3u); /* CP_MEM_WRITE */
+                    rt_ib_cpu[1] = (uint32_t)dst_iova;
+                    rt_ib_cpu[2] = (uint32_t)(dst_iova >> 32);
+                    rt_ib_cpu[3] = want;
+
+                    const uint32_t slot = g_rt_wptr;
+                    rb_cpu[slot + 0u] = cp_pm4_type7(0x3fu, 3u);
+                    rb_cpu[slot + 1u] = (uint32_t)rt_ib_iova;
+                    rb_cpu[slot + 2u] = (uint32_t)(rt_ib_iova >> 32);
+                    rb_cpu[slot + 3u] = 4u;
+                    rb_cpu[slot + 4u] = cp_pm4_type7(0x46u, 4u);
+                    rb_cpu[slot + 5u] = 0x31u | (1u << 27);
+                    rb_cpu[slot + 6u] = (uint32_t)rt_ts_iova;
+                    rb_cpu[slot + 7u] = (uint32_t)(rt_ts_iova >> 32);
+                    rb_cpu[slot + 8u] = fence_seq;
+                    for (unsigned k = 9u; k < 16u; ++k)
+                        rb_cpu[slot + k] = cp_pm4_type7(0x10u, 0u);
+
+                    hfi_cache_civac(rt_ib_cpu, 64u);
+                    hfi_cache_civac(rb_cpu + slot, 64u);
+                    hfi_cache_civac(fence_cpu, 192u);
+                    __sync_synchronize();
+                    g_rt_wptr = (slot + 16u) % rb_dwords;
+                    gpu.write(0x807u * 4u, g_rt_wptr);
+                    __sync_synchronize();
+
+                    bool done = false;
+                    for (unsigned p = 0u; p < 5000u; ++p) {
+                        ++total_polls;
+                        hfi_cache_civac(fence_cpu, 192u);
+                        last_rptr = gpu.read(0x806u * 4u);
+                        last_fsr = smmu.read(cb0 + 0x58u);
+                        last_fault = gpu.read(0x821u * 4u);
+                        if (fence_cpu[22u] == fence_seq) {
+                            done = (fence_cpu[24u + (i - 1u)] == want);
+                            break;
+                        }
+                        if ((last_fsr & 0x80000000u) != 0u ||
+                            last_fault != 0u) {
+                            rt_poisoned = true;
+                            break;
+                        }
+                        IODelay(100);
+                    }
+                    if (!done) {
+                        batch_ok = false;
+                        rt_poisoned = true;
+                    }
+                }
+                IOLog("yudi-gmu31: cp8 rt4 ok=%u poisoned=%u seq=%u polls=%u "
+                      "vals=%08x,%08x,%08x,%08x rptr=%u wptr=%u fsr=%08x "
+                      "fault=%08x\n",
+                      (unsigned)batch_ok, (unsigned)rt_poisoned, g_rt_fence,
+                      total_polls, fence_cpu[24u], fence_cpu[25u],
+                      fence_cpu[26u], fence_cpu[27u], last_rptr, g_rt_wptr,
+                      last_fsr, last_fault);
+                flushStep("cp8-rt4-done");
+                if (batch_ok && !rt_poisoned) {
+                    /* Intentionally keep GPU & SMMU mappings resident. */
+                    return;
+                }
+            }
         }
     }
 
