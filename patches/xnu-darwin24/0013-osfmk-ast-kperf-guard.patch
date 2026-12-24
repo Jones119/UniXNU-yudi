@@ -13,3 +13,17 @@ index 0b2206e..4368c4a 100644
  	}
  
  	if (reasons & AST_RESET_PCS) {
+diff --git a/osfmk/kern/processor.c b/osfmk/kern/processor.c
+index 3133708..ab29523 100644
+--- a/osfmk/kern/processor.c
++++ b/osfmk/kern/processor.c
+@@ -164,7 +164,9 @@ processor_set_t         pset_array[MAX_PSETS] = { 0 };
+ static timer_call_func_t running_timer_funcs[] = {
+ 	[RUNNING_TIMER_QUANTUM] = thread_quantum_expire,
+ 	[RUNNING_TIMER_PREEMPT] = thread_preempt_expire,
++#if KPERF
+ 	[RUNNING_TIMER_KPERF] = kperf_timer_expire,
++#endif
+ };
+ static_assert(sizeof(running_timer_funcs) / sizeof(running_timer_funcs[0])
+     == RUNNING_TIMER_MAX, "missing running timer function");
