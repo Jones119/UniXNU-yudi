@@ -592,7 +592,12 @@ static void emit_platform_diag(const YudiGmu31Stage5Record *record,
 
 /* Resolve once per boot. The status is stable afterwards: a retained session
  * must not re-probe the tree and must not report a different reason. */
-static void icc_boot_once(void)
+/* One single DRV2 TCS0 transaction carrying:
+ *   slot 0:    cx.lvl ARC (0x30000 = 6)        -> proves RPMH (0x02)
+ *   slots 1-4: SH0/MC0/ACV/CN0 BCM commits     -> proves ICC_RELEASE (0x01)
+ * Keeping them in one call respects YudiRpmhTransport's single-execute
+ * (no-reentry) contract without loosening any transport guard. */
+static void rpmh_and_icc_boot_once(void)
 {
     YudiIccTopology topology;
     const uint8_t *cmd_db_bytes = nullptr;
@@ -602,132 +607,123 @@ static void icc_boot_once(void)
     const char *names[4] = { "SH0", "MC0", "ACV", "CN0" };
     uint32_t addrs[4] = { 0u, 0u, 0u, 0u };
     uint32_t bcm_mask = 0u;
-    int value = 0;
+    uint32_t cmd_db_loaded = 0u;
+    int icc_wanted = 0;
+    int rpmh_wanted = 0;
+    int v = 0;
     int rc;
 
-    if (!PE_parse_boot_argn("yudi-gmu31-icc", &value, sizeof(value)) ||
-        value != 1)
-        return;
+    if (PE_parse_boot_argn("yudi-gmu31-rpmh", &v, sizeof(v)) && v == 1)
+        rpmh_wanted = 1;
+    v = 0;
+    if (PE_parse_boot_argn("yudi-gmu31-icc", &v, sizeof(v)) && v == 1)
+        icc_wanted = 1;
+    if (!rpmh_wanted && !icc_wanted) return;
 
-    rc = yudi_icc_release_xnu_platform_read(&topology, &cmd_db_bytes,
-                                            &cmd_db_len);
-    if (rc != YUDI_IRP_OK || !cmd_db_bytes || cmd_db_len == 0u) {
-        IOLog("yudi-gmu31: icc: platform-read rc=%d len=%u\n", rc,
-              (unsigned)cmd_db_len);
-        return;
-    }
-    rc = yudi_cmd_db_init(&db, cmd_db_bytes, cmd_db_len);
-    if (rc != 0) {
-        IOLog("yudi-gmu31: icc: cmd-db init rc=%d len=%u\n", rc,
-              (unsigned)cmd_db_len);
-        return;
-    }
-    for (unsigned i = 0; i < 4u; ++i) {
-        if (yudi_cmd_db_lookup(&db, names[i], &entry) == 0 &&
-            entry.slave == YUDI_CMD_DB_BCM && entry.address != 0u) {
-            addrs[i] = entry.address;
-            bcm_mask |= 1u << i;
+    if (icc_wanted) {
+        rc = yudi_icc_release_xnu_platform_read(&topology, &cmd_db_bytes,
+                                                &cmd_db_len);
+        if (rc == YUDI_IRP_OK && cmd_db_bytes && cmd_db_len != 0u &&
+            yudi_cmd_db_init(&db, cmd_db_bytes, cmd_db_len) == 0) {
+            cmd_db_loaded = 1u;
+            for (unsigned i = 0; i < 4u; ++i) {
+                if (yudi_cmd_db_lookup(&db, names[i], &entry) == 0 &&
+                    entry.slave == YUDI_CMD_DB_BCM && entry.address != 0u) {
+                    addrs[i] = entry.address;
+                    bcm_mask |= 1u << i;
+                }
+            }
         }
+        IOLog("yudi-gmu31: icc: cmd_db=%u len=%u bcm_mask=0x%x sh0=0x%x "
+              "mc0=0x%x acv=0x%x cn0=0x%x\n",
+              (unsigned)cmd_db_loaded, (unsigned)cmd_db_len,
+              (unsigned)bcm_mask, (unsigned)addrs[0], (unsigned)addrs[1],
+              (unsigned)addrs[2], (unsigned)addrs[3]);
     }
-    IOLog("yudi-gmu31: icc: cmd_db=1 len=%u bcm_mask=0x%x sh0=0x%x mc0=0x%x "
-          "acv=0x%x cn0=0x%x\n",
-          (unsigned)cmd_db_len, (unsigned)bcm_mask, (unsigned)addrs[0],
-          (unsigned)addrs[1], (unsigned)addrs[2], (unsigned)addrs[3]);
 
-    /* Commit the four resolved BCM resources through the already-bound DRV2
-     * RPMh transport (word = 0x40000000 commit bit with baseline zero vote,
-     * matching DitingAdrenoPower.c). Only a clean completion reports
-     * YUDI_GMU31_READY_ICC_RELEASE. */
     uint32_t committed = 0u;
     uint32_t lease_active = 0u;
     int commit_rc = -1;
-    if (bcm_mask == YUDI_GMU31_ICC_BCM_ALL_MASK && yudi_rpmh_xnu_bound()) {
-        YudiRpmhCommand cmds[4];
-        YudiRpmhResult r;
-        unsigned all_ok = 1u;
 
-        memset(cmds, 0, sizeof(cmds));
-        for (unsigned i = 0; i < 4u; ++i) {
-            cmds[i].slot = i;
-            cmds[i].msgid = YUDI_RSC_MSGID_WRITE_WAIT;
-            cmds[i].address = addrs[i];
-            cmds[i].data = 0x40000000u;
-            cmds[i].wait_complete = 1u;
-        }
-        commit_rc = yudi_rpmh_xnu_execute(cmds, 4u, 20000u, &r);
-        IOLog("yudi-gmu31: icc: commit rc=%d issued=0x%x complete=0x%x irq=0x%x "
-              "polls=%u idle=%u cleanup=%u retained=%u\n",
-              commit_rc, (unsigned)r.issued_mask, (unsigned)r.complete_mask,
-              (unsigned)r.last_irq_status, (unsigned)r.polls,
-              (unsigned)r.idle_seen, (unsigned)r.cleanup_complete,
-              (unsigned)r.retained);
-        if (commit_rc != YUDI_RPMH_OK || r.complete_mask != 0xfu ||
-            r.idle_seen == 0u || r.cleanup_complete == 0u || r.retained != 0u)
-            all_ok = 0u;
-        if (all_ok) {
-            committed = 1u;
-            lease_active = 1u;
+    if (rpmh_wanted) {
+        YudiRpmhXnuConfig config;
+        YudiRpmhRegOps ops;
+        YudiRpmhTcsPlatform platform;
+        YudiRpmhCommand cmds[5];
+        YudiRpmhResult result;
+        unsigned count = 0u;
+
+        memset(&config, 0, sizeof(config));
+        config.struct_version = YUDI_RPMH_XNU_CONFIG_VERSION;
+        config.struct_size = (uint32_t)sizeof(config);
+        config.tcs_id = 0u;
+        config.drv_wait_clear = YUDI_RSC_TCS_OFFSET + YUDI_RSC_WAIT_COMPLETE;
+        config.drv_irq_status = YUDI_RSC_TCS_OFFSET + 0x04u;
+        config.drv_irq_clear = YUDI_RSC_TCS_OFFSET + YUDI_RSC_IRQ_CLEAR;
+        config.clear_timeout_us = 20000u;
+        config.poll_interval_us = 50u;
+
+        rc = yudi_rpmh_xnu_bind(&config, &ops, &platform);
+        IOLog("yudi-gmu31: rpmh: bind rc=%d tcs=0x%x\n", rc,
+              (unsigned)platform.tcs_offset);
+        if (rc == YUDI_RPMH_XNU_OK) {
+            memset(cmds, 0, sizeof(cmds));
+            cmds[0].slot = 0u;
+            cmds[0].msgid = YUDI_RSC_MSGID_WRITE_WAIT;
+            cmds[0].address = YUDI_CX_CMD_DB_ADDR;
+            cmds[0].data = YUDI_CX_HLVL_180;
+            cmds[0].wait_complete = 1u;
+            count = 1u;
+
+            if (icc_wanted && cmd_db_loaded &&
+                bcm_mask == YUDI_GMU31_ICC_BCM_ALL_MASK) {
+                for (unsigned i = 0; i < 4u; ++i) {
+                    cmds[1u + i].slot = 1u + i;
+                    cmds[1u + i].msgid = YUDI_RSC_MSGID_WRITE_WAIT;
+                    cmds[1u + i].address = addrs[i];
+                    cmds[1u + i].data = 0x40000000u;
+                    cmds[1u + i].wait_complete = 1u;
+                }
+                count = 5u;
+            }
+
+            rc = yudi_rpmh_xnu_execute(cmds, count, 20000u, &result);
+            IOLog("yudi-gmu31: rpmh: exec rc=%d count=%u issued=0x%x "
+                  "complete=0x%x irq=0x%x polls=%u idle=%u cleanup=%u "
+                  "retained=%u\n",
+                  rc, (unsigned)count, (unsigned)result.issued_mask,
+                  (unsigned)result.complete_mask,
+                  (unsigned)result.last_irq_status, (unsigned)result.polls,
+                  (unsigned)result.idle_seen,
+                  (unsigned)result.cleanup_complete,
+                  (unsigned)result.retained);
+            if (count == 5u) {
+                commit_rc = rc;
+                if (rc == YUDI_RPMH_OK && result.complete_mask == 0x1fu &&
+                    result.idle_seen != 0u && result.cleanup_complete != 0u &&
+                    result.retained == 0u) {
+                    committed = 1u;
+                    lease_active = 1u;
+                }
+            }
         }
     }
 
-    YudiGmu31IccReadyFacts facts = {
-        YUDI_GMU31_ICC_READY_VERSION,
-        (uint32_t)sizeof(YudiGmu31IccReadyFacts),
-        1u,
-        bcm_mask,
-        committed,
-        lease_active,
-        (committed != 0u) ? 0 : commit_rc,
-    };
-    YudiGmu31IccReadyResult icc_result;
-    int icc_rc = yudi_gmu31_icc_ready_submit(&facts, &icc_result);
-    IOLog("yudi-gmu31: icc-ready: rc=%d fail=0x%02x report=%u\n", icc_rc,
-          (unsigned)icc_result.fail_mask, (unsigned)icc_result.report);
-}
-
-static void rpmh_boot_once(void)
-{
-    YudiRpmhXnuConfig config;
-    YudiRpmhRegOps ops;
-    YudiRpmhTcsPlatform platform;
-    YudiRpmhCommand cmd;
-    YudiRpmhResult result;
-    int value = 0;
-    int rc;
-
-    if (!PE_parse_boot_argn("yudi-gmu31-rpmh", &value, sizeof(value)) ||
-        value != 1)
-        return;
-
-    memset(&config, 0, sizeof(config));
-    config.struct_version = YUDI_RPMH_XNU_CONFIG_VERSION;
-    config.struct_size = (uint32_t)sizeof(config);
-    config.tcs_id = 0u;
-    config.drv_wait_clear = YUDI_RSC_TCS_OFFSET + YUDI_RSC_WAIT_COMPLETE;
-    config.drv_irq_status = YUDI_RSC_TCS_OFFSET + 0x04u;
-    config.drv_irq_clear = YUDI_RSC_TCS_OFFSET + YUDI_RSC_IRQ_CLEAR;
-    config.clear_timeout_us = 20000u;
-    config.poll_interval_us = 50u;
-
-    rc = yudi_rpmh_xnu_bind(&config, &ops, &platform);
-    IOLog("yudi-gmu31: rpmh: bind rc=%d tcs=0x%x\n", rc,
-          (unsigned)platform.tcs_offset);
-    if (rc != YUDI_RPMH_XNU_OK) return;
-
-    memset(&cmd, 0, sizeof(cmd));
-    cmd.slot = 0u;
-    cmd.msgid = YUDI_RSC_MSGID_WRITE_WAIT;
-    cmd.address = YUDI_CX_CMD_DB_ADDR;
-    cmd.data = YUDI_CX_HLVL_180;
-    cmd.wait_complete = 1u;
-
-    rc = yudi_rpmh_xnu_execute(&cmd, 1u, 20000u, &result);
-    IOLog("yudi-gmu31: rpmh: exec rc=%d issued=0x%x complete=0x%x irq=0x%x "
-          "polls=%u idle=%u cleanup=%u retained=%u\n",
-          rc, (unsigned)result.issued_mask, (unsigned)result.complete_mask,
-          (unsigned)result.last_irq_status, (unsigned)result.polls,
-          (unsigned)result.idle_seen, (unsigned)result.cleanup_complete,
-          (unsigned)result.retained);
+    if (icc_wanted) {
+        YudiGmu31IccReadyFacts facts = {
+            YUDI_GMU31_ICC_READY_VERSION,
+            (uint32_t)sizeof(YudiGmu31IccReadyFacts),
+            cmd_db_loaded,
+            bcm_mask,
+            committed,
+            lease_active,
+            (committed != 0u) ? 0 : commit_rc,
+        };
+        YudiGmu31IccReadyResult icc_result;
+        int icc_rc = yudi_gmu31_icc_ready_submit(&facts, &icc_result);
+        IOLog("yudi-gmu31: icc-ready: rc=%d fail=0x%02x report=%u\n", icc_rc,
+              (unsigned)icc_result.fail_mask, (unsigned)icc_result.report);
+    }
 }
 
 static int resolve_status(void)
@@ -752,11 +748,8 @@ static int resolve_status(void)
     yudi_gmu31_clk_read_ext_boot(record.core.gmu_base, record.core.gmu_size,
                                  (record.core.observed_mask &
                                   YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
-    /* Optional opt-in RPMh DRV2 execution (yudi-gmu31-rpmh=1). Runs before
-     * ICC commit and stage5 summary so DRV2 is bound first. */
-    rpmh_boot_once();
-    /* Optional opt-in ICC cmd-db + BCM commit (yudi-gmu31-icc=1). */
-    icc_boot_once();
+    /* Single opt-in DRV2 TCS0 transaction: cx.lvl + optional 4 BCM commits. */
+    rpmh_and_icc_boot_once();
     /* Run CX read/enable and the clock-tree write candidate BEFORE the stage5
      * owner summary so POWER (from cx-enable readbacks) and CLOCK (from the
      * post-write probe) are reflected in ready_mask / missing_mask on the same
