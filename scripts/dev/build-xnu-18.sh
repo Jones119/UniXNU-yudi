@@ -90,6 +90,7 @@ run_make() {
 		OBJROOT="$OBJROOT" \
 		SYMROOT="$SYMROOT" \
 		DSTROOT="$DSTROOT" \
+		BUILD_LTO=0 \
 		BUILD_WERROR=0 \
 		VERBOSE=NO \
 		"$target" \
