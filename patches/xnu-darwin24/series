@@ -45,7 +45,6 @@
 0012-osfmk-apple-amcc-guard.patch
 0013-osfmk-ast-kperf-guard.patch
 0014-osfmk-zalloc-btlog-guard.patch
-0015-osfmk-pmap-apple-ppl-headers.patch
 0016-apple-only-cpu-tunables.patch
 0017-osfmk-pmap-non-apple-guards.patch
 0018-darwin24-link-stubs.patch
@@ -53,3 +52,4 @@
 0019-prelink-security-init.patch
 0020-prelink-sparse-index.patch
 0021-yudi-kernel-console.patch
+0022-yudi-sctlr-el1-check.patch
