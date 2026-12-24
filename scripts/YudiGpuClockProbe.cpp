@@ -3163,25 +3163,18 @@ static void run_gpu_cp_smoke_test(void)
         flushStep("cp8-ns-done");
 
         if (ns_ok) {
-            /* 1) Check GPU always-on timers (0x1f888/9 and CP 0x980/1). */
-            const uint64_t ao0 =
-                ((uint64_t)gpu.read(0x1f889u * 4u) << 32) |
-                gpu.read(0x1f888u * 4u);
+            /* 1) Check CP always-on timer (0x0980/0x0981, inside kGpuWindowSize;
+             *    0x1f888/9 is in the GMU window, outside 0x40000). */
             const uint64_t cpao0 =
                 ((uint64_t)gpu.read(0x0981u * 4u) << 32) |
                 gpu.read(0x0980u * 4u);
             IODelay(1000);
-            const uint64_t ao1 =
-                ((uint64_t)gpu.read(0x1f889u * 4u) << 32) |
-                gpu.read(0x1f888u * 4u);
             const uint64_t cpao1 =
                 ((uint64_t)gpu.read(0x0981u * 4u) << 32) |
                 gpu.read(0x0980u * 4u);
-            IOLog("yudi-gmu31: cp8 timer ao_delta=%llu cpao_delta=%llu "
-                  "ao=%llx cpao=%llx\n",
-                  (unsigned long long)(ao1 - ao0),
+            IOLog("yudi-gmu31: cp8 timer cpao_delta=%llu cpao=%llx\n",
                   (unsigned long long)(cpao1 - cpao0),
-                  (unsigned long long)ao1, (unsigned long long)cpao1);
+                  (unsigned long long)cpao1);
 
             /* 2) Real CP_INDIRECT_BUFFER (IB1, opcode 0x3f) smoke test:
              *    IB1 @ fence_iova+0x100 writes 0xdeadbeef -> fence_iova+0x40;
