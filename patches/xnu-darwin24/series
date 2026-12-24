@@ -40,3 +40,4 @@
 0007-native-text-fixup.patch
 0008-offline-owner-systemos-mount.patch
 0009-yudi-kern-exec-and-runtime-hooks.patch
+0010-public-entitlements-header.patch
