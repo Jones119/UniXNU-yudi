@@ -849,7 +849,8 @@ int writePrepare23(void *cookie, unsigned window, uint32_t reg, uint32_t value)
     return 0;
 }
 
-kern_return_t runStage23Prepare(YudiMmio *cc_io, bool *keep_cx)
+kern_return_t runStage23Prepare(YudiMmio *cc_io, bool *keep_cx,
+                                Stage22Session **session_out = nullptr)
 {
     Stage22Session *session = nullptr;
     YudiGmuDevice *device = nullptr;
@@ -968,6 +969,7 @@ kern_return_t runStage23Prepare(YudiMmio *cc_io, bool *keep_cx)
     if (gpu.map) gpu.map->release();
     if (cx_misc.map) cx_misc.map->release();
     if (gcc.map) gcc.map->release();
+    if (session_out) *session_out = session;
     return status == YUDI_GMU_OK && device->prepared && cm3_reset == 1 &&
                    hfi_init == 0
                ? KERN_SUCCESS
@@ -2466,19 +2468,25 @@ out:
     return rc ? KERN_FAILURE : KERN_SUCCESS;
 }
 
-/* Opt-in stage31 SMMU / GMU-prepare bring-up (yudi-gmu31-smmu=1|2|3).
- *   value 1: reuses hardware-verified stage21 bank2/ASID5/SID5 context setup
- *            (session 0BEA7239) and submits to yudi_gmu31_smmu_ready_submit().
- *   value 2: runs stage23 prepare (stage21 SMMU + stage22 firmware load/readback
- *            + HFI/log init + 16 deterministic prepare writes with CM3 held in
- *            reset), reports SMMU on success, and submits honest prepare facts
- *            (cm3_released=0, hfi_started=0) to yudi_gmu31_prepare_ready_submit().
- *   value 3: stage 6b — after stage23 succeeds AND yudi_gmu31_ready_mask() has
- *            all 5 prerequisites (0x1f), performs one-shot CM3_SYSRESET=0
- *            (polling CM3_FW_INIT_RESULT) and, on FW init done, one-shot
- *            HFI_CTRL_INIT=1 (polling HFI_CTRL_STATUS bit0), submitting the
- *            real outcomes to yudi_gmu31_prepare_ready_submit().
+/* Opt-in stage31 SMMU / GMU-prepare / HFI handshake (yudi-gmu31-smmu=1|2|3|4).
+ *   value 1: stage21 bank2/ASID5/SID5 context setup -> smmu-ready.
+ *   value 2: stage23 prepare (CM3 held in reset) -> smmu-ready + prepare-ready.
+ *   value 3: stage6b CM3 release + HFI_CTRL_INIT -> prepare-ready (6/6).
+ *   value 4: stage6b + first live HFI v2 CMD/ACK round-trip over queue 0/1
+ *            using doorbell HOST2GMU_INTR_SET (0x1f994 -> GMU+0x16650).
  * One-shot; never runs on a default boot. */
+static void hfi_cache_civac(void *addr, size_t bytes)
+{
+    uint64_t ctr = 0;
+    __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+    const size_t line = 4u << ((ctr >> 16) & 15u);
+    const uintptr_t begin = reinterpret_cast<uintptr_t>(addr);
+    const uintptr_t end = begin + bytes;
+    for (uintptr_t at = begin & ~(line - 1u); at < end; at += line)
+        __asm__ volatile("dc civac, %0" :: "r"(at) : "memory");
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
 extern "C" void yudi_gmu31_smmu_boot_once(void)
 {
     static bool sDone = false;
@@ -2487,7 +2495,7 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
 
     if (sDone) return;
     if (!PE_parse_boot_argn("yudi-gmu31-smmu", &wanted, sizeof(wanted)) ||
-        (wanted != 1 && wanted != 2 && wanted != 3))
+        wanted < 1 || wanted > 4)
         return;
     sDone = true;
 
@@ -2533,8 +2541,9 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
         return;
     }
 
-    /* wanted == 2 or 3: full stage23 prepare while keeping CM3 in reset. */
-    kern_return_t kr = runStage23Prepare(&cc_io, &keep_cx);
+    /* wanted == 2, 3 or 4: full stage23 prepare while keeping CM3 in reset. */
+    Stage22Session *prep_session = nullptr;
+    kern_return_t kr = runStage23Prepare(&cc_io, &keep_cx, &prep_session);
     cc.map->release();
     const uint32_t ok = (kr == KERN_SUCCESS) ? 1u : 0u;
     YudiGmu31SmmuReadyFacts sfacts = {
@@ -2546,7 +2555,7 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
     int src = yudi_gmu31_smmu_ready_submit(&sfacts, &sres);
     IOLog("yudi-gmu31: smmu-ready: mode=%s kr=%d keep_cx=%u "
           "rc=%d fail=0x%02x report=%u\n",
-          wanted == 3 ? "stage6b" : "prepare23",
+          wanted == 4 ? "hfi-handshake" : (wanted == 3 ? "stage6b" : "prepare23"),
           (int)kr, (unsigned)keep_cx,
           src, (unsigned)sres.fail_mask, (unsigned)sres.report);
 
@@ -2554,7 +2563,7 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
     uint32_t hfi_ok = 0u;
     int32_t prep_err = ok != 0u ? 0 : -1;
 
-    if (wanted == 3 && ok != 0u) {
+    if ((wanted == 3 || wanted == 4) && ok != 0u) {
         const uint32_t pre = yudi_gmu31_ready_mask();
         if ((pre & YUDI_GMU31_PREPARE_PREREQ_MASK) !=
             YUDI_GMU31_PREPARE_PREREQ_MASK) {
@@ -2692,6 +2701,100 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
                               (unsigned)hfi_ok, hfi_val, hfi_polls,
                               gmu.read(off_hfi_init));
                         flushStep("stage6b-hfi-result");
+
+                        if (wanted == 4 && hfi_ok != 0u && prep_session &&
+                            prep_session->memory.mapping) {
+                            const YudiGmuMemoryBlock *hfi_blk = nullptr;
+                            for (size_t i = 0;
+                                 i < prep_session->plan.block_count; ++i) {
+                                if (prep_session->plan.blocks[i].region ==
+                                    YUDI_GMU_MEMORY_HFI) {
+                                    hfi_blk = &prep_session->plan.blocks[i];
+                                    break;
+                                }
+                            }
+                            const uint32_t core_ver = gmu.read(
+                                (0x1c400u + 0xff8u) * 4u - 0x68000u);
+                            const uint32_t hfi_ver = gmu.read(
+                                (0x1c400u + 0xffcu) * 4u - 0x68000u);
+                            IOLog("yudi-gmu31: hfi fw_ver core=%08x hfi=%08x\n",
+                                  core_ver, hfi_ver);
+                            if (hfi_blk) {
+                                uint8_t *hfi_cpu =
+                                    static_cast<uint8_t *>(
+                                        prep_session->memory.mapping) +
+                                    (hfi_blk->physical -
+                                     prep_session->memory.physical);
+                                auto *tbl =
+                                    reinterpret_cast<YudiHfiTable *>(hfi_cpu);
+                                auto *cmd_q = reinterpret_cast<uint32_t *>(
+                                    hfi_cpu + YUDI_HFI_QUEUE0_OFFSET);
+                                auto *msg_q = reinterpret_cast<uint32_t *>(
+                                    hfi_cpu + YUDI_HFI_QUEUE0_OFFSET +
+                                    YUDI_HFI_QUEUE_SIZE);
+                                /* Safe non-destructive handshake command:
+                                 * FEATURE_CTRL(IFPC, enable=0, data=0), seq=1. */
+                                uint32_t cmd[4] = {};
+                                int brc = yudi_hfi_cmd_feature_ctrl(
+                                    cmd, 4u, YUDI_HFI_FEATURE_IFPC, 0u, 0u);
+                                uint32_t seq_hdr = 0u;
+                                (void)yudi_hfi_msg_header(
+                                    YUDI_HFI_MSG_FEATURE_CTRL, 16u,
+                                    YUDI_HFI_MSG_TYPE_CMD, 1u, &seq_hdr);
+                                cmd[0] = seq_hdr;
+                                hfi_cache_civac(hfi_cpu, YUDI_HFI_MEM_BYTES);
+                                int wrc = (brc == 0)
+                                              ? yudi_hfi_ring_write(
+                                                    &tbl->qhdr[0], cmd_q, cmd,
+                                                    4u)
+                                              : -1;
+                                hfi_cache_civac(hfi_cpu, YUDI_HFI_MEM_BYTES);
+                                IOLog("yudi-gmu31: hfi tx hdr=%08x wrc=%d "
+                                      "q0_rd=%u q0_wr=%u doorbell=0x16650\n",
+                                      cmd[0], wrc, tbl->qhdr[0].read_index,
+                                      tbl->qhdr[0].write_index);
+                                flushStep("hfi-tx");
+                                if (wrc == YUDI_HFI_RING_OK) {
+                                    /* GEN7_GMU_HOST2GMU_INTR_SET = 0x1f994 */
+                                    const uint32_t off_doorbell =
+                                        0x1f994u * 4u - 0x68000u;
+                                    gmu.write(off_doorbell, 1u);
+                                    __sync_synchronize();
+                                    uint32_t ack[16] = {};
+                                    unsigned ack_dw = 0u;
+                                    int rrc = YUDI_HFI_RING_EMPTY;
+                                    unsigned hpolls = 0u;
+                                    for (unsigned p = 0; p < 2000u; ++p) {
+                                        IODelay(100);
+                                        hfi_cache_civac(hfi_cpu,
+                                                        YUDI_HFI_MEM_BYTES);
+                                        hpolls = p + 1u;
+                                        rrc = yudi_hfi_ring_read(
+                                            &tbl->qhdr[1], msg_q, ack, 16u,
+                                            &ack_dw);
+                                        if (rrc != YUDI_HFI_RING_EMPTY) break;
+                                    }
+                                    YudiHfiGen7Ack parsed = {};
+                                    int prc = (rrc == YUDI_HFI_RING_OK)
+                                                  ? yudi_hfi_gen7_ack_parse(
+                                                        ack, ack_dw, cmd[0],
+                                                        &parsed)
+                                                  : -99;
+                                    IOLog("yudi-gmu31: hfi rx rrc=%d parse=%d "
+                                          "polls=%u dw=%u ack=%08x,%08x,%08x,"
+                                          "%08x result=%u gmu_st=%08x "
+                                          "q0_rd=%u q1_rd=%u q1_wr=%u\n",
+                                          rrc, prc, hpolls, ack_dw,
+                                          ack[0], ack[1], ack[2], ack[3],
+                                          (unsigned)parsed.result,
+                                          parsed.gmu_status,
+                                          tbl->qhdr[0].read_index,
+                                          tbl->qhdr[1].read_index,
+                                          tbl->qhdr[1].write_index);
+                                    flushStep("hfi-rx");
+                                }
+                            }
+                        }
                     }
                     if (cm3_ok == 0u || hfi_ok == 0u) prep_err = -5;
                 }
