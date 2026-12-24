@@ -634,16 +634,49 @@ static void icc_boot_once(void)
           (unsigned)cmd_db_len, (unsigned)bcm_mask, (unsigned)addrs[0],
           (unsigned)addrs[1], (unsigned)addrs[2], (unsigned)addrs[3]);
 
-    /* Fail-closed: report only real facts. Commit + lease stay 0 until the
-     * live BCM vote path executes on these resolved addresses. */
+    /* Commit the four resolved BCM resources through the already-bound DRV2
+     * RPMh transport (word = 0x40000000 commit bit with baseline zero vote,
+     * matching DitingAdrenoPower.c). Only a clean completion reports
+     * YUDI_GMU31_READY_ICC_RELEASE. */
+    uint32_t committed = 0u;
+    uint32_t lease_active = 0u;
+    int commit_rc = -1;
+    if (bcm_mask == YUDI_GMU31_ICC_BCM_ALL_MASK && yudi_rpmh_xnu_bound()) {
+        YudiRpmhCommand cmds[4];
+        YudiRpmhResult r;
+        unsigned all_ok = 1u;
+
+        memset(cmds, 0, sizeof(cmds));
+        for (unsigned i = 0; i < 4u; ++i) {
+            cmds[i].slot = i;
+            cmds[i].msgid = YUDI_RSC_MSGID_WRITE_WAIT;
+            cmds[i].address = addrs[i];
+            cmds[i].data = 0x40000000u;
+            cmds[i].wait_complete = 1u;
+        }
+        commit_rc = yudi_rpmh_xnu_execute(cmds, 4u, 2000u, &r);
+        IOLog("yudi-gmu31: icc: commit rc=%d complete=0x%x irq=0x%x idle=%u "
+              "cleanup=%u retained=%u\n",
+              commit_rc, (unsigned)r.complete_mask, (unsigned)r.last_irq_status,
+              (unsigned)r.idle_seen, (unsigned)r.cleanup_complete,
+              (unsigned)r.retained);
+        if (commit_rc != YUDI_RPMH_OK || r.complete_mask != 0xfu ||
+            r.idle_seen == 0u || r.cleanup_complete == 0u || r.retained != 0u)
+            all_ok = 0u;
+        if (all_ok) {
+            committed = 1u;
+            lease_active = 1u;
+        }
+    }
+
     YudiGmu31IccReadyFacts facts = {
         YUDI_GMU31_ICC_READY_VERSION,
         (uint32_t)sizeof(YudiGmu31IccReadyFacts),
         1u,
         bcm_mask,
-        0u,
-        0u,
-        0,
+        committed,
+        lease_active,
+        (committed != 0u) ? 0 : commit_rc,
     };
     YudiGmu31IccReadyResult icc_result;
     int icc_rc = yudi_gmu31_icc_ready_submit(&facts, &icc_result);
@@ -717,11 +750,11 @@ static int resolve_status(void)
     yudi_gmu31_clk_read_ext_boot(record.core.gmu_base, record.core.gmu_size,
                                  (record.core.observed_mask &
                                   YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
-    /* Optional opt-in ICC cmd-db + BCM discovery probe (yudi-gmu31-icc=1). */
-    icc_boot_once();
     /* Optional opt-in RPMh DRV2 execution (yudi-gmu31-rpmh=1). Runs before
-     * stage5 summary so a clean cx.lvl TCS execute reports RPMH (0x02). */
+     * ICC commit and stage5 summary so DRV2 is bound first. */
     rpmh_boot_once();
+    /* Optional opt-in ICC cmd-db + BCM commit (yudi-gmu31-icc=1). */
+    icc_boot_once();
     /* Run CX read/enable and the clock-tree write candidate BEFORE the stage5
      * owner summary so POWER (from cx-enable readbacks) and CLOCK (from the
      * post-write probe) are reflected in ready_mask / missing_mask on the same
