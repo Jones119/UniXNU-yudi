@@ -60,7 +60,9 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "yudi_cx_power.h"
 #include "yudi_gmu31_board_archive.h"
+#include "yudi_rpmh_xnu.h"
 #include "yudi_gmu31_cx_read.h"
 #include "yudi_gmu31_diag.h"
 #include "yudi_gmu31_platform.h"
@@ -584,6 +586,50 @@ static void emit_platform_diag(const YudiGmu31Stage5Record *record,
 
 /* Resolve once per boot. The status is stable afterwards: a retained session
  * must not re-probe the tree and must not report a different reason. */
+static void rpmh_boot_once(void)
+{
+    YudiRpmhXnuConfig config;
+    YudiRpmhRegOps ops;
+    YudiRpmhTcsPlatform platform;
+    YudiRpmhCommand cmd;
+    YudiRpmhResult result;
+    int value = 0;
+    int rc;
+
+    if (!PE_parse_boot_argn("yudi-gmu31-rpmh", &value, sizeof(value)) ||
+        value != 1)
+        return;
+
+    memset(&config, 0, sizeof(config));
+    config.struct_version = YUDI_RPMH_XNU_CONFIG_VERSION;
+    config.struct_size = (uint32_t)sizeof(config);
+    config.tcs_id = 0u;
+    config.drv_wait_clear = YUDI_RSC_TCS_OFFSET + YUDI_RSC_WAIT_COMPLETE;
+    config.drv_irq_status = YUDI_RSC_TCS_OFFSET + 0x04u;
+    config.drv_irq_clear = YUDI_RSC_TCS_OFFSET + YUDI_RSC_IRQ_CLEAR;
+    config.clear_timeout_us = 1000u;
+    config.poll_interval_us = 10u;
+
+    rc = yudi_rpmh_xnu_bind(&config, &ops, &platform);
+    IOLog("yudi-gmu31: rpmh: bind rc=%d tcs=0x%x\n", rc,
+          (unsigned)platform.tcs_offset);
+    if (rc != YUDI_RPMH_XNU_OK) return;
+
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.slot = 0u;
+    cmd.msgid = YUDI_RSC_MSGID_WRITE_WAIT;
+    cmd.address = YUDI_CX_CMD_DB_ADDR;
+    cmd.data = YUDI_CX_HLVL_180;
+    cmd.wait_complete = 1u;
+
+    rc = yudi_rpmh_xnu_execute(&cmd, 1u, 1000u, &result);
+    IOLog("yudi-gmu31: rpmh: exec rc=%d complete=0x%x irq=0x%x idle=%u "
+          "cleanup=%u retained=%u\n",
+          rc, (unsigned)result.complete_mask, (unsigned)result.last_irq_status,
+          (unsigned)result.idle_seen, (unsigned)result.cleanup_complete,
+          (unsigned)result.retained);
+}
+
 static int resolve_status(void)
 {
     YudiGmu31Stage5Record record;
@@ -606,6 +652,9 @@ static int resolve_status(void)
     yudi_gmu31_clk_read_ext_boot(record.core.gmu_base, record.core.gmu_size,
                                  (record.core.observed_mask &
                                   YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
+    /* Optional opt-in RPMh DRV2 execution (yudi-gmu31-rpmh=1). Runs before
+     * stage5 summary so a clean cx.lvl TCS execute reports RPMH (0x02). */
+    rpmh_boot_once();
     /* Run CX read/enable and the clock-tree write candidate BEFORE the stage5
      * owner summary so POWER (from cx-enable readbacks) and CLOCK (from the
      * post-write probe) are reflected in ready_mask / missing_mask on the same
