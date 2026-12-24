@@ -72,6 +72,7 @@
 #include "yudi-gpu/yudi_smmu_context.h"
 #include "yudi-gpu/yudi_smmu_memory_io.h"
 #include "yudi-gpu/yudi_gmu31_smmu_ready.h"
+#include "yudi-gpu/yudi_gmu31_prepare_ready.h"
 
 // build/yudi-gpu-firmware: the hash-pinned GMU/SQE archive linked into this
 // probe for the offline stage18 plan. It is never loaded into the GMU.
@@ -2465,10 +2466,14 @@ out:
     return rc ? KERN_FAILURE : KERN_SUCCESS;
 }
 
-/* Opt-in stage31 SMMU owner bring-up (yudi-gmu31-smmu=1). Reuses the
- * hardware-verified stage21 bank2/ASID5/SID5 context setup (session 0BEA7239)
- * and submits the real outcome to yudi_gmu31_smmu_ready_submit(). One-shot;
- * never runs on a default boot. */
+/* Opt-in stage31 SMMU / GMU-prepare bring-up (yudi-gmu31-smmu=1|2).
+ *   value 1: reuses hardware-verified stage21 bank2/ASID5/SID5 context setup
+ *            (session 0BEA7239) and submits to yudi_gmu31_smmu_ready_submit().
+ *   value 2: runs stage23 prepare (stage21 SMMU + stage22 firmware load/readback
+ *            + HFI/log init + 16 deterministic prepare writes with CM3 held in
+ *            reset), reports SMMU on success, and submits honest prepare facts
+ *            (cm3_released=0, hfi_started=0) to yudi_gmu31_prepare_ready_submit().
+ * One-shot; never runs on a default boot. */
 extern "C" void yudi_gmu31_smmu_boot_once(void)
 {
     static bool sDone = false;
@@ -2477,7 +2482,7 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
 
     if (sDone) return;
     if (!PE_parse_boot_argn("yudi-gmu31-smmu", &wanted, sizeof(wanted)) ||
-        wanted != 1)
+        (wanted != 1 && wanted != 2))
         return;
     sDone = true;
 
@@ -2498,25 +2503,64 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
 
     YudiMmio cc_io = ops(&cc);
     bool keep_cx = false;
-    kern_return_t kr = runStage21Context(&cc_io, &keep_cx, &sSession);
-    cc.map->release();
+    if (wanted == 1) {
+        kern_return_t kr = runStage21Context(&cc_io, &keep_cx, &sSession);
+        cc.map->release();
 
-    const uint32_t ok = (kr == KERN_SUCCESS && sSession.ready) ? 1u : 0u;
-    YudiGmu31SmmuReadyFacts facts = {
+        const uint32_t ok = (kr == KERN_SUCCESS && sSession.ready) ? 1u : 0u;
+        YudiGmu31SmmuReadyFacts facts = {
+            YUDI_GMU31_SMMU_READY_VERSION,
+            (uint32_t)sizeof(YudiGmu31SmmuReadyFacts),
+            ok,
+            ok,
+            ok,
+            (ok != 0u && sSession.plan.root_physical != 0u) ? 1u : 0u,
+            0u,
+            ok != 0u ? 0 : -1,
+        };
+        YudiGmu31SmmuReadyResult sres = {};
+        int src = yudi_gmu31_smmu_ready_submit(&facts, &sres);
+        IOLog("yudi-gmu31: smmu-ready: kr=%d ready=%u keep_cx=%u pa=%llx "
+              "rc=%d fail=0x%02x report=%u\n",
+              (int)kr, (unsigned)sSession.ready, (unsigned)keep_cx,
+              (unsigned long long)sSession.plan.root_physical,
+              src, (unsigned)sres.fail_mask, (unsigned)sres.report);
+        return;
+    }
+
+    /* wanted == 2: full stage23 prepare while keeping CM3 in reset. */
+    kern_return_t kr = runStage23Prepare(&cc_io, &keep_cx);
+    cc.map->release();
+    const uint32_t ok = (kr == KERN_SUCCESS) ? 1u : 0u;
+    YudiGmu31SmmuReadyFacts sfacts = {
         YUDI_GMU31_SMMU_READY_VERSION,
         (uint32_t)sizeof(YudiGmu31SmmuReadyFacts),
+        ok, ok, ok, ok, 0u, ok != 0u ? 0 : -1,
+    };
+    YudiGmu31SmmuReadyResult sres = {};
+    int src = yudi_gmu31_smmu_ready_submit(&sfacts, &sres);
+    IOLog("yudi-gmu31: smmu-ready: mode=prepare23 kr=%d keep_cx=%u "
+          "rc=%d fail=0x%02x report=%u\n",
+          (int)kr, (unsigned)keep_cx,
+          src, (unsigned)sres.fail_mask, (unsigned)sres.report);
+
+    /* Honest GMU_PREPARE evaluation: firmware & HFI tables may be green,
+     * but CM3 release and HFI_CTRL_INIT are intentionally NOT executed yet. */
+    YudiGmu31PrepareReadyFacts pfacts = {
+        YUDI_GMU31_PREPARE_READY_VERSION,
+        (uint32_t)sizeof(YudiGmu31PrepareReadyFacts),
+        yudi_gmu31_ready_mask(),
         ok,
         ok,
-        ok,
-        (ok != 0u && sSession.plan.root_physical != 0u) ? 1u : 0u,
+        0u,
         0u,
         ok != 0u ? 0 : -1,
     };
-    YudiGmu31SmmuReadyResult sres = {};
-    int src = yudi_gmu31_smmu_ready_submit(&facts, &sres);
-    IOLog("yudi-gmu31: smmu-ready: kr=%d ready=%u keep_cx=%u pa=%llx "
-          "rc=%d fail=0x%02x report=%u\n",
-          (int)kr, (unsigned)sSession.ready, (unsigned)keep_cx,
-          (unsigned long long)sSession.plan.root_physical,
-          src, (unsigned)sres.fail_mask, (unsigned)sres.report);
+    YudiGmu31PrepareReadyResult pres = {};
+    int prc = yudi_gmu31_prepare_ready_submit(&pfacts, &pres);
+    IOLog("yudi-gmu31: prepare-ready: prereq=0x%x fw=%u hfi_tbl=%u cm3=0 "
+          "hfi_start=0 rc=%d fail=0x%02x report=%u\n",
+          (unsigned)pfacts.prereq_mask, (unsigned)pfacts.firmware_verified,
+          (unsigned)pfacts.hfi_tables_built, prc,
+          (unsigned)pres.fail_mask, (unsigned)pres.report);
 }
