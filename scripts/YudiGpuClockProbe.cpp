@@ -2729,6 +2729,16 @@ static void run_gpu_cp_smoke_test(void)
     __sync_synchronize();
     IOLog("yudi-gmu31: cp8 sqe_base=%08x:%08x\n", gpu.read(0x831u * 4u),
           gpu.read(0x830u * 4u));
+    IOLog("yudi-gmu31: cp8 pre-sqe secvid=%08x int0_mask=%08x gbif_halt=%08x "
+          "rbbm_st=%08x rbbm_st3=%08x\n",
+          gpu.read(0xf400u * 4u), gpu.read(0x202u * 4u),
+          gpu.read(0x3c45u * 4u), gpu.read(0x210u * 4u),
+          gpu.read(0x213u * 4u));
+    IOLog("yudi-gmu31: cp8 pre-sqe smmu scr0=%08x gfsr=%08x synr0=%08x "
+          "synr1=%08x cb0_cbar=%08x cb0_cba2r=%08x cb0_fsr=%08x\n",
+          smmu.read(0x00u), smmu.read(0x48u), smmu.read(0x50u),
+          smmu.read(0x54u), smmu.read(gr1 + 0x000u), smmu.read(gr1 + 0x800u),
+          smmu.read(cb0 + 0x58u));
     flushStep("cp8-sqe-base");
 
     gpu.write(0x808u * 4u, 1u); /* CP_SQE_CNTL = 1 */
