@@ -82,6 +82,8 @@ extern "C" int yudi_icc_release_xnu_platform_read(
 // probe for the offline stage18 plan. It is never loaded into the GMU.
 extern "C" const uint8_t native_adreno_firmware_image[];
 extern "C" const uint64_t native_adreno_firmware_image_size;
+extern "C" const uint8_t native_adreno_sqe_firmware_image[];
+extern "C" const uint64_t native_adreno_sqe_firmware_image_size;
 
 // scripts/YudiBootLog.cpp: the persistent window writer. Stage 16C calls it
 // after every probe step so the last durable reason names the register access
@@ -2472,7 +2474,7 @@ out:
     return rc ? KERN_FAILURE : KERN_SUCCESS;
 }
 
-/* Opt-in stage31 SMMU / GMU-prepare / HFI handshake (yudi-gmu31-smmu=1..6).
+/* Opt-in stage31 SMMU / GMU-prepare / HFI handshake (yudi-gmu31-smmu=1..7).
  *   value 1: stage21 bank2/ASID5/SID5 context setup -> smmu-ready.
  *   value 2: stage23 prepare (CM3 held in reset) -> smmu-ready + prepare-ready.
  *   value 3: stage6b CM3 release + HFI_CTRL_INIT -> prepare-ready (6/6).
@@ -2480,6 +2482,8 @@ out:
  *   value 5: stage6b + HFI boot sequence from live cmd-db (5/5 ACKs).
  *   value 6: stage6b + HFI boot sequence + OOB_GPU (SET bit30, ACK bit31)
  *            + HFI_MSG_START (id=10) + GX GDSCR (0x905c) before/after readback.
+ *   value 7: value 6 + read-only RBBM/CP status/config snapshot once GX PWR_ON
+ *            (bit31) is live, plus linked a730_sqe.fw header/size check.
  * One-shot; never runs on a default boot. */
 static void hfi_cache_civac(void *addr, size_t bytes)
 {
@@ -2765,7 +2769,7 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
 
     if (sDone) return;
     if (!PE_parse_boot_argn("yudi-gmu31-smmu", &wanted, sizeof(wanted)) ||
-        wanted < 1 || wanted > 6)
+        wanted < 1 || wanted > 7)
         return;
     sDone = true;
 
@@ -3060,7 +3064,7 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
                                     IOLog("yudi-gmu31: hfi boot-seq rc=%d "
                                           "trc=%d\n",
                                           hrc, trc);
-                                    if (wanted == 6 && trc == 0 && hrc == 0) {
+                                    if (wanted >= 6 && trc == 0 && hrc == 0) {
                                         /* Mesa a6xx_gmu.xml:
                                          *   GMU_GMU2HOST_INTR_CLR  = 0x1f991
                                          *   GMU_GMU2HOST_INTR_INFO = 0x1f992
@@ -3132,6 +3136,71 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
                                                       src_st, gx_before,
                                                       gx_after);
                                                 flushStep("gx-power-after");
+                                                if (wanted == 7 &&
+                                                    src_st == 0 &&
+                                                    (gx_after & (1u << 31)) !=
+                                                        0u) {
+                                                    const uint64_t sqe_sz =
+                                                        native_adreno_sqe_firmware_image_size;
+                                                    uint32_t sqe_hdr = 0u;
+                                                    if (sqe_sz >= 4u) {
+                                                        sqe_hdr =
+                                                            (uint32_t)native_adreno_sqe_firmware_image[0] |
+                                                            ((uint32_t)native_adreno_sqe_firmware_image[1] << 8) |
+                                                            ((uint32_t)native_adreno_sqe_firmware_image[2] << 16) |
+                                                            ((uint32_t)native_adreno_sqe_firmware_image[3] << 24);
+                                                    }
+                                                    IOLog("yudi-gmu31: cp-diag "
+                                                          "sqe_bytes=%llu "
+                                                          "sqe_hdr=%08x\n",
+                                                          (unsigned long long)sqe_sz,
+                                                          sqe_hdr);
+                                                    Mapping gpu_ro;
+                                                    if (gpu_ro.mapWindow(
+                                                            kGpuWindowBase,
+                                                            kGpuWindowSize,
+                                                            true)) {
+                                                        IOLog("yudi-gmu31: "
+                                                              "cp-diag rbbm "
+                                                              "int0=%08x "
+                                                              "st=%08x "
+                                                              "st3=%08x\n",
+                                                              gpu_ro.read(0x201u * 4u),
+                                                              gpu_ro.read(0x210u * 4u),
+                                                              gpu_ro.read(0x213u * 4u));
+                                                        IOLog("yudi-gmu31: "
+                                                              "cp-diag rb "
+                                                              "base=%08x:%08x "
+                                                              "cntl=%08x "
+                                                              "rptr_addr=%08x:%08x "
+                                                              "rptr=%08x "
+                                                              "wptr=%08x\n",
+                                                              gpu_ro.read(0x801u * 4u),
+                                                              gpu_ro.read(0x800u * 4u),
+                                                              gpu_ro.read(0x802u * 4u),
+                                                              gpu_ro.read(0x804u * 4u),
+                                                              gpu_ro.read(0x803u * 4u),
+                                                              gpu_ro.read(0x806u * 4u),
+                                                              gpu_ro.read(0x807u * 4u));
+                                                        IOLog("yudi-gmu31: "
+                                                              "cp-diag sqe "
+                                                              "cntl=%08x "
+                                                              "fault=%08x "
+                                                              "base=%08x:%08x "
+                                                              "bv_rptr=%08x\n",
+                                                              gpu_ro.read(0x808u * 4u),
+                                                              gpu_ro.read(0x821u * 4u),
+                                                              gpu_ro.read(0x831u * 4u),
+                                                              gpu_ro.read(0x830u * 4u),
+                                                              gpu_ro.read(0xa98u * 4u));
+                                                        gpu_ro.map->release();
+                                                    } else {
+                                                        IOLog("yudi-gmu31: "
+                                                              "cp-diag gpu map "
+                                                              "failed\n");
+                                                    }
+                                                    flushStep("cp-diag-done");
+                                                }
                                             }
                                         }
                                     }
