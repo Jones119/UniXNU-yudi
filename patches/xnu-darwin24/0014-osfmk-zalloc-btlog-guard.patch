@@ -1,0 +1,105 @@
+diff --git a/osfmk/kern/zalloc.c b/osfmk/kern/zalloc.c
+index cf4d1ab..a7d2765 100644
+--- a/osfmk/kern/zalloc.c
++++ b/osfmk/kern/zalloc.c
+@@ -2930,7 +2930,7 @@ zalloc_random_uniform32(uint32_t bound_min, uint32_t bound_max)
+ }
+ 
+ #endif /* ZSECURITY_CONFIG(SAD_FENG_SHUI) || CONFIG_PROB_GZALLOC */
+-#if ZALLOC_ENABLE_LOGGING || CONFIG_PROB_GZALLOC
++#if ZONE_ENABLE_LOGGING || CONFIG_ZLEAKS || KASAN_TBI || CONFIG_PROB_GZALLOC
+ /*
+  * Track all kalloc zones of specified size for zlog name
+  * kalloc.type.<size> or kalloc.type.var.<size> or kalloc.<size>
+@@ -3180,7 +3180,7 @@ zone_early_scramble_rr(zone_t zone, int cpu, zone_stats_t zs)
+ #endif /* !ZALLOC_TEST */
+ #pragma mark Zone Leak Detection
+ #if !ZALLOC_TEST
+-#if ZALLOC_ENABLE_LOGGING || CONFIG_ZLEAKS
++#if ZONE_ENABLE_LOGGING || CONFIG_ZLEAKS || KASAN_TBI || CONFIG_ZLEAKS
+ 
+ /*
+  * Zone leak debugging code
+@@ -3264,7 +3264,7 @@ zone_leaks_sample_rate(zone_t z)
+ 	return zlfreq / zone_elem_inner_size(z);
+ }
+ 
+-#if ZALLOC_ENABLE_LOGGING
++#if ZONE_ENABLE_LOGGING || CONFIG_ZLEAKS || KASAN_TBI
+ /* Log allocations and frees to help debug a zone element corruption */
+ static TUNABLE(bool, corruption_debug_flag, "-zc", false);
+ 
+@@ -3342,6 +3342,7 @@ zone_setup_logging(zone_t z)
+ 	 * we will skip allocation of the log until zinit is called again later
+ 	 * on some other zone.
+ 	 */
++#if ZONE_ENABLE_LOGGING || CONFIG_ZLEAKS || KASAN_TBI
+ 	if (logging_on) {
+ 		if (corruption_debug_flag) {
+ 			z->z_btlog = btlog_create(BTLOG_LOG, zrecs, 0);
+@@ -3358,6 +3359,11 @@ zone_setup_logging(zone_t z)
+ 			    zone_heap_name(z), z->z_name);
+ 		}
+ 	}
++#else
++	(void)logging_on;
++	(void)corruption_debug_flag;
++	(void)zrecs;
++#endif
+ }
+ 
+ #endif /* ZALLOC_ENABLE_LOGGING */
+@@ -6069,7 +6075,7 @@ zcache_mark_invalid(zone_t zone, void *elem)
+  *     reliably skip the zfree_ext() and zfree_log()
+  *     boring frames.
+  */
+-#if ZALLOC_ENABLE_LOGGING
++#if ZONE_ENABLE_LOGGING || CONFIG_ZLEAKS || KASAN_TBI
+ __attribute__((noinline))
+ #endif /* ZALLOC_ENABLE_LOGGING */
+ void
+@@ -9041,7 +9047,7 @@ mach_zone_get_zlog_zones(
+ 	mach_zone_name_array_t  *namesp,
+ 	mach_msg_type_number_t  *namesCntp)
+ {
+-#if ZALLOC_ENABLE_LOGGING
++#if ZONE_ENABLE_LOGGING || CONFIG_ZLEAKS || KASAN_TBI
+ 	unsigned int max_zones, logged_zones, i;
+ 	kern_return_t kr;
+ 	zone_t zone_ptr;
+@@ -9098,7 +9104,7 @@ mach_zone_get_btlog_records(
+ 	zone_btrecord_array_t  *recsp,
+ 	mach_msg_type_number_t *numrecs)
+ {
+-#if ZALLOC_ENABLE_LOGGING
++#if ZONE_ENABLE_LOGGING || CONFIG_ZLEAKS || KASAN_TBI
+ 	zone_btrecord_t *recs;
+ 	kern_return_t    kr;
+ 	vm_address_t     addr;
+@@ -9703,7 +9709,7 @@ zone_create_ext(
+ 	}
+ #endif
+ 	if (zc_magazine_zone) { /* proxy for "has zone_init run" */
+-#if ZALLOC_ENABLE_LOGGING
++#if ZONE_ENABLE_LOGGING || CONFIG_ZLEAKS || KASAN_TBI
+ 		/*
+ 		 * Check for and set up zone leak detection
+ 		 * if requested via boot-args.
+@@ -10667,7 +10673,7 @@ zone_init(void)
+ 			tz->z_stats = zs;
+ 		}
+ 		if (tz->z_self == tz) {
+-#if ZALLOC_ENABLE_LOGGING
++#if ZONE_ENABLE_LOGGING || CONFIG_ZLEAKS || KASAN_TBI
+ 			zone_setup_logging(tz);
+ #endif /* ZALLOC_ENABLE_LOGGING */
+ #if KASAN_TBI
+@@ -10837,7 +10843,7 @@ zone_leaks(const char * zoneName, uint32_t nameLen, leak_site_proc proc)
+ 		element = INSTANCE_PUT(element) & ~kInstanceFlags;
+ 	}
+ 
+-#if ZALLOC_ENABLE_LOGGING
++#if ZONE_ENABLE_LOGGING || CONFIG_ZLEAKS || KASAN_TBI
+ 	if (zone->z_btlog && !corruption_debug_flag) {
+ 		// btlog_copy_backtraces_for_elements will set kInstanceFlagReferenced on elements it found
+ 		static_assert(sizeof(vm_address_t) == sizeof(uintptr_t));
