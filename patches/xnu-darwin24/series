@@ -49,3 +49,6 @@
 0016-apple-only-cpu-tunables.patch
 0017-osfmk-pmap-non-apple-guards.patch
 0018-darwin24-link-stubs.patch
+
+0019-prelink-security-init.patch
+0020-prelink-sparse-index.patch
