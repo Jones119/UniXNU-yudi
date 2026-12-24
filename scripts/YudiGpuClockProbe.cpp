@@ -2866,9 +2866,12 @@ static void run_gpu_cp_smoke_test(void)
     }
     smmu.write(cb0 + 0x00u, cimg.sctlr);
     __sync_synchronize();
-    /* Attach SID=0, mask=0x400 via slot 1 -> bank 0 (matches stock FDT). */
+    /* Attach user SID=0, mask=0x400 (SMR[1]) and LPAC SID=1, mask=0x400
+     * (SMR[2]) -> bank 0 (covers {0,1,0x400,0x401}, leaves secure SID2 alone). */
     smmu.write(0x804u, 0x84000000u);
     smmu.write(0xc04u, 0x00000000u);
+    smmu.write(0x808u, 0x84000001u);
+    smmu.write(0xc08u, 0x00000000u);
     __sync_synchronize();
     IOLog("yudi-gmu31: cp8 cb0 attached sctlr=%08x fsr=%08x smr1=%08x "
           "s2cr1=%08x\n",
@@ -2887,6 +2890,14 @@ static void run_gpu_cp_smoke_test(void)
     }
     IOLog("yudi-gmu31: cp8 gpu mapped ok\n");
     flushStep("cp8-gpu-mapped");
+
+    /* Release both GBIF_HALT (0x3c45) and RBBM_GBIF_HALT (0x0016). */
+    gpu.write(0x3c45u * 4u, 0u);
+    gpu.write(0x0016u * 4u, 0u);
+    __sync_synchronize();
+    IOLog("yudi-gmu31: cp8 gbif released halt=%08x rbbm_halt=%08x\n",
+          gpu.read(0x3c45u * 4u), gpu.read(0x0016u * 4u));
+    flushStep("cp8-gbif-released");
 
     /* Minimal gen7_start pre-SQE hw_init from yudi stock msm_kgsl.ko:
      * UCHE/CP/RBBM/APRIV/TSB setup required before CP_SQE_CNTL = 1. */
@@ -2937,9 +2948,12 @@ static void run_gpu_cp_smoke_test(void)
 
     gpu.write(0x804u * 4u, (uint32_t)fence_iova);
     gpu.write(0x805u * 4u, (uint32_t)(fence_iova >> 32));
+    gpu.write(0xa98u * 4u, (uint32_t)(fence_iova + 4u)); /* CP_BV_RB_RPTR_ADDR */
+    gpu.write(0xa99u * 4u, (uint32_t)((fence_iova + 4u) >> 32));
     __sync_synchronize();
-    IOLog("yudi-gmu31: cp8 rptr_addr=%08x:%08x\n", gpu.read(0x805u * 4u),
-          gpu.read(0x804u * 4u));
+    IOLog("yudi-gmu31: cp8 rptr_addr=%08x:%08x bv_rptr=%08x:%08x\n",
+          gpu.read(0x805u * 4u), gpu.read(0x804u * 4u),
+          gpu.read(0xa99u * 4u), gpu.read(0xa98u * 4u));
     flushStep("cp8-rb-rptr-addr");
 
     gpu.write(0x807u * 4u, 0u);
