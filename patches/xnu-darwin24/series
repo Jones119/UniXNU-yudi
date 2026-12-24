@@ -37,3 +37,5 @@
 0003-non-apple-cache-monitor.patch
 0004-yudi-virtual-timer-only.patch
 0005-yudi-console-no-double-putc.patch
+0006-native-4k-signature-hash-cache.patch
+0007-native-text-fixup.patch
