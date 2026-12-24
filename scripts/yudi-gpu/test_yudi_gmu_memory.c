@@ -142,6 +142,8 @@ static void test_real_firmware_plan(const uint8_t *firmware, size_t bytes)
         ranges[i].bytes = plan.blocks[i].mapped_bytes;
         ranges[i].permissions = ArmSmmu4KRead | ArmSmmu4KWrite |
                                 ArmSmmu4KPrivileged;
+        if (plan.blocks[i].region == YUDI_GMU_REGION_CACHE)
+            ranges[i].permissions |= ArmSmmu4KExecute;
         ranges[i].writeback = 0;
         ranges[i].shareability = 2;
     }

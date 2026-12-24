@@ -246,6 +246,8 @@ int yudi_gmu_memory_plan(const uint8_t *firmware, size_t firmware_bytes,
         ranges[i].bytes = block->mapped_bytes;
         ranges[i].permissions = ArmSmmu4KRead | ArmSmmu4KWrite |
                                 ArmSmmu4KPrivileged;
+        if (block->region == YUDI_GMU_REGION_CACHE)
+            ranges[i].permissions |= ArmSmmu4KExecute;
         ranges[i].writeback = 0;
         ranges[i].shareability = 2;
     }
@@ -310,6 +312,8 @@ int yudi_gmu_memory_audit_declared(
         range->bytes = block->mapped_bytes;
         range->permissions = ArmSmmu4KRead | ArmSmmu4KWrite |
                              ArmSmmu4KPrivileged;
+        if (block->region == YUDI_GMU_REGION_CACHE)
+            range->permissions |= ArmSmmu4KExecute;
         range->writeback = 0;
         range->shareability = 2;
     }
