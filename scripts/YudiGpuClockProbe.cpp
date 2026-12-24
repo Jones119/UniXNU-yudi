@@ -2474,7 +2474,7 @@ out:
     return rc ? KERN_FAILURE : KERN_SUCCESS;
 }
 
-/* Opt-in stage31 SMMU / GMU-prepare / HFI handshake (yudi-gmu31-smmu=1..7).
+/* Opt-in stage31 SMMU / GMU-prepare / HFI handshake (yudi-gmu31-smmu=1..8).
  *   value 1: stage21 bank2/ASID5/SID5 context setup -> smmu-ready.
  *   value 2: stage23 prepare (CM3 held in reset) -> smmu-ready + prepare-ready.
  *   value 3: stage6b CM3 release + HFI_CTRL_INIT -> prepare-ready (6/6).
@@ -2484,6 +2484,9 @@ out:
  *            + HFI_MSG_START (id=10) + GX GDSCR (0x905c) before/after readback.
  *   value 7: value 6 + read-only RBBM/CP status/config snapshot once GX PWR_ON
  *            (bit31) is live, plus linked a730_sqe.fw header/size check.
+ *   value 8: value 6 + isolated GPU SMMU cb[0]/ASID1/SID0 context +
+ *            a730_sqe.fw upload + CP_THREAD_CONTROL + CP_ME_INIT +
+ *            EVENT_WRITE fence smoke test.
  * One-shot; never runs on a default boot. */
 static void hfi_cache_civac(void *addr, size_t bytes)
 {
@@ -2495,6 +2498,280 @@ static void hfi_cache_civac(void *addr, size_t bytes)
     for (uintptr_t at = begin & ~(line - 1u); at < end; at += line)
         __asm__ volatile("dc civac, %0" :: "r"(at) : "memory");
     __asm__ volatile("dsb sy" ::: "memory");
+}
+
+static uint32_t cp_odd_bit(uint32_t v)
+{
+    unsigned ones = 0u;
+    while (v) {
+        ones ^= (v & 1u);
+        v >>= 1;
+    }
+    return ones ^ 1u;
+}
+
+static uint32_t cp_pm4_type7(uint32_t opcode, uint32_t count)
+{
+    return 0x70000000u | (count & 0x3fffu) | (cp_odd_bit(count) << 15) |
+           ((opcode & 0x7fu) << 16) | (cp_odd_bit(opcode) << 23);
+}
+
+static void run_gpu_cp_smoke_test(void)
+{
+    static YudiSmmuMemoryIo gpu_mem;
+    static ArmSmmu4KRange ranges[4];
+    const uint64_t sqe_sz = native_adreno_sqe_firmware_image_size;
+    if (sqe_sz <= 4u || sqe_sz - 4u > 19u * 4096u) {
+        IOLog("yudi-gmu31: cp8 bad sqe_sz=%llu\n", (unsigned long long)sqe_sz);
+        return;
+    }
+    const size_t sqe_payload_len = (size_t)(sqe_sz - 4u);
+
+    int arc = yudi_smmu_memory_io_allocate(&gpu_mem, 36u);
+    if (arc != 0 || !gpu_mem.mapping) {
+        IOLog("yudi-gmu31: cp8 alloc failed rc=%d\n", arc);
+        return;
+    }
+
+    uint8_t *base_cpu = static_cast<uint8_t *>(gpu_mem.mapping);
+    const uint64_t backing_pa =
+        gpu_mem.physical + (uint64_t)YUDI_SMMU_TABLE_PAGES * 4096u;
+    uint8_t *backing_cpu = base_cpu + (size_t)YUDI_SMMU_TABLE_PAGES * 4096u;
+
+    /* Layout inside 64 backing pages:
+     *   [0..18]  19 pages: a730_sqe.fw payload (RX)   @ IOVA 0x00100000
+     *   [19..26]  8 pages: ringbuffer 32 KiB (RW)     @ IOVA 0x00200000
+     *   [27]      1 page : shadow/fence/scratch (RW)  @ IOVA 0x00210000
+     *   [28]      1 page : pwrup_reglist (RO, zeros)  @ IOVA 0x00220000 */
+    const uint64_t sqe_iova = 0x00100000u;
+    const uint64_t rb_iova = 0x00200000u;
+    const uint64_t fence_iova = 0x00210000u;
+    const uint64_t pwrup_iova = 0x00220000u;
+
+    const uint64_t sqe_pa = backing_pa;
+    const uint64_t rb_pa = backing_pa + 19u * 4096u;
+    const uint64_t fence_pa = backing_pa + 27u * 4096u;
+    const uint64_t pwrup_pa = backing_pa + 28u * 4096u;
+
+    uint8_t *sqe_cpu = backing_cpu;
+    uint32_t *rb_cpu = reinterpret_cast<uint32_t *>(backing_cpu + 19u * 4096u);
+    uint32_t *fence_cpu =
+        reinterpret_cast<uint32_t *>(backing_cpu + 27u * 4096u);
+
+    memcpy(sqe_cpu, native_adreno_sqe_firmware_image + 4, sqe_payload_len);
+    fence_cpu[0] = 0u;           /* RPTR shadow @ 0x00210000 */
+    fence_cpu[4] = 0xdead0001u;  /* EVENT_WRITE fence @ 0x00210010 */
+
+    ranges[0].iova = sqe_iova;
+    ranges[0].physical = sqe_pa;
+    ranges[0].bytes = 19u * 4096u;
+    ranges[0].permissions =
+        ArmSmmu4KRead | ArmSmmu4KExecute | ArmSmmu4KPrivileged;
+    ranges[0].writeback = 0;
+    ranges[0].shareability = 2;
+
+    ranges[1].iova = rb_iova;
+    ranges[1].physical = rb_pa;
+    ranges[1].bytes = 8u * 4096u;
+    ranges[1].permissions =
+        ArmSmmu4KRead | ArmSmmu4KWrite | ArmSmmu4KPrivileged;
+    ranges[1].writeback = 0;
+    ranges[1].shareability = 2;
+
+    ranges[2].iova = fence_iova;
+    ranges[2].physical = fence_pa;
+    ranges[2].bytes = 4096u;
+    ranges[2].permissions =
+        ArmSmmu4KRead | ArmSmmu4KWrite | ArmSmmu4KPrivileged;
+    ranges[2].writeback = 0;
+    ranges[2].shareability = 2;
+
+    ranges[3].iova = pwrup_iova;
+    ranges[3].physical = pwrup_pa;
+    ranges[3].bytes = 4096u;
+    ranges[3].permissions = ArmSmmu4KRead | ArmSmmu4KPrivileged;
+    ranges[3].writeback = 0;
+    ranges[3].shareability = 2;
+
+    ArmSmmu4KConfig tcfg = {};
+    tcfg.input_bits = 32;
+    tcfg.output_bits = 36;
+    tcfg.table_physical = gpu_mem.physical;
+    tcfg.leaf_budget = 64;
+    ArmSmmu4KResult tres = {};
+    ArmSmmu4KStatus bs = ArmSmmu4KBuild(
+        &tcfg, ranges, 4u, reinterpret_cast<uint64_t *>(gpu_mem.mapping),
+        YUDI_SMMU_TABLE_PAGES, &tres);
+    if (bs != ArmSmmu4KSuccess) {
+        IOLog("yudi-gmu31: cp8 smmu table build failed st=%d\n", (int)bs);
+        yudi_smmu_memory_io_release(&gpu_mem);
+        return;
+    }
+
+    int pt = yudi_smmu_memory_publish_tables(&gpu_mem, tres.table_pages);
+    int pb = yudi_smmu_memory_publish_backing(&gpu_mem);
+    IOLog("yudi-gmu31: cp8 alloc pa=%llx tables=%zu pt=%d pb=%d\n",
+          (unsigned long long)gpu_mem.physical, tres.table_pages, pt, pb);
+    if (pt != 0 || pb != 0) {
+        yudi_smmu_memory_io_release(&gpu_mem);
+        return;
+    }
+
+    Mapping smmu;
+    if (!smmu.mapWindow(YUDI_SMMU_BASE, YUDI_SMMU_WINDOW_BYTES, false)) {
+        IOLog("yudi-gmu31: cp8 smmu map failed\n");
+        yudi_smmu_memory_io_release(&gpu_mem);
+        return;
+    }
+
+    const uint32_t id0 = smmu.read(0x20u);
+    const uint32_t id2 = smmu.read(0x28u);
+    ArmSmmu4KContextConfig ccfg = {};
+    ccfg.id0 = id0;
+    ccfg.id2 = id2;
+    ccfg.lower = &tcfg;
+    ccfg.lower_tables = &tres;
+    ccfg.asid = 1u;
+    ccfg.coherent_walk = 1;
+    ccfg.stall_on_fault = 0;
+    ccfg.continue_after_fault = 1;
+    ArmSmmu4KContextImage cimg = {};
+    ArmSmmu4KStatus es = ArmSmmu4KEncodeContext(&ccfg, &cimg);
+    if (es != ArmSmmu4KSuccess) {
+        IOLog("yudi-gmu31: cp8 encode cb0 failed st=%d\n", (int)es);
+        smmu.map->release();
+        yudi_smmu_memory_io_release(&gpu_mem);
+        return;
+    }
+
+    /* Program isolated cb[0] (bank=0, ASID=1) and SMR[1]/S2CR[1] (SID=0,
+     * mask=0). Never touches GMU's cb[2] or SMR[0]. */
+    const uint32_t gr1 = 0x1000u;
+    const uint32_t cb0 = 0x20000u;
+    if (smmu.read(cb0 + 0x0u) & 1u) {
+        IOLog("yudi-gmu31: cp8 cb0 busy sctlr=%08x\n", smmu.read(cb0 + 0x0u));
+        smmu.map->release();
+        yudi_smmu_memory_io_release(&gpu_mem);
+        return;
+    }
+    smmu.write(cb0 + 0x00u, 0u);
+    __sync_synchronize();
+    smmu.write(gr1 + 0x800u, cimg.cba2r);
+    smmu.write(gr1 + 0x000u, cimg.cbar);
+    smmu.write(cb0 + 0x10u, cimg.tcr2);
+    smmu.write(cb0 + 0x30u, cimg.tcr);
+    smmu.write(cb0 + 0x20u, (uint32_t)cimg.ttbr0);
+    smmu.write(cb0 + 0x24u, (uint32_t)(cimg.ttbr0 >> 32));
+    smmu.write(cb0 + 0x28u, (uint32_t)cimg.ttbr1);
+    smmu.write(cb0 + 0x2cu, (uint32_t)(cimg.ttbr1 >> 32));
+    smmu.write(cb0 + 0x38u, cimg.mair0);
+    smmu.write(cb0 + 0x3cu, cimg.mair1);
+    smmu.write(cb0 + 0x58u, 0xffffffffu);
+    smmu.write(cb0 + 0x04u, 0x32bu);
+    __sync_synchronize();
+    smmu.write(cb0 + 0x7f0u, 1u);
+    smmu.write(cb0 + 0x7f8u, 0u);
+    for (unsigned p = 0; p < 1000u; ++p) {
+        if ((smmu.read(cb0 + 0x7fcu) & 1u) == 0u) break;
+        IODelay(1);
+    }
+    smmu.write(cb0 + 0x00u, cimg.sctlr);
+    __sync_synchronize();
+    /* Attach SID=0, mask=0 via slot 1 -> bank 0 (translate). */
+    smmu.write(0x804u, 0x80000000u);
+    smmu.write(0xc04u, 0x00000000u);
+    __sync_synchronize();
+    IOLog("yudi-gmu31: cp8 cb0 attached sctlr=%08x fsr=%08x smr1=%08x "
+          "s2cr1=%08x\n",
+          smmu.read(cb0 + 0x00u), smmu.read(cb0 + 0x58u),
+          smmu.read(0x804u), smmu.read(0xc04u));
+    flushStep("cp8-cb0-attached");
+
+    /* From here gpu_mem is intentionally retained for the boot. */
+    gpu_mem.descriptor = nullptr;
+
+    Mapping gpu;
+    if (!gpu.mapWindow(kGpuWindowBase, kGpuWindowSize, false)) {
+        IOLog("yudi-gmu31: cp8 gpu map failed\n");
+        smmu.map->release();
+        return;
+    }
+
+    /* Program ringbuffer + SQE instruction base and clear SQE_HALT. */
+    gpu.write(0x800u * 4u, (uint32_t)rb_iova);
+    gpu.write(0x801u * 4u, (uint32_t)(rb_iova >> 32));
+    gpu.write(0x802u * 4u, (2u << 8) | 12u); /* 8192 dw, 32 B block */
+    gpu.write(0x803u * 4u, (uint32_t)fence_iova);
+    gpu.write(0x804u * 4u, (uint32_t)(fence_iova >> 32));
+    gpu.write(0x807u * 4u, 0u);
+    gpu.write(0x830u * 4u, (uint32_t)sqe_iova);
+    gpu.write(0x831u * 4u, (uint32_t)(sqe_iova >> 32));
+    __sync_synchronize();
+    gpu.write(0x808u * 4u, 1u); /* CP_SQE_CNTL = 1 */
+    __sync_synchronize();
+
+    /* Build 16-dword CP init + EVENT_WRITE fence packet. */
+    const uint64_t ts_iova = fence_iova + 0x10u;
+    const uint32_t sentinel = 0x12345678u;
+    rb_cpu[0] = cp_pm4_type7(0x17u, 1u); /* CP_THREAD_CONTROL */
+    rb_cpu[1] = 1u << 27;                /* CONCURRENT_BIN_DISABLE */
+    rb_cpu[2] = cp_pm4_type7(0x48u, 7u); /* CP_ME_INIT */
+    rb_cpu[3] = 0x0000094bu | (1u << 11);
+    rb_cpu[4] = 3u;
+    rb_cpu[5] = 0x20000000u;
+    rb_cpu[6] = 2u;
+    rb_cpu[7] = (uint32_t)pwrup_iova;
+    rb_cpu[8] = (uint32_t)(pwrup_iova >> 32);
+    rb_cpu[9] = 1u << 31;
+    rb_cpu[10] = cp_pm4_type7(0x46u, 4u); /* CP_EVENT_WRITE */
+    rb_cpu[11] = 0x31u | (1u << 27);      /* CACHE_CLEAN | enable TS */
+    rb_cpu[12] = (uint32_t)ts_iova;
+    rb_cpu[13] = (uint32_t)(ts_iova >> 32);
+    rb_cpu[14] = sentinel;
+    rb_cpu[15] = cp_pm4_type7(0x10u, 0u); /* CP_NOP pad to 16 dw */
+
+    hfi_cache_civac(rb_cpu, 64u);
+    hfi_cache_civac(fence_cpu, 64u);
+    __sync_synchronize();
+    gpu.write(0x807u * 4u, 16u); /* CP_RB_WPTR = 16 */
+    __sync_synchronize();
+
+    bool fence_ok = false;
+    unsigned polls = 0u;
+    uint32_t fsr = 0u, cp_fault = 0u, fval = 0u, srptr = 0u, rptr = 0u;
+    for (unsigned p = 0u; p < 5000u; ++p) {
+        polls = p + 1u;
+        hfi_cache_civac(fence_cpu, 64u);
+        fval = fence_cpu[4];
+        srptr = fence_cpu[0];
+        rptr = gpu.read(0x806u * 4u);
+        fsr = smmu.read(cb0 + 0x58u);
+        cp_fault = gpu.read(0x821u * 4u);
+        if (fval == sentinel) {
+            fence_ok = true;
+            break;
+        }
+        if ((fsr & 0x80000000u) != 0u || cp_fault != 0u) break;
+        IODelay(100);
+    }
+
+    const uint32_t far_lo = smmu.read(cb0 + 0x60u);
+    const uint32_t far_hi = smmu.read(cb0 + 0x64u);
+    const uint32_t fsynr0 = smmu.read(cb0 + 0x68u);
+    IOLog("yudi-gmu31: cp8 result ok=%u polls=%u fence=%08x rptr=%u "
+          "shadow_rptr=%u wptr=%u\n",
+          (unsigned)fence_ok, polls, fval, rptr, srptr,
+          gpu.read(0x807u * 4u));
+    IOLog("yudi-gmu31: cp8 status rbbm_int0=%08x rbbm_st=%08x rbbm_st3=%08x "
+          "sqe_cntl=%08x cp_fault=%08x\n",
+          gpu.read(0x201u * 4u), gpu.read(0x210u * 4u),
+          gpu.read(0x213u * 4u), gpu.read(0x808u * 4u), cp_fault);
+    IOLog("yudi-gmu31: cp8 cb0 fsr=%08x far=%08x:%08x fsynr0=%08x\n",
+          fsr, far_hi, far_lo, fsynr0);
+    flushStep("cp8-done");
+
+    gpu.map->release();
+    smmu.map->release();
 }
 
 static uint16_t hfi_le16(const uint8_t *p)
@@ -2769,7 +3046,7 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
 
     if (sDone) return;
     if (!PE_parse_boot_argn("yudi-gmu31-smmu", &wanted, sizeof(wanted)) ||
-        wanted < 1 || wanted > 7)
+        wanted < 1 || wanted > 8)
         return;
     sDone = true;
 
@@ -3200,6 +3477,12 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
                                                               "failed\n");
                                                     }
                                                     flushStep("cp-diag-done");
+                                                }
+                                                if (wanted == 8 &&
+                                                    src_st == 0 &&
+                                                    (gx_after & (1u << 31)) !=
+                                                        0u) {
+                                                    run_gpu_cp_smoke_test();
                                                 }
                                             }
                                         }
