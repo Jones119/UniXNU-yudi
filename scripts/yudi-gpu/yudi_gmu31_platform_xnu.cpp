@@ -60,9 +60,15 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "yudi_cmd_db.h"
 #include "yudi_cx_power.h"
 #include "yudi_gmu31_board_archive.h"
+#include "yudi_gmu31_icc_ready.h"
+#include "yudi_icc_release_provider.h"
 #include "yudi_rpmh_xnu.h"
+
+extern "C" int yudi_icc_release_xnu_platform_read(
+    YudiIccTopology *topology, const uint8_t **cmd_db, uint32_t *cmd_db_len);
 #include "yudi_gmu31_cx_read.h"
 #include "yudi_gmu31_diag.h"
 #include "yudi_gmu31_platform.h"
@@ -586,6 +592,65 @@ static void emit_platform_diag(const YudiGmu31Stage5Record *record,
 
 /* Resolve once per boot. The status is stable afterwards: a retained session
  * must not re-probe the tree and must not report a different reason. */
+static void icc_boot_once(void)
+{
+    YudiIccTopology topology;
+    const uint8_t *cmd_db_bytes = nullptr;
+    uint32_t cmd_db_len = 0;
+    YudiCmdDb db;
+    YudiCmdDbEntry entry;
+    const char *names[4] = { "SH0", "MC0", "ACV", "CN0" };
+    uint32_t addrs[4] = { 0u, 0u, 0u, 0u };
+    uint32_t bcm_mask = 0u;
+    int value = 0;
+    int rc;
+
+    if (!PE_parse_boot_argn("yudi-gmu31-icc", &value, sizeof(value)) ||
+        value != 1)
+        return;
+
+    rc = yudi_icc_release_xnu_platform_read(&topology, &cmd_db_bytes,
+                                            &cmd_db_len);
+    if (rc != YUDI_IRP_OK || !cmd_db_bytes || cmd_db_len == 0u) {
+        IOLog("yudi-gmu31: icc: platform-read rc=%d len=%u\n", rc,
+              (unsigned)cmd_db_len);
+        return;
+    }
+    rc = yudi_cmd_db_init(&db, cmd_db_bytes, cmd_db_len);
+    if (rc != 0) {
+        IOLog("yudi-gmu31: icc: cmd-db init rc=%d len=%u\n", rc,
+              (unsigned)cmd_db_len);
+        return;
+    }
+    for (unsigned i = 0; i < 4u; ++i) {
+        if (yudi_cmd_db_lookup(&db, names[i], &entry) == 0 &&
+            entry.slave == YUDI_CMD_DB_BCM && entry.address != 0u) {
+            addrs[i] = entry.address;
+            bcm_mask |= 1u << i;
+        }
+    }
+    IOLog("yudi-gmu31: icc: cmd_db=1 len=%u bcm_mask=0x%x sh0=0x%x mc0=0x%x "
+          "acv=0x%x cn0=0x%x\n",
+          (unsigned)cmd_db_len, (unsigned)bcm_mask, (unsigned)addrs[0],
+          (unsigned)addrs[1], (unsigned)addrs[2], (unsigned)addrs[3]);
+
+    /* Fail-closed: report only real facts. Commit + lease stay 0 until the
+     * live BCM vote path executes on these resolved addresses. */
+    YudiGmu31IccReadyFacts facts = {
+        YUDI_GMU31_ICC_READY_VERSION,
+        (uint32_t)sizeof(YudiGmu31IccReadyFacts),
+        1u,
+        bcm_mask,
+        0u,
+        0u,
+        0,
+    };
+    YudiGmu31IccReadyResult icc_result;
+    int icc_rc = yudi_gmu31_icc_ready_submit(&facts, &icc_result);
+    IOLog("yudi-gmu31: icc-ready: rc=%d fail=0x%02x report=%u\n", icc_rc,
+          (unsigned)icc_result.fail_mask, (unsigned)icc_result.report);
+}
+
 static void rpmh_boot_once(void)
 {
     YudiRpmhXnuConfig config;
@@ -652,6 +717,8 @@ static int resolve_status(void)
     yudi_gmu31_clk_read_ext_boot(record.core.gmu_base, record.core.gmu_size,
                                  (record.core.observed_mask &
                                   YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
+    /* Optional opt-in ICC cmd-db + BCM discovery probe (yudi-gmu31-icc=1). */
+    icc_boot_once();
     /* Optional opt-in RPMh DRV2 execution (yudi-gmu31-rpmh=1). Runs before
      * stage5 summary so a clean cx.lvl TCS execute reports RPMH (0x02). */
     rpmh_boot_once();
