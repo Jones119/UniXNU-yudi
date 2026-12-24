@@ -35,3 +35,5 @@
 0001-yudi-machine-config.patch
 0002-kernel-sdk-root.patch
 0003-non-apple-cache-monitor.patch
+0004-yudi-virtual-timer-only.patch
+0005-yudi-console-no-double-putc.patch
