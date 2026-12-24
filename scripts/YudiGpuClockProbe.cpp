@@ -2696,19 +2696,45 @@ static void run_gpu_cp_smoke_test(void)
         smmu.map->release();
         return;
     }
+    IOLog("yudi-gmu31: cp8 gpu mapped ok\n");
+    flushStep("cp8-gpu-mapped");
 
     /* Program ringbuffer + SQE instruction base and clear SQE_HALT. */
     gpu.write(0x800u * 4u, (uint32_t)rb_iova);
     gpu.write(0x801u * 4u, (uint32_t)(rb_iova >> 32));
+    __sync_synchronize();
+    IOLog("yudi-gmu31: cp8 rb_base=%08x:%08x\n", gpu.read(0x801u * 4u),
+          gpu.read(0x800u * 4u));
+    flushStep("cp8-rb-base");
+
     gpu.write(0x802u * 4u, (2u << 8) | 12u); /* 8192 dw, 32 B block */
+    __sync_synchronize();
+    IOLog("yudi-gmu31: cp8 rb_cntl=%08x\n", gpu.read(0x802u * 4u));
+    flushStep("cp8-rb-cntl");
+
     gpu.write(0x803u * 4u, (uint32_t)fence_iova);
     gpu.write(0x804u * 4u, (uint32_t)(fence_iova >> 32));
+    __sync_synchronize();
+    IOLog("yudi-gmu31: cp8 rptr_addr=%08x:%08x\n", gpu.read(0x804u * 4u),
+          gpu.read(0x803u * 4u));
+    flushStep("cp8-rb-rptr-addr");
+
     gpu.write(0x807u * 4u, 0u);
+    __sync_synchronize();
+    IOLog("yudi-gmu31: cp8 wptr0=%08x\n", gpu.read(0x807u * 4u));
+    flushStep("cp8-rb-wptr-zero");
+
     gpu.write(0x830u * 4u, (uint32_t)sqe_iova);
     gpu.write(0x831u * 4u, (uint32_t)(sqe_iova >> 32));
     __sync_synchronize();
+    IOLog("yudi-gmu31: cp8 sqe_base=%08x:%08x\n", gpu.read(0x831u * 4u),
+          gpu.read(0x830u * 4u));
+    flushStep("cp8-sqe-base");
+
     gpu.write(0x808u * 4u, 1u); /* CP_SQE_CNTL = 1 */
     __sync_synchronize();
+    IOLog("yudi-gmu31: cp8 sqe_cntl=%08x\n", gpu.read(0x808u * 4u));
+    flushStep("cp8-sqe-cntl");
 
     /* Build 16-dword CP init + EVENT_WRITE fence packet. */
     const uint64_t ts_iova = fence_iova + 0x10u;
@@ -2733,8 +2759,12 @@ static void run_gpu_cp_smoke_test(void)
     hfi_cache_civac(rb_cpu, 64u);
     hfi_cache_civac(fence_cpu, 64u);
     __sync_synchronize();
+    IOLog("yudi-gmu31: cp8 before wptr=16\n");
+    flushStep("cp8-before-wptr-16");
     gpu.write(0x807u * 4u, 16u); /* CP_RB_WPTR = 16 */
     __sync_synchronize();
+    IOLog("yudi-gmu31: cp8 after wptr=16\n");
+    flushStep("cp8-after-wptr-16");
 
     bool fence_ok = false;
     unsigned polls = 0u;
