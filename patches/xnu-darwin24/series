@@ -1,0 +1,37 @@
+# Darwin 24.6.0 (xnu-11417.140.69 / 43a90889846e) patch series for yudi (SM8475).
+#
+# Verified cleanly applying in order on top of 43a9088:
+#   - 5/5 Linux toolchain patches (0000-*.patch, from UniXNU-diting @ 8451e9d;
+#     0000-linux-link-shims.patch updated for osfmk/vm/vm_upl.c context)
+#   - 0001-yudi-machine-config.patch (MACHINE_CONFIGS=YUDI, MAX_CPU_CLUSTERS=2,
+#     XNU_NATIVE_PAN support, BSD-2-Clause-Patent YUDI.h)
+#   - 0002-kernel-sdk-root.patch (KERNEL_SDKROOT in makedefs/MakeInc.def)
+#   - 0003-non-apple-cache-monitor.patch (XNU_MONITOR guard + CleanPoC alias)
+#
+# Already verified applying unchanged from upstream repos:
+#   - 41/56 patches from UniXNU profiles/arch/arm64/patches/xnu/series
+#   - 16/29 patches from UniXNU-yudi patches/xnu/series
+#
+# Obsolete / already fixed in Darwin 24.6.0 (no patch needed):
+#   - architectural-timer-entry.patch (BCM2837 timer routing removed)
+#   - disabled-deferred-reclaim.patch ((void) indices already removed)
+#   - published-freezer-condition.patch (condition already fixed upstream)
+#   - native-trust-cache-runtime.patch (trust_cache_runtime_init unconditional)
+#   - yudi-trust-cache-early-init.patch (trust_cache_runtime_init unconditional)
+#   - non-apple-pmap-field.patch (reserved11 already used when !HAS_APPLE_PAC)
+#
+# Remaining ports (next turn):
+#   - ubc_subr.c / vm_fault.c: native-4k-signature-hash-cache, native-text-fixup
+#   - kern_exec.c: offline-owner-systemos-mount, zzy-*, yudi-data-volume,
+#     yudi-systemos-union, yudi-persistent-log, yudi-setup-skip,
+#     yudi-boot-progress-print, yudi-exec-fail-trace
+#   - small diagnostics: yudi-virtual-timer-only, yudi-console-no-double-putc,
+#     yudi-rwlock-panic-trace, yudi-bb-sample, yudi-setup-process-trace
+0000-iig-method-forwarders.patch
+0000-linux-host-tools.patch
+0000-linux-link-shims.patch
+0000-llvm-clang-arm64-crypto-asm.patch
+0000-portable-kalloc-type-builtins.patch
+0001-yudi-machine-config.patch
+0002-kernel-sdk-root.patch
+0003-non-apple-cache-monitor.patch
