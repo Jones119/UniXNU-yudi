@@ -27,7 +27,6 @@
 #     yudi-boot-progress-print, yudi-exec-fail-trace
 #   - small diagnostics: yudi-virtual-timer-only, yudi-console-no-double-putc,
 #     yudi-rwlock-panic-trace, yudi-bb-sample, yudi-setup-process-trace
-0000-iig-method-forwarders.patch
 0000-linux-host-tools.patch
 0000-linux-link-shims.patch
 0000-llvm-clang-arm64-crypto-asm.patch
