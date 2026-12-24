@@ -48,3 +48,4 @@
 0015-osfmk-pmap-apple-ppl-headers.patch
 0016-apple-only-cpu-tunables.patch
 0017-osfmk-pmap-non-apple-guards.patch
+0018-darwin24-link-stubs.patch

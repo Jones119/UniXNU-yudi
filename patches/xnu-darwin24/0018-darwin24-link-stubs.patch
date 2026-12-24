@@ -1,0 +1,86 @@
+diff --git a/osfmk/vm/vm_link_compat.c b/osfmk/vm/vm_link_compat.c
+--- a/osfmk/vm/vm_link_compat.c
++++ b/osfmk/vm/vm_link_compat.c
+@@ -38,3 +38,82 @@
+ 	(void)func; (void)arg; (void)dso;
+ 	return 0;
+ }
++
++#include <stdbool.h>
++
++/* Darwin 24 link stubs when KPERF is disabled in MASTER.arm64.yudi. */
++bool
++kperf_is_sampling(void)
++{
++	return false;
++}
++
++int
++kperf_disable_sampling(void)
++{
++	return 0;
++}
++
++void
++kperf_reset(void)
++{
++}
++
++void
++kptimer_running_setup(void *processor, uint64_t now)
++{
++	(void)processor;
++	(void)now;
++}
++
++/* Fallback when pmap_pending_preemption is externally declared without PPL/SPTM. */
++__attribute__((weak)) bool
++pmap_pending_preemption(void)
++{
++	return false;
++}
++
++/* Weak fallbacks for yudi runtime archive hooks (overridden when archives link). */
++__attribute__((weak)) int
++native_ram_block_volume_seed(uint64_t *base, uint64_t *size)
++{
++	(void)base;
++	(void)size;
++	return 2; /* ENOENT */
++}
++
++__attribute__((weak)) int
++sheng_boot_watchdog_policy(void *p, uint64_t scratch)
++{
++	(void)p;
++	(void)scratch;
++	return 0;
++}
++
++__attribute__((weak)) void
++yudi_log_flush(const char *tag, const char *fmt, void *args, unsigned long caller)
++{
++	(void)tag; (void)fmt; (void)args; (void)caller;
++}
++
++__attribute__((weak)) void
++yudi_log_flush_wait(const char *tag)
++{
++	(void)tag;
++}
++
++__attribute__((weak)) void
++yudi_log_start(void)
++{
++}
++
++__attribute__((weak)) void
++yudi_publish_boot_manifest(void)
++{
++}
++
++__attribute__((weak)) const char *
++yudi_systemos_device(void)
++{
++	return 0;
++}
