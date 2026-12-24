@@ -71,6 +71,7 @@
 #include "yudi-gpu/yudi_smmu_audit.h"
 #include "yudi-gpu/yudi_smmu_context.h"
 #include "yudi-gpu/yudi_smmu_memory_io.h"
+#include "yudi-gpu/yudi_gmu31_smmu_ready.h"
 
 // build/yudi-gpu-firmware: the hash-pinned GMU/SQE archive linked into this
 // probe for the offline stage18 plan. It is never loaded into the GMU.
@@ -2462,4 +2463,60 @@ out:
           rc, gate_rc, gcc_rc, a1_rc, access_rc, collapse_rc, wait_restore_rc);
     rsc.map->release(); cc.map->release();
     return rc ? KERN_FAILURE : KERN_SUCCESS;
+}
+
+/* Opt-in stage31 SMMU owner bring-up (yudi-gmu31-smmu=1). Reuses the
+ * hardware-verified stage21 bank2/ASID5/SID5 context setup (session 0BEA7239)
+ * and submits the real outcome to yudi_gmu31_smmu_ready_submit(). One-shot;
+ * never runs on a default boot. */
+extern "C" void yudi_gmu31_smmu_boot_once(void)
+{
+    static bool sDone = false;
+    static Stage22Session sSession;
+    int wanted = 0;
+
+    if (sDone) return;
+    if (!PE_parse_boot_argn("yudi-gmu31-smmu", &wanted, sizeof(wanted)) ||
+        wanted != 1)
+        return;
+    sDone = true;
+
+    Mapping cc;
+    if (!cc.mapWindow(kGpuCcBase, kGpuCcSize, false)) {
+        IOLog("yudi-gmu31: smmu: gpucc map failed\n");
+        YudiGmu31SmmuReadyFacts facts = {
+            YUDI_GMU31_SMMU_READY_VERSION,
+            (uint32_t)sizeof(YudiGmu31SmmuReadyFacts),
+            0u, 0u, 0u, 0u, 0u, -1,
+        };
+        YudiGmu31SmmuReadyResult sres = {};
+        int src = yudi_gmu31_smmu_ready_submit(&facts, &sres);
+        IOLog("yudi-gmu31: smmu-ready: rc=%d fail=0x%02x report=%u\n",
+              src, (unsigned)sres.fail_mask, (unsigned)sres.report);
+        return;
+    }
+
+    YudiMmio cc_io = ops(&cc);
+    bool keep_cx = false;
+    kern_return_t kr = runStage21Context(&cc_io, &keep_cx, &sSession);
+    cc.map->release();
+
+    const uint32_t ok = (kr == KERN_SUCCESS && sSession.ready) ? 1u : 0u;
+    YudiGmu31SmmuReadyFacts facts = {
+        YUDI_GMU31_SMMU_READY_VERSION,
+        (uint32_t)sizeof(YudiGmu31SmmuReadyFacts),
+        ok,
+        ok,
+        ok,
+        (ok != 0u && sSession.plan.root_physical != 0u) ? 1u : 0u,
+        0u,
+        ok != 0u ? 0 : -1,
+    };
+    YudiGmu31SmmuReadyResult sres = {};
+    int src = yudi_gmu31_smmu_ready_submit(&facts, &sres);
+    IOLog("yudi-gmu31: smmu-ready: kr=%d ready=%u keep_cx=%u pa=%llx "
+          "rc=%d fail=0x%02x report=%u\n",
+          (int)kr, (unsigned)sSession.ready, (unsigned)keep_cx,
+          (unsigned long long)sSession.plan.root_physical,
+          src, (unsigned)sres.fail_mask, (unsigned)sres.report);
 }

@@ -119,6 +119,12 @@ extern "C" void yudi_gmu31_clock_write_boot(uint32_t window_base,
                                             uint32_t window_size,
                                             unsigned window_valid);
 
+/* Opt-in SMMU owner bring-up (YudiGpuClockProbe.cpp, yudi-gmu31-smmu=1).
+ * Reuses the hardware-verified stage21 bank2/ASID5/SID5 context setup and
+ * submits the real outcome to yudi_gmu31_smmu_ready_submit(). Weak so
+ * standalone host tests link without YudiGpuClockProbe.cpp. */
+extern "C" void yudi_gmu31_smmu_boot_once(void) __attribute__((weak_import));
+
 namespace {
 
 constexpr unsigned kMaxTreeNodes = 4096u;
@@ -763,6 +769,7 @@ static int resolve_status(void)
     yudi_gmu31_clock_write_boot(record.core.gmu_base, record.core.gmu_size,
                                 (record.core.observed_mask &
                                  YUDI_GMU31_PLATFORM_OBS_GMU_WINDOW) != 0u);
+    if (yudi_gmu31_smmu_boot_once) yudi_gmu31_smmu_boot_once();
     gCoreError = yudi_gmu31_platform_evaluate(&record.core, &gCoreStatus);
     gStage5Error = yudi_gmu31_stage5_evaluate(&record, &gStage5Status);
     gStatusResolved = true;
