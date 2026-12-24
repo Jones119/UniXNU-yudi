@@ -84,6 +84,10 @@ extern "C" const uint8_t native_adreno_firmware_image[];
 extern "C" const uint64_t native_adreno_firmware_image_size;
 extern "C" const uint8_t native_adreno_sqe_firmware_image[];
 extern "C" const uint64_t native_adreno_sqe_firmware_image_size;
+extern "C" const uint8_t native_adreno_zap_mdt_image[];
+extern "C" const uint64_t native_adreno_zap_mdt_image_size;
+extern "C" const uint8_t native_adreno_zap_b01_image[];
+extern "C" const uint64_t native_adreno_zap_b01_image_size;
 
 // scripts/YudiBootLog.cpp: the persistent window writer. Stage 16C calls it
 // after every probe step so the last durable reason names the register access
@@ -2487,8 +2491,9 @@ out:
  *   value 8: value 6 + isolated GPU SMMU cb[0]/ASID1/SID0 context +
  *            a730_sqe.fw upload + CP_THREAD_CONTROL + CP_ME_INIT +
  *            EVENT_WRITE fence smoke test.
- *   value 9: value 6 + read-only Qualcomm TZ SCM PAS_SUPPORTED(13) probe +
- *            RBBM_SECVID_TRUST_CNTL (0xf400) readback (no CP_SQE_CNTL write).
+ *   value 9: value 6 + load & authenticate a730_zap.{mdt,b01} via Qualcomm
+ *            TZ SCM PAS_ID=13 (INIT_IMAGE -> MEM_SETUP -> AUTH_AND_RESET) +
+ *            RBBM_SECVID_TRUST_CNTL (0xf400) before/after (no CP_SQE_CNTL).
  * One-shot; never runs on a default boot. */
 static void hfi_cache_civac(void *addr, size_t bytes)
 {
@@ -2500,6 +2505,129 @@ static void hfi_cache_civac(void *addr, size_t bytes)
     for (uintptr_t at = begin & ~(line - 1u); at < end; at += line)
         __asm__ volatile("dc civac, %0" :: "r"(at) : "memory");
     __asm__ volatile("dsb sy" ::: "memory");
+}
+
+static void run_qcom_scm_call(uint64_t fn, uint64_t arginfo,
+                              uint64_t a0, uint64_t a1, uint64_t a2,
+                              uint64_t *r0, uint64_t *r1,
+                              uint64_t *r2, uint64_t *r3)
+{
+    register uint64_t x0 __asm__("x0") = fn;
+    register uint64_t x1 __asm__("x1") = arginfo;
+    register uint64_t x2 __asm__("x2") = a0;
+    register uint64_t x3 __asm__("x3") = a1;
+    register uint64_t x4 __asm__("x4") = a2;
+    register uint64_t x5 __asm__("x5") = 0ULL;
+    register uint64_t x6 __asm__("x6") = 0ULL;
+    register uint64_t x7 __asm__("x7") = 0ULL;
+    __asm__ volatile("smc #0"
+                     : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3),
+                       "+r"(x4), "+r"(x5), "+r"(x6), "+r"(x7)
+                     :
+                     : "memory");
+    *r0 = x0;
+    *r1 = x1;
+    *r2 = x2;
+    *r3 = x3;
+}
+
+static void run_gpu_zap_pas13(void)
+{
+    const uint64_t mdt_sz = native_adreno_zap_mdt_image_size;
+    const uint64_t b01_sz = native_adreno_zap_b01_image_size;
+    if (mdt_sz == 0u || mdt_sz > 0x1000u || b01_sz == 0u || b01_sz > 0x1000u) {
+        IOLog("yudi-gmu31: zap9 bad fw sizes mdt=%llu b01=%llu\n",
+              (unsigned long long)mdt_sz, (unsigned long long)b01_sz);
+        return;
+    }
+
+    uint32_t secvid_pre = 0xdeadbeefu;
+    Mapping gpu_ro;
+    if (gpu_ro.mapWindow(kGpuWindowBase, kGpuWindowSize, true)) {
+        secvid_pre = gpu_ro.read(0xf400u * 4u);
+        gpu_ro.map->release();
+    }
+
+    /* Allocate 2 MiB contiguous so we can pick a 1 MiB-aligned PA region for
+     * a730_zap (ph[1].align=0x100000, vaddr=paddr=0x1000, filesz=0x8bc) plus
+     * a separate page for the MDT metadata header. */
+    IOBufferMemoryDescriptor *buf =
+        IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous,
+            0x200000u, 0xFFFFFFFFULL);
+    if (!buf) {
+        IOLog("yudi-gmu31: zap9 alloc 2MiB failed\n");
+        return;
+    }
+    const uint64_t raw_pa = buf->getPhysicalAddress();
+    uint8_t *raw_cpu = static_cast<uint8_t *>(buf->getBytesNoCopy());
+    if (!raw_pa || !raw_cpu) {
+        IOLog("yudi-gmu31: zap9 map 2MiB failed\n");
+        buf->release();
+        return;
+    }
+    const uint64_t zap_pa = (raw_pa + 0xFFFFFULL) & ~0xFFFFFULL;
+    const size_t zap_off = (size_t)(zap_pa - raw_pa);
+    if (zap_off + 0x3000u > 0x200000u) {
+        IOLog("yudi-gmu31: zap9 alignment overflow\n");
+        buf->release();
+        return;
+    }
+    uint8_t *zap_cpu = raw_cpu + zap_off;
+    uint8_t *meta_cpu = zap_cpu + 0x2000u;
+    const uint64_t meta_pa = zap_pa + 0x2000u;
+
+    memset(zap_cpu, 0, 0x3000u);
+    memcpy(zap_cpu + 0x1000u, native_adreno_zap_b01_image, (size_t)b01_sz);
+    memcpy(meta_cpu, native_adreno_zap_mdt_image, (size_t)mdt_sz);
+    hfi_cache_civac(zap_cpu, 0x3000u);
+
+    IOLog("yudi-gmu31: zap9 pre secvid=%08x zap_pa=%llx meta_pa=%llx "
+          "mdt=%llu b01=%llu\n",
+          secvid_pre, (unsigned long long)zap_pa,
+          (unsigned long long)meta_pa, (unsigned long long)mdt_sz,
+          (unsigned long long)b01_sz);
+    flushStep("zap9-pre-init");
+
+    uint64_t r0 = 0, r1 = 0, r2 = 0, r3 = 0;
+    /* QCOM_SCM_PIL_PAS_INIT_IMAGE: fn=0x42000201,
+     * arginfo=QCOM_SCM_ARGS(2, VAL=0, RW=2) = 0x82 */
+    run_qcom_scm_call(0x42000201ULL, 0x82ULL, 13ULL, meta_pa, 0ULL,
+                      &r0, &r1, &r2, &r3);
+    IOLog("yudi-gmu31: zap9 init x0=%016llx x1=%016llx x2=%016llx\n",
+          (unsigned long long)r0, (unsigned long long)r1,
+          (unsigned long long)r2);
+    flushStep("zap9-after-init");
+    if (r0 != 0ULL) return;
+
+    /* QCOM_SCM_PIL_PAS_MEM_SETUP: fn=0x42000202,
+     * arginfo=QCOM_SCM_ARGS(3, VAL, VAL, VAL) = 0x03 */
+    run_qcom_scm_call(0x42000202ULL, 0x03ULL, 13ULL, zap_pa, 0x2000ULL,
+                      &r0, &r1, &r2, &r3);
+    IOLog("yudi-gmu31: zap9 mem x0=%016llx x1=%016llx x2=%016llx\n",
+          (unsigned long long)r0, (unsigned long long)r1,
+          (unsigned long long)r2);
+    flushStep("zap9-after-mem");
+    if (r0 != 0ULL) return;
+
+    /* QCOM_SCM_PIL_PAS_AUTH_AND_RESET: fn=0x42000205,
+     * arginfo=QCOM_SCM_ARGS(1, VAL) = 0x01 */
+    run_qcom_scm_call(0x42000205ULL, 0x01ULL, 13ULL, 0ULL, 0ULL,
+                      &r0, &r1, &r2, &r3);
+    IOLog("yudi-gmu31: zap9 auth x0=%016llx x1=%016llx x2=%016llx\n",
+          (unsigned long long)r0, (unsigned long long)r1,
+          (unsigned long long)r2);
+    flushStep("zap9-after-auth");
+
+    uint32_t secvid_post = 0xdeadbeefu;
+    Mapping gpu_ro2;
+    if (gpu_ro2.mapWindow(kGpuWindowBase, kGpuWindowSize, true)) {
+        secvid_post = gpu_ro2.read(0xf400u * 4u);
+        gpu_ro2.map->release();
+    }
+    IOLog("yudi-gmu31: zap9 done secvid_before=%08x secvid_after=%08x\n",
+          secvid_pre, secvid_post);
+    flushStep("zap9-done");
 }
 
 static uint32_t cp_odd_bit(uint32_t v)
@@ -3528,52 +3656,7 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
                                                 }
                                                 if (wanted == 9 &&
                                                     src_st == 0) {
-                                                    uint32_t secvid = 0xdeadbeefu;
-                                                    Mapping gpu_ro9;
-                                                    if (gpu_ro9.mapWindow(
-                                                            kGpuWindowBase,
-                                                            kGpuWindowSize,
-                                                            true)) {
-                                                        secvid = gpu_ro9.read(
-                                                            0xf400u * 4u);
-                                                        gpu_ro9.map->release();
-                                                    }
-                                                    /* Read-only QCOM SCM
-                                                     * PAS_SUPPORTED(13):
-                                                     *   svc=0x02, cmd=0x07
-                                                     *   arginfo=0x01 (1 VAL) */
-                                                    register uint64_t x0 __asm__("x0") = 0x42000207ULL;
-                                                    register uint64_t x1 __asm__("x1") = 0x01ULL;
-                                                    register uint64_t x2 __asm__("x2") = 13ULL;
-                                                    register uint64_t x3 __asm__("x3") = 0ULL;
-                                                    register uint64_t x4 __asm__("x4") = 0ULL;
-                                                    register uint64_t x5 __asm__("x5") = 0ULL;
-                                                    register uint64_t x6 __asm__("x6") = 0ULL;
-                                                    register uint64_t x7 __asm__("x7") = 0ULL;
-                                                    IOLog("yudi-gmu31: zap9 pre "
-                                                          "secvid=%08x "
-                                                          "fn=42000207\n",
-                                                          secvid);
-                                                    flushStep("zap9-pre-smc64");
-                                                    __asm__ volatile(
-                                                        "smc #0"
-                                                        : "+r"(x0), "+r"(x1),
-                                                          "+r"(x2), "+r"(x3),
-                                                          "+r"(x4), "+r"(x5),
-                                                          "+r"(x6), "+r"(x7)
-                                                        :
-                                                        : "memory");
-                                                    IOLog("yudi-gmu31: zap9 "
-                                                          "smc64 "
-                                                          "x0=%016llx "
-                                                          "x1=%016llx "
-                                                          "x2=%016llx "
-                                                          "x3=%016llx\n",
-                                                          (unsigned long long)x0,
-                                                          (unsigned long long)x1,
-                                                          (unsigned long long)x2,
-                                                          (unsigned long long)x3);
-                                                    flushStep("zap9-after-smc64");
+                                                    run_gpu_zap_pas13();
                                                 }
                                             }
                                         }

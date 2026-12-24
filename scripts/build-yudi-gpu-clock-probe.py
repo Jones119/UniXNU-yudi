@@ -175,6 +175,47 @@ def build_firmware_object() -> Path:
     return output
 
 
+def build_zap_firmware_object() -> Path:
+    """Emit build-time a730_zap.{mdt,b01} object without committing firmware."""
+    fw_dir = UNIXNU.parent / 'UniXNU-yudi' / '.cache/firmware/stock-firmware/vendor/firmware'
+    if not fw_dir.is_dir():
+        fw_dir = ROOT / '.cache/firmware/stock-firmware/vendor/firmware'
+    FIRMWARE_OUT.mkdir(parents=True, exist_ok=True)
+    lines = [
+        '// Generated at build time by build-yudi-gpu-clock-probe.py. Do not commit.',
+        '.section __TEXT,__const',
+        '.p2align 4',
+    ]
+    for filename, sym, size_sym in (
+        ('a730_zap.mdt', 'native_adreno_zap_mdt_image', 'native_adreno_zap_mdt_image_size'),
+        ('a730_zap.b01', 'native_adreno_zap_b01_image', 'native_adreno_zap_b01_image_size'),
+    ):
+        path = fw_dir / filename
+        data = path.read_bytes() if path.is_file() else b''
+        lines.extend([
+            '.p2align 3',
+            f'.globl _{sym}',
+            f'_{sym}:',
+        ])
+        for off in range(0, len(data), 16):
+            chunk = data[off:off + 16]
+            lines.append('    .byte ' + ','.join(f'0x{b:02x}' for b in chunk))
+        if not data:
+            lines.append('    .byte 0x00')
+        lines.extend([
+            '.p2align 3',
+            f'.globl _{size_sym}',
+            f'_{size_sym}:',
+            f'    .quad {len(data)}',
+        ])
+    assembly = FIRMWARE_OUT / 'yudi-zap-firmware.S'
+    assembly.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    output = OUT / 'yudi-zap-firmware.o'
+    subprocess.run(['xcrun', 'clang', '-target', 'arm64-apple-ios17.0', '-c',
+                    str(assembly), '-o', str(output)], check=True)
+    return output
+
+
 
 
 def main() -> int:
@@ -361,6 +402,7 @@ def main() -> int:
     }
     objects = build_sources(args.tree, OUT, sources, includes, source_defines)
     objects.append(build_firmware_object())
+    objects.append(build_zap_firmware_object())
     archive = OUT / 'libYudiGpuClockProbe.a'
     archive_objects(archive, objects)
     members = archive_object_members(archive)
