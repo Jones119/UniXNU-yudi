@@ -2619,7 +2619,10 @@ static void run_gpu_zap_pas13(void)
     const uint64_t meta_pa = zap_pa + 0x2000u;
 
     memset(zap_cpu, 0, 0x3000u);
-    memcpy(zap_cpu + 0x1000u, native_adreno_zap_b01_image, (size_t)b01_sz);
+    /* Linux mdt_loader.c: offset = phdr->p_paddr - min_paddr.
+     * a730_zap.mdt has a single PT_LOAD at paddr=0x1000, so min_paddr=0x1000
+     * and b01 MUST be placed at zap_pa + 0x0000 (span ALIGN(0x8bc, 4K)=0x1000). */
+    memcpy(zap_cpu, native_adreno_zap_b01_image, (size_t)b01_sz);
     memcpy(meta_cpu, native_adreno_zap_mdt_image, (size_t)mdt_sz);
     hfi_cache_civac(zap_cpu, 0x3000u);
 
@@ -2643,7 +2646,7 @@ static void run_gpu_zap_pas13(void)
 
     /* QCOM_SCM_PIL_PAS_MEM_SETUP: fn=0x42000202,
      * arginfo=QCOM_SCM_ARGS(3, VAL, VAL, VAL) = 0x03 */
-    run_qcom_scm_call(0x42000202ULL, 0x03ULL, 13ULL, zap_pa, 0x2000ULL,
+    run_qcom_scm_call(0x42000202ULL, 0x03ULL, 13ULL, zap_pa, 0x1000ULL,
                       &r0, &r1, &r2, &r3);
     IOLog("yudi-gmu31: zap9 mem x0=%016llx x1=%016llx x2=%016llx\n",
           (unsigned long long)r0, (unsigned long long)r1,
