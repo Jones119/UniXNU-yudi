@@ -2667,19 +2667,16 @@ static void run_gpu_zap_pas13(void)
 
     uint32_t secvid_post = 0xdeadbeefu;
     Mapping gpu_ro2;
-    if (gpu_ro2.mapWindow(kGpuWindowBase, kGpuWindowSize, false)) {
+    if (gpu_ro2.mapWindow(kGpuWindowBase, kGpuWindowSize, true)) {
+        /* Never write RBBM_SECVID_TRUST_CNTL (0xf400) from HLOS on fused
+         * SM8475: F964C0E0 proved it faults/stalls the calling thread. */
         secvid_post = gpu_ro2.read(0xf400u * 4u);
-        if (r0 == 0ULL && secvid_post != 0u) {
-            gpu_ro2.write(0xf400u * 4u, 0u);
-            __sync_synchronize();
-            secvid_post = gpu_ro2.read(0xf400u * 4u);
-        }
         gpu_ro2.map->release();
     }
     IOLog("yudi-gmu31: zap9 done secvid_before=%08x secvid_after=%08x\n",
           secvid_pre, secvid_post);
     flushStep("zap9-done");
-    if (r0 == 0ULL && secvid_post == 0u) {
+    if (r0 == 0ULL) {
         run_gpu_cp_smoke_test();
     }
 }
