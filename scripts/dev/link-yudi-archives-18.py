@@ -106,27 +106,12 @@ def main():
     aliases_s.write_text(ALIASES_SRC)
     subprocess.run([str(CLANG), '-arch', 'arm64', '-c', str(aliases_s), '-o', str(aliases_o)], env=env, check=True)
 
+    import shlex
     out_kernel = OBJ_DIR / 'mach.development.yudi.with_archives'
+    link_args = shlex.split((LINK_DIR / 'mach.development.yudi.linkarguments').read_text())
     cmd = [
         str(CLANG),
-        '-Wl,-arch,arm64',
-        '-Wl,-platform_version,ios,18.0,18.0',
-        '-mkernel', '-nostdlib', '-static',
-        '-Wl,-e,__start',
-        '-Wl,-pie',
-        '-Wl,-segalign,0x4000',
-        '-Wl,-segaddr,__TEXT,0xfffffff007004000',
-        '-Wl,-sectcreate,__TEXT,__info_plist,/dev/null',
-        '-Wl,-sectcreate,__PRELINK_TEXT,__text,/dev/null',
-        '-Wl,-sectcreate,__PRELINK_INFO,__info,/dev/null',
-        '-Wl,-sectcreate,__PLK_TEXT_EXEC,__text,/dev/null',
-        '-Wl,-sectcreate,__PRELINK_DATA,__data,/dev/null',
-        '-Wl,-sectcreate,__PLK_DATA_CONST,__data,/dev/null',
-        '-Wl,-sectcreate,__PLK_LLVM_COV,__llvm_covmap,/dev/null',
-        '-Wl,-sectcreate,__PLK_LINKEDIT,__data,/dev/null',
-        '-Wl,-image_base,0xfffffff007004000',
-        '-Wl,-pagezero_size,0x0',
-        '-Wl,-headerpad,152',
+        *link_args,
         '-Wl,-unexported_symbol,_IOMallocData',
         '-Wl,-unexported_symbol,_kalloc_type_impl',
         '-Wl,-unexported_symbol,_kfree_type_impl',
