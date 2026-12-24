@@ -171,7 +171,7 @@ static int poll_completion(const YudiRpmhRegOps *ops,
             return YUDI_RPMH_ERR_IO;
         if (read_time(ops, &now) || now < previous) return YUDI_RPMH_ERR_IO;
         previous = now;
-        if (now - start >= timeout_us) break;
+        if (now - start >= timeout_us && result->polls >= 8u) break;
     }
     if (last_all_done && last_idle) return YUDI_RPMH_ERR_UNCONFIRMED;
     if (result->issued_mask || result->complete_mask)
