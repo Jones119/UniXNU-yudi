@@ -73,6 +73,10 @@
 #include "yudi-gpu/yudi_smmu_memory_io.h"
 #include "yudi-gpu/yudi_gmu31_smmu_ready.h"
 #include "yudi-gpu/yudi_gmu31_prepare_ready.h"
+#include "yudi-gpu/yudi_icc_release_provider.h"
+
+extern "C" int yudi_icc_release_xnu_platform_read(
+    YudiIccTopology *topology, const uint8_t **cmd_db, uint32_t *cmd_db_len);
 
 // build/yudi-gpu-firmware: the hash-pinned GMU/SQE archive linked into this
 // probe for the offline stage18 plan. It is never loaded into the GMU.
@@ -2468,12 +2472,14 @@ out:
     return rc ? KERN_FAILURE : KERN_SUCCESS;
 }
 
-/* Opt-in stage31 SMMU / GMU-prepare / HFI handshake (yudi-gmu31-smmu=1|2|3|4).
+/* Opt-in stage31 SMMU / GMU-prepare / HFI handshake (yudi-gmu31-smmu=1..5).
  *   value 1: stage21 bank2/ASID5/SID5 context setup -> smmu-ready.
  *   value 2: stage23 prepare (CM3 held in reset) -> smmu-ready + prepare-ready.
  *   value 3: stage6b CM3 release + HFI_CTRL_INIT -> prepare-ready (6/6).
- *   value 4: stage6b + first live HFI v2 CMD/ACK round-trip over queue 0/1
- *            using doorbell HOST2GMU_INTR_SET (0x1f994 -> GMU+0x16650).
+ *   value 4: stage6b + first live HFI v2 CMD/ACK round-trip (FEATURE_CTRL).
+ *   value 5: stage6b + HFI boot sequence from live cmd-db:
+ *            FEATURE_CTRL -> PERF_TBL -> BW_VOTE_TBL -> CORE_FW_START ->
+ *            GX_BW_PERF_VOTE (at yudi FDT initial_pwrlevel=11, 781250 KB/s).
  * One-shot; never runs on a default boot. */
 static void hfi_cache_civac(void *addr, size_t bytes)
 {
@@ -2487,6 +2493,270 @@ static void hfi_cache_civac(void *addr, size_t bytes)
     __asm__ volatile("dsb sy" ::: "memory");
 }
 
+static uint16_t hfi_le16(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static uint32_t hfi_le32(const uint8_t *p)
+{
+    return (uint32_t)hfi_le16(p) | ((uint32_t)hfi_le16(p + 2) << 16);
+}
+
+static bool hfi_name_is(const uint8_t *p, const char *name)
+{
+    bool end = false;
+    for (unsigned i = 0; i < 8u; ++i) {
+        unsigned char c = end ? 0u : (unsigned char)name[i];
+        if (!c) end = true;
+        if (p[i] != c) return false;
+    }
+    return true;
+}
+
+struct HfiRes {
+    uint32_t addr;
+    const uint8_t *aux;
+    size_t len;
+};
+
+static unsigned hfi_rail_count(const HfiRes *r)
+{
+    if (!r->aux || !r->len || (r->len & 1u) || r->len > 512u ||
+        !r->addr || (r->addr & 3u) || ((r->addr >> 16) & 7u) != 3u ||
+        hfi_le16(r->aux) != 0u)
+        return 0u;
+    unsigned n = (unsigned)r->len / 2u, active = n;
+    uint16_t prev = 0u;
+    for (unsigned i = 1u; i < n; ++i) {
+        uint16_t lvl = hfi_le16(r->aux + 2u * i);
+        if (!lvl) {
+            if (active == n) active = i;
+        } else if (active != n || lvl < prev) {
+            return 0u;
+        }
+        prev = lvl;
+    }
+    return active > 1u ? active : 0u;
+}
+
+static bool hfi_index_for(const HfiRes *r, unsigned count, uint32_t level,
+                          unsigned *out)
+{
+    for (unsigned i = 0u; i < count; ++i) {
+        if (hfi_le16(r->aux + 2u * i) >= level) {
+            *out = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool hfi_arc_vote(const HfiRes *pri, unsigned pn, const HfiRes *sec,
+                         unsigned sn, uint32_t level, uint32_t *out)
+{
+    unsigned p = 0u, s = 0u;
+    if (!hfi_index_for(pri, pn, level, &p)) return false;
+    uint32_t actual = hfi_le16(pri->aux + 2u * p);
+    if (!hfi_index_for(sec, sn, actual, &s)) s = sn - 1u;
+    *out = (actual << 16) | (s << 8) | p;
+    return true;
+}
+
+static bool hfi_bcm_vote(const HfiRes *r, uint32_t kbps, unsigned width,
+                         bool fixed, bool commit, uint32_t *out)
+{
+    if (!r->aux || r->len != 8u || !r->addr || (r->addr & 3u) ||
+        ((r->addr >> 16) & 7u) != 5u || r->aux[7] != 0u)
+        return false;
+    uint32_t unit = hfi_le32(r->aux);
+    unsigned conn = hfi_le16(r->aux + 4u);
+    if (!fixed && (!unit || !conn || !width)) return false;
+    uint32_t word = commit ? 0x40000000u : 0u;
+    if (kbps != 0u) {
+        uint64_t peak = fixed ? 8ull
+                              : ((uint64_t)kbps * conn / width) * 1000ull / unit;
+        if (!peak) peak = 1u;
+        if (peak > 0x3fffu) peak = 0x3fffu;
+        word |= 0x20000000u | (uint32_t)peak;
+    }
+    *out = word;
+    return true;
+}
+
+static int build_gen7_power_tables(const uint8_t *db, uint32_t db_len,
+                                   uint32_t perf[58], uint32_t bw[159],
+                                   uint32_t *gpu_idx, uint32_t *bus_idx)
+{
+    static const struct {
+        uint32_t hz, level, cx_level;
+        unsigned bus;
+    } kOpps[13] = {
+        {0x35a4e900u, 0x1a0u, 0x1a0u, 0xbu},
+        {0x33611380u, 0x180u, 0x180u, 0xbu},
+        {0x3093e9c0u, 0x140u, 0x140u, 0xbu},
+        {0x2d98f940u, 0x100u, 0x100u, 0xau},
+        {0x2a51bd80u, 0x0e0u, 0x100u, 0xau},
+        {0x2671eb40u, 0x0c0u, 0x0c0u, 0x8u},
+        {0x22921900u, 0x090u, 0x0c0u, 0x8u},
+        {0x1eb246c0u, 0x080u, 0x080u, 0x6u},
+        {0x1a2a9bc0u, 0x060u, 0x080u, 0x6u},
+        {0x15b23300u, 0x050u, 0x080u, 0x3u},
+        {0x134fd900u, 0x040u, 0x040u, 0x2u},
+        {0x10fcc140u, 0x038u, 0x040u, 0x2u},
+        {0x0d1cef00u, 0x030u, 0x040u, 0x2u},
+    };
+    static const uint32_t kDdrBw[12] = {
+        0u, 781250u, 1761718u, 2136718u, 2660156u, 3000000u,
+        6074218u, 6671875u, 8171875u, 10687500u, 12484375u, 13085937u
+    };
+    static const char *const kNames[7] = {
+        "gfx.lvl", "mx.lvl", "cx.lvl", "SH0", "MC0", "ACV", "CN0"
+    };
+    if (!db || db_len != 0x20000u) return -1;
+    if (!hfi_le32(db) || hfi_le32(db + 4) != 0x0c0330dbu) return -2;
+
+    size_t headers[8] = {}, sizes[8] = {}, aux[8] = {};
+    unsigned rows = 0u;
+    for (unsigned i = 0u; i < 8u; ++i) {
+        const uint8_t *r = db + 8u + 16u * i;
+        if (!hfi_le16(r)) break;
+        headers[i] = 144u + hfi_le16(r + 2u);
+        sizes[i] = (size_t)hfi_le16(r + 6u) * 24u;
+        aux[i] = 144u + hfi_le16(r + 4u);
+        if (headers[i] > db_len || sizes[i] > db_len - headers[i] ||
+            aux[i] > db_len)
+            return -3;
+        ++rows;
+    }
+    HfiRes res[7] = {};
+    unsigned seen = 0u;
+    for (unsigned i = 0u; i < rows; ++i) {
+        unsigned slave = hfi_le16(db + 8u + 16u * i);
+        for (size_t at = headers[i]; at < headers[i] + sizes[i]; at += 24u) {
+            const uint8_t *e = db + at;
+            for (unsigned n = 0u; n < 7u; ++n) {
+                if (!hfi_name_is(e, kNames[n])) continue;
+                if (seen & (1u << n)) return -4;
+                uint32_t addr = hfi_le32(e + 16u);
+                size_t len = hfi_le16(e + 20u);
+                size_t start = aux[i] + hfi_le16(e + 22u);
+                if (!addr || (addr & 3u) || ((addr >> 16) & 7u) != slave ||
+                    slave != (n < 3u ? 3u : 5u) || !len || start > db_len ||
+                    len > db_len - start)
+                    return -5;
+                res[n] = {addr, db + start, len};
+                seen |= 1u << n;
+            }
+        }
+    }
+    if (seen != 0x7fu) return -6;
+    unsigned gn = hfi_rail_count(&res[0]);
+    unsigned mn = hfi_rail_count(&res[1]);
+    unsigned cn = hfi_rail_count(&res[2]);
+    if (!gn || !mn || !cn) return -7;
+
+    memset(perf, 0, 58u * sizeof(uint32_t));
+    memset(bw, 0, 159u * sizeof(uint32_t));
+    perf[0] = 14u;
+    perf[1] = 3u;
+    for (unsigned i = 0u; i < 14u; ++i) {
+        uint32_t v = 0u;
+        unsigned ci = 0u;
+        uint32_t lvl = i ? kOpps[13u - i].level : 0u;
+        uint32_t cxl = i ? kOpps[13u - i].cx_level : 0u;
+        if (!hfi_arc_vote(&res[0], gn, &res[1], mn, lvl, &v) ||
+            !hfi_index_for(&res[2], cn, cxl, &ci))
+            return -8;
+        perf[2u + 3u * i] = v;
+        perf[3u + 3u * i] = ci;
+        perf[4u + 3u * i] = i ? (kOpps[13u - i].hz / 1000u) : 0u;
+    }
+    const uint32_t gmu_hz[3] = {0u, 200000000u, 500000000u};
+    const uint32_t gmu_lvl[3] = {0u, 64u, 128u};
+    for (unsigned i = 0u; i < 3u; ++i) {
+        uint32_t v = 0u;
+        if (!hfi_arc_vote(&res[2], cn, &res[1], mn, gmu_lvl[i], &v)) return -9;
+        perf[50u + 2u * i] = v;
+        perf[51u + 2u * i] = gmu_hz[i] / 1000u;
+    }
+
+    const HfiRes *ddr[3] = {&res[3], &res[4], &res[5]};
+    const unsigned widths[3] = {16u, 4u, 0u};
+    bw[0] = 12u;
+    bw[1] = 1u;
+    bw[2] = 3u;
+    bw[3] = 1u;
+    bw[5] = res[6].addr;
+    for (unsigned i = 0u; i < 2u; ++i) {
+        if (!hfi_bcm_vote(&res[6], i ? 100u : 0u, 4u, false, true,
+                          &bw[11u + 6u * i]))
+            return -10;
+    }
+    for (unsigned j = 0u; j < 3u; ++j) {
+        bool commit = (j == 2u) || (ddr[j]->aux[6] != ddr[j + 1u]->aux[6]);
+        if (commit) bw[4] |= 1u << j;
+        bw[23u + j] = ddr[j]->addr;
+        for (unsigned i = 0u; i < 12u; ++i) {
+            if (!hfi_bcm_vote(ddr[j], kDdrBw[i], widths[j], j == 2u, commit,
+                              &bw[31u + 8u * i + j]))
+                return -11;
+        }
+    }
+    /* yudi FDT initial_pwrlevel = 11 (bus_min = 1, 781250 KB/s). */
+    *gpu_idx = 13u - 11u;
+    *bus_idx = 1u;
+    return 0;
+}
+
+static int hfi_send_and_ack(Mapping *gmu, uint8_t *hfi_cpu, YudiHfiTable *tbl,
+                            uint32_t *cmd_q, uint32_t *msg_q, unsigned id,
+                            const uint32_t *payload, unsigned payload_dw,
+                            unsigned seq, const char *tag)
+{
+    uint32_t cmd[164] = {};
+    if (payload_dw > 160u) return -1;
+    uint32_t hdr = 0u;
+    if (yudi_hfi_msg_header(id, (payload_dw + 1u) * 4u,
+                            YUDI_HFI_MSG_TYPE_CMD, seq, &hdr))
+        return -2;
+    cmd[0] = hdr;
+    for (unsigned i = 0u; i < payload_dw; ++i) cmd[1u + i] = payload[i];
+    hfi_cache_civac(hfi_cpu, YUDI_HFI_MEM_BYTES);
+    int wrc = yudi_hfi_ring_write(&tbl->qhdr[0], cmd_q, cmd, payload_dw + 1u);
+    hfi_cache_civac(hfi_cpu, YUDI_HFI_MEM_BYTES);
+    IOLog("yudi-gmu31: hfi tx %s hdr=%08x wrc=%d q0_rd=%u q0_wr=%u\n",
+          tag, hdr, wrc, tbl->qhdr[0].read_index, tbl->qhdr[0].write_index);
+    flushStep(tag);
+    if (wrc != YUDI_HFI_RING_OK) return wrc;
+    gmu->write(0x1f994u * 4u - 0x68000u, 1u);
+    __sync_synchronize();
+    uint32_t ack[16] = {};
+    unsigned ack_dw = 0u;
+    int rrc = YUDI_HFI_RING_EMPTY;
+    unsigned hpolls = 0u;
+    for (unsigned p = 0u; p < 5000u; ++p) {
+        IODelay(100);
+        hfi_cache_civac(hfi_cpu, YUDI_HFI_MEM_BYTES);
+        hpolls = p + 1u;
+        rrc = yudi_hfi_ring_read(&tbl->qhdr[1], msg_q, ack, 16u, &ack_dw);
+        if (rrc != YUDI_HFI_RING_EMPTY) break;
+    }
+    YudiHfiGen7Ack parsed = {};
+    int prc = (rrc == YUDI_HFI_RING_OK)
+                  ? yudi_hfi_gen7_ack_parse(ack, ack_dw, hdr, &parsed)
+                  : -99;
+    IOLog("yudi-gmu31: hfi rx %s rrc=%d parse=%d polls=%u dw=%u "
+          "ack=%08x,%08x,%08x,%08x result=%u gmu_st=%08x q0_rd=%u q1=%u/%u\n",
+          tag, rrc, prc, hpolls, ack_dw, ack[0], ack[1], ack[2], ack[3],
+          (unsigned)parsed.result, parsed.gmu_status,
+          tbl->qhdr[0].read_index, tbl->qhdr[1].read_index,
+          tbl->qhdr[1].write_index);
+    flushStep(tag);
+    if (rrc != YUDI_HFI_RING_OK || prc != YUDI_HFI_GEN7_ACK_OK) return -10;
+    return parsed.result == YUDI_HFI_GMU_SUCCESS ? 0 : (int)parsed.result;
+}
+
 extern "C" void yudi_gmu31_smmu_boot_once(void)
 {
     static bool sDone = false;
@@ -2495,7 +2765,7 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
 
     if (sDone) return;
     if (!PE_parse_boot_argn("yudi-gmu31-smmu", &wanted, sizeof(wanted)) ||
-        wanted < 1 || wanted > 4)
+        wanted < 1 || wanted > 5)
         return;
     sDone = true;
 
@@ -2563,7 +2833,7 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
     uint32_t hfi_ok = 0u;
     int32_t prep_err = ok != 0u ? 0 : -1;
 
-    if ((wanted == 3 || wanted == 4) && ok != 0u) {
+    if ((wanted == 3 || wanted == 4 || wanted == 5) && ok != 0u) {
         const uint32_t pre = yudi_gmu31_ready_mask();
         if ((pre & YUDI_GMU31_PREPARE_PREREQ_MASK) !=
             YUDI_GMU31_PREPARE_PREREQ_MASK) {
@@ -2702,8 +2972,8 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
                               gmu.read(off_hfi_init));
                         flushStep("stage6b-hfi-result");
 
-                        if (wanted == 4 && hfi_ok != 0u && prep_session &&
-                            prep_session->memory.mapping) {
+                        if ((wanted == 4 || wanted == 5) && hfi_ok != 0u &&
+                            prep_session && prep_session->memory.mapping) {
                             const YudiGmuMemoryBlock *hfi_blk = nullptr;
                             for (size_t i = 0;
                                  i < prep_session->plan.block_count; ++i) {
@@ -2732,66 +3002,64 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
                                 auto *msg_q = reinterpret_cast<uint32_t *>(
                                     hfi_cpu + YUDI_HFI_QUEUE0_OFFSET +
                                     YUDI_HFI_QUEUE_SIZE);
-                                /* Safe non-destructive handshake command:
-                                 * FEATURE_CTRL(IFPC, enable=0, data=0), seq=1. */
-                                uint32_t cmd[4] = {};
-                                int brc = yudi_hfi_cmd_feature_ctrl(
-                                    cmd, 4u, YUDI_HFI_FEATURE_IFPC, 0u, 0u);
-                                uint32_t seq_hdr = 0u;
-                                (void)yudi_hfi_msg_header(
-                                    YUDI_HFI_MSG_FEATURE_CTRL, 16u,
-                                    YUDI_HFI_MSG_TYPE_CMD, 1u, &seq_hdr);
-                                cmd[0] = seq_hdr;
-                                hfi_cache_civac(hfi_cpu, YUDI_HFI_MEM_BYTES);
-                                int wrc = (brc == 0)
-                                              ? yudi_hfi_ring_write(
-                                                    &tbl->qhdr[0], cmd_q, cmd,
-                                                    4u)
-                                              : -1;
-                                hfi_cache_civac(hfi_cpu, YUDI_HFI_MEM_BYTES);
-                                IOLog("yudi-gmu31: hfi tx hdr=%08x wrc=%d "
-                                      "q0_rd=%u q0_wr=%u doorbell=0x16650\n",
-                                      cmd[0], wrc, tbl->qhdr[0].read_index,
-                                      tbl->qhdr[0].write_index);
-                                flushStep("hfi-tx");
-                                if (wrc == YUDI_HFI_RING_OK) {
-                                    /* GEN7_GMU_HOST2GMU_INTR_SET = 0x1f994 */
-                                    const uint32_t off_doorbell =
-                                        0x1f994u * 4u - 0x68000u;
-                                    gmu.write(off_doorbell, 1u);
-                                    __sync_synchronize();
-                                    uint32_t ack[16] = {};
-                                    unsigned ack_dw = 0u;
-                                    int rrc = YUDI_HFI_RING_EMPTY;
-                                    unsigned hpolls = 0u;
-                                    for (unsigned p = 0; p < 2000u; ++p) {
-                                        IODelay(100);
-                                        hfi_cache_civac(hfi_cpu,
-                                                        YUDI_HFI_MEM_BYTES);
-                                        hpolls = p + 1u;
-                                        rrc = yudi_hfi_ring_read(
-                                            &tbl->qhdr[1], msg_q, ack, 16u,
-                                            &ack_dw);
-                                        if (rrc != YUDI_HFI_RING_EMPTY) break;
+                                const uint32_t ifpc_off[3] = {
+                                    YUDI_HFI_FEATURE_IFPC, 0u, 0u};
+                                int hrc = hfi_send_and_ack(
+                                    &gmu, hfi_cpu, tbl, cmd_q, msg_q,
+                                    YUDI_HFI_MSG_FEATURE_CTRL, ifpc_off, 3u,
+                                    1u, "feature-ifpc");
+                                if (wanted == 5 && hrc == 0) {
+                                    YudiIccTopology topo = {};
+                                    const uint8_t *db = nullptr;
+                                    uint32_t db_len = 0u;
+                                    int drc =
+                                        yudi_icc_release_xnu_platform_read(
+                                            &topo, &db, &db_len);
+                                    static uint32_t perf[58];
+                                    static uint32_t bw[159];
+                                    uint32_t gpu_idx = 0u, bus_idx = 0u;
+                                    int trc =
+                                        (drc == 0)
+                                            ? build_gen7_power_tables(
+                                                  db, db_len, perf, bw,
+                                                  &gpu_idx, &bus_idx)
+                                            : -100;
+                                    IOLog("yudi-gmu31: hfi tables drc=%d "
+                                          "len=%u trc=%d gpu_idx=%u "
+                                          "bus_idx=%u\n",
+                                          drc, (unsigned)db_len, trc,
+                                          gpu_idx, bus_idx);
+                                    if (trc == 0) {
+                                        hrc = hfi_send_and_ack(
+                                            &gmu, hfi_cpu, tbl, cmd_q, msg_q,
+                                            YUDI_HFI_MSG_PERF_TBL, perf, 58u,
+                                            2u, "perf-tbl");
                                     }
-                                    YudiHfiGen7Ack parsed = {};
-                                    int prc = (rrc == YUDI_HFI_RING_OK)
-                                                  ? yudi_hfi_gen7_ack_parse(
-                                                        ack, ack_dw, cmd[0],
-                                                        &parsed)
-                                                  : -99;
-                                    IOLog("yudi-gmu31: hfi rx rrc=%d parse=%d "
-                                          "polls=%u dw=%u ack=%08x,%08x,%08x,"
-                                          "%08x result=%u gmu_st=%08x "
-                                          "q0_rd=%u q1_rd=%u q1_wr=%u\n",
-                                          rrc, prc, hpolls, ack_dw,
-                                          ack[0], ack[1], ack[2], ack[3],
-                                          (unsigned)parsed.result,
-                                          parsed.gmu_status,
-                                          tbl->qhdr[0].read_index,
-                                          tbl->qhdr[1].read_index,
-                                          tbl->qhdr[1].write_index);
-                                    flushStep("hfi-rx");
+                                    if (trc == 0 && hrc == 0) {
+                                        hrc = hfi_send_and_ack(
+                                            &gmu, hfi_cpu, tbl, cmd_q, msg_q,
+                                            YUDI_HFI_MSG_BW_VOTE_TBL, bw, 159u,
+                                            3u, "bw-tbl");
+                                    }
+                                    if (trc == 0 && hrc == 0) {
+                                        const uint32_t core_start = 0u;
+                                        hrc = hfi_send_and_ack(
+                                            &gmu, hfi_cpu, tbl, cmd_q, msg_q,
+                                            YUDI_HFI_MSG_CORE_FW_START,
+                                            &core_start, 1u, 4u,
+                                            "core-fw-start");
+                                    }
+                                    if (trc == 0 && hrc == 0) {
+                                        const uint32_t vote[3] = {
+                                            1u, gpu_idx, bus_idx};
+                                        hrc = hfi_send_and_ack(
+                                            &gmu, hfi_cpu, tbl, cmd_q, msg_q,
+                                            YUDI_HFI_MSG_GX_BW_PERF_VOTE, vote,
+                                            3u, 5u, "gx-vote");
+                                    }
+                                    IOLog("yudi-gmu31: hfi boot-seq rc=%d "
+                                          "trc=%d\n",
+                                          hrc, trc);
                                 }
                             }
                         }
