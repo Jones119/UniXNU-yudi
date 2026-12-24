@@ -2466,13 +2466,18 @@ out:
     return rc ? KERN_FAILURE : KERN_SUCCESS;
 }
 
-/* Opt-in stage31 SMMU / GMU-prepare bring-up (yudi-gmu31-smmu=1|2).
+/* Opt-in stage31 SMMU / GMU-prepare bring-up (yudi-gmu31-smmu=1|2|3).
  *   value 1: reuses hardware-verified stage21 bank2/ASID5/SID5 context setup
  *            (session 0BEA7239) and submits to yudi_gmu31_smmu_ready_submit().
  *   value 2: runs stage23 prepare (stage21 SMMU + stage22 firmware load/readback
  *            + HFI/log init + 16 deterministic prepare writes with CM3 held in
  *            reset), reports SMMU on success, and submits honest prepare facts
  *            (cm3_released=0, hfi_started=0) to yudi_gmu31_prepare_ready_submit().
+ *   value 3: stage 6b — after stage23 succeeds AND yudi_gmu31_ready_mask() has
+ *            all 5 prerequisites (0x1f), performs one-shot CM3_SYSRESET=0
+ *            (polling CM3_FW_INIT_RESULT) and, on FW init done, one-shot
+ *            HFI_CTRL_INIT=1 (polling HFI_CTRL_STATUS bit0), submitting the
+ *            real outcomes to yudi_gmu31_prepare_ready_submit().
  * One-shot; never runs on a default boot. */
 extern "C" void yudi_gmu31_smmu_boot_once(void)
 {
@@ -2482,7 +2487,7 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
 
     if (sDone) return;
     if (!PE_parse_boot_argn("yudi-gmu31-smmu", &wanted, sizeof(wanted)) ||
-        (wanted != 1 && wanted != 2))
+        (wanted != 1 && wanted != 2 && wanted != 3))
         return;
     sDone = true;
 
@@ -2528,7 +2533,7 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
         return;
     }
 
-    /* wanted == 2: full stage23 prepare while keeping CM3 in reset. */
+    /* wanted == 2 or 3: full stage23 prepare while keeping CM3 in reset. */
     kern_return_t kr = runStage23Prepare(&cc_io, &keep_cx);
     cc.map->release();
     const uint32_t ok = (kr == KERN_SUCCESS) ? 1u : 0u;
@@ -2539,28 +2544,123 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
     };
     YudiGmu31SmmuReadyResult sres = {};
     int src = yudi_gmu31_smmu_ready_submit(&sfacts, &sres);
-    IOLog("yudi-gmu31: smmu-ready: mode=prepare23 kr=%d keep_cx=%u "
+    IOLog("yudi-gmu31: smmu-ready: mode=%s kr=%d keep_cx=%u "
           "rc=%d fail=0x%02x report=%u\n",
+          wanted == 3 ? "stage6b" : "prepare23",
           (int)kr, (unsigned)keep_cx,
           src, (unsigned)sres.fail_mask, (unsigned)sres.report);
 
-    /* Honest GMU_PREPARE evaluation: firmware & HFI tables may be green,
-     * but CM3 release and HFI_CTRL_INIT are intentionally NOT executed yet. */
+    uint32_t cm3_ok = 0u;
+    uint32_t hfi_ok = 0u;
+    int32_t prep_err = ok != 0u ? 0 : -1;
+
+    if (wanted == 3 && ok != 0u) {
+        const uint32_t pre = yudi_gmu31_ready_mask();
+        if ((pre & YUDI_GMU31_PREPARE_PREREQ_MASK) !=
+            YUDI_GMU31_PREPARE_PREREQ_MASK) {
+            IOLog("yudi-gmu31: stage6b refused prereq=0x%x want=0x%x; "
+                  "no CM3/HFI write\n",
+                  (unsigned)pre, (unsigned)YUDI_GMU31_PREPARE_PREREQ_MASK);
+            prep_err = -2;
+        } else {
+            Mapping gmu;
+            uint32_t off_reset = 0, off_fw = 0, off_hfi_init = 0, off_hfi_st = 0;
+            if (!gmu.mapWindow(kGmuWindowBase, kGmuWindowSize, false) ||
+                yudi_gmu_platform_reg_offset(YUDI_GMU_WINDOW_GMU,
+                                             YUDI_GMU_CM3_SYSRESET,
+                                             &off_reset) ||
+                yudi_gmu_platform_reg_offset(YUDI_GMU_WINDOW_GMU,
+                                             YUDI_GMU_CM3_FW_INIT_RESULT,
+                                             &off_fw) ||
+                yudi_gmu_platform_reg_offset(YUDI_GMU_WINDOW_GMU,
+                                             YUDI_GMU_HFI_CTRL_INIT,
+                                             &off_hfi_init) ||
+                yudi_gmu_platform_reg_offset(YUDI_GMU_WINDOW_GMU,
+                                             YUDI_GMU_HFI_CTRL_STATUS,
+                                             &off_hfi_st)) {
+                IOLog("yudi-gmu31: stage6b gmu map/offset failed; "
+                      "no CM3/HFI write\n");
+                if (gmu.map) gmu.map->release();
+                prep_err = -3;
+            } else {
+                uint32_t r_reset = gmu.read(off_reset);
+                uint32_t r_fw = gmu.read(off_fw);
+                uint32_t r_hfi_init = gmu.read(off_hfi_init);
+                uint32_t r_hfi_st = gmu.read(off_hfi_st);
+                IOLog("yudi-gmu31: stage6b pre reset=%08x fw_init=%08x "
+                      "hfi_init=%08x hfi_st=%08x\n",
+                      r_reset, r_fw, r_hfi_init, r_hfi_st);
+                flushStep("stage6b-pre-read");
+                if (r_reset != 1u || r_fw != 0u || r_hfi_init != 0u) {
+                    IOLog("yudi-gmu31: stage6b unexpected pre-state; "
+                          "no CM3/HFI write\n");
+                    prep_err = -4;
+                } else {
+                    IOLog("yudi-gmu31: stage6b release CM3_SYSRESET=0\n");
+                    flushStep("stage6b-cm3-release");
+                    gmu.write(off_reset, 0u);
+                    __sync_synchronize();
+                    uint32_t fw_val = 0u;
+                    unsigned fw_polls = 0u;
+                    for (unsigned i = 0; i < 1000u; ++i) {
+                        IODelay(100);
+                        fw_val = gmu.read(off_fw);
+                        fw_polls = i + 1u;
+                        if ((fw_val & 0x1ffu) == 0x100u) {
+                            cm3_ok = 1u;
+                            break;
+                        }
+                    }
+                    IOLog("yudi-gmu31: stage6b cm3=%u fw_init=%08x polls=%u "
+                          "reset_after=%08x\n",
+                          (unsigned)cm3_ok, fw_val, fw_polls,
+                          gmu.read(off_reset));
+                    flushStep("stage6b-cm3-result");
+                    if (cm3_ok != 0u) {
+                        IOLog("yudi-gmu31: stage6b write HFI_CTRL_INIT=1\n");
+                        flushStep("stage6b-hfi-init");
+                        gmu.write(off_hfi_init, 1u);
+                        __sync_synchronize();
+                        uint32_t hfi_val = 0u;
+                        unsigned hfi_polls = 0u;
+                        for (unsigned i = 0; i < 1000u; ++i) {
+                            IODelay(100);
+                            hfi_val = gmu.read(off_hfi_st);
+                            hfi_polls = i + 1u;
+                            if ((hfi_val & 0x1u) == 0x1u) {
+                                hfi_ok = 1u;
+                                break;
+                            }
+                        }
+                        IOLog("yudi-gmu31: stage6b hfi=%u hfi_st=%08x polls=%u "
+                              "hfi_init_after=%08x\n",
+                              (unsigned)hfi_ok, hfi_val, hfi_polls,
+                              gmu.read(off_hfi_init));
+                        flushStep("stage6b-hfi-result");
+                    }
+                    if (cm3_ok == 0u || hfi_ok == 0u) prep_err = -5;
+                }
+                gmu.map->release();
+            }
+        }
+    }
+
     YudiGmu31PrepareReadyFacts pfacts = {
         YUDI_GMU31_PREPARE_READY_VERSION,
         (uint32_t)sizeof(YudiGmu31PrepareReadyFacts),
         yudi_gmu31_ready_mask(),
         ok,
         ok,
-        0u,
-        0u,
-        ok != 0u ? 0 : -1,
+        cm3_ok,
+        hfi_ok,
+        prep_err,
     };
     YudiGmu31PrepareReadyResult pres = {};
     int prc = yudi_gmu31_prepare_ready_submit(&pfacts, &pres);
-    IOLog("yudi-gmu31: prepare-ready: prereq=0x%x fw=%u hfi_tbl=%u cm3=0 "
-          "hfi_start=0 rc=%d fail=0x%02x report=%u\n",
+    IOLog("yudi-gmu31: prepare-ready: prereq=0x%x fw=%u hfi_tbl=%u cm3=%u "
+          "hfi_start=%u rc=%d fail=0x%02x report=%u\n",
           (unsigned)pfacts.prereq_mask, (unsigned)pfacts.firmware_verified,
-          (unsigned)pfacts.hfi_tables_built, prc,
+          (unsigned)pfacts.hfi_tables_built, (unsigned)pfacts.cm3_released,
+          (unsigned)pfacts.hfi_started, prc,
           (unsigned)pres.fail_mask, (unsigned)pres.report);
 }
