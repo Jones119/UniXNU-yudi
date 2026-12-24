@@ -76,7 +76,8 @@ extern "C" {
 /* Fixed yudi evidence index (all paths under yudi-t-oss 202c7eaa479bdee
  * 197467e5e9c044a0d07234bf6).  Line numbers are from that tree:
  *   drivers/gpu/msm/gen7_reg.h:38-52,127
- *     CP_RB_BASE/BASE_HI/CNTL/RPTR_ADDR_LO/HI/RPTR/WPTR = 0x800..0x807;
+ *     CP_RB_BASE/BASE_HI/CNTL=0x800..0x802; RPTR_ADDR_LO/HI=0x804/0x805;
+ *     RPTR/WPTR=0x806/0x807 (verified on real yudi 33765E75: 0x803 masks bit21);
  *     CP_SQE_CNTL=0x808; SQE_INSTR_BASE_LO/HI=0x830/0x831; BV_RPTR=0xa98.
  *   drivers/gpu/msm/adreno_gen7.c:100-147,634-657,714-768,827-833
  *     THREAD_CONTROL 0x17 payload BIT(27); ME_INIT 0x48 count 7;

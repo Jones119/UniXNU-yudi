@@ -2712,11 +2712,11 @@ static void run_gpu_cp_smoke_test(void)
     IOLog("yudi-gmu31: cp8 rb_cntl=%08x\n", gpu.read(0x802u * 4u));
     flushStep("cp8-rb-cntl");
 
-    gpu.write(0x803u * 4u, (uint32_t)fence_iova);
-    gpu.write(0x804u * 4u, (uint32_t)(fence_iova >> 32));
+    gpu.write(0x804u * 4u, (uint32_t)fence_iova);
+    gpu.write(0x805u * 4u, (uint32_t)(fence_iova >> 32));
     __sync_synchronize();
-    IOLog("yudi-gmu31: cp8 rptr_addr=%08x:%08x\n", gpu.read(0x804u * 4u),
-          gpu.read(0x803u * 4u));
+    IOLog("yudi-gmu31: cp8 rptr_addr=%08x:%08x\n", gpu.read(0x805u * 4u),
+          gpu.read(0x804u * 4u));
     flushStep("cp8-rb-rptr-addr");
 
     gpu.write(0x807u * 4u, 0u);
