@@ -3097,6 +3097,72 @@ static void run_gpu_cp_smoke_test(void)
           fsr, far_hi, far_lo, fsynr0);
     flushStep("cp8-done");
 
+    if (fence_ok) {
+        const uint32_t secvid_pre = gpu.read(0xf400u * 4u);
+        const uint64_t scratch_iova = fence_iova + 0x20u;
+        const uint64_t ts2_iova = fence_iova + 0x30u;
+        const uint32_t scratch_val = 0x5a5aa5a5u;
+        const uint32_t sentinel2 = 0x87654321u;
+        fence_cpu[8] = 0u;
+        fence_cpu[12] = 0xdead0002u;
+
+        /* CP_SET_SECURE_MODE(0) -> switch to non-secure mode (per diting). */
+        rb_cpu[16] = cp_pm4_type7(0x66u, 1u);
+        rb_cpu[17] = 0u;
+        /* CP_MEM_WRITE -> real GPU DMA write of scratch_val. */
+        rb_cpu[18] = cp_pm4_type7(0x3du, 3u);
+        rb_cpu[19] = (uint32_t)scratch_iova;
+        rb_cpu[20] = (uint32_t)(scratch_iova >> 32);
+        rb_cpu[21] = scratch_val;
+        /* CP_EVENT_WRITE -> second fence after non-secure switch + write. */
+        rb_cpu[22] = cp_pm4_type7(0x46u, 4u);
+        rb_cpu[23] = 0x31u | (1u << 27);
+        rb_cpu[24] = (uint32_t)ts2_iova;
+        rb_cpu[25] = (uint32_t)(ts2_iova >> 32);
+        rb_cpu[26] = sentinel2;
+        for (unsigned k = 27u; k < 32u; ++k)
+            rb_cpu[k] = cp_pm4_type7(0x10u, 0u); /* CP_NOP pad to 16 dw */
+
+        hfi_cache_civac(rb_cpu + 16u, 64u);
+        hfi_cache_civac(fence_cpu, 64u);
+        __sync_synchronize();
+        IOLog("yudi-gmu31: cp8 ns before wptr=32 secvid_pre=%08x\n",
+              secvid_pre);
+        flushStep("cp8-ns-before-wptr-32");
+        gpu.write(0x807u * 4u, 32u); /* CP_RB_WPTR = 32 */
+        __sync_synchronize();
+
+        bool ns_ok = false;
+        unsigned polls2 = 0u;
+        uint32_t fsr2 = 0u, cp_fault2 = 0u, fval2 = 0u, sval = 0u;
+        uint32_t srptr2 = 0u, rptr2 = 0u;
+        for (unsigned p = 0u; p < 5000u; ++p) {
+            polls2 = p + 1u;
+            hfi_cache_civac(fence_cpu, 64u);
+            sval = fence_cpu[8];
+            fval2 = fence_cpu[12];
+            srptr2 = fence_cpu[0];
+            rptr2 = gpu.read(0x806u * 4u);
+            fsr2 = smmu.read(cb0 + 0x58u);
+            cp_fault2 = gpu.read(0x821u * 4u);
+            if (fval2 == sentinel2) {
+                ns_ok = (sval == scratch_val);
+                break;
+            }
+            if ((fsr2 & 0x80000000u) != 0u || cp_fault2 != 0u) break;
+            IODelay(100);
+        }
+        const uint32_t secvid_post = gpu.read(0xf400u * 4u);
+        IOLog("yudi-gmu31: cp8 ns result ok=%u polls=%u secvid=%08x->%08x "
+              "scratch=%08x fence2=%08x rptr=%u shadow_rptr=%u wptr=%u\n",
+              (unsigned)ns_ok, polls2, secvid_pre, secvid_post, sval, fval2,
+              rptr2, srptr2, gpu.read(0x807u * 4u));
+        IOLog("yudi-gmu31: cp8 ns status int0=%08x cp_fault=%08x gfsr=%08x "
+              "cb0_fsr=%08x\n",
+              gpu.read(0x201u * 4u), cp_fault2, smmu.read(0x48u), fsr2);
+        flushStep("cp8-ns-done");
+    }
+
     gpu.map->release();
     smmu.map->release();
 }
