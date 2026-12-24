@@ -396,21 +396,30 @@ static void test_gen7_ack_transaction(void)
     assert(yudi_hfi_gen7_ack_parse(bad, 4, request, &parsed) ==
            YUDI_HFI_GEN7_ACK_BAD_HEADER);
 
-    /* The outer ACK header sequence must match the request sequence or be 0
-     * (real yudi gmu_gen70000.bin session CB9C8A74 behavior). */
+    /* Outer ack[0].seq is the GMU's independent F2H counter on real yudi
+     * gmu_gen70000.bin (CB9C8A74: seq 0 for req seq 1; 679ECC3E: seq 1 for
+     * req seq 2). Transaction binding is strictly via ack[1] == request. */
     memcpy(bad, ack, sizeof(bad));
     assert(yudi_hfi_msg_header(YUDI_HFI_MSG_ACK, 16,
                                YUDI_HFI_MSG_TYPE_ACK, 0x124, &bad[0]) == 0);
     assert(yudi_hfi_gen7_ack_parse(bad, 4, request, &parsed) ==
-           YUDI_HFI_GEN7_ACK_SEQ_MISMATCH);
+           YUDI_HFI_GEN7_ACK_OK);
 
     {
-        const uint32_t hw_req = 0x0010040bu;
-        const uint32_t hw_ack[3] = {0x0001030bu, 0x0010040bu, 0x00000000u};
-        assert(yudi_hfi_gen7_ack_parse(hw_ack, 3, hw_req, &parsed) ==
+        const uint32_t hw_req1 = 0x0010040bu;
+        const uint32_t hw_ack1[3] = {0x0001030bu, 0x0010040bu, 0x00000000u};
+        assert(yudi_hfi_gen7_ack_parse(hw_ack1, 3, hw_req1, &parsed) ==
                YUDI_HFI_GEN7_ACK_OK);
         assert(parsed.result == YUDI_HFI_GMU_SUCCESS);
-        assert(parsed.request_header == hw_req);
+        assert(parsed.request_header == hw_req1);
+        assert(parsed.has_gmu_status == 0);
+
+        const uint32_t hw_req2 = 0x00203b04u;
+        const uint32_t hw_ack2[3] = {0x00110304u, 0x00203b04u, 0x00000000u};
+        assert(yudi_hfi_gen7_ack_parse(hw_ack2, 3, hw_req2, &parsed) ==
+               YUDI_HFI_GEN7_ACK_OK);
+        assert(parsed.result == YUDI_HFI_GMU_SUCCESS);
+        assert(parsed.request_header == hw_req2);
         assert(parsed.has_gmu_status == 0);
     }
 

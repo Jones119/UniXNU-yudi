@@ -101,13 +101,11 @@ int yudi_hfi_gen7_ack_parse(const uint32_t *ack, unsigned dwords,
     expected_dwords = response.size_bytes / 4;
     if (dwords != expected_dwords)
         return YUDI_HFI_GEN7_ACK_BAD_HEADER;
-    /* Real yudi gmu_gen70000.bin (session CB9C8A74, core=0x40000007,
-     * hfi=0x20010000) sets outer ack[0].seq=0 while echoing the full request
-     * header (including sequence) in ack[1]. Accept outer seq==0 or matching
-     * seq; reject any other nonzero outer sequence and any ack[1] mismatch. */
-    if (response.sequence != 0u &&
-        response.sequence != ((request >> 20) & 0xfffu))
-        return YUDI_HFI_GEN7_ACK_SEQ_MISMATCH;
+    /* Real yudi gmu_gen70000.bin (core=0x40000007, hfi=0x20010000; sessions
+     * CB9C8A74 and 679ECC3E) uses outer ack[0].seq as the GMU's own F2H queue
+     * sequence counter (0, 1, ...), NOT the host's request sequence. Transaction
+     * identity is established solely by ack[1] echoing the full request header
+     * (including host sequence). */
     if (((ack[1] ^ request) >> 20) & 0xfff)
         return YUDI_HFI_GEN7_ACK_SEQ_MISMATCH;
     if (ack[1] != request)
