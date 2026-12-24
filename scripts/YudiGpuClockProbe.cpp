@@ -2509,10 +2509,10 @@ static void hfi_cache_civac(void *addr, size_t bytes)
     __asm__ volatile("dsb sy" ::: "memory");
 }
 
-static void run_qcom_scm_call(uint64_t fn, uint64_t arginfo,
-                              uint64_t a0, uint64_t a1, uint64_t a2,
-                              uint64_t *r0, uint64_t *r1,
-                              uint64_t *r2, uint64_t *r3)
+static void run_qcom_scm_call4(uint64_t fn, uint64_t arginfo,
+                               uint64_t a0, uint64_t a1, uint64_t a2,
+                               uint64_t a3, uint64_t *r0, uint64_t *r1,
+                               uint64_t *r2, uint64_t *r3)
 {
     uint64_t cmd = fn;
     uint64_t session = 0ULL;
@@ -2523,7 +2523,7 @@ static void run_qcom_scm_call(uint64_t fn, uint64_t arginfo,
         register uint64_t x2 __asm__("x2") = a0;
         register uint64_t x3 __asm__("x3") = a1;
         register uint64_t x4 __asm__("x4") = a2;
-        register uint64_t x5 __asm__("x5") = 0ULL;
+        register uint64_t x5 __asm__("x5") = a3;
         register uint64_t x6 __asm__("x6") = session;
         register uint64_t x7 __asm__("x7") = 0ULL;
         __asm__ volatile("smc #0"
@@ -2561,6 +2561,14 @@ static void run_qcom_scm_call(uint64_t fn, uint64_t arginfo,
     *r1 = out1;
     *r2 = out2;
     *r3 = out3;
+}
+
+static void run_qcom_scm_call(uint64_t fn, uint64_t arginfo,
+                              uint64_t a0, uint64_t a1, uint64_t a2,
+                              uint64_t *r0, uint64_t *r1,
+                              uint64_t *r2, uint64_t *r3)
+{
+    run_qcom_scm_call4(fn, arginfo, a0, a1, a2, 0ULL, r0, r1, r2, r3);
 }
 
 static void run_gpu_cp_smoke_test(void);
@@ -2858,8 +2866,8 @@ static void run_gpu_cp_smoke_test(void)
     }
     smmu.write(cb0 + 0x00u, cimg.sctlr);
     __sync_synchronize();
-    /* Attach SID=0, mask=0 via slot 1 -> bank 0 (translate). */
-    smmu.write(0x804u, 0x80000000u);
+    /* Attach SID=0, mask=0x400 via slot 1 -> bank 0 (matches stock FDT). */
+    smmu.write(0x804u, 0x84000000u);
     smmu.write(0xc04u, 0x00000000u);
     __sync_synchronize();
     IOLog("yudi-gmu31: cp8 cb0 attached sctlr=%08x fsr=%08x smr1=%08x "
@@ -2955,6 +2963,27 @@ static void run_gpu_cp_smoke_test(void)
           smmu.read(0x54u), smmu.read(gr1 + 0x000u), smmu.read(gr1 + 0x800u),
           smmu.read(cb0 + 0x58u));
     flushStep("cp8-sqe-base");
+
+    /* Register CB0 GPU SMMU aperture and remote state with TZ (imported by
+     * yudi stock msm_kgsl.ko: qcom_scm_kgsl_set_smmu_aperture /
+     * qcom_scm_set_remote_state). */
+    {
+        uint64_t sr0 = 0, sr1 = 0, sr2 = 0, sr3 = 0;
+        run_qcom_scm_call4(0x42000c1bULL, 0x04ULL, 0xffff0000ULL,
+                           0xffffffffULL, 0xffffffffULL, 0xffffffffULL,
+                           &sr0, &sr1, &sr2, &sr3);
+        IOLog("yudi-gmu31: cp8 scm aperture x0=%016llx x1=%016llx x2=%016llx\n",
+              (unsigned long long)sr0, (unsigned long long)sr1,
+              (unsigned long long)sr2);
+        flushStep("cp8-scm-aperture");
+        sr0 = sr1 = sr2 = sr3 = 0;
+        run_qcom_scm_call(0x4200010aULL, 0x02ULL, 0ULL, 13ULL, 0ULL,
+                          &sr0, &sr1, &sr2, &sr3);
+        IOLog("yudi-gmu31: cp8 scm rstate x0=%016llx x1=%016llx x2=%016llx\n",
+              (unsigned long long)sr0, (unsigned long long)sr1,
+              (unsigned long long)sr2);
+        flushStep("cp8-scm-rstate");
+    }
 
     gpu.write(0x808u * 4u, 1u); /* CP_SQE_CNTL = 1 */
     __sync_synchronize();
