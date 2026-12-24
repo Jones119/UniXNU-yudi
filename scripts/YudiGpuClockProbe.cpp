@@ -2880,6 +2880,40 @@ static void run_gpu_cp_smoke_test(void)
     IOLog("yudi-gmu31: cp8 gpu mapped ok\n");
     flushStep("cp8-gpu-mapped");
 
+    /* Minimal gen7_start pre-SQE hw_init from yudi stock msm_kgsl.ko:
+     * UCHE/CP/RBBM/APRIV/TSB setup required before CP_SQE_CNTL = 1. */
+    gpu.write(0x0e3au * 4u, 0x010240e0u); /* UCHE_GBIF_GX_CONFIG */
+    gpu.write(0x050bu * 4u, 0xffffffffu); /* RBBM_PERFCTR_GPU_BUSY_MASKED */
+    gpu.write(0x0e09u * 4u, 0xfffff000u); /* UCHE_TRAP_BASE_LO */
+    gpu.write(0x0e0au * 4u, 0x0001ffffu); /* UCHE_TRAP_BASE_HI */
+    gpu.write(0x0e07u * 4u, 0xfffff000u); /* UCHE_WRITE_THRU_BASE_LO */
+    gpu.write(0x0e08u * 4u, 0x0001ffffu); /* UCHE_WRITE_THRU_BASE_HI */
+    gpu.write(0x0e17u * 4u, 0x00800000u); /* UCHE_CACHE_WAYS */
+    gpu.write(0x0e3cu * 4u, 0x0006690eu); /* UCHE_CMDQ_CONFIG */
+    gpu.write(0x098du * 4u, 0x00000001u); /* CP_AHB_CNTL */
+    gpu.write(0x0500u * 4u, 0x00000001u); /* RBBM_PERFCTR_CNTL */
+    gpu.write(0x001fu * 4u, 0x40000000u); /* RBBM_INTERFACE_HANG_INT_CNTL */
+    gpu.write(0x0e19u * 4u, 0x00000080u); /* UCHE_CLIENT_PF */
+    gpu.write(0x084fu * 4u, 0x0000000bu); /* CP_PROTECT_CNTL */
+    gpu.write(0x0844u * 4u, 0x0000006fu); /* CP_APRIV_CNTL */
+    gpu.write(0x0ad0u * 4u, 0x0000000fu); /* CP_BV_APRIV_CNTL */
+    gpu.write(0x0b31u * 4u, 0x0000000fu); /* CP_LPAC_APRIV_CNTL */
+    __sync_synchronize();
+    IOLog("yudi-gmu31: cp8 hwinit uche/cp done apriv=%08x prot=%08x ahb=%08x\n",
+          gpu.read(0x0844u * 4u), gpu.read(0x084fu * 4u),
+          gpu.read(0x098du * 4u));
+    flushStep("cp8-hwinit-core");
+
+    gpu.write(0xf803u * 4u, 0x00000000u); /* RBBM_SECVID_TSB_CNTL */
+    gpu.write(0xf800u * 4u, 0xf0000000u); /* RBBM_SECVID_TSB_TRUSTED_BASE_LO */
+    gpu.write(0xf801u * 4u, 0x00000000u); /* RBBM_SECVID_TSB_TRUSTED_BASE_HI */
+    gpu.write(0xf802u * 4u, 0x10000000u); /* RBBM_SECVID_TSB_TRUSTED_SIZE */
+    __sync_synchronize();
+    IOLog("yudi-gmu31: cp8 tsb cntl=%08x base=%08x:%08x size=%08x\n",
+          gpu.read(0xf803u * 4u), gpu.read(0xf801u * 4u),
+          gpu.read(0xf800u * 4u), gpu.read(0xf802u * 4u));
+    flushStep("cp8-hwinit-tsb");
+
     /* Program ringbuffer + SQE instruction base and clear SQE_HALT. */
     gpu.write(0x800u * 4u, (uint32_t)rb_iova);
     gpu.write(0x801u * 4u, (uint32_t)(rb_iova >> 32));
