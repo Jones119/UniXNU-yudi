@@ -3161,6 +3161,93 @@ static void run_gpu_cp_smoke_test(void)
               "cb0_fsr=%08x\n",
               gpu.read(0x201u * 4u), cp_fault2, smmu.read(0x48u), fsr2);
         flushStep("cp8-ns-done");
+
+        if (ns_ok) {
+            /* 1) Check GPU always-on timers (0x1f888/9 and CP 0x980/1). */
+            const uint64_t ao0 =
+                ((uint64_t)gpu.read(0x1f889u * 4u) << 32) |
+                gpu.read(0x1f888u * 4u);
+            const uint64_t cpao0 =
+                ((uint64_t)gpu.read(0x0981u * 4u) << 32) |
+                gpu.read(0x0980u * 4u);
+            IODelay(1000);
+            const uint64_t ao1 =
+                ((uint64_t)gpu.read(0x1f889u * 4u) << 32) |
+                gpu.read(0x1f888u * 4u);
+            const uint64_t cpao1 =
+                ((uint64_t)gpu.read(0x0981u * 4u) << 32) |
+                gpu.read(0x0980u * 4u);
+            IOLog("yudi-gmu31: cp8 timer ao_delta=%llu cpao_delta=%llu "
+                  "ao=%llx cpao=%llx\n",
+                  (unsigned long long)(ao1 - ao0),
+                  (unsigned long long)(cpao1 - cpao0),
+                  (unsigned long long)ao1, (unsigned long long)cpao1);
+
+            /* 2) Real CP_INDIRECT_BUFFER (IB1, opcode 0x3f) smoke test:
+             *    IB1 @ fence_iova+0x100 writes 0xdeadbeef -> fence_iova+0x40;
+             *    RB writes fence3 0xcafebabe -> fence_iova+0x50. */
+            const uint64_t ib_iova = fence_iova + 0x100u;
+            const uint64_t ib_dst_iova = fence_iova + 0x40u;
+            const uint64_t ts3_iova = fence_iova + 0x50u;
+            const uint32_t ib_val = 0xdeadbeefu;
+            const uint32_t sentinel3 = 0xcafebabeu;
+            uint32_t *ib_cpu = fence_cpu + 0x40u; /* +0x100 bytes */
+            fence_cpu[16] = 0u;
+            fence_cpu[20] = 0xdead0003u;
+            ib_cpu[0] = cp_pm4_type7(0x3du, 3u); /* CP_MEM_WRITE */
+            ib_cpu[1] = (uint32_t)ib_dst_iova;
+            ib_cpu[2] = (uint32_t)(ib_dst_iova >> 32);
+            ib_cpu[3] = ib_val;
+
+            rb_cpu[32] = cp_pm4_type7(0x3fu, 3u); /* CP_INDIRECT_BUFFER */
+            rb_cpu[33] = (uint32_t)ib_iova;
+            rb_cpu[34] = (uint32_t)(ib_iova >> 32);
+            rb_cpu[35] = 4u; /* 4 dwords */
+            rb_cpu[36] = cp_pm4_type7(0x46u, 4u); /* CP_EVENT_WRITE */
+            rb_cpu[37] = 0x31u | (1u << 27);
+            rb_cpu[38] = (uint32_t)ts3_iova;
+            rb_cpu[39] = (uint32_t)(ts3_iova >> 32);
+            rb_cpu[40] = sentinel3;
+            for (unsigned k = 41u; k < 48u; ++k)
+                rb_cpu[k] = cp_pm4_type7(0x10u, 0u); /* CP_NOP pad to 16 dw */
+
+            hfi_cache_civac(ib_cpu, 64u);
+            hfi_cache_civac(rb_cpu + 32u, 64u);
+            hfi_cache_civac(fence_cpu, 128u);
+            __sync_synchronize();
+            gpu.write(0x807u * 4u, 48u); /* CP_RB_WPTR = 48 */
+            __sync_synchronize();
+
+            bool ib_ok = false;
+            unsigned polls3 = 0u;
+            uint32_t fsr3 = 0u, cp_fault3 = 0u, fval3 = 0u, ib_got = 0u;
+            uint32_t srptr3 = 0u, rptr3 = 0u;
+            for (unsigned p = 0u; p < 5000u; ++p) {
+                polls3 = p + 1u;
+                hfi_cache_civac(fence_cpu, 128u);
+                ib_got = fence_cpu[16];
+                fval3 = fence_cpu[20];
+                srptr3 = fence_cpu[0];
+                rptr3 = gpu.read(0x806u * 4u);
+                fsr3 = smmu.read(cb0 + 0x58u);
+                cp_fault3 = gpu.read(0x821u * 4u);
+                if (fval3 == sentinel3) {
+                    ib_ok = (ib_got == ib_val);
+                    break;
+                }
+                if ((fsr3 & 0x80000000u) != 0u || cp_fault3 != 0u) break;
+                IODelay(100);
+            }
+            IOLog("yudi-gmu31: cp8 ib1 result ok=%u polls=%u ib_val=%08x "
+                  "fence3=%08x rptr=%u shadow_rptr=%u wptr=%u\n",
+                  (unsigned)ib_ok, polls3, ib_got, fval3, rptr3, srptr3,
+                  gpu.read(0x807u * 4u));
+            IOLog("yudi-gmu31: cp8 ib1 status int0=%08x cp_int=%08x "
+                  "cp_fault=%08x gfsr=%08x cb0_fsr=%08x\n",
+                  gpu.read(0x201u * 4u), gpu.read(0x823u * 4u), cp_fault3,
+                  smmu.read(0x48u), fsr3);
+            flushStep("cp8-ib1-done");
+        }
     }
 
     gpu.map->release();
