@@ -2474,7 +2474,7 @@ out:
     return rc ? KERN_FAILURE : KERN_SUCCESS;
 }
 
-/* Opt-in stage31 SMMU / GMU-prepare / HFI handshake (yudi-gmu31-smmu=1..8).
+/* Opt-in stage31 SMMU / GMU-prepare / HFI handshake (yudi-gmu31-smmu=1..9).
  *   value 1: stage21 bank2/ASID5/SID5 context setup -> smmu-ready.
  *   value 2: stage23 prepare (CM3 held in reset) -> smmu-ready + prepare-ready.
  *   value 3: stage6b CM3 release + HFI_CTRL_INIT -> prepare-ready (6/6).
@@ -2487,6 +2487,8 @@ out:
  *   value 8: value 6 + isolated GPU SMMU cb[0]/ASID1/SID0 context +
  *            a730_sqe.fw upload + CP_THREAD_CONTROL + CP_ME_INIT +
  *            EVENT_WRITE fence smoke test.
+ *   value 9: value 6 + read-only Qualcomm TZ SCM PAS_SUPPORTED(13) probe +
+ *            RBBM_SECVID_TRUST_CNTL (0xf400) readback (no CP_SQE_CNTL write).
  * One-shot; never runs on a default boot. */
 static void hfi_cache_civac(void *addr, size_t bytes)
 {
@@ -3086,7 +3088,7 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
 
     if (sDone) return;
     if (!PE_parse_boot_argn("yudi-gmu31-smmu", &wanted, sizeof(wanted)) ||
-        wanted < 1 || wanted > 8)
+        wanted < 1 || wanted > 9)
         return;
     sDone = true;
 
@@ -3523,6 +3525,55 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
                                                     (gx_after & (1u << 31)) !=
                                                         0u) {
                                                     run_gpu_cp_smoke_test();
+                                                }
+                                                if (wanted == 9 &&
+                                                    src_st == 0) {
+                                                    uint32_t secvid = 0xdeadbeefu;
+                                                    Mapping gpu_ro9;
+                                                    if (gpu_ro9.mapWindow(
+                                                            kGpuWindowBase,
+                                                            kGpuWindowSize,
+                                                            true)) {
+                                                        secvid = gpu_ro9.read(
+                                                            0xf400u * 4u);
+                                                        gpu_ro9.map->release();
+                                                    }
+                                                    /* Read-only QCOM SCM
+                                                     * PAS_SUPPORTED(13):
+                                                     *   svc=0x02, cmd=0x07
+                                                     *   arginfo=0x01 (1 VAL) */
+                                                    register uint64_t x0 __asm__("x0") = 0x42000207ULL;
+                                                    register uint64_t x1 __asm__("x1") = 0x01ULL;
+                                                    register uint64_t x2 __asm__("x2") = 13ULL;
+                                                    register uint64_t x3 __asm__("x3") = 0ULL;
+                                                    register uint64_t x4 __asm__("x4") = 0ULL;
+                                                    register uint64_t x5 __asm__("x5") = 0ULL;
+                                                    register uint64_t x6 __asm__("x6") = 0ULL;
+                                                    register uint64_t x7 __asm__("x7") = 0ULL;
+                                                    IOLog("yudi-gmu31: zap9 pre "
+                                                          "secvid=%08x "
+                                                          "fn=42000207\n",
+                                                          secvid);
+                                                    flushStep("zap9-pre-smc64");
+                                                    __asm__ volatile(
+                                                        "smc #0"
+                                                        : "+r"(x0), "+r"(x1),
+                                                          "+r"(x2), "+r"(x3),
+                                                          "+r"(x4), "+r"(x5),
+                                                          "+r"(x6), "+r"(x7)
+                                                        :
+                                                        : "memory");
+                                                    IOLog("yudi-gmu31: zap9 "
+                                                          "smc64 "
+                                                          "x0=%016llx "
+                                                          "x1=%016llx "
+                                                          "x2=%016llx "
+                                                          "x3=%016llx\n",
+                                                          (unsigned long long)x0,
+                                                          (unsigned long long)x1,
+                                                          (unsigned long long)x2,
+                                                          (unsigned long long)x3);
+                                                    flushStep("zap9-after-smc64");
                                                 }
                                             }
                                         }
