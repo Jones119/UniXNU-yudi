@@ -2985,6 +2985,28 @@ static void run_gpu_cp_smoke_test(void)
         flushStep("cp8-scm-rstate");
     }
 
+    {
+        const uint32_t *sqe_w = reinterpret_cast<const uint32_t *>(sqe_cpu);
+        IOLog("yudi-gmu31: cp8 cb0regs ttbr0=%08x:%08x tcr=%08x tcr2=%08x "
+              "mair0=%08x actlr=%08x sctlr=%08x\n",
+              smmu.read(cb0 + 0x24u), smmu.read(cb0 + 0x20u),
+              smmu.read(cb0 + 0x30u), smmu.read(cb0 + 0x10u),
+              smmu.read(cb0 + 0x38u), smmu.read(cb0 + 0x04u),
+              smmu.read(cb0 + 0x00u));
+        IOLog("yudi-gmu31: cp8 pre-halt sqe_cntl=%08x int0_st=%08x cp_fault=%08x "
+              "sqe_w=%08x,%08x\n",
+              gpu.read(0x808u * 4u), gpu.read(0x201u * 4u),
+              gpu.read(0x821u * 4u), sqe_w[0], sqe_w[1]);
+        flushStep("cp8-pre-halt");
+        gpu.write(0x808u * 4u, 3u); /* CP_SQE_CNTL = 3 (HALT) */
+        __sync_synchronize();
+        IOLog("yudi-gmu31: cp8 sqe_halt=%08x int0_st=%08x cp_fault=%08x "
+              "gfsr=%08x cb0_fsr=%08x\n",
+              gpu.read(0x808u * 4u), gpu.read(0x201u * 4u),
+              gpu.read(0x821u * 4u), smmu.read(0x48u), smmu.read(cb0 + 0x58u));
+        flushStep("cp8-sqe-halt");
+    }
+
     gpu.write(0x808u * 4u, 1u); /* CP_SQE_CNTL = 1 */
     __sync_synchronize();
     IOLog("yudi-gmu31: cp8 sqe_cntl=%08x\n", gpu.read(0x808u * 4u));
