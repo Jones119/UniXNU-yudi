@@ -43,6 +43,9 @@ ALIASES_SRC = """/* 1:1 Darwin 23 -> Darwin 24 symbol aliases for linking yudi d
 .globl _processor_start
 .set _processor_start, _processor_start_from_kext
 
+.globl _vm_allocate
+.set _vm_allocate, _vm_allocate_external
+
 .globl _vm_fault
 .set _vm_fault, _vm_fault$XNU_INTERNAL
 
@@ -117,8 +120,19 @@ def main():
         '-Wl,-image_base,0xfffffff007004000',
         '-Wl,-pagezero_size,0x0',
         '-Wl,-headerpad,152',
+        '-Wl,-unexported_symbol,_IOMallocData',
+        '-Wl,-unexported_symbol,_kalloc_type_impl',
+        '-Wl,-unexported_symbol,_kfree_type_impl',
+        '-Wl,-unexported_symbol,_mach_vm_allocate',
+        '-Wl,-unexported_symbol,_mach_vm_map',
+        '-Wl,-unexported_symbol,_mach_vm_remap',
+        '-Wl,-unexported_symbol,_processor_start',
+        '-Wl,-unexported_symbol,_vm_allocate',
+        '-Wl,-unexported_symbol,_vm_fault',
+        '-Wl,-unexported_symbol,_vm_map',
+        '-Wl,-unexported_symbol,_vm_map_create',
         '-o', str(out_kernel),
-        str(LINK_DIR / 'mach.development.yudi.a'),
+        f'-Wl,-force_load,{LINK_DIR / "mach.development.yudi.a"}',
         str(aliases_o),
         str(FAKEROOT / 'usr/local/lib/kernel/libcc_kext.a'),
         str(FAKEROOT / 'usr/local/lib/kernel/libfirehose_kernel.a'),
