@@ -67,6 +67,8 @@ run_make() {
 	export LC_ALL=C
 	export UNIXNU_SDKROOT=$FAKEROOT
 	export UNIXNU_SDK_VERSION=18.0
+	export DARWIN_TRIPLE=arm64-apple-ios18.0
+	export CROSS_EXTRA_FLAGS="-mllvm -disable-atexit-based-global-dtor-lowering"
 	unset SDKROOT CCC_OVERRIDE_OPTIONS
 	export KERNEL_SDKROOT=$FAKEROOT
 
