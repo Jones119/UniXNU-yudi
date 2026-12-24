@@ -2563,6 +2563,8 @@ static void run_qcom_scm_call(uint64_t fn, uint64_t arginfo,
     *r3 = out3;
 }
 
+static void run_gpu_cp_smoke_test(void);
+
 static void run_gpu_zap_pas13(void)
 {
     const uint64_t mdt_sz = native_adreno_zap_mdt_image_size;
