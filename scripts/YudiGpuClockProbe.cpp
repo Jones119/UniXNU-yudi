@@ -2472,14 +2472,14 @@ out:
     return rc ? KERN_FAILURE : KERN_SUCCESS;
 }
 
-/* Opt-in stage31 SMMU / GMU-prepare / HFI handshake (yudi-gmu31-smmu=1..5).
+/* Opt-in stage31 SMMU / GMU-prepare / HFI handshake (yudi-gmu31-smmu=1..6).
  *   value 1: stage21 bank2/ASID5/SID5 context setup -> smmu-ready.
  *   value 2: stage23 prepare (CM3 held in reset) -> smmu-ready + prepare-ready.
  *   value 3: stage6b CM3 release + HFI_CTRL_INIT -> prepare-ready (6/6).
  *   value 4: stage6b + first live HFI v2 CMD/ACK round-trip (FEATURE_CTRL).
- *   value 5: stage6b + HFI boot sequence from live cmd-db:
- *            FEATURE_CTRL -> PERF_TBL -> BW_VOTE_TBL -> CORE_FW_START ->
- *            GX_BW_PERF_VOTE (at yudi FDT initial_pwrlevel=11, 781250 KB/s).
+ *   value 5: stage6b + HFI boot sequence from live cmd-db (5/5 ACKs).
+ *   value 6: stage6b + HFI boot sequence + OOB_GPU (SET bit30, ACK bit31)
+ *            + HFI_MSG_START (id=10) + GX GDSCR (0x905c) before/after readback.
  * One-shot; never runs on a default boot. */
 static void hfi_cache_civac(void *addr, size_t bytes)
 {
@@ -2765,7 +2765,7 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
 
     if (sDone) return;
     if (!PE_parse_boot_argn("yudi-gmu31-smmu", &wanted, sizeof(wanted)) ||
-        wanted < 1 || wanted > 5)
+        wanted < 1 || wanted > 6)
         return;
     sDone = true;
 
@@ -2811,7 +2811,7 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
         return;
     }
 
-    /* wanted == 2, 3 or 4: full stage23 prepare while keeping CM3 in reset. */
+    /* wanted == 2..6: full stage23 prepare while keeping CM3 in reset. */
     Stage22Session *prep_session = nullptr;
     kern_return_t kr = runStage23Prepare(&cc_io, &keep_cx, &prep_session);
     cc.map->release();
@@ -2825,7 +2825,7 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
     int src = yudi_gmu31_smmu_ready_submit(&sfacts, &sres);
     IOLog("yudi-gmu31: smmu-ready: mode=%s kr=%d keep_cx=%u "
           "rc=%d fail=0x%02x report=%u\n",
-          wanted == 4 ? "hfi-handshake" : (wanted == 3 ? "stage6b" : "prepare23"),
+          wanted >= 4 ? "hfi-handshake" : (wanted == 3 ? "stage6b" : "prepare23"),
           (int)kr, (unsigned)keep_cx,
           src, (unsigned)sres.fail_mask, (unsigned)sres.report);
 
@@ -2833,7 +2833,7 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
     uint32_t hfi_ok = 0u;
     int32_t prep_err = ok != 0u ? 0 : -1;
 
-    if ((wanted == 3 || wanted == 4 || wanted == 5) && ok != 0u) {
+    if (wanted >= 3 && ok != 0u) {
         const uint32_t pre = yudi_gmu31_ready_mask();
         if ((pre & YUDI_GMU31_PREPARE_PREREQ_MASK) !=
             YUDI_GMU31_PREPARE_PREREQ_MASK) {
@@ -2972,7 +2972,7 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
                               gmu.read(off_hfi_init));
                         flushStep("stage6b-hfi-result");
 
-                        if ((wanted == 4 || wanted == 5) && hfi_ok != 0u &&
+                        if (wanted >= 4 && hfi_ok != 0u &&
                             prep_session && prep_session->memory.mapping) {
                             const YudiGmuMemoryBlock *hfi_blk = nullptr;
                             for (size_t i = 0;
@@ -3008,7 +3008,7 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
                                     &gmu, hfi_cpu, tbl, cmd_q, msg_q,
                                     YUDI_HFI_MSG_FEATURE_CTRL, ifpc_off, 3u,
                                     1u, "feature-ifpc");
-                                if (wanted == 5 && hrc == 0) {
+                                if (wanted >= 5 && hrc == 0) {
                                     YudiIccTopology topo = {};
                                     const uint8_t *db = nullptr;
                                     uint32_t db_len = 0u;
@@ -3060,6 +3060,81 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
                                     IOLog("yudi-gmu31: hfi boot-seq rc=%d "
                                           "trc=%d\n",
                                           hrc, trc);
+                                    if (wanted == 6 && trc == 0 && hrc == 0) {
+                                        /* Mesa a6xx_gmu.xml:
+                                         *   GMU_GMU2HOST_INTR_CLR  = 0x1f991
+                                         *   GMU_GMU2HOST_INTR_INFO = 0x1f992
+                                         *   GMU_HOST2GMU_INTR_SET  = 0x1f994 */
+                                        const uint32_t off_clr =
+                                            0x1f991u * 4u - 0x68000u;
+                                        const uint32_t off_info =
+                                            0x1f992u * 4u - 0x68000u;
+                                        const uint32_t off_set =
+                                            0x1f994u * 4u - 0x68000u;
+                                        uint32_t gx_before = 0xdeadbeefu;
+                                        uint32_t gx_after = 0xdeadbeefu;
+                                        Mapping cc_gx;
+                                        if (cc_gx.mapWindow(kGpuCcBase,
+                                                            kGpuCcSize, true)) {
+                                            gx_before = cc_gx.read(0x905cu);
+                                            cc_gx.map->release();
+                                        }
+                                        gmu.write(off_clr, 1u << 31);
+                                        __sync_synchronize();
+                                        uint32_t info_pre = gmu.read(off_info);
+                                        IOLog("yudi-gmu31: oob-gpu pre "
+                                              "info=%08x gx_gdscr=%08x\n",
+                                              info_pre, gx_before);
+                                        flushStep("oob-gpu-pre");
+                                        if ((info_pre & (1u << 31)) == 0u) {
+                                            gmu.write(off_set, 1u << 30);
+                                            __sync_synchronize();
+                                            uint32_t info = 0u;
+                                            unsigned opolls = 0u;
+                                            bool oob_ok = false;
+                                            for (unsigned p = 0u; p < 5000u;
+                                                 ++p) {
+                                                info = gmu.read(off_info);
+                                                opolls = p + 1u;
+                                                if (info & (1u << 31)) {
+                                                    oob_ok = true;
+                                                    break;
+                                                }
+                                                IODelay(100);
+                                            }
+                                            if (oob_ok) {
+                                                gmu.write(off_clr, 1u << 31);
+                                                __sync_synchronize();
+                                            }
+                                            IOLog("yudi-gmu31: oob-gpu ok=%u "
+                                                  "info=%08x polls=%u\n",
+                                                  (unsigned)oob_ok, info,
+                                                  opolls);
+                                            flushStep("oob-gpu-ack");
+                                            if (oob_ok) {
+                                                int src_st = hfi_send_and_ack(
+                                                    &gmu, hfi_cpu, tbl, cmd_q,
+                                                    msg_q, YUDI_HFI_MSG_START,
+                                                    nullptr, 0u, 6u,
+                                                    "hfi-start");
+                                                Mapping cc_gx2;
+                                                if (cc_gx2.mapWindow(
+                                                        kGpuCcBase, kGpuCcSize,
+                                                        true)) {
+                                                    gx_after =
+                                                        cc_gx2.read(0x905cu);
+                                                    cc_gx2.map->release();
+                                                }
+                                                IOLog("yudi-gmu31: gx-power "
+                                                      "start_rc=%d "
+                                                      "gx_before=%08x "
+                                                      "gx_after=%08x\n",
+                                                      src_st, gx_before,
+                                                      gx_after);
+                                                flushStep("gx-power-after");
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
