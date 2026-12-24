@@ -1,0 +1,86 @@
+diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -407,6 +407,11 @@ arm_init(
+ 
+ 
+ 	{
++		/* Native non-Apple 4K builds expose the hardware page size at any RAM size. */
++#if !defined(APPLE_ARM64_ARCH_FAMILY) && !__ARM_16K_PG__
++		PAGE_SHIFT_CONST = ARM_PGSHIFT;
++		page_shift_user32 = ARM_PGSHIFT;
++#else
+ 		/*
+ 		 * Select the advertised kernel page size.
+ 		 */
+@@ -427,6 +432,7 @@ arm_init(
+ 
+ 		/* 32-bit apps always see 16KB page size */
+ 		page_shift_user32 = PAGE_MAX_SHIFT;
++#endif
+ #ifdef  APPLETYPHOON
+ 		if (PE_parse_boot_argn("cpus_defeatures", &cpus_defeatures, sizeof(cpus_defeatures))) {
+ 			if ((cpus_defeatures & 0xF) != 0) {
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -2860,7 +2860,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+ 			gc_acquired = TRUE;
+ 		} else {
+ 			if (makeMapping) {
+-#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM
++#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM || defined(YUDI)
+ 				/*
+ 				 * Framebuffers would normally use VM_WIMG_RT, which
+ 				 * io_map doesn't support.  However this buffer is set up
+@@ -3088,15 +3088,17 @@ vcattach(void)
+ 
+ 		initialize_screen(NULL, kPEAcquireScreen);
+ 
+-		for (index = 0; index < msgbufp->msg_bufx; index++) {
+-			if (msgbufp->msg_bufc[index] == '\0') {
+-				continue;
+-			}
++		if (msgbufp != NULL && msgbufp->msg_bufc != NULL) {
++			for (index = 0; index < msgbufp->msg_bufx; index++) {
++				if (msgbufp->msg_bufc[index] == '\0') {
++					continue;
++				}
+ 
+-			vcputc( msgbufp->msg_bufc[index] );
++				vcputc( msgbufp->msg_bufc[index] );
+ 
+-			if (msgbufp->msg_bufc[index] == '\n') {
+-				vcputc( '\r' );
++				if (msgbufp->msg_bufc[index] == '\n') {
++					vcputc( '\r' );
++				}
+ 			}
+ 		}
+ 	}
+diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -541,6 +541,22 @@ PE_create_console(void)
+ 	 */
+ 	check_for_panic_log();
+ 
++#if defined(YUDI)
++	boolean_t verbose_console = FALSE;
++	if (PE_parse_boot_argn("-v", &verbose_console, sizeof(verbose_console)) &&
++	    PE_state.video.v_baseAddr && PE_state.video.v_width &&
++	    PE_state.video.v_height && PE_state.video.v_depth == 32) {
++		if ((PE_state.video.v_baseAddr >> 63) == 0) {
++			PE_state.video.v_baseAddr |= 1UL;
++		}
++		PE_state.video.v_display = 0;
++		PE_initialize_console(&PE_state.video, kPETextMode);
++		PE_initialize_console(NULL, kPEAcquireScreen);
++		PE_initialize_console(NULL, kPETextScreen);
++		return;
++	}
++#endif
++
+ 	if (PE_state.video.v_display) {
+ 		PE_initialize_console(&PE_state.video, kPEGraphicsMode);
+ 	} else {

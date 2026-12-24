@@ -53,3 +53,6 @@
 0020-prelink-sparse-index.patch
 0021-yudi-kernel-console.patch
 0022-yudi-sctlr-el1-check.patch
+0023-native-4k-bootstrap-capacity.patch
+0024-yudi-darwin24-early-boot.patch
+0025-yudi-console-2x.patch

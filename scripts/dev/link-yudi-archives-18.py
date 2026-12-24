@@ -5,10 +5,12 @@ Produces mach.development.yudi.with_archives (Mach-O 64-bit arm64, NOUNDEFS|PIE)
 with zero duplicate symbols and zero undefined symbols using 1:1 Darwin 23 -> 24
 kernel symbol aliases. Leaves 17.7.11 (21H461) outputs untouched.
 """
+import argparse
 import hashlib
 import os
 import pathlib
 import subprocess
+import sys
 
 DEV = pathlib.Path(__file__).resolve().parents[2]
 WORK = DEV.parent.parent
@@ -94,7 +96,45 @@ CORE_ARCHIVES = [
 ]
 
 
+def check_stale_absolute_symbols(archives, allow_stale=False):
+    """Fail fast if any linked archive carries hardcoded absolute kext addresses
+    below Darwin 24 __TEXT (0xfffffff007004000), e.g. stale 17.7.11 bindings."""
+    nm_bin = TOOLCHAIN / 'CommandLineTools/usr/bin/llvm-nm'
+    if not nm_bin.exists():
+        nm_bin = pathlib.Path('/usr/bin/llvm-nm')
+    offenders = []
+    for archive in archives:
+        out = subprocess.check_output([str(nm_bin), str(archive)], text=True, errors='replace')
+        stale = []
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) == 3 and parts[1] == 'A' and parts[0].startswith('fffffff00'):
+                try:
+                    addr = int(parts[0], 16)
+                except ValueError:
+                    continue
+                if addr < 0xfffffff007004000:
+                    stale.append(line.strip())
+        if stale:
+            offenders.append((archive, len(stale), stale[0]))
+    if offenders:
+        print('ERROR: stale pre-Darwin24 absolute symbols detected in linked archives:', file=sys.stderr)
+        for archive, count, sample in offenders:
+            print(f'  - {archive} ({count} abs syms, e.g. {sample})', file=sys.stderr)
+        if not allow_stale:
+            raise SystemExit('Refusing to link stale absolute symbols. Rebuild against 22H374 or pass --allow-stale-abs.')
+        print('WARNING: continuing because --allow-stale-abs was specified.', file=sys.stderr)
+
+
 def main():
+    parser = argparse.ArgumentParser(description='Link yudi driver archives into Darwin 24.6.0 kernel')
+    parser.add_argument('--allow-stale-abs', action='store_true',
+                        help='Debug only: allow archives carrying stale <0xfffffff007004000 absolute symbols')
+    args = parser.parse_args()
+
+    archive_paths = [A17 / rel for rel in CORE_ARCHIVES]
+    check_stale_absolute_symbols(archive_paths, allow_stale=args.allow_stale_abs)
+
     env = {
         'PATH': f'{TOOLCHAIN / "CommandLineTools/usr/bin"}:{TOOLCHAIN / "bin"}:/usr/bin:/bin',
         'DARWIN_TRIPLE': 'arm64-apple-ios18.0',
