@@ -2516,7 +2516,7 @@ static void run_qcom_scm_call(uint64_t fn, uint64_t arginfo,
 {
     uint64_t session = 0ULL;
     uint64_t out0 = 0ULL, out1 = 0ULL, out2 = 0ULL, out3 = 0ULL;
-    for (unsigned retry = 0u; retry < 1000u; ++retry) {
+    for (unsigned retry = 0u; retry < 16u; ++retry) {
         register uint64_t x0 __asm__("x0") = fn;
         register uint64_t x1 __asm__("x1") = arginfo;
         register uint64_t x2 __asm__("x2") = a0;
@@ -2535,6 +2535,13 @@ static void run_qcom_scm_call(uint64_t fn, uint64_t arginfo,
         out2 = x2;
         out3 = x3;
         session = x6;
+        if (retry < 4u || (x0 != 1ULL && (int64_t)x0 != -55) || retry == 15u) {
+            IOLog("yudi-gmu31: scm fn=%08llx r=%u x0=%016llx x1=%016llx "
+                  "x6=%016llx\n",
+                  (unsigned long long)fn, retry, (unsigned long long)x0,
+                  (unsigned long long)x1, (unsigned long long)x6);
+            flushStep("zap9-scm-retry");
+        }
         /* QCOM_SCM_INTERRUPTED == 1: re-invoke carrying x6 session id. */
         if (x0 == 1ULL) continue;
         /* QCOM_SCM_V2_EBUSY == -55 */
