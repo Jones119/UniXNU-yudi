@@ -2560,7 +2560,7 @@ static void run_gpu_zap_pas13(void)
     IOBufferMemoryDescriptor *buf =
         IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
             kernel_task, options, 0x200000u,
-            static_cast<IOPhysicalAddress>(0xFFFFF000ULL));
+            static_cast<IOPhysicalAddress>(0xFFFFFFFFF000ULL));
     if (!buf) {
         IOLog("yudi-gmu31: zap9 alloc 2MiB failed\n");
         return;
