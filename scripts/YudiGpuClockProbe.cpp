@@ -2514,23 +2514,40 @@ static void run_qcom_scm_call(uint64_t fn, uint64_t arginfo,
                               uint64_t *r0, uint64_t *r1,
                               uint64_t *r2, uint64_t *r3)
 {
-    register uint64_t x0 __asm__("x0") = fn;
-    register uint64_t x1 __asm__("x1") = arginfo;
-    register uint64_t x2 __asm__("x2") = a0;
-    register uint64_t x3 __asm__("x3") = a1;
-    register uint64_t x4 __asm__("x4") = a2;
-    register uint64_t x5 __asm__("x5") = 0ULL;
-    register uint64_t x6 __asm__("x6") = 0ULL;
-    register uint64_t x7 __asm__("x7") = 0ULL;
-    __asm__ volatile("smc #0"
-                     : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3),
-                       "+r"(x4), "+r"(x5), "+r"(x6), "+r"(x7)
-                     :
-                     : "memory");
-    *r0 = x0;
-    *r1 = x1;
-    *r2 = x2;
-    *r3 = x3;
+    uint64_t session = 0ULL;
+    uint64_t out0 = 0ULL, out1 = 0ULL, out2 = 0ULL, out3 = 0ULL;
+    for (unsigned retry = 0u; retry < 1000u; ++retry) {
+        register uint64_t x0 __asm__("x0") = fn;
+        register uint64_t x1 __asm__("x1") = arginfo;
+        register uint64_t x2 __asm__("x2") = a0;
+        register uint64_t x3 __asm__("x3") = a1;
+        register uint64_t x4 __asm__("x4") = a2;
+        register uint64_t x5 __asm__("x5") = 0ULL;
+        register uint64_t x6 __asm__("x6") = session;
+        register uint64_t x7 __asm__("x7") = 0ULL;
+        __asm__ volatile("smc #0"
+                         : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3),
+                           "+r"(x4), "+r"(x5), "+r"(x6), "+r"(x7)
+                         :
+                         : "memory");
+        out0 = x0;
+        out1 = x1;
+        out2 = x2;
+        out3 = x3;
+        session = x6;
+        /* QCOM_SCM_INTERRUPTED == 1: re-invoke carrying x6 session id. */
+        if (x0 == 1ULL) continue;
+        /* QCOM_SCM_V2_EBUSY == -55 */
+        if ((int64_t)x0 == -55) {
+            IODelay(1000);
+            continue;
+        }
+        break;
+    }
+    *r0 = out0;
+    *r1 = out1;
+    *r2 = out2;
+    *r3 = out3;
 }
 
 static void run_gpu_zap_pas13(void)
