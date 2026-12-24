@@ -2770,8 +2770,7 @@ static void run_gpu_cp_smoke_test(void)
     ranges[2].iova = fence_iova;
     ranges[2].physical = fence_pa;
     ranges[2].bytes = 4096u;
-    ranges[2].permissions =
-        ArmSmmu4KRead | ArmSmmu4KWrite | ArmSmmu4KPrivileged;
+    ranges[2].permissions = ArmSmmu4KRead | ArmSmmu4KWrite;
     ranges[2].writeback = 0;
     ranges[2].shareability = 2;
 
@@ -3236,9 +3235,11 @@ static void run_gpu_cp_smoke_test(void)
                   (unsigned)ib_ok, polls3, ib_got, fval3, rptr3, srptr3,
                   gpu.read(0x807u * 4u));
             IOLog("yudi-gmu31: cp8 ib1 status int0=%08x cp_int=%08x "
-                  "cp_fault=%08x gfsr=%08x cb0_fsr=%08x\n",
+                  "cp_fault=%08x gfsr=%08x cb0_fsr=%08x far=%08x:%08x "
+                  "fsynr0=%08x\n",
                   gpu.read(0x201u * 4u), gpu.read(0x823u * 4u), cp_fault3,
-                  smmu.read(0x48u), fsr3);
+                  smmu.read(0x48u), fsr3, smmu.read(cb0 + 0x64u),
+                  smmu.read(cb0 + 0x60u), smmu.read(cb0 + 0x68u));
             flushStep("cp8-ib1-done");
         }
     }
