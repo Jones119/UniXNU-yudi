@@ -654,10 +654,11 @@ static void icc_boot_once(void)
             cmds[i].data = 0x40000000u;
             cmds[i].wait_complete = 1u;
         }
-        commit_rc = yudi_rpmh_xnu_execute(cmds, 4u, 2000u, &r);
-        IOLog("yudi-gmu31: icc: commit rc=%d complete=0x%x irq=0x%x idle=%u "
-              "cleanup=%u retained=%u\n",
-              commit_rc, (unsigned)r.complete_mask, (unsigned)r.last_irq_status,
+        commit_rc = yudi_rpmh_xnu_execute(cmds, 4u, 20000u, &r);
+        IOLog("yudi-gmu31: icc: commit rc=%d issued=0x%x complete=0x%x irq=0x%x "
+              "polls=%u idle=%u cleanup=%u retained=%u\n",
+              commit_rc, (unsigned)r.issued_mask, (unsigned)r.complete_mask,
+              (unsigned)r.last_irq_status, (unsigned)r.polls,
               (unsigned)r.idle_seen, (unsigned)r.cleanup_complete,
               (unsigned)r.retained);
         if (commit_rc != YUDI_RPMH_OK || r.complete_mask != 0xfu ||
@@ -705,8 +706,8 @@ static void rpmh_boot_once(void)
     config.drv_wait_clear = YUDI_RSC_TCS_OFFSET + YUDI_RSC_WAIT_COMPLETE;
     config.drv_irq_status = YUDI_RSC_TCS_OFFSET + 0x04u;
     config.drv_irq_clear = YUDI_RSC_TCS_OFFSET + YUDI_RSC_IRQ_CLEAR;
-    config.clear_timeout_us = 1000u;
-    config.poll_interval_us = 10u;
+    config.clear_timeout_us = 20000u;
+    config.poll_interval_us = 50u;
 
     rc = yudi_rpmh_xnu_bind(&config, &ops, &platform);
     IOLog("yudi-gmu31: rpmh: bind rc=%d tcs=0x%x\n", rc,
@@ -720,10 +721,11 @@ static void rpmh_boot_once(void)
     cmd.data = YUDI_CX_HLVL_180;
     cmd.wait_complete = 1u;
 
-    rc = yudi_rpmh_xnu_execute(&cmd, 1u, 1000u, &result);
-    IOLog("yudi-gmu31: rpmh: exec rc=%d complete=0x%x irq=0x%x idle=%u "
-          "cleanup=%u retained=%u\n",
-          rc, (unsigned)result.complete_mask, (unsigned)result.last_irq_status,
+    rc = yudi_rpmh_xnu_execute(&cmd, 1u, 20000u, &result);
+    IOLog("yudi-gmu31: rpmh: exec rc=%d issued=0x%x complete=0x%x irq=0x%x "
+          "polls=%u idle=%u cleanup=%u retained=%u\n",
+          rc, (unsigned)result.issued_mask, (unsigned)result.complete_mask,
+          (unsigned)result.last_irq_status, (unsigned)result.polls,
           (unsigned)result.idle_seen, (unsigned)result.cleanup_complete,
           (unsigned)result.retained);
 }
