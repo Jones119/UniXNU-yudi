@@ -2616,6 +2616,61 @@ extern "C" void yudi_gmu31_smmu_boot_once(void)
                           (unsigned)cm3_ok, fw_val, fw_polls,
                           gmu.read(off_reset));
                     flushStep("stage6b-cm3-result");
+                    if (cm3_ok == 0u) {
+                        uint32_t off_g8 = 0, off_g9 = 0, off_g10 = 0;
+                        uint32_t g8 = 0xdeadbeefu, g9 = 0xdeadbeefu;
+                        uint32_t g10 = 0xdeadbeefu;
+                        if (!yudi_gmu_platform_reg_offset(YUDI_GMU_WINDOW_GMU,
+                                                          YUDI_GMU_GENERAL_8,
+                                                          &off_g8))
+                            g8 = gmu.read(off_g8);
+                        if (!yudi_gmu_platform_reg_offset(YUDI_GMU_WINDOW_GMU,
+                                                          YUDI_GMU_GENERAL_9,
+                                                          &off_g9))
+                            g9 = gmu.read(off_g9);
+                        if (!yudi_gmu_platform_reg_offset(YUDI_GMU_WINDOW_GMU,
+                                                          YUDI_GMU_GENERAL_10,
+                                                          &off_g10))
+                            g10 = gmu.read(off_g10);
+                        IOLog("yudi-gmu31: stage6b diag gmu hfi_init=%08x "
+                              "hfi_st=%08x g8=%08x g9=%08x g10=%08x\n",
+                              gmu.read(off_hfi_init), gmu.read(off_hfi_st),
+                              g8, g9, g10);
+                        Mapping smmu_ro;
+                        if (smmu_ro.mapWindow(YUDI_SMMU_BASE,
+                                              YUDI_SMMU_WINDOW_BYTES, true)) {
+                            const uint32_t cb2 = 0x22000u;
+                            IOLog("yudi-gmu31: stage6b diag smmu sgfsr=%08x "
+                                  "synr0=%08x synr1=%08x smr0=%08x s2cr0=%08x "
+                                  "cb2_sctlr=%08x cb2_fsr=%08x "
+                                  "cb2_far=%08x%08x\n",
+                                  smmu_ro.read(YUDI_SMMU_GR0_SGFSR),
+                                  smmu_ro.read(YUDI_SMMU_GR0_SGFSYNR0),
+                                  smmu_ro.read(YUDI_SMMU_GR0_SGFSYNR1),
+                                  smmu_ro.read(YUDI_SMMU_GR0_SMR(0)),
+                                  smmu_ro.read(YUDI_SMMU_GR0_S2CR(0)),
+                                  smmu_ro.read(cb2 + YUDI_SMMU_CB_SCTLR),
+                                  smmu_ro.read(cb2 + YUDI_SMMU_CB_FSR),
+                                  smmu_ro.read(cb2 + YUDI_SMMU_CB_FAR_HI),
+                                  smmu_ro.read(cb2 + YUDI_SMMU_CB_FAR_LO));
+                            smmu_ro.map->release();
+                        }
+                        Mapping cc_ro;
+                        if (cc_ro.mapWindow(kGpuCcBase, kGpuCcSize, true)) {
+                            IOLog("yudi-gmu31: stage6b diag cc 9108=%08x "
+                                  "911c=%08x 913c=%08x 9144=%08x 9148=%08x "
+                                  "9150=%08x 9318=%08x 931c=%08x 93ec=%08x "
+                                  "93f0=%08x 9534=%08x 953c=%08x\n",
+                                  cc_ro.read(0x9108u), cc_ro.read(0x911cu),
+                                  cc_ro.read(0x913cu), cc_ro.read(0x9144u),
+                                  cc_ro.read(0x9148u), cc_ro.read(0x9150u),
+                                  cc_ro.read(0x9318u), cc_ro.read(0x931cu),
+                                  cc_ro.read(0x93ecu), cc_ro.read(0x93f0u),
+                                  cc_ro.read(0x9534u), cc_ro.read(0x953cu));
+                            cc_ro.map->release();
+                        }
+                        flushStep("stage6b-post-diag");
+                    }
                     if (cm3_ok != 0u) {
                         IOLog("yudi-gmu31: stage6b write HFI_CTRL_INIT=1\n");
                         flushStep("stage6b-hfi-init");
