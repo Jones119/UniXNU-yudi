@@ -1,0 +1,34 @@
+# yudi tablet ADT overrides for iPadOS 18.7.10 (22H374).
+#
+# os-profiles/ipados-18.7.10-22H374/profile.toml is kept byte-identical to
+# nagatoquin33/UniXNU-diting @ 8451e9d, which sets iPhone17,1 / phone / scale=3
+# for Redmi K50 Ultra. yudi is a 2880x1800 tablet (Xiaomi Pad 6 Max 14), so
+# apply these overrides when building the 22H374 ADT/payload for yudi.
+
+[adt.root.string]
+model = "iPad7,11"
+target-type = "J171"
+target-sub-type = "J171AP"
+"yudi,physical-model" = "Xiaomi Pad 6 Max 14"
+
+[adt.root.strings]
+compatible = ["J171AP", "iPad7,11", "qcom,sm8475"]
+
+[adt.chosen.u32]
+display-scale = 2
+
+[adt.product.string]
+product-name = "iPad (7th generation)"
+product-description = "iPad (7th generation)"
+artwork-device-idiom = "pad"
+artwork-display-gamut = "sRGB"
+compatible-device-fallback = "iPad7,11"
+
+[adt.product.u32]
+artwork-scale-factor = 2
+device-perf-memory-class = 3
+allow-32bit-apps = 0
+
+[payload.adt]
+root_match_volume_uuid = "B07DF049-7AD9-47B5-9F8F-9EE728056398"
+systemos_volume_uuid = "4A77BA00-2826-44C4-B883-1FA92AC36880"
