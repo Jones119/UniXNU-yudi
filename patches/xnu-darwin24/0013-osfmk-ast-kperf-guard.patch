@@ -1,0 +1,15 @@
+diff --git a/osfmk/kern/ast.c b/osfmk/kern/ast.c
+index 0b2206e..4368c4a 100644
+--- a/osfmk/kern/ast.c
++++ b/osfmk/kern/ast.c
+@@ -259,8 +259,10 @@ ast_taken_user(void)
+ #if CONFIG_CPU_COUNTERS
+ 		kpc_thread_ast_handler(thread);
+ #endif /* CONFIG_CPU_COUNTERS */
++#if KPERF
+ 		kperf_thread_ast_handler(thread);
+ 		thread->kperf_ast = 0;
++#endif
+ 	}
+ 
+ 	if (reasons & AST_RESET_PCS) {

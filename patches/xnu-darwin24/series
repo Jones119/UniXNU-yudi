@@ -43,3 +43,4 @@
 0010-public-entitlements-header.patch
 0011-makesyscalls-gnu-sed.patch
 0012-osfmk-apple-amcc-guard.patch
+0013-osfmk-ast-kperf-guard.patch
