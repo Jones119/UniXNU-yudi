@@ -41,8 +41,10 @@
 // Neither stage touches PLL/BCR/GDSC/GX.
 // Stages 1-6 do not access GPU/GMU windows; no stage writes GPUCC PLL/BCR/GX
 // or loads firmware/releases CM3 reset.
+#include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOLib.h>
+#include <kern/task.h>
 #include <pexpert/pexpert.h>
 #include <stdint.h>
 
@@ -2551,12 +2553,21 @@ static void run_gpu_zap_pas13(void)
     /* Allocate 2 MiB contiguous so we can pick a 1 MiB-aligned PA region for
      * a730_zap (ph[1].align=0x100000, vaddr=paddr=0x1000, filesz=0x8bc) plus
      * a separate page for the MDT metadata header. */
+    const IOOptionBits options =
+        static_cast<IOOptionBits>(kIODirectionInOut) |
+        static_cast<IOOptionBits>(kIOMemoryMapperNone) |
+        kIOMemoryPhysicallyContiguous;
     IOBufferMemoryDescriptor *buf =
         IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
-            kernel_task, kIODirectionInOut | kIOMemoryPhysicallyContiguous,
-            0x200000u, 0xFFFFFFFFULL);
+            kernel_task, options, 0x200000u,
+            static_cast<IOPhysicalAddress>(0xFFFFF000ULL));
     if (!buf) {
         IOLog("yudi-gmu31: zap9 alloc 2MiB failed\n");
+        return;
+    }
+    if (buf->prepare() != kIOReturnSuccess) {
+        IOLog("yudi-gmu31: zap9 prepare 2MiB failed\n");
+        buf->release();
         return;
     }
     const uint64_t raw_pa = buf->getPhysicalAddress();
