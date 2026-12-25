@@ -1,0 +1,44 @@
+diff --git a/libkern/c++/OSKext.cpp b/libkern/c++/OSKext.cpp
+index 8c4d510..e33e392 100644
+--- a/libkern/c++/OSKext.cpp
++++ b/libkern/c++/OSKext.cpp
+@@ -6941,7 +6946,8 @@ OSKext::slidePrelinkedExecutable(bool doCoalescedSlides)
+ 			continue;
+ 		}
+ 
+-		seg->vmaddr = ml_static_slide(seg->vmaddr);
++		vm_offset_t slid_vmaddr = ml_static_slide(seg->vmaddr);
++		seg->vmaddr = slid_vmaddr ? slid_vmaddr : (seg->vmaddr + vm_kernel_slide);
+ 
+ #if KASLR_KEXT_DEBUG
+ 		IOLog("kaslr: segname %s unslid 0x%lx slid 0x%lx \n",
+@@ -6960,7 +6966,8 @@ OSKext::slidePrelinkedExecutable(bool doCoalescedSlides)
+ 			linkeditSeg = seg;
+ 		}
+ 		for (sec = firstsect(seg); sec != NULL; sec = nextsect(seg, sec)) {
+-			sec->addr = ml_static_slide(sec->addr);
++			vm_offset_t slid_addr = ml_static_slide(sec->addr);
++			sec->addr = slid_addr ? slid_addr : (sec->addr + vm_kernel_slide);
+ 
+ #if KASLR_KEXT_DEBUG
+ 			IOLog("kaslr: sectname %s unslid 0x%lx slid 0x%lx \n",
+@@ -6984,7 +6991,8 @@ OSKext::slidePrelinkedExecutable(bool doCoalescedSlides)
+ 				if (sym[i].n_type & N_STAB) {
+ 					continue;
+ 				}
+-				sym[i].n_value = ml_static_slide(sym[i].n_value);
++				vm_offset_t slid_val = ml_static_slide(sym[i].n_value);
++				sym[i].n_value = slid_val ? slid_val : (sym[i].n_value + vm_kernel_slide);
+ 
+ #if KASLR_KEXT_DEBUG
+ #define MAX_SYMS_TO_LOG 5
+@@ -8177,7 +8185,8 @@ OSKext::validateKextMapping(bool startFlag)
+ 		for (seg = firstsegfromheader((kernel_mach_header_t *)kmod_info->address);
+ 		    seg != NULL;
+ 		    seg = nextsegfromheader((kernel_mach_header_t *)kmod_info->address, seg)) {
+-			if ((address >= seg->vmaddr) && address < (seg->vmaddr + seg->vmsize)) {
++			if ((address >= seg->vmaddr && address < (seg->vmaddr + seg->vmsize)) ||
++			    (address >= (seg->vmaddr + kext_slide) && address < (seg->vmaddr + kext_slide + seg->vmsize))) {
+ 				kext_segbase = seg->vmaddr;
+ 				kext_segsize = seg->vmsize;
+ 				break;

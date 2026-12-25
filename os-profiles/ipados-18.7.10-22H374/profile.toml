@@ -29,6 +29,7 @@ psci-method = "smc"
 [adt.chosen.u32]
 debug-enabled = 1
 mix-n-match-prevention-status = 0
+amfi-only-platform-code = 1
 [adt.product.string]
 product-name = "iPhone 16 Pro"
 product-description = "iPhone 16 Pro"

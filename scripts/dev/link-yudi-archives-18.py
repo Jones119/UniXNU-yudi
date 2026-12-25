@@ -19,6 +19,7 @@ OBJ_DIR = OUT_ROOT / 'yudi/ipados-18.7.10-22H374/xnu-obj-ios/obj/DEVELOPMENT_ARM
 LINK_DIR = OBJ_DIR / 'mach.development.yudi.link'
 FAKEROOT = OUT_ROOT / 'yudi/ipados-18.7.10-22H374/fakeroot'
 A17 = OUT_ROOT / 'yudi/ipados-17.7.11-21H461/yudi/tree/build'
+B24 = OUT_ROOT / 'yudi/ipados-18.7.10-22H374/yudi/build'
 TOOLCHAIN = pathlib.Path(os.environ.get('UNIXNU_TOOLCHAIN', '/opt/unixnu-linux'))
 CLANG = TOOLCHAIN / 'CommandLineTools/usr/bin/clang'
 
@@ -96,6 +97,21 @@ CORE_ARCHIVES = [
 ]
 
 
+STALE_17_ARCHIVES = {
+    'software-aes/libSoftwareAES.a',
+    'sheng-ufs/libShengUfs.a',
+    'sheng-platform-power/libShengPlatformPower.a',
+    'yudi-touch/libYudiTouch.a',
+}
+
+# Archives that depend directly on the 4 excluded 17.7.11-bound archives above.
+CORE_ONLY_EXCLUDE = STALE_17_ARCHIVES | {
+    'ram-block/libRamBlock.a',
+    'yudi-boot-log/libYudiBootLog.a',
+    'yudi-persist/libYudiPersist.a',
+}
+
+
 def check_stale_absolute_symbols(archives, allow_stale=False):
     """Fail fast if any linked archive carries hardcoded absolute kext addresses
     below Darwin 24 __TEXT (0xfffffff007004000), e.g. stale 17.7.11 bindings."""
@@ -126,13 +142,36 @@ def check_stale_absolute_symbols(archives, allow_stale=False):
         print('WARNING: continuing because --allow-stale-abs was specified.', file=sys.stderr)
 
 
+CORE_ONLY_STUBS_SRC = """
+/* Temporary no-op stubs when --core-only excludes the 4 stale 17.7.11 archives. */
+.text
+.globl _yudi_keyboard_cover_input
+_yudi_keyboard_cover_input:
+	mov w0, #0
+	ret
+
+.globl _yudi_log_enabled
+_yudi_log_enabled:
+	mov w0, #0
+	ret
+"""
+
+
+def resolve_archive(rel):
+    cand = B24 / rel
+    return cand if cand.is_file() else A17 / rel
+
+
 def main():
     parser = argparse.ArgumentParser(description='Link yudi driver archives into Darwin 24.6.0 kernel')
     parser.add_argument('--allow-stale-abs', action='store_true',
                         help='Debug only: allow archives carrying stale <0xfffffff007004000 absolute symbols')
+    parser.add_argument('--core-only', action='store_true',
+                        help='Exclude the 4 kext-bound 17.7.11 archives pending 22H374 rebuild')
     args = parser.parse_args()
 
-    archive_paths = [A17 / rel for rel in CORE_ARCHIVES]
+    selected = [rel for rel in CORE_ARCHIVES if not (args.core_only and rel in CORE_ONLY_EXCLUDE)]
+    archive_paths = [resolve_archive(rel) for rel in selected]
     check_stale_absolute_symbols(archive_paths, allow_stale=args.allow_stale_abs)
 
     env = {
@@ -143,7 +182,7 @@ def main():
     }
     aliases_s = OBJ_DIR / 'darwin24_archive_aliases.S'
     aliases_o = OBJ_DIR / 'darwin24_archive_aliases.o'
-    aliases_s.write_text(ALIASES_SRC)
+    aliases_s.write_text(ALIASES_SRC + (CORE_ONLY_STUBS_SRC if args.core_only else ''))
     subprocess.run([str(CLANG), '-arch', 'arm64', '-c', str(aliases_s), '-o', str(aliases_o)], env=env, check=True)
 
     import shlex
@@ -170,8 +209,8 @@ def main():
         str(FAKEROOT / 'usr/local/lib/kernel/libfirehose_kernel.a'),
         str(A17 / 'corecrypto-2023/libcorecrypto_kernel_noasm.a'),
     ]
-    for rel in CORE_ARCHIVES:
-        cmd.append(f'-Wl,-force_load,{A17 / rel}')
+    for path in archive_paths:
+        cmd.append(f'-Wl,-force_load,{path}')
 
     subprocess.run(cmd, cwd=str(OBJ_DIR), env=env, check=True)
     digest = hashlib.sha256(out_kernel.read_bytes()).hexdigest()

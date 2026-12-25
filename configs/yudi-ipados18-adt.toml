@@ -16,6 +16,7 @@ compatible = ["J171AP", "iPad7,11", "qcom,sm8475"]
 
 [adt.chosen.u32]
 display-scale = 2
+amfi-only-platform-code = 1
 
 [adt.product.string]
 product-name = "iPad (7th generation)"
